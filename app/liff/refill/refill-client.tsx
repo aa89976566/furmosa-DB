@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { LiffShell } from '@/components/liff/liff-shell';
 import { LiffStatus } from '@/components/liff/liff-status';
 import { Button } from '@/components/ui/button';
+import { REFILL_PRICES } from '@/lib/refill/constants';
 import { REFILL_COPY } from '@/lib/refill/copy';
 import { FURMOSA_OFFICIAL_LINE_CHAT_URL } from '@/lib/line/official-line';
 
@@ -47,6 +48,7 @@ type OrderView = {
   id: string;
   status: string;
   orderType: string;
+  deliveryMode: string;
   totalAmount: number;
   baseAmount: number;
   extraAmount: number;
@@ -62,6 +64,7 @@ type Step =
   | 'pick'
   | 'no_booking'
   | 'pick_flavour'
+  | 'topup'
   | 'confirm_preorder'
   | 'confirm'
   | 'paying'
@@ -71,11 +74,16 @@ type Step =
   | 'error';
 
 export function LiffRefillClient(props: Props) {
+  const query = new URLSearchParams();
+  if (props.storeId) query.set('storeId', props.storeId);
+  if (props.orderId) query.set('orderId', props.orderId);
+  if (props.paidHint) query.set('paid', '1');
+
   return (
     <LiffShell
       liffId={props.liffId}
       title="線上預購換罐"
-      reconnectPath={`/liff/refill${props.storeId ? `?storeId=${props.storeId}` : ''}`}
+      reconnectPath={query.size ? `/liff/refill?${query}` : '/liff/refill'}
     >
       {({ idToken }) => <RefillFlow idToken={idToken} {...props} />}
     </LiffShell>
@@ -104,6 +112,8 @@ function RefillFlow({
   const restartLineLogin = useCallback(async () => {
     const returnUrl = new URL('/liff/refill', window.location.origin);
     if (storeId) returnUrl.searchParams.set('storeId', storeId);
+    if (orderId) returnUrl.searchParams.set('orderId', orderId);
+    if (paidHint) returnUrl.searchParams.set('paid', '1');
 
     try {
       const liff = (await import('@line/liff')).default;
@@ -113,7 +123,7 @@ function RefillFlow({
       // start a fresh LINE Login without reusing an expired OAuth code.
       window.location.replace(returnUrl.toString());
     }
-  }, [storeId]);
+  }, [storeId, orderId, paidHint]);
 
   const loadEligibility = useCallback(async () => {
     setError(null);
@@ -152,10 +162,16 @@ function RefillFlow({
     (async () => {
       try {
         if (orderId) {
+          setError(null);
           setStep('confirming');
           let tries = 0;
           while (tries < 8 && !cancelled) {
             const o = await loadOrder(orderId);
+            if (cancelled) return;
+            if (o.status === 'awaiting_extra_payment' && !paidHint) {
+              setStep('topup');
+              return;
+            }
             if (
               o.status === 'paid_waiting_return' ||
               o.status === 'old_container_verified' ||
@@ -176,10 +192,19 @@ function RefillFlow({
 
         const e = await loadEligibility();
         if (cancelled || !e) return;
-        if (e.openOrders?.[0]?.status === 'paid_waiting_return') {
-          await loadOrder(e.openOrders[0].id);
-          setStep('view');
-          return;
+        const openOrder = e.openOrders?.find((item) => item.status === 'awaiting_extra_payment')
+          ?? e.openOrders?.find((item) => item.status === 'paid_waiting_return');
+        if (openOrder) {
+          const current = await loadOrder(openOrder.id);
+          if (cancelled) return;
+          if (current.status === 'awaiting_extra_payment') {
+            setStep('topup');
+            return;
+          }
+          if (['paid_waiting_return', 'old_container_verified', 'completed'].includes(current.status)) {
+            setStep('view');
+            return;
+          }
         }
         if (standalonePreorder) {
           const res = await fetch('/api/refill/catalog', {
@@ -218,7 +243,7 @@ function RefillFlow({
     return () => {
       cancelled = true;
     };
-  }, [orderId, loadEligibility, loadOrder, eligibilityCheck, standalonePreorder, idToken, restartLineLogin]);
+  }, [orderId, paidHint, loadEligibility, loadOrder, eligibilityCheck, standalonePreorder, idToken, restartLineLogin]);
 
   async function preparePreorder() {
     if (!selectedFlavourId || actionPending.current) return;
@@ -255,13 +280,14 @@ function RefillFlow({
   }
 
   async function onConfirmPay() {
-    const preorderOrderId = step === 'confirm_preorder' ? order?.id : undefined;
-    if ((!preorderOrderId && !appointmentId) || actionPending.current) return;
+    const isTopup = step === 'topup';
+    const existingOrderId = isTopup || step === 'confirm_preorder' ? order?.id : undefined;
+    if ((!existingOrderId && (isTopup || !appointmentId)) || actionPending.current) return;
     actionPending.current = true;
     setBusy(true);
     setError(null);
     try {
-      let oid = preorderOrderId;
+      let oid = existingOrderId;
       if (!oid) {
         const createRes = await fetch('/api/refill/orders', {
           method: 'POST',
@@ -278,7 +304,7 @@ function RefillFlow({
         setOrder(created.order);
       }
 
-      const payRes = await fetch(`/api/refill/orders/${oid}/payment`, {
+      const payRes = await fetch(`/api/refill/orders/${oid}/${isTopup ? 'extra-payment' : 'payment'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idToken }),
@@ -306,11 +332,29 @@ function RefillFlow({
       form.submit();
     } catch (err) {
       setError(err instanceof Error ? err.message : REFILL_COPY.genericError);
-      setStep(preorderOrderId ? 'confirm_preorder' : 'confirm');
+      setStep(isTopup ? 'topup' : existingOrderId ? 'confirm_preorder' : 'confirm');
     } finally {
       setBusy(false);
       actionPending.current = false;
     }
+  }
+
+  if (step === 'topup' && order) {
+    return (
+      <section className="space-y-4">
+        <h2 className="text-lg font-semibold">原單待補差額</h2>
+        <dl className="space-y-2 text-sm">
+          <Row label="取罐店" value={order.merchantName} />
+          <Row label="已付款" value={`NT${order.baseAmount}`} />
+          <Row label="待補差額" value={`NT${REFILL_PRICES.extraTopup}`} />
+        </dl>
+        <p className="text-sm">補款確認後，可到原店領取。這次取罐不需繳回空罐，也不累積點數。</p>
+        {error && <LiffStatus message={error} variant="error" />}
+        <Button type="button" className="min-h-12 w-full" disabled={busy} onClick={onConfirmPay}>
+          {busy ? '處理中…' : `補付 NT${REFILL_PRICES.extraTopup}`}
+        </Button>
+      </section>
+    );
   }
 
   if (step === 'pick_flavour' && catalog) {
@@ -391,6 +435,11 @@ function RefillFlow({
         <p className="text-lg font-semibold">{REFILL_COPY.confirmingPayment}</p>
         <p className="text-sm text-muted-foreground">銀行正在回傳結果，先別關掉這個畫面</p>
         {error && <LiffStatus message={error} variant="error" />}
+        {error && orderId && (
+          <Button type="button" variant="outline" onClick={() => setEligibilityCheck((count) => count + 1)}>
+            重新查詢付款狀態
+          </Button>
+        )}
       </div>
     );
   }
@@ -426,12 +475,15 @@ function RefillFlow({
 
   if (step === 'success' || step === 'view') {
     const o = order;
+    const topupPaid = o?.deliveryMode === 'first' && o.extraAmount > 0;
     return (
       <div className="space-y-4">
         <div>
           <p className="text-lg font-semibold text-foreground">{REFILL_COPY.payDone}</p>
           <p className="mt-2 text-sm text-muted-foreground">
-            {o?.orderType === 'first'
+            {topupPaid
+              ? '補款已確認。可到原店領取，這次不需帶空罐。'
+              : o?.orderType === 'first'
               ? '這次是第一罐，不用帶空罐｜到店後給店員確認，就能領取新罐'
               : '記得帶空罐到店裡｜店員確認空罐與交付品項後，就能領取新罐'}
           </p>
@@ -446,7 +498,7 @@ function RefillFlow({
             <Row label="狀態" value={REFILL_COPY.waitingAtStore} />
           </dl>
         )}
-        {o?.orderType !== 'first' ? (
+        {!topupPaid && o?.orderType !== 'first' ? (
           <p className="text-sm font-medium text-foreground">{REFILL_COPY.rememberEmptyJar}</p>
         ) : null}
         <Button
