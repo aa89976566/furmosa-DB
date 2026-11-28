@@ -8,6 +8,7 @@ import { Save, Trash2 } from 'lucide-react';
 import { useState, useTransition } from 'react';
 import { PRODUCT_UNIT_OPTIONS } from '@/lib/product-units';
 import { productCategoryLabel } from '@/lib/labels';
+import { purchaseSource, purchaseSourceLinkLine } from '@/lib/products/purchase-source';
 import { cn } from '@/lib/utils';
 
 type ProductInput = {
@@ -53,6 +54,7 @@ export function ProductForm({
   saveAction,
   deleteAction,
   submitLabel,
+  formId,
   layout = 'default',
   productType = 'simple',
   variationCount = 0,
@@ -66,6 +68,7 @@ export function ProductForm({
     formData: FormData,
   ) => Promise<{ ok: true } | { ok: false; error: string }> | void | Promise<void>;
   submitLabel?: string;
+  formId?: string;
   layout?: 'default' | 'studio';
   productType?: 'simple' | 'variable';
   variationCount?: number;
@@ -79,7 +82,21 @@ export function ProductForm({
   const [deleting, startDelete] = useTransition();
   const router = useRouter();
 
+  const initialPurchaseUrl = purchaseSource(product.notes).url ?? '';
+
   async function handleSave(formData: FormData) {
+    if (formId) {
+      const entered = String(formData.get('purchaseUrl') ?? '').trim();
+      const url = purchaseSource(`貨源連結：${entered}`).url;
+      if (entered && !url) {
+        window.alert('請輸入有效的 http 或 https 貨源連結。');
+        return;
+      }
+      if (entered !== initialPurchaseUrl) {
+        const notes = String(formData.get('notes') ?? '').replace(purchaseSourceLinkLine, '').trim();
+        formData.set('notes', [url && `貨源連結：${url}`, notes].filter(Boolean).join('\n'));
+      }
+    }
     await saveAction(formData);
     router.refresh();
   }
@@ -123,7 +140,12 @@ export function ProductForm({
 
   return (
     <div className="space-y-4">
-      <form action={handleSave} className={studio ? 'space-y-6' : 'space-y-4'}>
+      <form id={formId} action={handleSave} className={studio ? 'space-y-6' : 'space-y-4'}>
+        {formId && <label className="block space-y-2 text-sm font-medium">
+          貨源連結
+          <Input name="purchaseUrl" type="url" defaultValue={initialPurchaseUrl}
+            placeholder="貼上 LINE 或供應商商品網址" maxLength={700} />
+        </label>}
         {product.usesInventoryRecipe ? (
           <p className="text-sm text-muted-foreground">此商品接單現做，出貨依規格配方扣原料。</p>
         ) : product.productCategory === 'JAR_EXCHANGE' ? <label className="block space-y-2 text-sm font-medium">庫存來源單品
@@ -529,7 +551,7 @@ export function ProductForm({
           ) : (
             <span />
           )}
-          <SaveButton label={submitLabel ?? '儲存變更'} />
+          {!formId && <SaveButton label={submitLabel ?? '儲存變更'} />}
         </div>
       </form>
     </div>
