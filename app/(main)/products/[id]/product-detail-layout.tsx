@@ -17,16 +17,16 @@ export function ProductDetailLayout({ header, summary, variants, information, co
     <div onInvalidCapture={() => {
       if (!showInfo) flushSync(() => setShowInfo(true));
     }}>
+    <div className="mx-auto w-full max-w-[1540px] space-y-5 px-4 py-5 sm:px-7 sm:py-6">
       {header}
-    <div className="mx-auto w-full max-w-7xl space-y-6 px-4 pb-8 sm:px-6">
       {summary}
       <div className="flex gap-6 border-b" aria-label="商品詳情">
         <button type="button" aria-pressed={showInfo} onClick={() => setShowInfo(true)}
-          className={`border-b-4 px-2 py-3 text-sm font-semibold ${showInfo ? 'border-amber-400' : 'border-transparent text-muted-foreground'}`}>
+          className={`border-b-4 px-2 py-3 text-sm font-semibold ${showInfo ? 'border-[#efbf20]' : 'border-transparent text-muted-foreground'}`}>
           商品資訊
         </button>
         <button type="button" aria-pressed={!showInfo} onClick={() => setShowInfo(false)}
-          className={`border-b-4 px-2 py-3 text-sm font-semibold ${!showInfo ? 'border-amber-400' : 'border-transparent text-muted-foreground'}`}>
+          className={`border-b-4 px-2 py-3 text-sm font-semibold ${!showInfo ? 'border-[#efbf20]' : 'border-transparent text-muted-foreground'}`}>
           規格（{count}）
         </button>
       </div>
@@ -38,5 +38,5 @@ export function ProductDetailLayout({ header, summary, variants, information, co
 }
 
 export function ProductDetailSave() {
-  return <Button type="submit" form="hq-product-details" className="bg-amber-400 text-neutral-950 hover:bg-amber-500">儲存變更</Button>;
+  return <Button type="submit" form="hq-product-details" className="border-0 bg-[#efbf20] text-[#222222] hover:bg-[#e3ad12]">儲存變更</Button>;
 }

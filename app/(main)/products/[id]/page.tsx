@@ -140,7 +140,7 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
   const source = resolvePurchaseSource(product.notes, product.vendor?.notes);
   const activeTiers = variations.filter(tier => tier.status === 'active');
   const costs = [...new Set(activeTiers.map(tier => tier.cost))];
-  const settlement = costs.length === 1 && costs[0] != null ? formatCurrency(costs[0]) : costs.length > 1 ? '依規格' : '—';
+  const settlement = costs.length === 1 && costs[0] != null ? formatCurrency(costs[0]) : costs.length > 1 ? '依規格' : variations.length ? '—' : formatCurrency(product.cost);
   const wearable = variations.length > 0 && variations.every(tier => / \/ (?:XS|S|M|L|XL|XXL|2XL|3XL)$/.test(tier.variantName ?? ''));
   const wearSizes = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL'];
   const wearRows = wearable ? variations.map(tier => {
@@ -152,28 +152,34 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
   return (
     <>
       <ProductDetailLayout count={variationSummary.count}
-        header={<PageHeader title={product.name}
-        description={<span><Link className="hover:underline" href="/products">商品</Link> / {product.productId}</span>}
-        actions={<ProductDetailSave />}
-      />}
-        summary={<dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border lg:grid-cols-4">
-          <div className="bg-card p-4"><dt className="text-sm text-muted-foreground">供應商</dt><dd className="mt-1 font-semibold">
+        header={<header className="mb-5 sm:mb-7">
+          <nav aria-label="麵包屑" className="text-sm text-muted-foreground">
+            <Link className="font-medium text-foreground hover:underline" href="/products">商品</Link>
+            <span className="px-2">/</span>{product.productId}
+          </nav>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <h1 className="min-w-0 break-words text-2xl font-bold tracking-tight sm:text-3xl xl:text-4xl">{product.name}</h1>
+            <ProductDetailSave />
+          </div>
+        </header>}
+        summary={<dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card p-3 sm:px-4 sm:py-5"><dt className="text-sm text-muted-foreground">供應商</dt><dd className="min-w-0 break-words font-medium">
             {product.vendor ? <Link className="hover:underline" href={`/vendors/${product.vendor.id}`}>{product.vendor.name}</Link> : '—'}
           </dd></div>
-          <div className="bg-card p-4"><dt className="text-sm text-muted-foreground">貨源</dt><dd className="mt-1 flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card p-3 sm:px-4 sm:py-5"><dt className="text-sm text-muted-foreground">貨源</dt><dd className="flex min-w-0 flex-wrap items-center gap-2">
             {source.isLine && <span className="font-semibold">LINE</span>}
             {source.url ? <Button asChild size="sm" variant="outline"><a href={source.url} target="_blank" rel="noopener noreferrer">{source.isLine ? '開啟 LINE' : '前往購買'}</a></Button>
               : <span className="text-sm text-muted-foreground">連結待填</span>}
           </dd></div>
-          <div className="bg-card p-4"><dt className="text-sm text-muted-foreground">售價</dt><dd className="mt-1 font-semibold">{product.productCategory === 'JAR_EXCHANGE' ? refillPriceLabel() : variationSummary.priceRange}</dd></div>
-          <div className="bg-card p-4"><dt className="text-sm text-muted-foreground">{product.vendor?.supplierConsignmentEnabled ? '每件結算' : '成本'}</dt><dd className="mt-1 font-semibold">{settlement}</dd></div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card p-3 sm:px-4 sm:py-5"><dt className="text-sm text-muted-foreground">售價</dt><dd className="min-w-0 break-words font-medium">{product.productCategory === 'JAR_EXCHANGE' ? refillPriceLabel() : variations.length ? variationSummary.priceRange : formatCurrency(product.price)}</dd></div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card p-3 sm:px-4 sm:py-5"><dt className="text-sm text-muted-foreground">{product.vendor?.supplierConsignmentEnabled ? '每件結算' : '成本'}</dt><dd className="min-w-0 break-words font-medium">{settlement}</dd></div>
         </dl>}
         variants={<div className="space-y-5">
         {variantInventory.length > 0 ? <VariantInventoryTable rows={variantInventory} /> : null}
 
         {wearable && <div className="overflow-hidden rounded-lg border bg-card">
           <Table>
-            <TableHeader className="bg-muted"><TableRow>
+            <TableHeader className="bg-muted"><TableRow className="border-border">
               <TableHead>款式</TableHead><TableHead>尺寸</TableHead><TableHead>售價</TableHead>
               <TableHead>{product.vendor?.supplierConsignmentEnabled ? '每件結算' : '成本'}</TableHead>
             </TableRow></TableHeader>
@@ -185,7 +191,7 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
           </Table>
         </div>}
         <details open={!wearable}>
-          {wearable && <summary className="cursor-pointer text-sm font-semibold">管理規格</summary>}
+          <summary className="cursor-pointer text-sm font-semibold">管理規格</summary>
         <div
           id="product-variants"
           className="scroll-mt-28 rounded-2xl target:ring-4 target:ring-foreground/10"
@@ -208,11 +214,7 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
         </details>
         </div>}
         information={<>
-        <SectionCard
-          title="基本資料"
-          description="只保留日常需要修改的內容"
-          contentClassName="pt-6"
-        >
+        <section aria-label="基本資料" className="rounded-lg border border-border bg-card p-4 sm:p-5">
           <ProductForm
             key={`${product.id}:${product.updatedAt.toISOString()}:${product.commercialTermsVersion ?? 0}`}
             layout="studio"
@@ -252,7 +254,7 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
             saveAction={updateProduct}
             deleteAction={deleteProduct}
           />
-        </SectionCard>
+        </section>
 
         <details className="group rounded-2xl border bg-card">
           <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 font-semibold">
