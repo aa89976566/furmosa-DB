@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { resolvePurchaseSource } from '@/lib/products/purchase-source';
 import { cn } from '@/lib/utils';
 import { Building2, ChevronDown } from 'lucide-react';
 
@@ -28,9 +29,7 @@ export function VendorInfoCard({
   productNotes?: string | null;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const sourceUrl = productNotes?.match(
-    /^\s*(?:蝦皮採購|採購連結|貨源連結)[：:]\s*(https?:\/\/[^\s｜|<>"']+)/m,
-  )?.[1];
+  const sourceUrl = resolvePurchaseSource(productNotes, vendor.notes).url;
   const cardClass =
     'flex min-w-0 flex-1 items-center justify-between gap-4 px-4 py-4 text-left transition hover:bg-muted/30';
   const summary = (
