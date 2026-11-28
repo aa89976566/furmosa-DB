@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { prisma } from '@/lib/prisma';
+import { handleLinePostback } from '@/lib/line/postback-actions';
 import {
   LINE_SHOP_711_FEE,
   LINE_SHOP_FREE_SHIPPING_THRESHOLD,
   addLineShopProductToDraft,
   computeLineShopCartSummary,
   buildLineShopCartMessages,
+  buildLineShopCheckoutPrompt,
+  handleLineShopMessage,
+  planLineShopCheckoutExit,
   planLineShopCartMutation,
   planLineShopProductAddition,
   resolveLineShopShipping,
@@ -168,4 +173,88 @@ test('LINE shop at threshold uses free home delivery', () => {
   assert.deepEqual(resolveLineShopShipping(LINE_SHOP_FREE_SHIPPING_THRESHOLD), {
     mode: 'home', fee: 0, label: '宅配免運',
   });
+});
+
+
+const checkoutDraft = {
+  items: [{ productId: 'p', title: '雞霸', variantId: 'v', variantTitle: '45g', price: 299, quantity: 2 }],
+  checkoutKey: 'checkout-1', shippingMode: '711' as const, recipientName: '王小明',
+  phone: '0912345678', addressOrStore: '示範門市 123456', otherField: 'preserve me',
+};
+
+test('checkout exit preserves cart items and removes only checkout fields at all three prompts', () => {
+  for (const step of ['ASK_NAME', 'ASK_PHONE', 'ASK_DESTINATION']) {
+    assert.deepEqual(planLineShopCheckoutExit(step, checkoutDraft, 'checkout-1'), {
+      status: 'reset', draft: { items: checkoutDraft.items, otherField: 'preserve me' },
+    });
+    assert.equal(planLineShopCheckoutExit(step, checkoutDraft).status, 'reset');
+  }
+});
+
+test('checkout exit handles stale and repeated postbacks without modifying a cart or newer checkout', () => {
+  assert.equal(planLineShopCheckoutExit('ASK_PHONE', checkoutDraft, 'checkout-old').status, 'stale');
+  assert.equal(planLineShopCheckoutExit('CART', { items: checkoutDraft.items }, 'checkout-1').status, 'cart');
+});
+
+test('checkout exit protects pending orders even with incomplete or stale session details', () => {
+  assert.equal(planLineShopCheckoutExit('ASK_LAST5', { items: [] }, 'checkout-old').status, 'locked');
+  assert.equal(planLineShopCheckoutExit('ASK_DESTINATION', { ...checkoutDraft, orderId: 'order-1' }).status, 'locked');
+});
+
+test('checkout prompts include bounded LINE postbacks and advertise both typed commands', () => {
+  const prompt = buildLineShopCheckoutPrompt('收件人姓名？', 'checkout-1');
+  assert.match(prompt.text, /回購物車.*取消結帳/);
+  const actions = prompt.quickReply.items.map(({ action }) => action);
+  assert.deepEqual(actions.map((action) => action.label), ['回購物車', '取消結帳']);
+  for (const action of actions) {
+    assert.equal(action.type, 'postback');
+    assert.equal(new URLSearchParams(action.data).get('checkout'), 'checkout-1');
+    assert.ok(Buffer.byteLength(action.data) <= 300);
+    assert.ok(action.label.length <= 20);
+  }
+});
+
+
+test('desktop commands and mobile postbacks share a guarded checkout transition', async (t) => {
+  const session = {
+    id: 'session-1', lineUserId: 'test-user', flow: 'shop', step: 'ASK_PHONE',
+    payload: JSON.stringify(checkoutDraft), updatedAt: new Date(),
+  };
+  const updates: string[] = [];
+  let existingOrder: { id: string; orderNumber: string } | null = null;
+  const tx = {
+    $executeRaw: async () => 1,
+    lineChatSession: {
+      findUnique: async () => session,
+      update: async ({ data }: { data: { step: string; payload: string } }) => {
+        updates.push(data.step);
+        Object.assign(session, data);
+      },
+    },
+    order: { findUnique: async () => existingOrder },
+  };
+  t.mock.method(prisma, '$transaction', async (action: (client: typeof tx) => Promise<unknown>) => action(tx));
+  t.mock.method(globalThis, 'fetch', async () => {
+    assert.fail('checkout tests must never send LINE messages');
+  });
+
+  assert.equal(await handleLineShopMessage('test-token', 'test-user', '  回購物車  '), true);
+  await handleLinePostback('test-token', 'test-user', 'jd=shop_cancel_checkout&checkout=checkout-1');
+  assert.deepEqual(updates, ['CART']);
+  assert.deepEqual(JSON.parse(session.payload), { items: checkoutDraft.items, otherField: 'preserve me' });
+
+  session.step = 'ASK_DESTINATION';
+  session.payload = JSON.stringify({ ...checkoutDraft, checkoutKey: 'checkout-2', checkoutStartedAt: 2000 });
+  await handleLinePostback('test-token', 'test-user', 'jd=shop_back_to_cart&checkout=checkout-1');
+  await handleLineShopMessage('test-token', 'test-user', '取消結帳', 1000);
+  assert.deepEqual(updates, ['CART']);
+
+  existingOrder = { id: 'existing-order', orderNumber: 'LINE-000001' };
+  await handleLineShopMessage('test-token', 'test-user', '取消結帳', 3000);
+  assert.equal(session.step, 'ASK_DESTINATION');
+  assert.deepEqual(updates, ['CART']);
+
+  existingOrder = null;
+  await handleLinePostback('test-token', 'test-user', 'jd=shop_cancel_checkout&checkout=checkout-2');
+  assert.deepEqual(updates, ['CART', 'CART']);
 });

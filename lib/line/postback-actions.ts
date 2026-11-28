@@ -55,6 +55,7 @@ import { prisma } from '@/lib/prisma';
 import {
   addLineShopItem,
   buildLineShopCartMessages,
+  exitLineShopCheckout,
   getLineShopCart,
   startLineShopCheckout,
   updateLineShopItem,
@@ -234,7 +235,8 @@ export async function handleLinePostback(
         return;
       }
       if (result.status === 'locked') {
-        await replyLineText(replyToken, `訂單 ${result.draft.orderNumber} 已建立，請先回覆轉帳帳號末 5 碼。購物車沒有變更。`);
+        const order = result.draft.orderNumber ? `訂單 ${result.draft.orderNumber}` : '這筆訂單';
+        await replyLineText(replyToken, `${order}已建立。請完成轉帳後回覆帳號末 5 碼，或聯絡客服協助。`);
         return;
       }
       await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));
@@ -253,10 +255,15 @@ export async function handleLinePostback(
         : 'remove';
     const result = await updateLineShopItem(lineUserId, variantId, operation);
     if (result.status === 'locked') {
-      await replyLineText(replyToken, `訂單 ${result.draft.orderNumber} 已建立，請先回覆轉帳帳號末 5 碼。購物車沒有變更。`);
+      const order = result.draft.orderNumber ? `訂單 ${result.draft.orderNumber}` : '這筆訂單';
+      await replyLineText(replyToken, `${order}已建立。請完成轉帳後回覆帳號末 5 碼，或聯絡客服協助。`);
       return;
     }
     await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));
+    return;
+  }
+  if (action === 'shop_back_to_cart' || action === 'shop_cancel_checkout') {
+    await exitLineShopCheckout(replyToken, lineUserId, params.get('checkout') ?? '');
     return;
   }
   if (action === 'shop_checkout') {
