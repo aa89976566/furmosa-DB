@@ -5,8 +5,10 @@ import { test, type TestContext } from 'node:test';
 const databaseUrl = process.env.REFILL_TEST_DATABASE_URL;
 const options = { skip: !databaseUrl && 'Requires a dedicated loopback PostgreSQL test database' };
 
-async function verifyPreorder(t: TestContext, orderType: 'first' | 'exchange') {
-  const isExchange = orderType === 'exchange';
+async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | 'topup') {
+  const isExchange = scenario !== 'first';
+  const topup = scenario === 'topup';
+  const orderType = isExchange ? 'exchange' : 'first';
   const amount = isExchange ? 99 : 129;
   const database = new URL(databaseUrl!);
   assert.equal(process.env.NODE_ENV, 'test');
@@ -36,7 +38,7 @@ async function verifyPreorder(t: TestContext, orderType: 'first' | 'exchange') {
   const { prisma } = await import('@/lib/prisma');
   const { createRefillOrder, getRefillOrderForCustomer } = await import('@/lib/refill/service');
   const { getRefillPreorderCatalog } = await import('@/lib/refill/preorder-catalog');
-  const { completeRefillDelivery } = await import('@/lib/refill/merchant');
+  const { completeRefillDelivery, markMissingContainer } = await import('@/lib/refill/merchant');
   const { initiateRefillPayment } = await import('@/lib/refill/payment');
   const { generateJarCode } = await import('@/lib/jar-exchange/codes');
   const { generateCheckMacValue } = await import('@/lib/payments/ecpay/check-mac');
@@ -105,25 +107,30 @@ async function verifyPreorder(t: TestContext, orderType: 'first' | 'exchange') {
 
   // Exercise checkout creation with fake credentials and an unroutable URL.
   // The signed form stays in this process and is never submitted.
-  process.env.APP_ENV = 'production';
-  process.env.EXTERNAL_EFFECTS_MODE = 'enabled';
-  const checkout = await initiateRefillPayment({ orderId, customerId }).finally(() => {
-    process.env.APP_ENV = 'test';
-    process.env.EXTERNAL_EFFECTS_MODE = 'disabled';
-  });
+  async function withSyntheticCheckout<T>(run: () => Promise<T>) {
+    process.env.APP_ENV = 'production';
+    process.env.EXTERNAL_EFFECTS_MODE = 'enabled';
+    try {
+      return await run();
+    } finally {
+      process.env.APP_ENV = 'test';
+      process.env.EXTERNAL_EFFECTS_MODE = 'disabled';
+    }
+  }
+  const checkout = await withSyntheticCheckout(() => initiateRefillPayment({ orderId: order.id, customerId }));
   assert.equal(checkout.checkout.paymentUrl, 'https://checkout.invalid/refill');
   assert.equal(checkout.checkout.fields.TotalAmount, String(amount));
 
   const delivery = {
     orderId, merchantId, actorId: `refill-first-staff-${key}`, flavourId,
-    quantity: 1, emptyJarConfirmed: isExchange,
+    quantity: 1, emptyJarConfirmed: isExchange && !topup,
   };
   await assert.rejects(completeRefillDelivery(delivery), { code: 'INVALID_STATUS' });
 
-  async function sendCallback(amount: number) {
+  async function sendCallback(amount: number, tradeNo = checkout.merchantTradeNo) {
     const payload = {
-      MerchantID: 'refill-ci', MerchantTradeNo: checkout.merchantTradeNo,
-      TradeNo: `synthetic-${checkout.merchantTradeNo}`, RtnCode: '1', TradeAmt: String(amount),
+      MerchantID: 'refill-ci', MerchantTradeNo: tradeNo,
+      TradeNo: `synthetic-${tradeNo}`, RtnCode: '1', TradeAmt: String(amount),
     };
     const CheckMacValue = generateCheckMacValue(payload, hashKey, hashIV);
     const response = await paymentCallback(new Request('http://localhost/api/payments/ecpay/callback', {
@@ -149,6 +156,47 @@ async function verifyPreorder(t: TestContext, orderType: 'first' | 'exchange') {
     assert.equal(stillReserved.quantity, 1);
   }
 
+  if (topup) {
+    const { actorId } = delivery;
+    const missing = { orderId, merchantId, actorId, choice: 'topup' as const };
+    const markings = await Promise.all([markMissingContainer(missing), markMissingContainer(missing)]);
+    assert.ok(markings.every((marking) => marking.status === 'awaiting_extra_payment'));
+    assert.equal(await prisma.refillAuditLog.count({
+      where: { refillOrderId: orderId, action: 'missing_container_topup', actorId },
+    }), 1);
+    await assert.rejects(completeRefillDelivery(delivery), { code: 'INVALID_STATUS' });
+
+    const topupRequest = { orderId, customerId, purpose: 'extra_topup' as const };
+    const [extraCheckout, retryCheckout] = await withSyntheticCheckout(() => Promise.all([
+      initiateRefillPayment(topupRequest),
+      initiateRefillPayment(topupRequest),
+    ]));
+    assert.equal(extraCheckout.checkout.fields.TotalAmount, '30');
+    assert.equal(extraCheckout.paymentOrderId, retryCheckout.paymentOrderId);
+    assert.equal(extraCheckout.merchantTradeNo, retryCheckout.merchantTradeNo);
+    assert.equal(await sendCallback(29, extraCheckout.merchantTradeNo), '0|AmountError');
+    await assert.rejects(completeRefillDelivery(delivery), { code: 'INVALID_STATUS' });
+    const pending = await getRefillOrderForCustomer(orderId, customerId);
+    assert.equal(pending.totalAmount, 99);
+    assert.equal(pending.status, 'awaiting_extra_payment');
+    const held = await prisma.jarCode.findUniqueOrThrow({ where: { id: oldJarId } });
+    assert.equal(held.lockedByRefillOrderId, orderId);
+
+    assert.deepEqual(await Promise.all([
+      sendCallback(30, extraCheckout.merchantTradeNo),
+      sendCallback(30, extraCheckout.merchantTradeNo),
+    ]), ['1|OK', '1|OK']);
+    const pickup = await getRefillOrderForCustomer(orderId, customerId);
+    assert.equal(pickup.id, orderId);
+    assert.equal(pickup.totalAmount, 129);
+    assert.equal(pickup.status, 'paid_waiting_return');
+    assert.equal(pickup.deliveryMode, 'first');
+    const released = await prisma.jarCode.findUniqueOrThrow({ where: { id: oldJarId } });
+    assert.equal(released.lockedByRefillOrderId, null);
+    assert.equal(released.status, 'used');
+    assert.equal(released.returnedAt, null);
+  }
+
   const deliveries = await Promise.all([
     completeRefillDelivery(delivery),
     completeRefillDelivery(delivery),
@@ -157,16 +205,18 @@ async function verifyPreorder(t: TestContext, orderType: 'first' | 'exchange') {
   const completed = await getRefillOrderForCustomer(orderId, customerId);
   assert.equal(completed.status, 'completed');
   const deliveredOrder = await prisma.refillOrder.findUniqueOrThrow({ where: { id: orderId } });
-  if (isExchange) {
+  if (isExchange && !topup) {
     assert.ok(deliveredOrder.oldContainerReturnedAt);
   } else {
     assert.equal(deliveredOrder.oldContainerReturnedAt, null);
     assert.equal(await prisma.memberPointsLedger.count({ where: { customerId } }), 0);
   }
   assert.equal(deliveredOrder.deliveredFlavourId, flavourId);
-  assert.deepEqual(completed.payments.map(({ amount, status }) => ({ amount, status })), [
-    { amount, status: 'paid' },
-  ]);
+  const payments = completed.payments.map(({ amount, status }) => ({ amount, status }));
+  assert.deepEqual(payments.sort((a, b) => a.amount - b.amount), topup
+    ? [{ amount: 30, status: 'paid' }, { amount: 99, status: 'paid' }]
+    : [{ amount, status: 'paid' }]);
+  assert.equal(await prisma.refillOrder.count({ where: { customerId } }), 1);
   const stock = await prisma.merchantRefillStock.findUniqueOrThrow({
     where: { storeId_flavourId: { storeId, flavourId } },
   });
@@ -178,7 +228,7 @@ async function verifyPreorder(t: TestContext, orderType: 'first' | 'exchange') {
   assert.deepEqual(movements, [{ changeQty: -1, quantityAfter: 0, reason: 'refill_delivery' }]);
   assert.equal(await prisma.refillAuditLog.count({
     where: { refillOrderId: orderId, action: 'ecpay_payment_paid' },
-  }), 1);
+  }), topup ? 2 : 1);
   const deliveryAudit = await prisma.refillAuditLog.findMany({
     where: { refillOrderId: orderId, action: 'refill_delivered' },
     select: { actorId: true, merchantId: true, detail: true },
@@ -186,7 +236,7 @@ async function verifyPreorder(t: TestContext, orderType: 'first' | 'exchange') {
   assert.equal(deliveryAudit.length, 1);
   assert.equal(deliveryAudit[0].actorId, delivery.actorId);
   assert.equal(deliveryAudit[0].merchantId, merchantId);
-  assert.equal((deliveryAudit[0].detail as { emptyJarConfirmed: boolean }).emptyJarConfirmed, isExchange);
+  assert.equal((deliveryAudit[0].detail as { emptyJarConfirmed: boolean }).emptyJarConfirmed, isExchange && !topup);
   assert.equal(outbound.mock.callCount(), 0);
 }
 
@@ -194,3 +244,5 @@ test('NT$129 first jar: booked without an appointment, paid by signed test callb
   options, (t) => verifyPreorder(t, 'first'));
 test('NT$99 exchange: a reserved LINE jar and confirmed physical return permit one POS delivery',
   options, (t) => verifyPreorder(t, 'exchange'));
+test('NT$30 top-up: the original order remains blocked until one additional payment is recorded',
+  options, (t) => verifyPreorder(t, 'topup'));

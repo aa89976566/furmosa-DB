@@ -234,6 +234,19 @@ export async function handleEcpayCallback(
                 : '已補差額 NT$30',
             },
           });
+          // The customer paid the difference and kept their empty jar.
+          // Preserve the original order's serial for audit, but free its reservation.
+          if (refill.oldContainerSerial) {
+            await tx.jarCode.updateMany({
+              where: {
+                code: refill.oldContainerSerial,
+                redeemedByCustomerId: refill.customerId,
+                lockedByRefillOrderId: refill.id,
+                status: { in: ['used', 'issued'] },
+              },
+              data: { lockedByRefillOrderId: null },
+            });
+          }
         }
       }
 
