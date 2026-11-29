@@ -31,6 +31,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   process.env.ECPAY_PAYMENT_URL = 'https://checkout.invalid/refill';
   process.env.ECPAY_RETURN_URL = 'https://return.invalid/result';
   process.env.ECPAY_ORDER_RESULT_URL = 'https://return.invalid/callback';
+  process.env.NEXT_PUBLIC_APP_URL = 'https://return.invalid';
   const key = randomUUID();
   const lineUserId = `U${key.replaceAll('-', '')}`;
   process.env.LINE_CHANNEL_SECRET = 'refill-ci-fake-line-secret';
@@ -56,6 +57,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   const { redeemJarCode } = await import('@/lib/jar-exchange/redeem-code');
   const { generateCheckMacValue } = await import('@/lib/payments/ecpay/check-mac');
   const { POST: paymentCallback } = await import('@/app/api/payments/ecpay/callback/route');
+  const { GET: browserBack, POST: browserResult } = await import('@/app/api/payments/ecpay/return/route');
 
   const merchantId = `refill-first-merchant-${key}`;
   const storeId = `refill-first-store-${key}`;
@@ -219,6 +221,13 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
     assert.equal(extraCheckout.checkout.fields.TotalAmount, '30');
     assert.equal(extraCheckout.paymentOrderId, retryCheckout.paymentOrderId);
     assert.equal(extraCheckout.merchantTradeNo, retryCheckout.merchantTradeNo);
+    const backUrl = new URL(extraCheckout.checkout.fields.ClientBackURL);
+    assert.equal(backUrl.searchParams.get('orderId'), orderId);
+    const backResponse = await browserBack(new Request(backUrl));
+    assert.equal(backResponse.status, 303);
+    assert.equal(backResponse.headers.get('location'), `https://return.invalid/liff/refill?orderId=${orderId}`);
+    assert.equal((await getRefillOrderForCustomer(orderId, customerId)).status, 'awaiting_extra_payment');
+
     assert.equal(await sendCallback(29, extraCheckout.merchantTradeNo), '0|AmountError');
     await assert.rejects(completeRefillDelivery(delivery), { code: 'INVALID_STATUS' });
     const pending = await getRefillOrderForCustomer(orderId, customerId);
@@ -231,6 +240,19 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
       sendCallback(30, extraCheckout.merchantTradeNo),
       sendCallback(30, extraCheckout.merchantTradeNo),
     ]), ['1|OK', '1|OK']);
+    const browserFields = {
+      MerchantID: 'refill-ci', MerchantTradeNo: extraCheckout.merchantTradeNo,
+      TradeNo: `synthetic-${extraCheckout.merchantTradeNo}`,
+      RtnCode: '1', TradeAmt: '30', CustomField1: orderId,
+    };
+    const returnResponse = await browserResult(new Request(extraCheckout.checkout.fields.OrderResultURL, {
+      method: 'POST',
+      body: new URLSearchParams({
+        ...browserFields, CheckMacValue: generateCheckMacValue(browserFields, hashKey, hashIV),
+      }),
+    }));
+    assert.equal(returnResponse.status, 303);
+    assert.equal(returnResponse.headers.get('location'), `https://return.invalid/liff/refill?orderId=${orderId}&paid=1`);
     const pickup = await getRefillOrderForCustomer(orderId, customerId);
     assert.equal(pickup.id, orderId);
     assert.equal(pickup.totalAmount, 129);
