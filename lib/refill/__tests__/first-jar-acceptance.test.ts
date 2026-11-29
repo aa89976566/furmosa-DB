@@ -6,11 +6,16 @@ import { getRefillOrderStep, getRefillPickupCopy } from '@/lib/refill/copy';
 import { selectRefillOrderToResume } from '@/lib/refill/liff-navigation';
 
 const databaseUrl = process.env.REFILL_TEST_DATABASE_URL;
-const checkSerialAccounting = process.env.REFILL_SERIAL_ACCEPTANCE === '1';
+const prelinkSerialFixture = process.env.REFILL_SERIAL_ACCEPTANCE === 'linked-fixture';
+const checkSerialAccounting = process.env.REFILL_SERIAL_ACCEPTANCE === '1' || prelinkSerialFixture;
 if (checkSerialAccounting) assert.ok(databaseUrl, 'Serial acceptance requires an isolated test database');
 const options = { skip: !databaseUrl && 'Requires a dedicated loopback PostgreSQL test database' };
 
-async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | 'topup' | 'keep') {
+async function verifyPreorder(
+  t: TestContext,
+  scenario: 'first' | 'exchange' | 'topup' | 'keep',
+  previousPosAward = false,
+) {
   const isExchange = scenario !== 'first';
   const topup = scenario === 'topup';
   const orderType = isExchange ? 'exchange' : 'first';
@@ -475,6 +480,20 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   await prisma.jarCode.create({
     data: { id: newJarId, code: newSerial, status: 'unused', productSku: jarSku, pointValue: 1 },
   });
+  if (prelinkSerialFixture) {
+    // Model a known link on the already-delivered order without choosing the POS binding workflow.
+    await prisma.refillOrder.update({
+      where: { id: orderId },
+      data: { newContainerSerial: newSerial },
+    });
+  }
+  if (previousPosAward) {
+    const { appendPointsLedger } = await import('@/lib/jar-exchange/points');
+    // Match the legacy POS award on an order whose historical award timestamp is missing.
+    await prisma.$transaction(tx => appendPointsLedger(tx, {
+      customerId, sourceType: 'refill_completed', sourceRefId: orderId, pointsChange: 1,
+    }));
+  }
 
   const tasks: Promise<unknown>[] = [];
   const requestContext = Symbol.for('@vercel/request-context');
@@ -491,8 +510,14 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   assert.equal(outbound.mock.callCount(), 1);
 
   const [original, ledger, sales, storeMoves, remainingStock, hqStock] = await Promise.all([
-    prisma.refillOrder.findUniqueOrThrow({ where: { id: orderId }, select: { newContainerSerial: true } }),
-    prisma.memberPointsLedger.findMany({ where: { customerId }, select: { pointsChange: true } }),
+    prisma.refillOrder.findUniqueOrThrow({
+      where: { id: orderId },
+      select: { newContainerSerial: true, pointsAwardedAt: true },
+    }),
+    prisma.memberPointsLedger.findMany({
+      where: { customerId },
+      select: { sourceType: true, sourceRefId: true, pointsChange: true, balanceAfter: true, note: true },
+    }),
     prisma.order.findMany({ where: { customerId }, select: { source: true, paymentStatus: true, total: true } }),
     prisma.refillStockTxn.count({ where: { storeId, flavourId } }),
     prisma.merchantRefillStock.findUniqueOrThrow({ where: { storeId_flavourId: { storeId, flavourId } } }),
@@ -502,17 +527,28 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   ]);
   const expectedPoints = isExchange && !topup ? 1 : 0;
   const actualPoints = ledger.reduce((total, row) => total + row.pointsChange, 0);
+  const successfulRegistrations = replies.filter(reply => reply.ok);
   const results = {
     originalOrderLinked: original.newContainerSerial === newSerial,
-    points: actualPoints === expectedPoints,
-    noDuplicatePoints: ledger.filter(row => row.pointsChange !== 0).length <= 1,
+    points: actualPoints === expectedPoints
+      && successfulRegistrations[0]?.pointsEarned === (previousPosAward ? 0 : expectedPoints)
+      && successfulRegistrations[0]?.balanceAfter === expectedPoints
+      && ledger.some(row => row.balanceAfter === expectedPoints),
+    oneSerialRegistration: successfulRegistrations.length === 1
+      && replies.some(reply => !reply.ok && reply.status === 409),
+    noDuplicatePoints: ledger.length === (previousPosAward ? 2 : 1)
+      && ledger.filter(row => row.pointsChange !== 0).length <= 1,
+    ledgerMatchesOriginal: expectedPoints > 0
+      ? ledger.some(row => row.sourceType === 'refill_completed' && row.sourceRefId === orderId && row.pointsChange === 1)
+      : ledger[0]?.sourceRefId === newJarId && ledger[0]?.note?.includes(orderId) === true,
+    orderAwardMatches: Boolean(original.pointsAwardedAt) === (expectedPoints > 0 && !previousPosAward),
     noAdditionalSale: sales.length === 0,
     shopStockDeductedOnce: storeMoves === 1 && remainingStock.quantity === 0,
     hqStockUnchanged: hqStock.quantity === 100,
   };
   t.diagnostic(JSON.stringify({
-    scenario, newSerial, orderId, expectedPoints, actualPoints,
-    successfulRegistrations: replies.filter(reply => reply.ok).length, sales, hqGrams: hqStock.quantity, results,
+    scenario, prelinkSerialFixture, previousPosAward, newSerial, orderId, expectedPoints, actualPoints,
+    successfulRegistrations: successfulRegistrations.length, sales, hqGrams: hqStock.quantity, results,
   }));
   assert.deepEqual(Object.entries(results).filter(([, passed]) => !passed).map(([name]) => name), [],
     'Original order, points, revenue and inventory must agree after LINE registration');
@@ -526,6 +562,8 @@ test('NT$30 top-up: the original order remains blocked until one additional paym
   options, (t) => verifyPreorder(t, 'topup'));
 test('later pickup: keep the paid NT$99 order and reserved stock until the customer returns with the empty jar',
   options, (t) => verifyPreorder(t, 'keep'));
+test('an existing POS point on the linked original order is not awarded again by LINE',
+  { skip: !prelinkSerialFixture }, (t) => verifyPreorder(t, 'exchange', true));
 
 test('a verified empty jar is awaiting handover and needs no additional return reminder', () => {
   assert.deepEqual(getRefillPickupCopy({

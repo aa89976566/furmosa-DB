@@ -100,7 +100,13 @@ test('a new jar linked to a completed paid refill does not create another paid s
               { payments: { some: { purpose: 'refill', status: 'paid' } } },
             ],
           },
-          select: { id: true },
+          select: {
+            id: true,
+            orderType: true,
+            deliveryMode: true,
+            oldContainerReturnedAt: true,
+            pointsAwardedAt: true,
+          },
         });
         return { id: 'already-paid-refill' };
       },

@@ -2,10 +2,11 @@ import { prisma } from '@/lib/prisma';
 import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes';
 import { appendPointsLedger } from '@/lib/jar-exchange/points';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
-import { recordJarExchangeSaleOnRedeem } from '@/lib/jar-exchange/revenue';
+import { findCompletedPaidRefillBySerial, recordJarExchangeSaleOnRedeem } from '@/lib/jar-exchange/revenue';
 import { resolveCustomerJarMerchantId } from '@/lib/jar-exchange/customer-store-attribution';
 import { resolveJarCodeMerchantId } from '@/lib/jar-exchange/merchant-attribution';
 import { runAfterReply } from '@/lib/line/defer';
+import { refillDeliveryRequiresEmptyJar } from '@/lib/refill/constants';
 import { revalidatePath } from 'next/cache';
 
 export type RedeemJarCodeResult =
@@ -68,16 +69,37 @@ export async function redeemJarCode(
 
         await ensureJarExchangeService(tx, customerId);
 
+        const refill = await findCompletedPaidRefillBySerial(tx, customerId, code);
+        let pointsEarned = refill ? 0 : row.pointValue;
+        if (
+          refill?.orderType === 'exchange' &&
+          refillDeliveryRequiresEmptyJar(refill) &&
+          refill.oldContainerReturnedAt &&
+          !refill.pointsAwardedAt
+        ) {
+          const previousAward = await tx.memberPointsLedger.findFirst({
+            where: { customerId, sourceType: 'refill_completed', sourceRefId: refill.id },
+            select: { id: true },
+          });
+          if (!previousAward) {
+            const award = await tx.refillOrder.updateMany({
+              where: { id: refill.id, pointsAwardedAt: null },
+              data: { pointsAwardedAt: new Date() },
+            });
+            pointsEarned = award.count;
+          }
+        }
+        const awardedRefill = pointsEarned > 0 ? refill : null;
         const ledger = await appendPointsLedger(tx, {
           customerId,
-          sourceType: 'jar_code_redeem',
-          sourceRefId: row.id,
-          pointsChange: row.pointValue,
-          note: `序號 ${code}`,
+          sourceType: awardedRefill ? 'refill_completed' : 'jar_code_redeem',
+          sourceRefId: awardedRefill?.id ?? row.id,
+          pointsChange: pointsEarned,
+          note: refill ? `序號 ${code}，原單 ${refill.id}` : `序號 ${code}`,
         });
 
         return {
-          pointsEarned: row.pointValue,
+          pointsEarned,
           balanceAfter: ledger.balanceAfter,
           code,
           ledgerId: ledger.id,
