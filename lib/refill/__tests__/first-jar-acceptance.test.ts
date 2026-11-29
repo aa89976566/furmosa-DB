@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import { refillPickupView } from '@/lib/pos/refill-view';
 import { getRefillOrderStep, getRefillPickupCopy } from '@/lib/refill/copy';
@@ -44,17 +44,30 @@ async function verifyPreorder(
   process.env.NEXT_PUBLIC_APP_URL = 'https://return.invalid';
   const key = randomUUID();
   const lineUserId = `U${key.replaceAll('-', '')}`;
-  process.env.LINE_CHANNEL_SECRET = 'refill-ci-fake-line-secret';
+  const lineSecret = 'refill-ci-fake-line-secret';
+  process.env.LINE_CHANNEL_SECRET = lineSecret;
   process.env.LINE_CHANNEL_ACCESS_TOKEN = 'refill-ci-fake-line-token';
   const linePushes: unknown[] = [];
+  const lineReplies: { replyToken: string; messages: { type: string; text?: string; altText?: string }[] }[] = [];
   const outbound = t.mock.method(globalThis, 'fetch', async (url: unknown, init?: RequestInit) => {
-    assert.equal(url, 'https://api.line.me/v2/bot/message/push');
     assert.equal(init?.method, 'POST');
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer refill-ci-fake-line-token');
     assert.equal(typeof init?.body, 'string');
     const body = JSON.parse(init?.body as string);
-    assert.equal(body.to, lineUserId);
-    linePushes.push(body.messages);
+    switch (url) {
+      case 'https://api.line.me/v2/bot/message/push':
+        assert.equal(body.to, lineUserId);
+        linePushes.push(body.messages);
+        break;
+      case 'https://api.line.me/v2/bot/message/reply':
+        lineReplies.push(body);
+        break;
+      case 'https://api.line.me/v2/bot/chat/loading/start':
+        assert.equal(body.chatId, lineUserId);
+        break;
+      default:
+        assert.fail(`Unexpected outbound URL in isolated refill test: ${String(url)}`);
+    }
     return new Response('{}');
   });
 
@@ -506,7 +519,7 @@ async function verifyPreorder(
   const runtime = globalThis as typeof globalThis & Record<symbol, unknown>;
   const previousContext = runtime[requestContext];
   runtime[requestContext] = { get: () => ({ waitUntil: (task: Promise<unknown>) => tasks.push(task) }) };
-  const replies = await (async () => {
+  try {
     if (prelinkSerialFixture) {
       const rejected = { ok: false, error: '序號無法登錄，請核對後再試或聯絡門市。', status: 409 };
       if (scenario === 'keep') {
@@ -532,13 +545,37 @@ async function verifyPreorder(
       assert.equal(await prisma.memberPointsLedger.count({ where: { customerId: anotherMemberId } }), 0);
       assert.equal(tasks.length, 0, 'Rejecting a known serial must not schedule a standalone sale');
     }
-    return Promise.all([redeemJarCode(customerId, newSerial), redeemJarCode(customerId, newSerial)]);
-  })().finally(async () => {
+    const { POST: lineWebhook } = await import('@/app/api/line/webhook/route');
+    function sendTypedSerial(attempt: 'original' | 'repeat') {
+      const body = JSON.stringify({ events: [{
+        type: 'message',
+        webhookEventId: `${key}-${attempt}`,
+        replyToken: `${key}-${attempt}`,
+        source: { type: 'user', userId: lineUserId },
+        message: { type: 'text', text: newSerial, id: `${key}-${attempt}` },
+      }] });
+      return lineWebhook(new Request('https://return.invalid/api/line/webhook', {
+        method: 'POST',
+        headers: { 'x-line-signature': createHmac('sha256', lineSecret).update(body).digest('base64') },
+        body,
+      }));
+    }
+    await withSimulatedExternalEffects(async () => {
+      const receipts = await Promise.all([
+        sendTypedSerial('original'), sendTypedSerial('repeat'), sendTypedSerial('original'),
+      ]);
+      for (const task of tasks) await task;
+      for (const receipt of receipts) {
+        assert.equal(receipt.status, 200);
+        assert.deepEqual(await receipt.json(), { ok: true });
+      }
+    });
+  } finally {
     if (previousContext === undefined) delete runtime[requestContext];
     else runtime[requestContext] = previousContext;
     await Promise.all(tasks);
-  });
-  assert.equal(outbound.mock.callCount(), 1);
+  }
+  assert.equal(linePushes.length, 1);
 
   const [original, ledger, sales, storeMoves, remainingStock, hqStock] = await Promise.all([
     prisma.refillOrder.findUniqueOrThrow({
@@ -558,15 +595,20 @@ async function verifyPreorder(
   ]);
   const expectedPoints = isExchange && !topup ? 1 : 0;
   const actualPoints = ledger.reduce((total, row) => total + row.pointsChange, 0);
-  const successfulRegistrations = replies.filter(reply => reply.ok);
+  const expectedAward = previousPosAward ? 0 : expectedPoints;
+  const successfulRegistrations = lineReplies.filter(reply =>
+    reply.messages.some(message => message.type === 'flex' && message.altText?.startsWith('存罐成功')));
   const results = {
     originalOrderLinked: original.newContainerSerial === newSerial,
     points: actualPoints === expectedPoints
-      && successfulRegistrations[0]?.pointsEarned === (previousPosAward ? 0 : expectedPoints)
-      && successfulRegistrations[0]?.balanceAfter === expectedPoints
+      && successfulRegistrations[0]?.messages.some(message => message.altText === `存罐成功 +${expectedAward}`) === true
+      && successfulRegistrations[0]?.messages.some(message => message.text?.includes(`罐庫點數：${expectedPoints}`)) === true
       && ledger.some(row => row.balanceAfter === expectedPoints),
     oneSerialRegistration: successfulRegistrations.length === 1
-      && replies.some(reply => !reply.ok && reply.status === 409),
+      && lineReplies.some(reply => reply.messages.some(message => message.text === '序號已使用')),
+    oneReplyPerWebhookEvent: lineReplies.length === 2
+      && lineReplies.some(reply => reply.replyToken === `${key}-original`)
+      && lineReplies.some(reply => reply.replyToken === `${key}-repeat`),
     noDuplicatePoints: ledger.length === (previousPosAward ? 2 : 1)
       && ledger.filter(row => row.pointsChange !== 0).length <= 1,
     ledgerMatchesOriginal: expectedPoints > 0
