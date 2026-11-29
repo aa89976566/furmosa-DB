@@ -283,3 +283,113 @@ test('multi-unit adds preserve the chosen variant and enforce the cart cap', () 
   assert.equal(addLineShopProductToDraft(draft, product, 3).items[0]?.quantity, 99);
   assert.equal(addLineShopProductToDraft(draft, product, 0), draft);
 });
+
+test('destination input saves a review step without creating an order, and stale confirmation changes nothing', async (t) => {
+  const now = Date.now();
+  const session = {
+    id: 'session-1', lineUserId: 'test-user', flow: 'shop', step: 'ASK_DESTINATION',
+    payload: JSON.stringify({ ...checkoutDraft, checkoutStartedAt: now - 1 }), updatedAt: new Date(now),
+  };
+  const updates: string[] = [];
+  const tx = {
+    $executeRaw: async () => 1,
+    lineChatSession: {
+      findUnique: async () => session,
+      update: async ({ data }: { data: { step: string; payload: string } }) => {
+        updates.push(data.step);
+        Object.assign(session, data);
+      },
+    },
+    order: {
+      findUnique: async () => null,
+      create: async () => assert.fail('unexpected order creation'),
+    },
+  };
+  const original = Object.getOwnPropertyDescriptor(prisma, 'lineChatSession');
+  Object.defineProperty(prisma, 'lineChatSession', {
+    configurable: true, value: { findUnique: async () => session },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(prisma, 'lineChatSession', original);
+    else Reflect.deleteProperty(prisma, 'lineChatSession');
+  });
+  t.mock.method(prisma, '$transaction', async (action: (client: typeof tx) => Promise<unknown>) => action(tx));
+  t.mock.method(globalThis, 'fetch', async () => assert.fail('must never send LINE messages'));
+
+  await handleLineShopMessage('test-token', 'test-user', '確認下單', now);
+  assert.deepEqual(updates, []);
+  await handleLineShopMessage('test-token', 'test-user', '測試門市 123456', now);
+  assert.deepEqual(updates, ['CONFIRM_ORDER']);
+  assert.equal(JSON.parse(session.payload).addressOrStore, '測試門市 123456');
+
+  await handleLinePostback('test-token', 'test-user', 'jd=shop_confirm&checkout=old-checkout');
+  await handleLineShopMessage('test-token', 'test-user', '確認下單', now - 2);
+  assert.deepEqual(updates, ['CONFIRM_ORDER']);
+  await handleLineShopMessage('test-token', 'test-user', '取消結帳', now);
+  assert.deepEqual(updates, ['CONFIRM_ORDER', 'CART']);
+  assert.deepEqual(JSON.parse(session.payload).items, checkoutDraft.items);
+});
+
+test('order review displays fees and total with checkout-bound confirmation controls', () => {
+  const draft = { ...checkoutDraft, orderId: undefined, orderNumber: undefined };
+  const review = JSON.stringify(buildLineShopCartMessages(draft, { confirmOrder: true }));
+  assert.match(review, /確認訂單/);
+  assert.match(review, /NT\$60/);
+  assert.match(review, /應付合計 NT\$658/);
+  assert.match(review, /jd=shop_confirm&checkout=checkout-1/);
+  assert.match(review, /jd=shop_cancel_checkout&checkout=checkout-1/);
+  assert.doesNotMatch(review, /shop_increment|0912345678/);
+});
+
+test('confirming the same checkout twice creates one unpaid order with shipping details', async (t) => {
+  const keys = {
+    JIBA_TRANSFER_BANK_NAME: 'fixture-bank',
+    JIBA_TRANSFER_BANK_CODE: 'fixture-code',
+    JIBA_TRANSFER_ACCOUNT: 'fixture-only',
+  };
+  for (const [key, value] of Object.entries(keys)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const session = {
+    id: 'session-1', lineUserId: 'test-user', flow: 'shop', step: 'CONFIRM_ORDER',
+    payload: JSON.stringify(checkoutDraft), updatedAt: new Date(),
+  };
+  let createdData: Record<string, unknown> | undefined;
+  const order = { id: 'order-1', orderNumber: 'LINE-000001', total: 658 };
+  const tx = {
+    $executeRaw: async () => 1,
+    lineChatSession: {
+      findUnique: async () => session,
+      update: async ({ data }: { data: { step: string; payload: string } }) => Object.assign(session, data),
+    },
+    order: {
+      findUnique: async () => createdData ? order : null,
+      findFirst: async () => null,
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        assert.equal(createdData, undefined);
+        createdData = data;
+        return order;
+      },
+    },
+    customer: { findFirst: async () => null },
+    productPriceTier: {
+      findMany: async () => [{ shopifyVariantId: 'v', productId: 'p', product: { name: '雞霸' } }],
+    },
+  };
+  t.mock.method(prisma, '$transaction', async (action: (client: typeof tx) => Promise<unknown>) => action(tx));
+  t.mock.method(globalThis, 'fetch', async () => assert.fail('must never send LINE messages'));
+
+  await handleLinePostback('test-token', 'test-user', 'jd=shop_confirm&checkout=checkout-1');
+  await handleLinePostback('test-token', 'test-user', 'jd=shop_confirm&checkout=checkout-1');
+  assert.equal(session.step, 'ASK_LAST5');
+  assert.equal(createdData?.paymentStatus, 'unpaid');
+  assert.equal(createdData?.externalOrderId, 'checkout-1');
+  assert.equal(createdData?.shippingFee, 60);
+  assert.equal(createdData?.cvsStoreName, checkoutDraft.addressOrStore);
+  assert.equal(createdData?.total, 658);
+});
