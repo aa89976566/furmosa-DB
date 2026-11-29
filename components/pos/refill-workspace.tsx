@@ -8,7 +8,7 @@ import { InventoryBottomNav, InventorySideNav } from "@/components/pos/inventory
 import { RestockCartProvider } from "@/components/pos/restock-cart-provider";
 import { PosPageTools } from "@/components/pos/page-tools";
 import type { PosAccount } from "@/lib/pos/account";
-import { selectRefillDeliveryItem } from "@/lib/pos/refill-view";
+import { refillPickupView, selectRefillDeliveryItem } from "@/lib/pos/refill-view";
 import { REFILL_EMPTY_JAR_ISSUES, type RefillEmptyJarIssue } from "@/lib/refill/constants";
 import type { MerchantRefillDashboard, MerchantRefillTransaction } from "@/lib/refill/merchant-dashboard";
 
@@ -30,8 +30,6 @@ function TransactionDetail({ item }: { item: MerchantRefillTransaction }) {
     </section>
   );
 }
-
-type PendingOrder = MerchantRefillDashboard["pendingOrders"][number];
 
 function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }) {
   const router = useRouter();
@@ -105,13 +103,14 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
     return <section className="rounded-[24px] border border-[#dce8e1] bg-white px-5 py-6"><div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#eaf3ed] text-[#2e7d4f]"><ShoppingBag className="h-5 w-5" /></span><div><h2 className="font-semibold">到店交付確認</h2><p className="text-sm text-zinc-500">目前沒有需要店員確認交付的訂單。</p></div></div></section>;
   }
 
-  const needsEmptyJar = selected?.deliveryMode !== "first" && selected?.orderType !== "first";
+  const pickup = selected ? refillPickupView(selected) : null;
+  const needsEmptyJar = pickup?.skipOldJar === false;
   const awaitingTopup = selected?.status === "awaiting_extra_payment";
   const canSubmit = Boolean(
-    selected && deliveryItem.flavourId && Number.isInteger(deliveryItem.quantity) &&
+    pickup?.canFulfill && deliveryItem.flavourId && Number.isInteger(deliveryItem.quantity) &&
     deliveryItem.quantity >= 1 && deliveryItem.quantity <= 20 &&
     (!requestedFlavourId || requestedStockAvailable) &&
-    !awaitingTopup && (!needsEmptyJar || emptyJarConfirmed),
+    (!needsEmptyJar || emptyJarConfirmed),
   );
 
   return (
@@ -119,16 +118,40 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
       <div className="border-b border-neutral-100 px-5 py-4"><div className="flex items-center justify-between gap-4"><div><h2 className="text-lg font-semibold text-[#174733]">到店交付確認 <span className="ml-1 rounded-full bg-[#eaf3ed] px-2.5 py-1 text-sm">{orders.length}</span></h2><p className="mt-1 text-sm text-zinc-500">只處理已付款的待領訂單；店員核對會員、空罐與實際交付商品。</p></div></div></div>
       <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(340px,.8fr)]">
         <ul className="divide-y divide-neutral-100 border-b border-neutral-100 lg:border-b-0 lg:border-r">
-          {orders.map((order) => (
-            <li key={order.id}><button type="button" onClick={() => setSelectedId(order.id)} className={`grid w-full grid-cols-[minmax(0,1fr)_auto] gap-4 px-5 py-4 text-left transition ${selectedId === order.id ? "bg-[#f2f7f4]" : "hover:bg-neutral-50"}`}><span className="min-w-0"><span className="flex flex-wrap items-center gap-2"><strong className="truncate">{order.customerName}</strong><span className="rounded-full bg-white px-2 py-0.5 text-xs text-[#2e7d4f]">{order.orderType === "first" ? "首罐 NT$129" : "續罐 NT$99"}</span></span><span className="mt-1 block text-sm text-zinc-500">{order.date} {order.time}{order.petName ? ` · ${order.petName}` : ""}</span><span className="mt-1 block text-xs text-zinc-500">{order.productLabel}</span></span><span className="self-center text-sm font-medium text-[#174733]">{order.status === "awaiting_extra_payment" ? "等待補差額" : "待交付"}</span></button></li>
-          ))}
+          {orders.map((order) => {
+            const orderView = refillPickupView(order);
+            return (
+              <li key={order.id}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(order.id)}
+                  className={`grid w-full grid-cols-[minmax(0,1fr)_auto] gap-4 px-5 py-4 text-left transition ${selectedId === order.id ? "bg-[#f2f7f4]" : "hover:bg-neutral-50"}`}
+                >
+                  <span className="min-w-0">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <strong className="truncate">{order.customerName}</strong>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-xs text-[#2e7d4f]">{orderView.priceLabel}</span>
+                    </span>
+                    <span className="mt-1 block text-sm text-zinc-500">{order.date} {order.time}{order.petName ? ` · ${order.petName}` : ""}</span>
+                    {!order.requestedFlavourId && <span className="mt-1 block text-xs text-zinc-500">{order.productLabel}</span>}
+                  </span>
+                  <span className="self-center text-sm font-medium text-[#174733]">{orderView.progressLabel}</span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
-        {selected ? <div className="space-y-4 p-5"><ol aria-label="到店交付確認步驟" className="grid grid-cols-2 gap-2 text-xs text-zinc-600 sm:grid-cols-4"><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">1 核對會員</strong>姓名與毛孩</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">2 核對方式</strong>首罐或續罐</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">3 核對商品</strong>口味與數量</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">4 完成交付</strong>扣庫存留紀錄</li></ol><div><p className="text-xs font-medium text-[#2e7d4f]">本次領取人</p><h3 className="mt-1 text-lg font-semibold">{selected.customerName}{selected.petName ? ` · ${selected.petName}` : ""}</h3><p className="mt-1 text-sm text-zinc-500">{selected.orderType === "first" ? "第一罐 NT$129，不需繳回空罐" : "續罐 NT$99，需確認收到實體空罐"}</p></div>
+        {selected && pickup ? <div className="space-y-4 p-5"><ol aria-label="到店交付確認步驟" className="grid grid-cols-2 gap-2 text-xs text-zinc-600 sm:grid-cols-4"><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">1 核對會員</strong>姓名與毛孩</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">2 核對方式</strong>款項與空罐</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">3 核對商品</strong>口味與數量</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">4 完成交付</strong>扣庫存留紀錄</li></ol>
+          <div>
+            <p className="text-xs font-medium text-[#2e7d4f]">本次領取人</p>
+            <h3 className="mt-1 text-lg font-semibold">{selected.customerName}{selected.petName ? ` · ${selected.petName}` : ""}</h3>
+            <p className="mt-1 text-sm font-medium">{pickup.priceLabel}</p>
+            <p className={awaitingTopup ? "mt-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900" : "mt-1 text-sm text-zinc-500"}>
+              {pickup.pickupHint}
+            </p>
+          </div>
           {needsEmptyJar && selected.missingContainerNote && (
             <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">{selected.missingContainerNote}</p>
-          )}
-          {awaitingTopup && (
-            <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">正在等待補付 NT$30，付款完成後才能交付。</p>
           )}
           {requestedFlavourId ? (
             <div className="rounded-xl border border-[#cfe0d6] bg-[#f2f7f4] px-4 py-3">
@@ -172,7 +195,7 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
           )}
           {message ? <p aria-live="polite" className="rounded-xl bg-neutral-50 px-4 py-3 text-sm text-zinc-700">{message}</p> : null}
           <button type="button" disabled={!canSubmit || submitting} onClick={completeDelivery} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#17613f] px-4 py-3 font-semibold text-white transition hover:bg-[#124e33] disabled:cursor-not-allowed disabled:bg-zinc-300">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CircleCheck className="h-4 w-4" />}{submitting ? "正在完成交付與扣除庫存…" : "確認交付並扣除庫存"}</button>
-          <p className="text-xs leading-5 text-zinc-500">完成後會自動扣除本店庫存並留下交付與庫存異動紀錄；只有店家代收的款項才會進入店家對帳。客人拿到新罐後，自行在官方 LINE 輸入新序號取得點數。</p>
+          <p className="text-xs leading-5 text-zinc-500">完成交付後會扣除本店庫存並留下異動紀錄。店家對帳只列入由店家代收的款項。</p>
         </div> : null}
       </div>
     </section>

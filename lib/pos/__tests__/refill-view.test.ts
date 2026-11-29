@@ -5,6 +5,7 @@ import {
   formatRefillOrderNo,
   parseRefillLookupQuery,
   refillListHint,
+  refillPickupView,
   refillStaffView,
   selectRefillDeliveryItem,
 } from '@/lib/pos/refill-view';
@@ -45,6 +46,32 @@ describe('refill lookup parse', () => {
 });
 
 describe('refill staff view', () => {
+  it('shows the original amount while the top-up is due and allows pickup without a jar after payment', () => {
+    const original = { id: 'order1xyz', orderType: 'exchange', paid: true };
+    const pending = refillPickupView({
+      ...original,
+      status: 'awaiting_extra_payment',
+      deliveryMode: 'exchange',
+      totalAmount: 99,
+    });
+    assert.equal(pending.priceLabel, '已付 NT$99・待補 NT$30');
+    assert.equal(refillListHint(pending), '待補差額');
+    assert.equal(pending.pickupHint, '補款確認後才能交付。');
+    assert.equal(pending.canFulfill, false);
+
+    const paid = refillPickupView({
+      ...original,
+      status: 'paid_waiting_return',
+      deliveryMode: 'first',
+      extraAmount: 30,
+      totalAmount: 129,
+    });
+    assert.equal(paid.priceLabel, '已補差額・共付 NT$129');
+    assert.match(paid.pickupHint, /不需收空罐/);
+    assert.equal(paid.skipOldJar, true);
+    assert.equal(paid.canFulfill, true);
+  });
+
   it('keeps unpaid orders out of fulfillment', () => {
     const unpaid = refillStaffView({
       id: 'abc12345',

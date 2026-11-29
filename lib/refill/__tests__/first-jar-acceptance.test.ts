@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
+import { refillPickupView } from '@/lib/pos/refill-view';
 import { getRefillOrderStep, getRefillPickupCopy } from '@/lib/refill/copy';
 import { selectRefillOrderToResume } from '@/lib/refill/liff-navigation';
 
@@ -53,7 +54,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   const { prisma } = await import('@/lib/prisma');
   const { createRefillOrder, getRefillEligibility, getRefillOrderForCustomer } = await import('@/lib/refill/service');
   const { getRefillPreorderCatalog } = await import('@/lib/refill/preorder-catalog');
-  const { completeRefillDelivery, markMissingContainer } = await import('@/lib/refill/merchant');
+  const { completeRefillDelivery, listMerchantRefillOrders, markMissingContainer } = await import('@/lib/refill/merchant');
   const { initiateRefillPayment } = await import('@/lib/refill/payment');
   const { generateJarCode } = await import('@/lib/jar-exchange/codes');
   const { redeemJarCode } = await import('@/lib/jar-exchange/redeem-code');
@@ -276,6 +277,11 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
     const pending = await getRefillOrderForCustomer(orderId, customerId);
     assert.equal(pending.totalAmount, 99);
     assert.equal(pending.status, 'awaiting_extra_payment');
+    const pendingPosOrder = (await listMerchantRefillOrders(merchantId)).find((order) => order.id === orderId);
+    assert.ok(pendingPosOrder);
+    const pendingPosPickup = refillPickupView(pendingPosOrder);
+    assert.equal(pendingPosPickup.priceLabel, '已付 NT$99・待補 NT$30');
+    assert.equal(pendingPosPickup.canFulfill, false);
     const held = await prisma.jarCode.findUniqueOrThrow({ where: { id: oldJarId } });
     assert.equal(held.lockedByRefillOrderId, orderId);
 
@@ -313,6 +319,15 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   const pickupCopy = getRefillPickupCopy(dueForPickup);
   assert.equal(pickupCopy.statusLabel, '等待到店領取');
   assert.match(pickupCopy.message, topup ? /^補款已確認/ : isExchange ? /^記得帶完整空罐/ : /^這次是第一罐/);
+  const posOrder = (await listMerchantRefillOrders(merchantId)).find((order) => order.id === orderId);
+  assert.ok(posOrder);
+  const posPickup = refillPickupView(posOrder);
+  const expectedPosPrice = {
+    first: '首罐 NT$129', exchange: '續罐 NT$99', keep: '續罐 NT$99', topup: '已補差額・共付 NT$129',
+  };
+  assert.equal(posPickup.priceLabel, expectedPosPrice[scenario]);
+  assert.equal(posPickup.canFulfill, true);
+  assert.equal(posPickup.skipOldJar, !isExchange || topup);
   await prisma.customer.update({ where: { id: customerId }, data: { lineUserId } });
   const [firstDelivery, repeatedDelivery, ...lineReplays] = await withSimulatedExternalEffects(() =>
     Promise.all([
