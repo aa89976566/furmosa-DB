@@ -87,17 +87,15 @@ export async function initiateRefillPayment(input: {
   const purpose: PaymentPurpose = input.purpose ?? 'refill';
   const isTopup = purpose === 'extra_topup';
   const { order, payment } = await prisma.$transaction(async (tx) => {
-    if (isTopup) {
-      // Serialize the creation of an extra payment with other requests on this order.
-      const rows = await tx.$queryRaw<{ id: string }[]>`
-        SELECT "id" FROM "refill_orders"
-        WHERE "id" = ${input.orderId}
-          AND "customer_id" = ${input.customerId}
-        FOR UPDATE
-      `;
-      if (rows.length !== 1) {
-        throw new RefillError('找不到這筆換罐訂單。', 'ORDER_NOT_FOUND', 404);
-      }
+    // Serialize checkout attempts on the same order, including across clients.
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "refill_orders"
+      WHERE "id" = ${input.orderId}
+        AND "customer_id" = ${input.customerId}
+      FOR UPDATE
+    `;
+    if (rows.length !== 1) {
+      throw new RefillError('找不到這筆換罐訂單。', 'ORDER_NOT_FOUND', 404);
     }
 
     const order = await tx.refillOrder.findUnique({
@@ -151,32 +149,38 @@ export async function initiateRefillPayment(input: {
       ) {
         throw new RefillError('這筆訂單目前無法線上補差額，請先確認訂單狀態。', 'INVALID_STATUS', 409);
       }
-
-      const attempts = await tx.paymentOrder.findMany({
-        where: { refillOrderId: order.id, purpose },
-        take: 2,
-      });
-      const [existing] = attempts;
-      if (existing) {
-        if (
-          attempts.length !== 1 ||
-          existing.provider !== 'ecpay' ||
-          existing.amount !== REFILL_PRICES.extraTopup ||
-          existing.status !== 'pending'
-        ) {
-          throw new RefillError(
-            '這筆補款需要先確認交易結果。請聯絡匠寵，確認後再付款。',
-            'TOPUP_PAYMENT_REVIEW_REQUIRED',
-            409,
-          );
-        }
-        // Reissue the same signed form for a lost response. If ECPay has
-        // already received this trade number, it will reject a second submission.
-        return { order, payment: existing };
-      }
     }
 
     const amount = isTopup ? REFILL_PRICES.extraTopup : order.baseAmount;
+    const attempts = await tx.paymentOrder.findMany({
+      where: {
+        refillOrderId: order.id,
+        purpose,
+        // Base payments can be retried after a confirmed failure. Top-ups
+        // retain their existing manual review for failed attempts.
+        ...(isTopup ? {} : { status: { not: 'failed' } }),
+      },
+      take: 2,
+    });
+    const [existing] = attempts;
+    if (existing) {
+      if (
+        attempts.length !== 1 ||
+        existing.provider !== 'ecpay' ||
+        existing.amount !== amount ||
+        existing.status !== 'pending'
+      ) {
+        throw new RefillError(
+          isTopup
+            ? '這筆補款需要先確認交易結果。請聯絡匠寵，確認後再付款。'
+            : '這筆付款需要先確認交易結果。請聯絡匠寵，確認後再付款。',
+          isTopup ? 'TOPUP_PAYMENT_REVIEW_REQUIRED' : 'REFILL_PAYMENT_REVIEW_REQUIRED',
+          409,
+        );
+      }
+      // Return the same signed form and trade number after a lost response.
+      return { order, payment: existing };
+    }
 
     const created = await tx.paymentOrder.create({
       data: {
@@ -189,7 +193,7 @@ export async function initiateRefillPayment(input: {
       },
     });
 
-    if (purpose === 'refill' && order.status === 'draft') {
+    if (!isTopup && order.status !== 'payment_pending') {
       assertTransition(order.status as RefillOrderStatus, 'payment_pending');
       await tx.refillOrder.update({
         where: { id: order.id },
@@ -223,7 +227,7 @@ export async function initiateRefillPayment(input: {
     tradeDesc: `FurmosaRefill-${order.id.slice(0, 8)}`,
     customField1: order.id,
     returnToOrderOnBack: isTopup,
-    tradeDate: isTopup ? payment.createdAt : undefined,
+    tradeDate: payment.createdAt,
   });
 
   return {

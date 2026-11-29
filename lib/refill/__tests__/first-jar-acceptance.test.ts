@@ -132,7 +132,12 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
       process.env.EXTERNAL_EFFECTS_MODE = 'disabled';
     }
   }
-  const checkout = await withSimulatedExternalEffects(() => initiateRefillPayment({ orderId: order.id, customerId }));
+  const [checkout, repeatedCheckout] = await withSimulatedExternalEffects(() => Promise.all([
+    initiateRefillPayment({ orderId, customerId }),
+    initiateRefillPayment({ orderId, customerId }),
+  ]));
+  assert.deepEqual(repeatedCheckout, checkout);
+  assert.equal(await prisma.paymentOrder.count({ where: { refillOrderId: orderId, purpose: 'refill' } }), 1);
   assert.equal(checkout.checkout.paymentUrl, 'https://checkout.invalid/refill');
   assert.equal(checkout.checkout.fields.TotalAmount, String(amount));
 

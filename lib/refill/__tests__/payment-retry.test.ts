@@ -102,24 +102,31 @@ describe('refill payment retry', () => {
       originalTransaction;
   });
 
-  it('preserves existing checkout retry behavior for base payments', async () => {
+  it('reuses an unsettled base checkout and allows a new attempt after confirmed failure', async () => {
     let status = 'draft';
-    let sequence = 0;
-    const tradeNos: string[] = [];
+    type AttemptData = { merchantTradeNo: string; amount: number; status: string; provider: string };
+    const attempts: (AttemptData & { id: string; createdAt: Date })[] = [];
 
     (prisma as unknown as { $transaction: TransactionMock }).$transaction = async (
       fn: (tx: unknown) => Promise<unknown>,
     ) => {
       const tx = {
+        $queryRaw: async () => [{ id: 'refill-1' }],
         paymentOrder: {
-          create: async ({ data }: { data: { merchantTradeNo: string } }) => {
-            tradeNos.push(data.merchantTradeNo);
-            sequence += 1;
-            return {
-              id: `payment-${sequence}`,
+          findMany: async ({ where }: { where: unknown }) => {
+            assert.deepEqual(where, {
+              refillOrderId: 'refill-1', purpose: 'refill', status: { not: 'failed' },
+            });
+            return attempts.filter((attempt) => attempt.status !== 'failed');
+          },
+          create: async ({ data }: { data: AttemptData }) => {
+            const attempt = {
               ...data,
-              amount: 129,
+              id: `payment-${attempts.length + 1}`,
+              createdAt: new Date(2026, 0, 1),
             };
+            attempts.push(attempt);
+            return attempt;
           },
         },
         refillOrder: {
@@ -156,11 +163,20 @@ describe('refill payment retry', () => {
       customerId: 'customer-1',
     });
 
-    assert.equal(tradeNos.length, 2);
-    assert.notEqual(first.paymentOrderId, retry.paymentOrderId);
-    assert.notEqual(first.merchantTradeNo, retry.merchantTradeNo);
+    assert.equal(attempts.length, 1);
+    assert.deepEqual(first, retry);
     assert.equal(first.amount, 129);
-    assert.equal(retry.amount, 129);
+
+    attempts.push({ ...attempts[0], id: 'legacy-other-attempt' });
+    await assert.rejects(initiateRefillPayment({ orderId: 'refill-1', customerId: 'customer-1' }),
+      { code: 'REFILL_PAYMENT_REVIEW_REQUIRED' });
+    assert.equal(attempts.length, 2);
+    for (const attempt of attempts) attempt.status = 'failed';
+    status = 'payment_failed';
+    const afterFailure = await initiateRefillPayment({ orderId: 'refill-1', customerId: 'customer-1' });
+    assert.notEqual(afterFailure.paymentOrderId, first.paymentOrderId);
+    assert.equal(status, 'payment_pending');
+    assert.equal(attempts.length, 3);
   });
 
   it('returns the same NT$30 checkout for concurrent retries on the same order', async () => {
