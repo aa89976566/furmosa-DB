@@ -98,6 +98,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
       if (oldSerial) await prisma.jarCode.deleteMany({ where: { id: oldJarId } });
       if (checkSerialAccounting) {
         await prisma.jarCode.deleteMany({ where: { id: newJarId } });
+        await prisma.productBundleComponent.deleteMany({ where: { componentProductId: sourceSku } });
         await prisma.product.deleteMany({ where: { sku: jarSku } });
         await prisma.inventoryBalance.deleteMany({ where: { productId: sourceSku } });
         await prisma.product.deleteMany({ where: { id: sourceSku } });

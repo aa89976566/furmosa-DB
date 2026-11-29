@@ -181,7 +181,7 @@ export async function resolveJarCodeSaleUnitPrice(
   };
 }
 
-/** 客人輸入序號返航 → 記一筆換罐銷售收入（source=jar_exchange） */
+/** 獨立序號返航記錄銷售，已付款換罐原單保留其既有營收。 */
 export async function recordJarExchangeSaleOnRedeem(
   customerId: string,
   jarCodeId: string,
@@ -194,6 +194,22 @@ export async function recordJarExchangeSaleOnRedeem(
     select: { id: true, code: true, productSku: true },
   });
   if (!jarCode) return null;
+
+  // The same member and the actual issued serial must identify a completed, paid refill.
+  // Creating a second paid Order would also trigger another HQ inventory posting.
+  const paidRefill = await db.refillOrder.findFirst({
+    where: {
+      customerId,
+      newContainerSerial: jarCode.code,
+      status: 'completed',
+      OR: [
+        { paidAt: { not: null } },
+        { payments: { some: { purpose: 'refill', status: 'paid' } } },
+      ],
+    },
+    select: { id: true },
+  });
+  if (paidRefill) return null;
 
   const existing = await db.order.findFirst({
     where: { note: { contains: `換罐序號 ${code}` } },
