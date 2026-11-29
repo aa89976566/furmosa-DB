@@ -59,6 +59,24 @@ export function getRefillPickupCopy(order: {
   return { title: REFILL_COPY.payDone, statusLabel: REFILL_COPY.waitingAtStore, message };
 }
 
+export function getRefillOrderStep(status: string, paidHint: boolean) {
+  switch (status) {
+    case 'payment_failed':
+      return 'confirm_preorder';
+    case 'draft':
+    case 'payment_pending':
+      return paidHint ? 'confirming' : 'confirm_preorder';
+    case 'awaiting_extra_payment':
+      return paidHint ? 'confirming' : 'topup';
+    case 'paid_waiting_return':
+    case 'old_container_verified':
+    case 'completed':
+      return 'success';
+    default:
+      return 'confirming';
+  }
+}
+
 export function mapRefillErrorToCopy(code: string, storeName?: string): string {
   switch (code) {
     case 'NO_BOOKING':

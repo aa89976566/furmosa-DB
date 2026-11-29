@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
-import { getRefillPickupCopy } from '@/lib/refill/copy';
+import { getRefillOrderStep, getRefillPickupCopy } from '@/lib/refill/copy';
 
 const databaseUrl = process.env.REFILL_TEST_DATABASE_URL;
 const options = { skip: !databaseUrl && 'Requires a dedicated loopback PostgreSQL test database' };
@@ -114,6 +114,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   assert.equal(order.appointmentId, null);
   assert.equal(order.requestedFlavourId, flavourId);
   assert.equal(order.totalAmount, amount);
+  assert.equal(getRefillOrderStep(order.status, false), 'confirm_preorder');
   assert.equal(order.orderType, orderType);
   assert.equal(order.oldContainerSerial, oldSerial);
   if (oldSerial) {
@@ -140,6 +141,13 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   assert.equal(await prisma.paymentOrder.count({ where: { refillOrderId: orderId, purpose: 'refill' } }), 1);
   assert.equal(checkout.checkout.paymentUrl, 'https://checkout.invalid/refill');
   assert.equal(checkout.checkout.fields.TotalAmount, String(amount));
+  const baseBack = await browserBack(new Request(checkout.checkout.fields.ClientBackURL));
+  assert.equal(baseBack.status, 303);
+  assert.equal(baseBack.headers.get('location'), `https://return.invalid/liff/refill?orderId=${orderId}`);
+  const pendingBase = await getRefillOrderForCustomer(orderId, customerId);
+  assert.equal(pendingBase.status, 'payment_pending');
+  assert.equal(getRefillOrderStep(pendingBase.status, false), 'confirm_preorder');
+  assert.equal(getRefillOrderStep(pendingBase.status, true), 'confirming');
 
   const delivery = {
     orderId, merchantId, actorId: `refill-first-staff-${key}`, flavourId,
@@ -294,6 +302,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   assert.equal(await prisma.memberPointsLedger.count({ where: { customerId } }), 0);
   const completed = await getRefillOrderForCustomer(orderId, customerId);
   assert.equal(completed.status, 'completed');
+  assert.equal(getRefillOrderStep(completed.status, false), 'success');
   assert.deepEqual(getRefillPickupCopy(completed), {
     title: '換罐完成',
     statusLabel: '換罐完成',
@@ -366,4 +375,11 @@ test('a verified empty jar is awaiting handover and needs no additional return r
     statusLabel: '空罐已驗收，等待交付',
     message: '空罐已驗收。請出示這筆訂單，由店員確認交付。',
   });
+});
+
+test('an order link offers retry after confirmed failure and waits for unresolved top-ups', () => {
+  assert.equal(getRefillOrderStep('payment_failed', true), 'confirm_preorder');
+  assert.equal(getRefillOrderStep('payment_failed', false), 'confirm_preorder');
+  assert.equal(getRefillOrderStep('awaiting_extra_payment', false), 'topup');
+  assert.equal(getRefillOrderStep('awaiting_extra_payment', true), 'confirming');
 });

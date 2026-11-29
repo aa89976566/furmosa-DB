@@ -5,7 +5,7 @@ import { LiffShell } from '@/components/liff/liff-shell';
 import { LiffStatus } from '@/components/liff/liff-status';
 import { Button } from '@/components/ui/button';
 import { REFILL_PRICES } from '@/lib/refill/constants';
-import { getRefillPickupCopy, REFILL_COPY } from '@/lib/refill/copy';
+import { getRefillOrderStep, getRefillPickupCopy, REFILL_COPY } from '@/lib/refill/copy';
 import { FURMOSA_OFFICIAL_LINE_CHAT_URL } from '@/lib/line/official-line';
 
 type Props = {
@@ -168,16 +168,9 @@ function RefillFlow({
           while (tries < 8 && !cancelled) {
             const o = await loadOrder(orderId);
             if (cancelled) return;
-            if (o.status === 'awaiting_extra_payment' && !paidHint) {
-              setStep('topup');
-              return;
-            }
-            if (
-              o.status === 'paid_waiting_return' ||
-              o.status === 'old_container_verified' ||
-              o.status === 'completed'
-            ) {
-              if (!cancelled) setStep('success');
+            const nextStep = getRefillOrderStep(o.status, paidHint);
+            if (nextStep !== 'confirming') {
+              setStep(nextStep);
               return;
             }
             tries += 1;
@@ -397,6 +390,8 @@ function RefillFlow({
     const flavour = catalog?.flavours.find((item) => item.id === selectedFlavourId);
     return (
       <section className="space-y-4">
+        {order.status === 'payment_failed' && <p>上次付款未完成，可以在這筆訂單重新付款。</p>}
+        {order.status === 'payment_pending' && <p>付款結果尚未確認。如需繼續付款，會沿用這筆訂單。</p>}
         <dl className="space-y-2 text-sm">
           <Row label="取罐店" value={order.merchantName} />
           {flavour && <Row label="口味" value={flavour.name} />}

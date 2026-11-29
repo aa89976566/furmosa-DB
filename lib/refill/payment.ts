@@ -226,7 +226,7 @@ export async function initiateRefillPayment(input: {
     itemName,
     tradeDesc: `FurmosaRefill-${order.id.slice(0, 8)}`,
     customField1: order.id,
-    returnToOrderOnBack: isTopup,
+    returnToOrderOnBack: true,
     tradeDate: payment.createdAt,
   });
 
