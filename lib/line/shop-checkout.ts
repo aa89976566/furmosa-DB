@@ -125,17 +125,21 @@ export function planLineShopCartMutation(
 export function addLineShopProductToDraft(
   draft: LineShopDraft,
   product: LineShopProduct,
+  quantity = 1,
 ): LineShopDraft {
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return draft;
   const exists = draft.items.some((item) => item.variantId === product.variantId);
   const items = exists
-    ? updateLineShopCartItems(draft.items, product.variantId, 'increment')
+    ? draft.items.map(item => item.variantId === product.variantId
+      ? { ...item, quantity: Math.min(99, item.quantity + quantity) }
+      : item)
     : [...draft.items, {
       productId: product.id,
       title: product.title,
       variantId: product.variantId,
       variantTitle: product.variantTitle,
       price: product.price,
-      quantity: 1,
+      quantity,
       imageUrl: product.imageUrl,
     }];
   return sameLineShopCartItems(draft.items, items)
@@ -147,14 +151,32 @@ export function planLineShopProductAddition(
   step: string,
   draft: LineShopDraft,
   product: LineShopProduct,
+  quantity = 1,
 ) {
   if (step === 'ASK_LAST5' && draft.orderId && draft.orderNumber) {
     return { status: 'locked' as const, draft };
   }
-  const next = addLineShopProductToDraft(draft, product);
+  const next = addLineShopProductToDraft(draft, product, quantity);
   return sameLineShopCartItems(draft.items, next.items)
     ? { status: 'unchanged' as const, draft }
     : { status: 'updated' as const, draft: next };
+}
+
+const typedShopCategories: Record<string, string> = {
+  零食: 'treats', 玩具: 'toys', 禮品: 'gifts', 生活用品: 'lifestyle', 全部: 'all',
+};
+
+export function parseLineShopTextAction(raw: string) {
+  const text = raw.trim();
+  if (text === '我要結帳' || text === '結帳') return 'jd=shop_checkout';
+  const page = /^逛(零食|玩具|禮品|生活用品|全部)\s+([1-9]\d{0,5})$/.exec(text);
+  if (page) return `jd=shop_more&category=${typedShopCategories[page[1]]}&page=${page[2]}`;
+  const add = /^加購\s+(\d{1,24})(?:\s+([1-9]\d?))?$/.exec(text);
+  if (add) return `jd=shop_add&variant=${add[1]}&quantity=${add[2] ?? 1}`;
+  const item = /^(商品|減少|移除)\s+(\d{1,24})$/.exec(text);
+  if (!item) return null;
+  const actions = { 商品: 'shop_product', 減少: 'shop_decrement', 移除: 'shop_remove' };
+  return `jd=${actions[item[1] as keyof typeof actions]}&variant=${item[2]}`;
 }
 
 export function shopCartSubtotal(items: LineShopCartItem[]) {
@@ -211,6 +233,7 @@ export function buildLineShopCartMessages(draft: LineShopDraft): LineReplyMessag
       spacing: 'sm' as const,
       contents: [
         { type: 'text' as const, text: `${item.title}${variant} × ${item.quantity}　${money(item.price * item.quantity)}`, size: 'sm' as const, color: '#203E54', wrap: true },
+        { type: 'text' as const, text: `商品 ${item.variantId}｜可輸入「加購 ${item.variantId}」、「減少 ${item.variantId}」或「移除 ${item.variantId}」。`, size: 'xs' as const, color: '#60717D', wrap: true },
         {
           type: 'box' as const,
           layout: 'horizontal' as const,
@@ -236,7 +259,8 @@ export function buildLineShopCartMessages(draft: LineShopDraft): LineReplyMessag
         { type: 'separator', color: '#DEDBD5' },
         { type: 'text', text: `商品小計 ${money(summary.subtotal)}`, size: 'lg', color: '#203E54', weight: 'bold', wrap: true },
         { type: 'text', text: shippingLine, size: 'sm', color: '#60717D', wrap: true },
-        { type: 'text', text: '尚未下單，金額以結帳確認為準。', size: 'xs', color: '#60717D', wrap: true },
+        { type: 'text', text: `應付合計 ${money(summary.total)}`, size: 'lg', color: '#203E54', weight: 'bold', wrap: true },
+        { type: 'text', text: '尚未下單。可輸入「我要結帳」。', size: 'xs', color: '#60717D', wrap: true },
       ] },
       footer: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', paddingTop: '0px', contents: [
         { type: 'button', style: 'primary', color: '#203E54', height: 'sm', action: {
@@ -342,8 +366,11 @@ export async function getLineShopCart(lineUserId: string) {
   return current?.draft ?? { items: [] };
 }
 
-export async function addLineShopItem(lineUserId: string, variantId: string) {
-  const products = await listLineShopProducts('all', { limit: 100 });
+export async function addLineShopItem(lineUserId: string, variantId: string, quantity = 1) {
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
+    return { ok: false as const, error: '請選擇 1 到 99 件。' };
+  }
+  const products = await listLineShopProducts('all');
   const product = products.find((entry) => entry.variantId === variantId);
   if (!product) return { ok: false as const, error: '這項商品目前無法加入，請重新開啟商品列表。' };
   const next = await withLineShopLock(lineUserId, async (tx) => {
@@ -355,7 +382,7 @@ export async function addLineShopItem(lineUserId: string, variantId: string) {
     }
     const active = session?.flow === 'shop' && isLineSessionRecent(session);
     const draft = active && shopDraft ? shopDraft : { items: [] };
-    const result = planLineShopProductAddition(active ? session.step : 'CART', draft, product);
+    const result = planLineShopProductAddition(active ? session.step : 'CART', draft, product, quantity);
     if (result.status !== 'updated') return result;
     const updated = result.draft;
     await tx.lineChatSession.upsert({

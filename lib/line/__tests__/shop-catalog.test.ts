@@ -40,6 +40,19 @@ describe('LINE shop catalog', () => {
     assert.equal(products[0]?.imageUrl, 'https://cdn.example.com/beef.jpg');
   });
 
+  it('exposes each purchasable specification without listing sold-out variants', () => {
+    const variants = normalizeShopifyProducts({ products: [{
+      id: 1, title: '牛肉凍乾', handle: 'beef', variants: [
+        { id: 10, title: '50g', price: '199', available: false },
+        { id: 11, title: '100g', price: '359', available: true },
+        { id: 12, title: '150g', price: '499', available: true },
+      ],
+    }] });
+    assert.deepEqual(variants.map(v => [v.variantId, v.variantTitle, v.price]), [
+      ['11', '100g', 359], ['12', '150g', 499],
+    ]);
+  });
+
   it('classifies products without changing Shopify data', () => {
     assert.equal(productMatchesCategory(products[0]!, 'treats'), true);
     assert.equal(productMatchesCategory(products[0]!, 'toys'), false);

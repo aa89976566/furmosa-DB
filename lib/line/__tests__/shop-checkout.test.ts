@@ -13,6 +13,7 @@ import {
   planLineShopCheckoutExit,
   planLineShopCartMutation,
   planLineShopProductAddition,
+  parseLineShopTextAction,
   resolveLineShopShipping,
   resetLineShopDraftAfterCartEdit,
   shopCartSubtotal,
@@ -143,6 +144,7 @@ test('LINE shop cart reply keeps shipping and fee together with postback actions
   assert.match(raw, /jd=shop_decrement(?:&|&amp;)variant=v/);
   assert.match(raw, /jd=shop_remove(?:&|&amp;)variant=v/);
   assert.doesNotMatch(raw, /"type":"message"/);
+  assert.match(raw, /應付合計 NT\$[\d,]+/);
 });
 
 test('LINE shop cart shows variant and total quantity on desktop', () => {
@@ -257,4 +259,27 @@ test('desktop commands and mobile postbacks share a guarded checkout transition'
   existingOrder = null;
   await handleLinePostback('test-token', 'test-user', 'jd=shop_cancel_checkout&checkout=checkout-2');
   assert.deepEqual(updates, ['CART', 'CART']);
+});
+
+
+test('desktop shop commands map to the same validated actions as mobile', () => {
+  assert.equal(parseLineShopTextAction('商品 11'), 'jd=shop_product&variant=11');
+  assert.equal(parseLineShopTextAction('加購 11 3'), 'jd=shop_add&variant=11&quantity=3');
+  assert.equal(parseLineShopTextAction('減少 11'), 'jd=shop_decrement&variant=11');
+  assert.equal(parseLineShopTextAction('移除 11'), 'jd=shop_remove&variant=11');
+  assert.equal(parseLineShopTextAction('逛禮品 2'), 'jd=shop_more&category=gifts&page=2');
+  assert.equal(parseLineShopTextAction('我要結帳'), 'jd=shop_checkout');
+  assert.equal(parseLineShopTextAction('加購 11 100'), null);
+  assert.equal(parseLineShopTextAction('0912345678'), null);
+});
+
+test('multi-unit adds preserve the chosen variant and enforce the cart cap', () => {
+  const product = {
+    id: 'p', title: '雞霸', handle: 'jiba', productType: '寵物零食', tags: [],
+    imageUrl: null, variantId: '11', variantTitle: '45g', price: 299, available: true,
+  };
+  const draft = addLineShopProductToDraft({ items: [] }, product, 98);
+  assert.equal(draft.items[0]?.quantity, 98);
+  assert.equal(addLineShopProductToDraft(draft, product, 3).items[0]?.quantity, 99);
+  assert.equal(addLineShopProductToDraft(draft, product, 0), draft);
 });

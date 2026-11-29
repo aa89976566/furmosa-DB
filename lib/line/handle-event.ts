@@ -64,14 +64,7 @@ import {
 } from '@/lib/line/reward-menu';
 import { prisma } from '@/lib/prisma';
 import { SESSION_BYPASS_KINDS } from '@/lib/line/session-leave';
-import { listLineShopProducts } from '@/lib/line/shop-catalog';
-import {
-  buildShopFallbackMessages,
-  buildShopHomeMessages,
-  buildShopProductMessages,
-} from '@/lib/line/shop-flex';
-import { handleLineShopMessage } from '@/lib/line/shop-checkout';
-import { buildLineShopCartMessages, getLineShopCart } from '@/lib/line/shop-checkout';
+import { handleLineShopMessage, parseLineShopTextAction } from '@/lib/line/shop-checkout';
 
 const RICH_MENU_HUB_KINDS = new Set([
   'hub_jar',
@@ -185,30 +178,12 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
   const parsed = parseLineUserText(msgEvent.message.text);
 
-  // 購物入口不需要會員或 HQ 查詢：先選分類，再由 Shopify 提供商品卡與結帳。
-  if (parsed.kind === 'shop_home' || parsed.kind === 'shop_category' || parsed.kind === 'shop_cart') {
-    if (parsed.kind === 'shop_cart') {
-      await replyLineMessage(replyToken, buildLineShopCartMessages(await getLineShopCart(lineUserId)), { lineUserId });
-      return;
-    }
-    if (parsed.kind === 'shop_home') {
-      await replyLineMessage(replyToken, buildShopHomeMessages(), { lineUserId });
-      return;
-    }
-    const category = parsed.category;
-    let products;
-    try {
-      products = await listLineShopProducts(category, { limit: 8 });
-    } catch (err) {
-      console.error('[line] Shopify catalog unavailable', err);
-      await replyLineMessage(replyToken, buildShopFallbackMessages(category), {
-        lineUserId,
-      });
-      return;
-    }
-    await replyLineMessage(replyToken, buildShopProductMessages(category, products), {
-      lineUserId,
-    });
+  const shopAction = parseLineShopTextAction(msgEvent.message.text);
+  if (shopAction || parsed.kind === 'shop_home' || parsed.kind === 'shop_category' || parsed.kind === 'shop_cart') {
+    const action = shopAction ?? (parsed.kind === 'shop_category'
+      ? `jd=shop_category&category=${parsed.category}`
+      : `jd=${parsed.kind}`);
+    await handleLinePostback(replyToken, lineUserId, action);
     return;
   }
 
