@@ -52,6 +52,12 @@ export const REFILL_PAID_OPEN_STATUSES: RefillOrderStatus[] = [
   'awaiting_extra_payment',
 ];
 
+export const REFILL_EMPTY_JAR_ISSUES = {
+  not_brought: '顧客未帶空罐',
+  not_eligible: '空罐驗收不符',
+} as const;
+export type RefillEmptyJarIssue = keyof typeof REFILL_EMPTY_JAR_ISSUES;
+
 export const PAYMENT_PURPOSES = ['refill', 'extra_topup'] as const;
 export type PaymentPurpose = (typeof PAYMENT_PURPOSES)[number];
 

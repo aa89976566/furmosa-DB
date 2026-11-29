@@ -206,16 +206,17 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
 
   if (scenario === 'keep') {
     const { actorId } = delivery;
-    const missing = { orderId, merchantId, actorId, choice: 'keep' as const };
+    const missing = { orderId, merchantId, actorId, choice: 'keep' as const, reason: 'not_brought' as const };
     const markings = await Promise.all([markMissingContainer(missing), markMissingContainer(missing)]);
     assert.ok(markings.every((marking) => marking.status === 'paid_waiting_return'));
     const audit = await prisma.refillAuditLog.findMany({
       where: { refillOrderId: orderId, action: 'missing_container_keep' },
-      select: { actorId: true, merchantId: true, createdAt: true },
+      select: { actorId: true, merchantId: true, createdAt: true, detail: true },
     });
     assert.equal(audit.length, 1);
     assert.equal(audit[0].actorId, actorId);
     assert.equal(audit[0].merchantId, merchantId);
+    assert.deepEqual(audit[0].detail, { reason: 'not_brought' });
     await assert.rejects(
       createRefillOrder({ customerId, flavourId, idempotencyKey: `${key}-new-order` }),
       { code: 'INSUFFICIENT_STOCK' },
@@ -239,13 +240,21 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
 
   if (topup) {
     const { actorId } = delivery;
-    const missing = { orderId, merchantId, actorId, choice: 'topup' as const };
+    const missing = { orderId, merchantId, actorId, choice: 'topup' as const, reason: 'not_eligible' as const };
     const markings = await Promise.all([markMissingContainer(missing), markMissingContainer(missing)]);
     assert.ok(markings.every((marking) => marking.status === 'awaiting_extra_payment'));
-    assert.equal(await prisma.refillAuditLog.count({
-      where: { refillOrderId: orderId, action: 'missing_container_topup', actorId },
-    }), 1);
-    await assert.rejects(completeRefillDelivery(delivery), { code: 'INVALID_STATUS' });
+    const audit = await prisma.refillAuditLog.findMany({
+      where: { refillOrderId: orderId, action: 'missing_container_topup' },
+      select: { actorId: true, merchantId: true, createdAt: true, detail: true },
+    });
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0].actorId, actorId);
+    assert.equal(audit[0].merchantId, merchantId);
+    assert.ok(audit[0].createdAt instanceof Date);
+    assert.deepEqual(audit[0].detail, { reason: 'not_eligible' });
+    const oldOrder = await getRefillOrderForCustomer(orderId, customerId);
+    assert.equal(oldOrder.missingContainerNote, '空罐驗收不符，改補差額');
+    await assert.rejects(completeRefillDelivery({ ...delivery, emptyJarConfirmed: true }), { code: 'INVALID_STATUS' });
 
     const topupRequest = { orderId, customerId, purpose: 'extra_topup' as const };
     const [extraCheckout, retryCheckout] = await withSimulatedExternalEffects(() => Promise.all([
@@ -292,6 +301,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
     assert.equal(pickup.totalAmount, 129);
     assert.equal(pickup.status, 'paid_waiting_return');
     assert.equal(pickup.deliveryMode, 'first');
+    assert.equal(pickup.missingContainerNote, '空罐驗收不符，改補差額；已補差額');
     const released = await prisma.jarCode.findUniqueOrThrow({ where: { id: oldJarId } });
     assert.equal(released.lockedByRefillOrderId, null);
     assert.equal(released.status, 'used');

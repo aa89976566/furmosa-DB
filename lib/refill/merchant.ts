@@ -13,7 +13,9 @@ import {
 import {
   REFILL_PAID_OPEN_STATUSES,
   REFILL_STOCK_RESERVATION_STATUSES,
+  REFILL_EMPTY_JAR_ISSUES,
   refillDeliveryRequiresEmptyJar,
+  type RefillEmptyJarIssue,
   type RefillOrderStatus,
 } from '@/lib/refill/constants';
 import { checkRefillDeliveryStock } from '@/lib/refill/delivery-stock';
@@ -862,12 +864,15 @@ export async function markMissingContainer(input: {
   merchantId: string;
   actorId: string;
   choice: 'keep' | 'topup';
+  reason?: RefillEmptyJarIssue;
 }) {
   await loadMerchantOrder(input.orderId, input.merchantId);
 
   const topup = input.choice === 'topup';
   const status = topup ? 'awaiting_extra_payment' : 'paid_waiting_return';
-  const missingContainerNote = topup ? '顧客未帶空罐，改補差額' : '顧客未帶空罐';
+  const reason = input.reason ?? 'not_brought';
+  const note = REFILL_EMPTY_JAR_ISSUES[reason];
+  const missingContainerNote = topup ? `${note}，改補差額` : note;
 
   await prisma.$transaction(async (tx) => {
     await lockRefillOrder(tx, input.orderId, input.merchantId);
@@ -877,7 +882,7 @@ export async function markMissingContainer(input: {
     }
     if (topup && order.status === status) return;
     if (order.status !== 'paid_waiting_return') {
-      throw new RefillError('這筆訂單目前不能標記忘帶空罐。', 'INVALID_STATUS', 409);
+      throw new RefillError('這筆訂單目前無法記錄空罐驗收結果。', 'INVALID_STATUS', 409);
     }
     if (!topup && order.missingContainerNote === missingContainerNote) return;
 
@@ -892,6 +897,7 @@ export async function markMissingContainer(input: {
       actorType: 'merchant',
       actorId: input.actorId,
       merchantId: input.merchantId,
+      detail: { reason },
     });
   });
 
