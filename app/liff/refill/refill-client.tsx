@@ -5,7 +5,7 @@ import { LiffShell } from '@/components/liff/liff-shell';
 import { LiffStatus } from '@/components/liff/liff-status';
 import { Button } from '@/components/ui/button';
 import { REFILL_PRICES } from '@/lib/refill/constants';
-import { REFILL_COPY } from '@/lib/refill/copy';
+import { getRefillPickupCopy, REFILL_COPY } from '@/lib/refill/copy';
 import { FURMOSA_OFFICIAL_LINE_CHAT_URL } from '@/lib/line/official-line';
 
 type Props = {
@@ -473,34 +473,22 @@ function RefillFlow({
     return <LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />;
   }
 
-  if (step === 'success' || step === 'view') {
-    const o = order;
-    const topupPaid = o?.deliveryMode === 'first' && o.extraAmount > 0;
+  if ((step === 'success' || step === 'view') && order) {
+    const { title, statusLabel, message } = getRefillPickupCopy(order);
     return (
       <div className="space-y-4">
         <div>
-          <p className="text-lg font-semibold text-foreground">{REFILL_COPY.payDone}</p>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {topupPaid
-              ? '補款已確認。可到原店領取，這次不需帶空罐。'
-              : o?.orderType === 'first'
-              ? '這次是第一罐，不用帶空罐｜到店後給店員確認，就能領取新罐'
-              : '記得帶空罐到店裡｜店員確認空罐與交付品項後，就能領取新罐'}
-          </p>
+          <p className="text-lg font-semibold text-foreground">{title}</p>
+          <p className="mt-2 text-sm text-muted-foreground">{message}</p>
         </div>
-        {o && (
-          <dl className="space-y-2 text-sm">
-            <Row label="毛孩" value={o.petName ?? '—'} />
-            <Row label="店家" value={o.merchantName} />
-            <Row label="日期" value={`${o.date} ${o.time}`} />
-            <Row label="已付款" value={`NT$${o.totalAmount}`} />
-            <Row label="訂單編號" value={o.id.slice(0, 8).toUpperCase()} />
-            <Row label="狀態" value={REFILL_COPY.waitingAtStore} />
-          </dl>
-        )}
-        {!topupPaid && o?.orderType !== 'first' ? (
-          <p className="text-sm font-medium text-foreground">{REFILL_COPY.rememberEmptyJar}</p>
-        ) : null}
+        <dl className="space-y-2 text-sm">
+          <Row label="毛孩" value={order.petName ?? '—'} />
+          <Row label="店家" value={order.merchantName} />
+          <Row label="日期" value={`${order.date} ${order.time}`} />
+          <Row label="已付款" value={`NT$${order.totalAmount}`} />
+          <Row label="訂單編號" value={order.id.slice(0, 8).toUpperCase()} />
+          <Row label="狀態" value={statusLabel} />
+        </dl>
         <Button
           type="button"
           variant="outline"

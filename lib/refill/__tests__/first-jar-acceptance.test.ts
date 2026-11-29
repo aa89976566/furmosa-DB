@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
+import { getRefillPickupCopy } from '@/lib/refill/copy';
 
 const databaseUrl = process.env.REFILL_TEST_DATABASE_URL;
 const options = { skip: !databaseUrl && 'Requires a dedicated loopback PostgreSQL test database' };
@@ -265,6 +266,10 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   }
 
   assert.equal(outbound.mock.callCount(), 0);
+  const dueForPickup = await getRefillOrderForCustomer(orderId, customerId);
+  const pickupCopy = getRefillPickupCopy(dueForPickup);
+  assert.equal(pickupCopy.statusLabel, '等待到店領取');
+  assert.match(pickupCopy.message, topup ? /^補款已確認/ : isExchange ? /^記得帶完整空罐/ : /^這次是第一罐/);
   await prisma.customer.update({ where: { id: customerId }, data: { lineUserId } });
   const [firstDelivery, repeatedDelivery, ...lineReplays] = await withSimulatedExternalEffects(() =>
     Promise.all([
@@ -284,6 +289,11 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   assert.equal(await prisma.memberPointsLedger.count({ where: { customerId } }), 0);
   const completed = await getRefillOrderForCustomer(orderId, customerId);
   assert.equal(completed.status, 'completed');
+  assert.deepEqual(getRefillPickupCopy(completed), {
+    title: '換罐完成',
+    statusLabel: '換罐完成',
+    message: '這筆訂單已完成交付。',
+  });
   const deliveredOrder = await prisma.refillOrder.findUniqueOrThrow({ where: { id: orderId } });
   if (isExchange && !topup) {
     assert.ok(deliveredOrder.oldContainerReturnedAt);
@@ -342,3 +352,13 @@ test('NT$30 top-up: the original order remains blocked until one additional paym
   options, (t) => verifyPreorder(t, 'topup'));
 test('later pickup: keep the paid NT$99 order and reserved stock until the customer returns with the empty jar',
   options, (t) => verifyPreorder(t, 'keep'));
+
+test('a verified empty jar is awaiting handover and needs no additional return reminder', () => {
+  assert.deepEqual(getRefillPickupCopy({
+    status: 'old_container_verified', orderType: 'exchange', deliveryMode: 'exchange', extraAmount: 0,
+  }), {
+    title: '付款完成啦',
+    statusLabel: '空罐已驗收，等待交付',
+    message: '空罐已驗收。請出示這筆訂單，由店員確認交付。',
+  });
+});
