@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test';
 const databaseUrl = process.env.REFILL_TEST_DATABASE_URL;
 const options = { skip: !databaseUrl && 'Requires a dedicated loopback PostgreSQL test database' };
 
-async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | 'topup') {
+async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | 'topup' | 'keep') {
   const isExchange = scenario !== 'first';
   const topup = scenario === 'topup';
   const orderType = isExchange ? 'exchange' : 'first';
@@ -36,7 +36,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   });
 
   const { prisma } = await import('@/lib/prisma');
-  const { createRefillOrder, getRefillOrderForCustomer } = await import('@/lib/refill/service');
+  const { createRefillOrder, getRefillEligibility, getRefillOrderForCustomer } = await import('@/lib/refill/service');
   const { getRefillPreorderCatalog } = await import('@/lib/refill/preorder-catalog');
   const { completeRefillDelivery, markMissingContainer } = await import('@/lib/refill/merchant');
   const { initiateRefillPayment } = await import('@/lib/refill/payment');
@@ -51,13 +51,14 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   const customerId = `refill-first-customer-${key}`;
   const oldJarId = `refill-exchange-jar-${key}`;
   const oldSerial = isExchange ? generateJarCode() : null;
-  let orderId: string | undefined;
   t.after(async () => {
     try {
-      if (orderId) {
-        await prisma.automationJob.deleteMany({ where: { entityType: 'refill_order', entityId: orderId } });
-        await prisma.refillAuditLog.deleteMany({ where: { refillOrderId: orderId } });
-        await prisma.refillOrder.deleteMany({ where: { id: orderId } });
+      const fixtureOrders = await prisma.refillOrder.findMany({ where: { customerId }, select: { id: true } });
+      const ids = fixtureOrders.map(({ id }) => id);
+      if (ids.length) {
+        await prisma.automationJob.deleteMany({ where: { entityType: 'refill_order', entityId: { in: ids } } });
+        await prisma.refillAuditLog.deleteMany({ where: { refillOrderId: { in: ids } } });
+        await prisma.refillOrder.deleteMany({ where: { id: { in: ids } } });
       }
       await prisma.refillStockTxn.deleteMany({ where: { storeId, flavourId } });
       await prisma.merchantRefillStock.deleteMany({ where: { storeId, flavourId } });
@@ -94,7 +95,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   const { order } = await createRefillOrder({
     customerId, flavourId, clientAmount: 1, idempotencyKey: key,
   });
-  orderId = order.id;
+  const orderId = order.id;
   assert.equal(order.appointmentId, null);
   assert.equal(order.requestedFlavourId, flavourId);
   assert.equal(order.totalAmount, amount);
@@ -154,6 +155,39 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
       where: { storeId_flavourId: { storeId, flavourId } },
     });
     assert.equal(stillReserved.quantity, 1);
+  }
+
+  if (scenario === 'keep') {
+    const { actorId } = delivery;
+    const missing = { orderId, merchantId, actorId, choice: 'keep' as const };
+    const markings = await Promise.all([markMissingContainer(missing), markMissingContainer(missing)]);
+    assert.ok(markings.every((marking) => marking.status === 'paid_waiting_return'));
+    const audit = await prisma.refillAuditLog.findMany({
+      where: { refillOrderId: orderId, action: 'missing_container_keep' },
+      select: { actorId: true, merchantId: true, createdAt: true },
+    });
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0].actorId, actorId);
+    assert.equal(audit[0].merchantId, merchantId);
+    await assert.rejects(
+      createRefillOrder({ customerId, flavourId, idempotencyKey: `${key}-new-order` }),
+      { code: 'INSUFFICIENT_STOCK' },
+    );
+    assert.equal(await prisma.refillStockTxn.count({ where: { storeId, flavourId } }), 0);
+    assert.equal(await prisma.memberPointsLedger.count({ where: { customerId } }), 0);
+
+    // Reopen the original order the next day. This does not model a pickup expiry policy.
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 24 * 60 * 60 * 1000 });
+    const eligibility = await getRefillEligibility({ customerId, customerName: '首罐驗收測試會員' });
+    assert.deepEqual(eligibility.openOrders, [{
+      id: orderId, status: 'paid_waiting_return', totalAmount: 99, appointmentId: null, merchantId,
+    }]);
+    const held = await prisma.jarCode.findUniqueOrThrow({ where: { id: oldJarId } });
+    assert.equal(held.lockedByRefillOrderId, orderId);
+    await assert.rejects(
+      completeRefillDelivery({ ...delivery, emptyJarConfirmed: false }),
+      { code: 'NEED_EMPTY_JAR' },
+    );
   }
 
   if (topup) {
@@ -246,3 +280,5 @@ test('NT$99 exchange: a reserved LINE jar and confirmed physical return permit o
   options, (t) => verifyPreorder(t, 'exchange'));
 test('NT$30 top-up: the original order remains blocked until one additional payment is recorded',
   options, (t) => verifyPreorder(t, 'topup'));
+test('later pickup: keep the paid NT$99 order and reserved stock until the customer returns with the empty jar',
+  options, (t) => verifyPreorder(t, 'keep'));
