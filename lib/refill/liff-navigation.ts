@@ -13,3 +13,16 @@ export function buildRefillPagePath(input: {
 export function isRefillLineLoginExpired(status: number, code: unknown): boolean {
   return status === 401 && code === 'LINE_TOKEN_EXPIRED';
 }
+
+export function selectRefillOrderToResume<T extends { status: string; appointmentId: string | null }>(
+  orders: readonly T[],
+  standalonePreorder: boolean,
+): T | undefined {
+  const paidOrder = orders.find((order) => order.status === 'awaiting_extra_payment')
+    ?? orders.find((order) => ['paid_waiting_return', 'old_container_verified'].includes(order.status));
+  if (paidOrder || !standalonePreorder) return paidOrder;
+
+  const standaloneOrders = orders.filter((order) => order.appointmentId === null);
+  return standaloneOrders.find((order) => order.status === 'payment_pending')
+    ?? standaloneOrders.find((order) => ['draft', 'payment_failed'].includes(order.status));
+}

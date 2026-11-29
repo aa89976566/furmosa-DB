@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import { getRefillOrderStep, getRefillPickupCopy } from '@/lib/refill/copy';
+import { selectRefillOrderToResume } from '@/lib/refill/liff-navigation';
 
 const databaseUrl = process.env.REFILL_TEST_DATABASE_URL;
 const options = { skip: !databaseUrl && 'Requires a dedicated loopback PostgreSQL test database' };
@@ -117,6 +118,9 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   assert.equal(getRefillOrderStep(order.status, false), 'confirm_preorder');
   assert.equal(order.orderType, orderType);
   assert.equal(order.oldContainerSerial, oldSerial);
+  const lookup = { customerId, customerName: '首罐驗收測試會員' };
+  const draftOrders = (await getRefillEligibility(lookup)).openOrders;
+  assert.equal(selectRefillOrderToResume(draftOrders, true)?.id, orderId);
   if (oldSerial) {
     const jar = await prisma.jarCode.findUniqueOrThrow({ where: { id: oldJarId } });
     assert.equal(jar.lockedByRefillOrderId, orderId);
@@ -148,6 +152,9 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   assert.equal(pendingBase.status, 'payment_pending');
   assert.equal(getRefillOrderStep(pendingBase.status, false), 'confirm_preorder');
   assert.equal(getRefillOrderStep(pendingBase.status, true), 'confirming');
+  const pendingOrders = (await getRefillEligibility(lookup)).openOrders;
+  assert.equal(selectRefillOrderToResume(pendingOrders, true)?.status, 'payment_pending');
+  assert.equal(selectRefillOrderToResume(pendingOrders, true)?.id, orderId);
 
   const delivery = {
     orderId, merchantId, actorId: `refill-first-staff-${key}`, flavourId,
@@ -155,10 +162,10 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   };
   await assert.rejects(completeRefillDelivery(delivery), { code: 'INVALID_STATUS' });
 
-  async function sendCallback(amount: number, tradeNo = checkout.merchantTradeNo) {
+  async function sendCallback(amount: number, tradeNo = checkout.merchantTradeNo, rtnCode = '1') {
     const payload = {
       MerchantID: 'refill-ci', MerchantTradeNo: tradeNo,
-      TradeNo: `synthetic-${tradeNo}`, RtnCode: '1', TradeAmt: String(amount),
+      TradeNo: `synthetic-${tradeNo}`, RtnCode: rtnCode, TradeAmt: String(amount),
     };
     const CheckMacValue = generateCheckMacValue(payload, hashKey, hashIV);
     const response = await paymentCallback(new Request('http://localhost/api/payments/ecpay/callback', {
@@ -170,7 +177,20 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
 
   assert.equal(await sendCallback(isExchange ? 129 : 99), '0|AmountError');
   assert.equal((await getRefillOrderForCustomer(orderId, customerId)).status, 'payment_pending');
-  assert.deepEqual(await Promise.all([sendCallback(amount), sendCallback(amount)]), ['1|OK', '1|OK']);
+  let winningTradeNo = checkout.merchantTradeNo;
+  if (!isExchange) {
+    assert.equal(await sendCallback(amount, winningTradeNo, '0'), '1|OK');
+    const failedOrders = (await getRefillEligibility(lookup)).openOrders;
+    assert.equal(selectRefillOrderToResume(failedOrders, true)?.status, 'payment_failed');
+    assert.equal(selectRefillOrderToResume(failedOrders, true)?.id, orderId);
+    const retry = await withSimulatedExternalEffects(() => initiateRefillPayment({ orderId, customerId }));
+    assert.notEqual(retry.merchantTradeNo, winningTradeNo);
+    assert.equal(retry.checkout.fields.CustomField1, orderId);
+    winningTradeNo = retry.merchantTradeNo;
+  }
+  assert.deepEqual(await Promise.all([
+    sendCallback(amount, winningTradeNo), sendCallback(amount, winningTradeNo),
+  ]), ['1|OK', '1|OK']);
   assert.equal((await getRefillOrderForCustomer(orderId, customerId)).status, 'paid_waiting_return');
   assert.equal(await prisma.memberPointsLedger.count({ where: { customerId } }), 0);
   if (isExchange) {
@@ -315,7 +335,10 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
     assert.equal(deliveredOrder.oldContainerReturnedAt, null);
   }
   assert.equal(deliveredOrder.deliveredFlavourId, flavourId);
-  const payments = completed.payments.map(({ amount, status }) => ({ amount, status }));
+  const failedPayments = completed.payments.filter(({ status }) => status === 'failed');
+  assert.equal(failedPayments.length, isExchange ? 0 : 1);
+  const payments = completed.payments.filter(({ status }) => status !== 'failed')
+    .map(({ amount, status }) => ({ amount, status }));
   assert.deepEqual(payments.sort((a, b) => a.amount - b.amount), topup
     ? [{ amount: 30, status: 'paid' }, { amount: 99, status: 'paid' }]
     : [{ amount, status: 'paid' }]);

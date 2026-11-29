@@ -334,7 +334,7 @@ export async function getRefillEligibility(input: {
 }) {
   // These reads do not depend on one another. Running them together avoids
   // stacking four database round trips on the LIFF page's critical path.
-  const [issuedCount, customer, bookings, openPaid] = await Promise.all([
+  const [issuedCount, customer, bookings, openOrders] = await Promise.all([
     countIssuedJars(input.customerId),
     prisma.customer.findUnique({
       where: { id: input.customerId },
@@ -347,7 +347,10 @@ export async function getRefillEligibility(input: {
     prisma.refillOrder.findMany({
       where: {
         customerId: input.customerId,
-        status: { in: [...REFILL_PAID_OPEN_STATUSES, 'payment_pending', 'draft'] },
+        OR: [
+          { status: { in: [...REFILL_PAID_OPEN_STATUSES, 'payment_pending', 'draft'] } },
+          { status: 'payment_failed', appointmentId: null },
+        ],
       },
       orderBy: { createdAt: 'desc' as const },
       take: 5,
@@ -407,7 +410,7 @@ export async function getRefillEligibility(input: {
       : '目前沒有可使用的空罐紀錄，這次請選首罐 NT$129。',
     bookings,
     selectedBooking: selected,
-    openOrders: openPaid,
+    openOrders,
   };
 }
 

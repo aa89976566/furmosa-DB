@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { REFILL_PRICES } from '@/lib/refill/constants';
 import { getRefillOrderStep, getRefillPickupCopy, REFILL_COPY } from '@/lib/refill/copy';
 import { RefillError } from '@/lib/refill/errors';
-import { buildRefillPagePath, isRefillLineLoginExpired } from '@/lib/refill/liff-navigation';
+import { buildRefillPagePath, isRefillLineLoginExpired, selectRefillOrderToResume } from '@/lib/refill/liff-navigation';
 import { FURMOSA_OFFICIAL_LINE_CHAT_URL } from '@/lib/line/official-line';
 
 type Props = {
@@ -43,7 +43,7 @@ type Eligibility = {
   message: string | null;
   bookings: Booking[];
   selectedBooking: Booking | null;
-  openOrders: { id: string; status: string; totalAmount: number }[];
+  openOrders: { id: string; status: string; totalAmount: number; appointmentId: string | null }[];
 };
 
 type OrderView = {
@@ -182,18 +182,14 @@ function RefillFlow({
 
         const e = await loadEligibility();
         if (cancelled || !e) return;
-        const openOrder = e.openOrders?.find((item) => item.status === 'awaiting_extra_payment')
-          ?? e.openOrders?.find((item) => item.status === 'paid_waiting_return');
+        const openOrder = selectRefillOrderToResume(e.openOrders ?? [], standalonePreorder);
         if (openOrder) {
           lookupOrderId = openOrder.id;
           const current = await loadOrder(openOrder.id);
           if (cancelled) return;
-          if (current.status === 'awaiting_extra_payment') {
-            setStep('topup');
-            return;
-          }
-          if (['paid_waiting_return', 'old_container_verified', 'completed'].includes(current.status)) {
-            setStep('view');
+          const nextStep = getRefillOrderStep(current.status, false);
+          if (nextStep !== 'confirming') {
+            setStep(nextStep === 'success' ? 'view' : nextStep);
             return;
           }
         }
@@ -395,6 +391,7 @@ function RefillFlow({
           <Row label="取罐店" value={order.merchantName} />
           {flavour && <Row label="口味" value={flavour.name} />}
           <Row label="金額" value={`NT$${order.totalAmount}`} />
+          <Row label="訂單編號" value={order.id.slice(0, 8).toUpperCase()} />
         </dl>
         <p>{isExchange ? '取罐時請帶合格空罐。未帶或驗收不符，可補 NT$30 取罐，本次不集點。' : '首罐到店直接領取，本次不集點。'}</p>
         {error && <LiffStatus message={error} variant="error" />}

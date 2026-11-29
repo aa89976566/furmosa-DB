@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildRefillPagePath, isRefillLineLoginExpired } from '@/lib/refill/liff-navigation';
+import { buildRefillPagePath, isRefillLineLoginExpired, selectRefillOrderToResume } from '@/lib/refill/liff-navigation';
 
 test('LINE reconnect links preserve the original order and checkout context', () => {
   const path = buildRefillPagePath({ storeId: 'store-a', orderId: 'order&paid=0', paidHint: true });
@@ -20,4 +20,16 @@ test('only explicit session expiry requests LINE reconnection', () => {
   assert.equal(isRefillLineLoginExpired(404, 'NOT_REGISTERED'), false);
   assert.equal(isRefillLineLoginExpired(500, 'LINE_TOKEN_EXPIRED'), false);
   assert.equal(isRefillLineLoginExpired(500, undefined), false);
+});
+
+test('the LINE entry gives paid orders priority and resumes eligible standalone checkouts', () => {
+  const draft = { status: 'draft', appointmentId: null };
+  const pending = { status: 'payment_pending', appointmentId: null };
+  const legacy = { status: 'draft', appointmentId: 'booking-1' };
+  const verified = { status: 'old_container_verified', appointmentId: 'booking-1' };
+  const topup = { status: 'awaiting_extra_payment', appointmentId: null };
+  assert.equal(selectRefillOrderToResume([draft, verified, topup], true), topup);
+  assert.equal(selectRefillOrderToResume([draft, verified], true), verified);
+  assert.equal(selectRefillOrderToResume([legacy, draft, pending], true), pending);
+  assert.equal(selectRefillOrderToResume([legacy, pending], false), undefined);
 });
