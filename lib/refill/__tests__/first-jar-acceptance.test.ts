@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { refillPickupView } from '@/lib/pos/refill-view';
 import { getRefillOrderStep, getRefillPickupCopy } from '@/lib/refill/copy';
 import { selectRefillOrderToResume } from '@/lib/refill/liff-navigation';
@@ -575,24 +576,44 @@ async function verifyPreorder(
     else runtime[requestContext] = previousContext;
     await Promise.all(tasks);
   }
-  assert.equal(linePushes.length, 1);
+  async function readSettlement() {
+    const [original, ledger, sales, storeMoves, remainingStock, hqStock, paymentOrders, settlementAudits, jobs] = await Promise.all([
+      prisma.refillOrder.findUniqueOrThrow({ where: { id: orderId } }),
+      prisma.memberPointsLedger.findMany({
+        where: { customerId },
+        orderBy: { id: 'asc' },
+        select: { sourceType: true, sourceRefId: true, pointsChange: true, balanceAfter: true, note: true },
+      }),
+      prisma.order.findMany({
+        where: { customerId },
+        orderBy: { id: 'asc' },
+        select: { source: true, paymentStatus: true, total: true },
+      }),
+      prisma.refillStockTxn.count({ where: { storeId, flavourId } }),
+      prisma.merchantRefillStock.findUniqueOrThrow({ where: { storeId_flavourId: { storeId, flavourId } } }),
+      prisma.inventoryBalance.findUniqueOrThrow({
+        where: { productId_warehouseId: { productId: sourceSku, warehouseId: warehouse.id } },
+      }),
+      prisma.paymentOrder.findMany({
+        where: { refillOrderId: orderId },
+        orderBy: { id: 'asc' },
+      }),
+      prisma.refillAuditLog.count({
+        where: { refillOrderId: orderId, action: { in: ['ecpay_payment_paid', 'refill_delivered'] } },
+      }),
+      prisma.automationJob.count({ where: { entityType: 'refill_order', entityId: orderId } }),
+    ]);
+    return { original, ledger, sales, storeMoves, remainingStock, hqStock, paymentOrders, settlementAudits, jobs };
+  }
 
-  const [original, ledger, sales, storeMoves, remainingStock, hqStock] = await Promise.all([
-    prisma.refillOrder.findUniqueOrThrow({
-      where: { id: orderId },
-      select: { newContainerSerial: true, pointsAwardedAt: true },
-    }),
-    prisma.memberPointsLedger.findMany({
-      where: { customerId },
-      select: { sourceType: true, sourceRefId: true, pointsChange: true, balanceAfter: true, note: true },
-    }),
-    prisma.order.findMany({ where: { customerId }, select: { source: true, paymentStatus: true, total: true } }),
-    prisma.refillStockTxn.count({ where: { storeId, flavourId } }),
-    prisma.merchantRefillStock.findUniqueOrThrow({ where: { storeId_flavourId: { storeId, flavourId } } }),
-    prisma.inventoryBalance.findUniqueOrThrow({
-      where: { productId_warehouseId: { productId: sourceSku, warehouseId: warehouse.id } },
-    }),
-  ]);
+  const beforeReplays = await readSettlement();
+  const paidPayments = beforeReplays.paymentOrders.filter(payment => payment.status === 'paid');
+  const [pickupReplay, ...paymentReplays] = await withSimulatedExternalEffects(() => Promise.all([
+    completeRefillDelivery(delivery),
+    ...paidPayments.map(payment => sendCallback(payment.amount, payment.merchantTradeNo)),
+  ] as const));
+  const afterReplays = await readSettlement();
+  const { original, ledger, sales, storeMoves, remainingStock, hqStock } = afterReplays;
   const expectedPoints = isExchange && !topup ? 1 : 0;
   const actualPoints = ledger.reduce((total, row) => total + row.pointsChange, 0);
   const expectedAward = previousPosAward ? 0 : expectedPoints;
@@ -618,6 +639,11 @@ async function verifyPreorder(
     noAdditionalSale: sales.length === 0,
     shopStockDeductedOnce: storeMoves === 1 && remainingStock.quantity === 0,
     hqStockUnchanged: hqStock.quantity === 100,
+    latePaymentCallbacksAcknowledged: paymentReplays.length === (topup ? 2 : 1)
+      && paymentReplays.every(response => response === '1|OK'),
+    latePosDeliveryWasReplay: pickupReplay.repeated === true,
+    settledStateUnchanged: isDeepStrictEqual(afterReplays, beforeReplays),
+    oneCompletionNotification: linePushes.length === 1,
   };
   t.diagnostic(JSON.stringify({
     scenario, prelinkSerialFixture, previousPosAward, newSerial, orderId, expectedPoints, actualPoints,
