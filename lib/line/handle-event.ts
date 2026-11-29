@@ -84,6 +84,7 @@ const RICH_MENU_HUB_KINDS = new Set([
 
 type LineMessageEvent = {
   type: 'message';
+  timestamp?: number;
   webhookEventId?: string;
   message: { type: string; id: string; text?: string };
   source: { type: string; userId?: string };
@@ -212,7 +213,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   try {
-    if (await handleLineShopMessage(replyToken, lineUserId, msgEvent.message.text)) {
+    if (await handleLineShopMessage(replyToken, lineUserId, msgEvent.message.text, msgEvent.timestamp)) {
       return;
     }
   } catch (err) {
