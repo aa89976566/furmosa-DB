@@ -221,8 +221,9 @@ async function createPickupStore(key, label) {
   return { storeId: store.id, merchantId: merchant.id, username, password };
 }
 
-async function createPaidRefillFixture() {
+async function createPaidRefillFixture(orderType = 'exchange') {
   const key = randomUUID();
+  const amount = orderType === 'first' ? 129 : 99;
   const owner = await createPickupStore(key, 'owner');
   const customer = await db.customer.create({
     data: { customerId: `CI-REFILL-${key}`, name: `CI換罐會員-${key}`, storeId: owner.storeId },
@@ -237,8 +238,8 @@ async function createPaidRefillFixture() {
   const order = await db.refillOrder.create({
     data: {
       customerId: customer.id, merchantId: owner.merchantId, requestedFlavourId: flavour.id,
-      status: 'paid_waiting_return', paidAt: new Date(), orderType: 'exchange',
-      deliveryMode: 'exchange', baseAmount: 99, totalAmount: 99,
+      status: 'paid_waiting_return', paidAt: new Date(), orderType,
+      deliveryMode: orderType, baseAmount: amount, totalAmount: amount,
     },
   });
   return { key, owner, customer, flavour, order };
@@ -376,6 +377,53 @@ test('POS keeps the paid NT$99 order until the customer returns with an empty ja
     where: { flavourId: flavour.id, storeId: owner.storeId, reason: 'refill_delivery', changeQty: -1 },
   })).toBe(1);
 });
+
+for (const [orderType, priceLabel] of [['first', '首罐 NT$129'], ['exchange', '續罐 NT$99']]) {
+  test(`POS completes a paid ${priceLabel} pickup and deducts only one jar`, async ({ page }) => {
+    const { owner, customer, flavour, order } = await createPaidRefillFixture(orderType);
+    const completePath = `/api/merchant/refill-orders/${order.id}/complete`;
+    const confirm = page.getByRole('button', { name: '確認交付並扣除庫存', exact: true });
+    const acceptJar = page.getByRole('checkbox', { name: /已驗收合格空罐/ });
+
+    await signInForRefill(page, owner);
+    await page.goto('/pos/refill');
+    await expect(page.getByText(priceLabel, { exact: true })).toHaveCount(2);
+    if (orderType === 'exchange') {
+      await expect(confirm).toBeDisabled();
+      await acceptJar.check();
+    } else {
+      await expect(acceptJar).toHaveCount(0);
+      await expect(page.getByText('這次可直接交付，不需收空罐。', { exact: true })).toBeVisible();
+    }
+    await expect(confirm).toBeEnabled();
+    const [response] = await Promise.all([
+      page.waitForResponse(result => result.url().endsWith(completePath) && result.request().method() === 'POST'),
+      confirm.click(),
+    ]);
+    expect(response.ok()).toBe(true);
+    await expect(page.getByText('目前沒有需要店員確認交付的訂單。')).toBeVisible();
+
+    const retry = await page.request.post(completePath, {
+      data: { flavourId: flavour.id, quantity: 1, emptyJarConfirmed: orderType === 'exchange' },
+    });
+    expect(retry.ok()).toBe(true);
+    expect(await retry.json()).toEqual({ ok: true, status: 'completed', repeated: true });
+    const saved = await db.refillOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: { status: true, totalAmount: true, oldContainerReturnedAt: true },
+    });
+    expect(saved).toEqual({
+      status: 'completed', totalAmount: order.totalAmount,
+      oldContainerReturnedAt: orderType === 'exchange' ? expect.any(Date) : null,
+    });
+    expect(await db.refillStockTxn.count({
+      where: { storeId: owner.storeId, flavourId: flavour.id, reason: 'refill_delivery', changeQty: -1 },
+    })).toBe(1);
+    if (orderType === 'first') {
+      expect(await db.memberPointsLedger.count({ where: { customerId: customer.id } })).toBe(0);
+    }
+  });
+}
 
 test('merchant can review, return, complete one sale and find/export its record', async ({ page }) => {
   await page.goto('/pos/login');
