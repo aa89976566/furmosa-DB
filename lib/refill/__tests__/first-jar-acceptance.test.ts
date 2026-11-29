@@ -53,6 +53,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   const { completeRefillDelivery, markMissingContainer } = await import('@/lib/refill/merchant');
   const { initiateRefillPayment } = await import('@/lib/refill/payment');
   const { generateJarCode } = await import('@/lib/jar-exchange/codes');
+  const { redeemJarCode } = await import('@/lib/jar-exchange/redeem-code');
   const { generateCheckMacValue } = await import('@/lib/payments/ecpay/check-mac');
   const { POST: paymentCallback } = await import('@/app/api/payments/ecpay/callback/route');
 
@@ -243,11 +244,22 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
 
   assert.equal(outbound.mock.callCount(), 0);
   await prisma.customer.update({ where: { id: customerId }, data: { lineUserId } });
-  const deliveries = await withSimulatedExternalEffects(() => Promise.all([
-    completeRefillDelivery(delivery),
-    completeRefillDelivery(delivery),
-  ]));
-  assert.deepEqual(deliveries.map((result) => result.repeated).sort(), [false, true]);
+  const [firstDelivery, repeatedDelivery, ...lineReplays] = await withSimulatedExternalEffects(() =>
+    Promise.all([
+      completeRefillDelivery(delivery),
+      completeRefillDelivery(delivery),
+      ...(oldSerial ? [redeemJarCode(customerId, oldSerial), redeemJarCode(customerId, oldSerial)] : []),
+    ] as const),
+  );
+  assert.deepEqual([firstDelivery.repeated, repeatedDelivery.repeated].sort(), [false, true]);
+  if (oldSerial) {
+    // This is the old jar already registered in LINE. A new jar code is a separate flow.
+    assert.deepEqual(lineReplays, [
+      { ok: false, error: '序號已使用', status: 409 },
+      { ok: false, error: '序號已使用', status: 409 },
+    ]);
+  }
+  assert.equal(await prisma.memberPointsLedger.count({ where: { customerId } }), 0);
   const completed = await getRefillOrderForCustomer(orderId, customerId);
   assert.equal(completed.status, 'completed');
   const deliveredOrder = await prisma.refillOrder.findUniqueOrThrow({ where: { id: orderId } });
@@ -255,7 +267,6 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
     assert.ok(deliveredOrder.oldContainerReturnedAt);
   } else {
     assert.equal(deliveredOrder.oldContainerReturnedAt, null);
-    assert.equal(await prisma.memberPointsLedger.count({ where: { customerId } }), 0);
   }
   assert.equal(deliveredOrder.deliveredFlavourId, flavourId);
   const payments = completed.payments.map(({ amount, status }) => ({ amount, status }));
