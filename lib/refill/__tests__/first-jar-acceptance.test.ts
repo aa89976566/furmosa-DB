@@ -68,6 +68,9 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   const customerId = `refill-first-customer-${key}`;
   const oldJarId = `refill-exchange-jar-${key}`;
   const oldSerial = isExchange ? generateJarCode() : null;
+  const otherMerchantId = `refill-other-merchant-${key}`;
+  const otherStoreId = `refill-other-store-${key}`;
+  const otherCustomerId = `refill-other-customer-${key}`;
   t.after(async () => {
     try {
       const fixtureOrders = await prisma.refillOrder.findMany({ where: { customerId }, select: { id: true } });
@@ -79,6 +82,12 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
       }
       await prisma.refillStockTxn.deleteMany({ where: { storeId, flavourId } });
       await prisma.merchantRefillStock.deleteMany({ where: { storeId, flavourId } });
+      if (scenario === 'keep') {
+        await prisma.merchantRefillStock.deleteMany({ where: { storeId: otherStoreId, flavourId } });
+        await prisma.customer.deleteMany({ where: { id: otherCustomerId } });
+        await prisma.store.deleteMany({ where: { id: otherStoreId } });
+        await prisma.merchant.deleteMany({ where: { id: otherMerchantId } });
+      }
       if (oldSerial) await prisma.jarCode.deleteMany({ where: { id: oldJarId } });
       await prisma.customer.deleteMany({ where: { id: customerId } });
       await prisma.refillFlavour.deleteMany({ where: { id: flavourId } });
@@ -96,6 +105,21 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
     prisma.customer.create({ data: { id: customerId, customerId, name: '首罐驗收測試會員', storeId, lineUserId: null } }),
     prisma.merchantRefillStock.create({ data: { storeId, flavourId, quantity: 1 } }),
   ]);
+  if (scenario === 'keep') {
+    const otherStoreName = `隔離驗收對照店 ${key}`;
+    await prisma.$transaction([
+      prisma.merchant.create({
+        data: { id: otherMerchantId, merchantId: otherMerchantId, name: otherStoreName, types: ['jar_exchange'] },
+      }),
+      prisma.store.create({
+        data: { id: otherStoreId, slug: otherMerchantId.replaceAll('-', '_'), name: otherStoreName, secretToken: key },
+      }),
+      prisma.customer.create({
+        data: { id: otherCustomerId, customerId: otherCustomerId, name: '對照店測試會員', storeId: otherStoreId },
+      }),
+      prisma.merchantRefillStock.create({ data: { storeId: otherStoreId, flavourId, quantity: 1 } }),
+    ]);
+  }
   if (oldSerial) {
     await prisma.jarCode.create({ data: {
       id: oldJarId,
@@ -119,6 +143,8 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   assert.equal(getRefillOrderStep(order.status, false), 'confirm_preorder');
   assert.equal(order.orderType, orderType);
   assert.equal(order.oldContainerSerial, oldSerial);
+  assert.deepEqual((await getRefillPreorderCatalog(customerId)).flavours, [],
+    'the last jar is reserved and must not be offered in the preorder catalog');
   const lookup = { customerId, customerName: '首罐驗收測試會員' };
   const draftOrders = (await getRefillEligibility(lookup)).openOrders;
   assert.equal(selectRefillOrderToResume(draftOrders, true)?.id, orderId);
@@ -184,6 +210,8 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
     const failedOrders = (await getRefillEligibility(lookup)).openOrders;
     assert.equal(selectRefillOrderToResume(failedOrders, true)?.status, 'payment_failed');
     assert.equal(selectRefillOrderToResume(failedOrders, true)?.id, orderId);
+    assert.deepEqual((await getRefillPreorderCatalog(customerId)).flavours, [],
+      'a failed payment that can still be retried retains its reservation');
     const retry = await withSimulatedExternalEffects(() => initiateRefillPayment({ orderId, customerId }));
     assert.notEqual(retry.merchantTradeNo, winningTradeNo);
     assert.equal(retry.checkout.fields.CustomField1, orderId);
@@ -233,6 +261,12 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
     }]);
     const held = await prisma.jarCode.findUniqueOrThrow({ where: { id: oldJarId } });
     assert.equal(held.lockedByRefillOrderId, orderId);
+    assert.deepEqual((await getRefillPreorderCatalog(customerId)).flavours, [],
+      'a later pickup retains the stock reservation');
+    const otherCatalog = await getRefillPreorderCatalog(otherCustomerId);
+    assert.equal(otherCatalog.merchant.id, otherMerchantId);
+    assert.deepEqual(otherCatalog.flavours.map(({ id }) => id), [flavourId],
+      'a reservation does not reduce availability at a different pickup store');
     await assert.rejects(
       completeRefillDelivery({ ...delivery, emptyJarConfirmed: false }),
       { code: 'NEED_EMPTY_JAR' },

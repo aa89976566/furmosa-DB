@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { resolveCustomerJarMerchantId } from '@/lib/jar-exchange/customer-store-attribution';
 import { resolveCouponStoreForMerchant } from '@/lib/coupons/merchant-store-access';
+import { REFILL_STOCK_RESERVATION_STATUSES } from '@/lib/refill/constants';
 import { RefillError } from '@/lib/refill/errors';
 
 export async function getRefillPreorderCatalog(customerId: string) {
@@ -32,11 +33,30 @@ export async function getRefillPreorderCatalog(customerId: string) {
     throw new RefillError('取罐店目前未開放預購，請聯絡匠寵。', 'STORE_NOT_READY', 409);
   }
 
-  const stocks = await prisma.merchantRefillStock.findMany({
+  const stockQuery = prisma.merchantRefillStock.findMany({
     where: { storeId: store.id, isAvailable: true, quantity: { gt: 0 }, flavour: { isActive: true } },
-    select: { flavour: { select: { id: true, name: true, weightGrams: true } } },
+    select: { quantity: true, flavour: { select: { id: true, name: true, weightGrams: true } } },
     orderBy: { flavourId: 'asc' },
   });
+  const reservationQuery = prisma.refillOrder.groupBy({
+    by: ['requestedFlavourId'],
+    where: {
+      merchantId: merchant.id,
+      appointmentId: null,
+      requestedFlavourId: { not: null },
+      status: { in: REFILL_STOCK_RESERVATION_STATUSES },
+    },
+    _count: { _all: true },
+  });
+  // Keep stock and reservations in the same snapshot. POS delivery changes both.
+  const [stocks, reservations] = await prisma.$transaction(
+    [stockQuery, reservationQuery],
+    { isolationLevel: 'RepeatableRead' },
+  );
 
-  return { merchant, storeId: store.id, flavours: stocks.map(({ flavour }) => flavour) };
+  const reservedByFlavour = new Map(reservations.map((row) => [row.requestedFlavourId, row._count._all]));
+  const flavours = stocks
+    .filter(({ flavour, quantity }) => quantity > (reservedByFlavour.get(flavour.id) ?? 0))
+    .map(({ flavour }) => flavour);
+  return { merchant, storeId: store.id, flavours };
 }
