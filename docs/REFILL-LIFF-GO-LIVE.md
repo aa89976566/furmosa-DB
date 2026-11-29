@@ -105,3 +105,14 @@ Migration：`prisma/migrations/20260728010000_refill_payment`
 每案以模擬簽章回呼確認付款，完成 POS 交付，再並行登錄同一測試序號兩次。序號只受理一次，POS 店庫也只扣一罐。等待 LINE 背景入帳後，四案都多出一筆標為已付款的銷售，主倉原料由 100 克降為 80 克。測試全程無實際扣款或正式 LINE 訊息。
 
 上線驗收需在序號綁定原單後重跑四案，確認 LINE 登錄只依原單入點、無額外銷售、無額外主倉扣料，且獨立店家兌碼沿用既有流程。
+
+### 重跑序號與對帳驗收
+
+在已完成測試遷移、可丟棄的本機 PostgreSQL 上，將 `REFILL_TEST_DATABASE_URL` 指向 loopback 的 `ci` 或 `refill_test` 資料庫，再執行：
+
+```bash
+NODE_ENV=test REFILL_SERIAL_ACCEPTANCE=1 node --import tsx --test \
+  lib/refill/__tests__/first-jar-acceptance.test.ts
+```
+
+逐案輸出預期與實際點數、原單綁定、增開銷售及門市和主倉庫存。任一條件未通過即回傳失敗。測試會保留已入帳的合成資料作為證據，請在單次使用的隔離資料庫執行。一般 CI 未開啟此選項，綠燈不代表這項驗收通過。

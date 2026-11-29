@@ -6,6 +6,8 @@ import { getRefillOrderStep, getRefillPickupCopy } from '@/lib/refill/copy';
 import { selectRefillOrderToResume } from '@/lib/refill/liff-navigation';
 
 const databaseUrl = process.env.REFILL_TEST_DATABASE_URL;
+const checkSerialAccounting = process.env.REFILL_SERIAL_ACCEPTANCE === '1';
+if (checkSerialAccounting) assert.ok(databaseUrl, 'Serial acceptance requires an isolated test database');
 const options = { skip: !databaseUrl && 'Requires a dedicated loopback PostgreSQL test database' };
 
 async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | 'topup' | 'keep') {
@@ -68,11 +70,16 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   const customerId = `refill-first-customer-${key}`;
   const oldJarId = `refill-exchange-jar-${key}`;
   const oldSerial = isExchange ? generateJarCode() : null;
+  const newJarId = `refill-pickup-jar-${key}`;
+  const jarSku = `refill-pickup-sku-${key}`;
+  const sourceSku = `refill-pickup-source-${key}`;
   const otherMerchantId = `refill-other-merchant-${key}`;
   const otherStoreId = `refill-other-store-${key}`;
   const otherCustomerId = `refill-other-customer-${key}`;
   t.after(async () => {
     try {
+      // Posted sales and stock ledgers are immutable. Keep failed fixtures in the disposable database.
+      if (checkSerialAccounting && await prisma.order.count({ where: { customerId, source: 'jar_exchange' } })) return;
       const fixtureOrders = await prisma.refillOrder.findMany({ where: { customerId }, select: { id: true } });
       const ids = fixtureOrders.map(({ id }) => id);
       if (ids.length) {
@@ -89,6 +96,12 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
         await prisma.merchant.deleteMany({ where: { id: otherMerchantId } });
       }
       if (oldSerial) await prisma.jarCode.deleteMany({ where: { id: oldJarId } });
+      if (checkSerialAccounting) {
+        await prisma.jarCode.deleteMany({ where: { id: newJarId } });
+        await prisma.product.deleteMany({ where: { sku: jarSku } });
+        await prisma.inventoryBalance.deleteMany({ where: { productId: sourceSku } });
+        await prisma.product.deleteMany({ where: { id: sourceSku } });
+      }
       await prisma.customer.deleteMany({ where: { id: customerId } });
       await prisma.refillFlavour.deleteMany({ where: { id: flavourId } });
       await prisma.store.deleteMany({ where: { id: storeId } });
@@ -438,6 +451,70 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
       '下次要換罐，直接打「我要換罐」就好',
     ].join('\n'),
   }]]);
+
+  if (!checkSerialAccounting) return;
+
+  // Use a priced jar with a valid recipe, so accounting and HQ deductions are exercised.
+  const warehouse = await prisma.warehouse.upsert({
+    where: { code: 'WH-MAIN' }, update: {}, create: { code: 'WH-MAIN', name: '隔離驗收主倉' },
+  });
+  await prisma.product.create({ data: {
+    id: sourceSku, productId: sourceSku, sku: sourceSku, name: '隔離驗收單品',
+    category: 'freeze_dried', unit: 'g', price: 99,
+    inventoryBalances: { create: { warehouseId: warehouse.id, unit: 'g', quantity: 100 } },
+  } });
+  await prisma.product.create({ data: {
+    productId: jarSku, sku: jarSku, name: '隔離驗收新罐商品',
+    category: 'freeze_dried', unit: '罐', price: 99, productCategory: 'JAR_EXCHANGE',
+    priceTiers: { create: { unit: '罐', unitQty: 1, price: 99, bundleComponents: {
+      create: { componentProductId: sourceSku, gramsPerPack: 20 },
+    } } },
+  } });
+  const newSerial = generateJarCode();
+  await prisma.jarCode.create({
+    data: { id: newJarId, code: newSerial, status: 'unused', productSku: jarSku, pointValue: 1 },
+  });
+
+  const tasks: Promise<unknown>[] = [];
+  const requestContext = Symbol.for('@vercel/request-context');
+  const runtime = globalThis as typeof globalThis & Record<symbol, unknown>;
+  const previousContext = runtime[requestContext];
+  runtime[requestContext] = { get: () => ({ waitUntil: (task: Promise<unknown>) => tasks.push(task) }) };
+  const replies = await Promise.all([
+    redeemJarCode(customerId, newSerial), redeemJarCode(customerId, newSerial),
+  ]).finally(() => {
+    if (previousContext === undefined) delete runtime[requestContext];
+    else runtime[requestContext] = previousContext;
+  });
+  await Promise.all(tasks);
+  assert.equal(outbound.mock.callCount(), 1);
+
+  const [original, ledger, sales, storeMoves, remainingStock, hqStock] = await Promise.all([
+    prisma.refillOrder.findUniqueOrThrow({ where: { id: orderId }, select: { newContainerSerial: true } }),
+    prisma.memberPointsLedger.findMany({ where: { customerId }, select: { pointsChange: true } }),
+    prisma.order.findMany({ where: { customerId }, select: { source: true, paymentStatus: true, total: true } }),
+    prisma.refillStockTxn.count({ where: { storeId, flavourId } }),
+    prisma.merchantRefillStock.findUniqueOrThrow({ where: { storeId_flavourId: { storeId, flavourId } } }),
+    prisma.inventoryBalance.findUniqueOrThrow({
+      where: { productId_warehouseId: { productId: sourceSku, warehouseId: warehouse.id } },
+    }),
+  ]);
+  const expectedPoints = isExchange && !topup ? 1 : 0;
+  const actualPoints = ledger.reduce((total, row) => total + row.pointsChange, 0);
+  const results = {
+    originalOrderLinked: original.newContainerSerial === newSerial,
+    points: actualPoints === expectedPoints,
+    noDuplicatePoints: ledger.filter(row => row.pointsChange !== 0).length <= 1,
+    noAdditionalSale: sales.length === 0,
+    shopStockDeductedOnce: storeMoves === 1 && remainingStock.quantity === 0,
+    hqStockUnchanged: hqStock.quantity === 100,
+  };
+  t.diagnostic(JSON.stringify({
+    scenario, newSerial, orderId, expectedPoints, actualPoints,
+    successfulRegistrations: replies.filter(reply => reply.ok).length, sales, hqGrams: hqStock.quantity, results,
+  }));
+  assert.deepEqual(Object.entries(results).filter(([, passed]) => !passed).map(([name]) => name), [],
+    'Original order, points, revenue and inventory must agree after LINE registration');
 }
 
 test('NT$129 first jar: booked without an appointment, paid by signed test callback and delivered once',
