@@ -55,6 +55,7 @@ import { prisma } from '@/lib/prisma';
 import {
   addLineShopItem,
   buildLineShopCartMessages,
+  confirmLineShopOrder,
   exitLineShopCheckout,
   getLineShopCart,
   startLineShopCheckout,
@@ -265,6 +266,10 @@ export async function handleLinePostback(
   }
   if (action === 'shop_back_to_cart' || action === 'shop_cancel_checkout') {
     await exitLineShopCheckout(replyToken, lineUserId, params.get('checkout') ?? '');
+    return;
+  }
+  if (action === 'shop_confirm') {
+    await confirmLineShopOrder(replyToken, lineUserId, params.get('checkout') ?? '');
     return;
   }
   if (action === 'shop_checkout') {
