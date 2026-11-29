@@ -205,44 +205,38 @@ test('merchant service pages expose usable controls without creating business re
 
 test('refill pickup is visible and deliverable only at its original store', async ({ page, browser, baseURL }) => {
   const key = randomUUID();
-  const ownerSlug = merchantCode.toLowerCase().replace(/-/g, '_');
-  const ownerStore = await db.store.upsert({
-    where: { slug: ownerSlug },
-    update: {},
-    create: {
-      slug: ownerSlug,
-      name: merchantName,
-      secretToken: randomUUID(),
-    },
-  });
-  const otherSlug = `ci_refill_${key.replace(/-/g, '_')}`;
-  const otherStore = await db.store.create({
-    data: { slug: otherSlug, name: `CI對照店-${key}`, secretToken: randomUUID() },
-  });
-  const otherPassword = randomUUID();
-  const otherUsername = `ci-refill-${key}`;
-  await db.merchant.create({
-    data: {
-      merchantId: otherSlug,
-      name: otherStore.name,
-      users: {
-        create: { username: otherUsername, passwordHash: await bcrypt.hash(otherPassword, 10) },
+  async function createPickupStore(label) {
+    const name = `CI換罐${label}-${key}`;
+    const slug = `ci_refill_${label}_${key.replace(/-/g, '_')}`;
+    const password = randomUUID();
+    const username = `ci-refill-${label}-${key}`;
+    const merchant = await db.merchant.create({
+      data: {
+        merchantId: slug,
+        name,
+        users: { create: { username, passwordHash: await bcrypt.hash(password, 10) } },
       },
-    },
-  });
+    });
+    const store = await db.store.create({
+      data: { slug, name, secretToken: randomUUID() },
+    });
+    return { storeId: store.id, merchantId: merchant.id, username, password };
+  }
+
+  const [owner, other] = await Promise.all([createPickupStore('owner'), createPickupStore('other')]);
   const customer = await db.customer.create({
-    data: { customerId: `CI-REFILL-${key}`, name: `CI換罐會員-${key}`, storeId: ownerStore.id },
+    data: { customerId: `CI-REFILL-${key}`, name: `CI換罐會員-${key}`, storeId: owner.storeId },
   });
   const flavour = await db.refillFlavour.create({
     data: { code: `CI-REFILL-${key}`, name: 'CI 換罐口味', weightGrams: 20 },
   });
   await db.merchantRefillStock.createMany({
-    data: [ownerStore.id, otherStore.id].map(storeId => ({ storeId, flavourId: flavour.id, quantity: 1 })),
+    data: [owner.storeId, other.storeId].map(storeId => ({ storeId, flavourId: flavour.id, quantity: 1 })),
   });
   // A synthetic paid order exercises POS through its real login. This fixture has no LINE account or payment.
   const order = await db.refillOrder.create({
     data: {
-      customerId: customer.id, merchantId, requestedFlavourId: flavour.id,
+      customerId: customer.id, merchantId: owner.merchantId, requestedFlavourId: flavour.id,
       status: 'paid_waiting_return', paidAt: new Date(), orderType: 'exchange',
       deliveryMode: 'exchange', baseAmount: 99, totalAmount: 99,
     },
@@ -258,13 +252,13 @@ test('refill pickup is visible and deliverable only at its original store', asyn
     await expect(pos.getByRole('heading', { name: '店內商品', exact: true })).toBeVisible();
   }
 
-  await signIn(page, username, password);
+  await signIn(page, owner.username, owner.password);
   await page.goto('/pos/refill');
   await expect(page.getByRole('button', { name: new RegExp(customer.name) })).toBeVisible();
   const otherContext = await browser.newContext({ baseURL, viewport: page.viewportSize() });
   try {
     const otherPos = await otherContext.newPage();
-    await signIn(otherPos, otherUsername, otherPassword);
+    await signIn(otherPos, other.username, other.password);
     const list = await otherPos.request.get(path);
     expect(list.ok()).toBe(true);
     expect((await list.json()).orders).toEqual([]);
@@ -288,10 +282,10 @@ test('refill pickup is visible and deliverable only at its original store', asyn
     where: { flavourId: flavour.id }, select: { storeId: true, quantity: true },
   });
   expect(new Map(stock.map(({ storeId, quantity }) => [storeId, quantity]))).toEqual(
-    new Map([[ownerStore.id, 0], [otherStore.id, 1]]),
+    new Map([[owner.storeId, 0], [other.storeId, 1]]),
   );
   expect(await db.refillAuditLog.count({
-    where: { refillOrderId: order.id, merchantId, action: 'refill_delivered' },
+    where: { refillOrderId: order.id, merchantId: owner.merchantId, action: 'refill_delivered' },
   })).toBe(1);
 });
 
