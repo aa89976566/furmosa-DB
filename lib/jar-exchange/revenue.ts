@@ -181,10 +181,10 @@ export async function resolveJarCodeSaleUnitPrice(
   };
 }
 
-export function findCompletedPaidRefillBySerial(db: DbClient, customerId: string, serial: string) {
-  return db.refillOrder.findFirst({
+export function findCompletedPaidRefillsBySerial(db: DbClient, serial: string) {
+  return db.refillOrder.findMany({
+    take: 2,
     where: {
-      customerId,
       newContainerSerial: serial,
       status: 'completed',
       OR: [
@@ -194,6 +194,7 @@ export function findCompletedPaidRefillBySerial(db: DbClient, customerId: string
     },
     select: {
       id: true,
+      customerId: true,
       orderType: true,
       deliveryMode: true,
       oldContainerReturnedAt: true,
@@ -216,10 +217,9 @@ export async function recordJarExchangeSaleOnRedeem(
   });
   if (!jarCode) return null;
 
-  // The same member and the actual issued serial must identify a completed, paid refill.
-  // Creating a second paid Order would also trigger another HQ inventory posting.
-  const paidRefill = await findCompletedPaidRefillBySerial(db, customerId, jarCode.code);
-  if (paidRefill) return null;
+  // A completed paid refill owns this serial's sale, regardless of who attempted registration.
+  const paidRefills = await findCompletedPaidRefillsBySerial(db, jarCode.code);
+  if (paidRefills.length) return null;
 
   const existing = await db.order.findFirst({
     where: { note: { contains: `換罐序號 ${code}` } },

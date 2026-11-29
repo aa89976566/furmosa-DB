@@ -73,6 +73,7 @@ async function verifyPreorder(
   const storeId = `refill-first-store-${key}`;
   const flavourId = `refill-first-flavour-${key}`;
   const customerId = `refill-first-customer-${key}`;
+  const anotherMemberId = `refill-wrong-member-${key}`;
   const oldJarId = `refill-exchange-jar-${key}`;
   const oldSerial = isExchange ? generateJarCode() : null;
   const newJarId = `refill-pickup-jar-${key}`;
@@ -84,7 +85,9 @@ async function verifyPreorder(
   t.after(async () => {
     try {
       // Posted sales and stock ledgers are immutable. Keep failed fixtures in the disposable database.
-      if (checkSerialAccounting && await prisma.order.count({ where: { customerId, source: 'jar_exchange' } })) return;
+      if (checkSerialAccounting && await prisma.order.count({
+        where: { customerId: { in: [customerId, anotherMemberId] }, source: 'jar_exchange' },
+      })) return;
       const fixtureOrders = await prisma.refillOrder.findMany({ where: { customerId }, select: { id: true } });
       const ids = fixtureOrders.map(({ id }) => id);
       if (ids.length) {
@@ -108,7 +111,7 @@ async function verifyPreorder(
         await prisma.inventoryBalance.deleteMany({ where: { productId: sourceSku } });
         await prisma.product.deleteMany({ where: { id: sourceSku } });
       }
-      await prisma.customer.deleteMany({ where: { id: customerId } });
+      await prisma.customer.deleteMany({ where: { id: { in: [customerId, anotherMemberId] } } });
       await prisma.refillFlavour.deleteMany({ where: { id: flavourId } });
       await prisma.store.deleteMany({ where: { id: storeId } });
       await prisma.merchant.deleteMany({ where: { id: merchantId } });
@@ -486,6 +489,9 @@ async function verifyPreorder(
       where: { id: orderId },
       data: { newContainerSerial: newSerial },
     });
+    await prisma.customer.create({
+      data: { id: anotherMemberId, customerId: anotherMemberId, storeId, name: '同店對照測試會員' },
+    });
   }
   if (previousPosAward) {
     const { appendPointsLedger } = await import('@/lib/jar-exchange/points');
@@ -500,13 +506,38 @@ async function verifyPreorder(
   const runtime = globalThis as typeof globalThis & Record<symbol, unknown>;
   const previousContext = runtime[requestContext];
   runtime[requestContext] = { get: () => ({ waitUntil: (task: Promise<unknown>) => tasks.push(task) }) };
-  const replies = await Promise.all([
-    redeemJarCode(customerId, newSerial), redeemJarCode(customerId, newSerial),
-  ]).finally(() => {
+  const replies = await (async () => {
+    if (prelinkSerialFixture) {
+      const rejected = { ok: false, error: '序號無法登錄，請核對後再試或聯絡門市。', status: 409 };
+      if (scenario === 'keep') {
+        const conflicting = await prisma.refillOrder.create({
+          data: {
+            customerId, merchantId, status: 'completed', paidAt: new Date(),
+            orderType, baseAmount: amount, totalAmount: amount, newContainerSerial: newSerial,
+          },
+        });
+        try {
+          assert.deepEqual(await redeemJarCode(customerId, newSerial), rejected);
+        } finally {
+          await prisma.refillOrder.delete({ where: { id: conflicting.id } });
+        }
+      }
+      const otherReply = await redeemJarCode(anotherMemberId, newSerial);
+      const unclaimed = await prisma.jarCode.findUniqueOrThrow({
+        where: { id: newJarId },
+        select: { status: true, redeemedByCustomerId: true },
+      });
+      assert.deepEqual(otherReply, rejected);
+      assert.deepEqual(unclaimed, { status: 'unused', redeemedByCustomerId: null });
+      assert.equal(await prisma.memberPointsLedger.count({ where: { customerId: anotherMemberId } }), 0);
+      assert.equal(tasks.length, 0, 'Rejecting a known serial must not schedule a standalone sale');
+    }
+    return Promise.all([redeemJarCode(customerId, newSerial), redeemJarCode(customerId, newSerial)]);
+  })().finally(async () => {
     if (previousContext === undefined) delete runtime[requestContext];
     else runtime[requestContext] = previousContext;
+    await Promise.all(tasks);
   });
-  await Promise.all(tasks);
   assert.equal(outbound.mock.callCount(), 1);
 
   const [original, ledger, sales, storeMoves, remainingStock, hqStock] = await Promise.all([
@@ -548,6 +579,8 @@ async function verifyPreorder(
   };
   t.diagnostic(JSON.stringify({
     scenario, prelinkSerialFixture, previousPosAward, newSerial, orderId, expectedPoints, actualPoints,
+    sameStoreOtherMemberRejected: prelinkSerialFixture ? true : null,
+    conflictingOriginalsRejected: prelinkSerialFixture && scenario === 'keep' ? true : null,
     successfulRegistrations: successfulRegistrations.length, sales, hqGrams: hqStock.quantity, results,
   }));
   assert.deepEqual(Object.entries(results).filter(([, passed]) => !passed).map(([name]) => name), [],

@@ -2,7 +2,7 @@ import { prisma } from '@/lib/prisma';
 import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes';
 import { appendPointsLedger } from '@/lib/jar-exchange/points';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
-import { findCompletedPaidRefillBySerial, recordJarExchangeSaleOnRedeem } from '@/lib/jar-exchange/revenue';
+import { findCompletedPaidRefillsBySerial, recordJarExchangeSaleOnRedeem } from '@/lib/jar-exchange/revenue';
 import { resolveCustomerJarMerchantId } from '@/lib/jar-exchange/customer-store-attribution';
 import { resolveJarCodeMerchantId } from '@/lib/jar-exchange/merchant-attribution';
 import { runAfterReply } from '@/lib/line/defer';
@@ -51,6 +51,12 @@ export async function redeemJarCode(
         if (row.status === 'used') throw new JarExchangeError('序號已使用', 409);
         if (row.status === 'expired') throw new JarExchangeError('序號已過期', 409);
 
+        const paidRefills = await findCompletedPaidRefillsBySerial(tx, row.code);
+        const [refill] = paidRefills;
+        if (paidRefills.length > 1 || (refill && refill.customerId !== customerId)) {
+          throw new JarExchangeError('序號無法登錄，請核對後再試或聯絡門市。', 409);
+        }
+
         const resolvedMerchantId = resolveJarCodeMerchantId(
           row.issuedMerchantId,
           attributedMerchantId,
@@ -69,7 +75,6 @@ export async function redeemJarCode(
 
         await ensureJarExchangeService(tx, customerId);
 
-        const refill = await findCompletedPaidRefillBySerial(tx, customerId, code);
         let pointsEarned = refill ? 0 : row.pointValue;
         if (
           refill?.orderType === 'exchange' &&

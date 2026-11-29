@@ -83,16 +83,16 @@ test('applyJarExchangeConsignmentPricing zeros amounts', () => {
   assert.match(payload.note ?? '', /不計營收/);
 });
 
-test('a new jar linked to a completed paid refill does not create another paid sale', async () => {
+test('a jar linked to a completed paid refill does not create another sale even for a different member', async () => {
   const db = {
     jarCode: {
       findUnique: async () => ({ id: 'new-jar', code: '87654321', productSku: 'REFILL' }),
     },
     refillOrder: {
-      findFirst: async (query: unknown) => {
+      findMany: async (query: unknown) => {
         assert.deepEqual(query, {
+          take: 2,
           where: {
-            customerId: 'member',
             newContainerSerial: '87654321',
             status: 'completed',
             OR: [
@@ -102,13 +102,14 @@ test('a new jar linked to a completed paid refill does not create another paid s
           },
           select: {
             id: true,
+            customerId: true,
             orderType: true,
             deliveryMode: true,
             oldContainerReturnedAt: true,
             pointsAwardedAt: true,
           },
         });
-        return { id: 'already-paid-refill' };
+        return [{ id: 'already-paid-refill', customerId: 'original-member' }];
       },
     },
     order: {
