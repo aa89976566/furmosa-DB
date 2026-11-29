@@ -31,8 +31,20 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   process.env.ECPAY_PAYMENT_URL = 'https://checkout.invalid/refill';
   process.env.ECPAY_RETURN_URL = 'https://return.invalid/result';
   process.env.ECPAY_ORDER_RESULT_URL = 'https://return.invalid/callback';
-  const outbound = t.mock.method(globalThis, 'fetch', async () => {
-    throw new Error('Outbound requests are disabled for this acceptance test');
+  const key = randomUUID();
+  const lineUserId = `U${key.replaceAll('-', '')}`;
+  process.env.LINE_CHANNEL_SECRET = 'refill-ci-fake-line-secret';
+  process.env.LINE_CHANNEL_ACCESS_TOKEN = 'refill-ci-fake-line-token';
+  const linePushes: unknown[] = [];
+  const outbound = t.mock.method(globalThis, 'fetch', async (url: unknown, init?: RequestInit) => {
+    assert.equal(url, 'https://api.line.me/v2/bot/message/push');
+    assert.equal(init?.method, 'POST');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer refill-ci-fake-line-token');
+    assert.equal(typeof init?.body, 'string');
+    const body = JSON.parse(init?.body as string);
+    assert.equal(body.to, lineUserId);
+    linePushes.push(body.messages);
+    return new Response('{}');
   });
 
   const { prisma } = await import('@/lib/prisma');
@@ -44,7 +56,6 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   const { generateCheckMacValue } = await import('@/lib/payments/ecpay/check-mac');
   const { POST: paymentCallback } = await import('@/app/api/payments/ecpay/callback/route');
 
-  const key = randomUUID();
   const merchantId = `refill-first-merchant-${key}`;
   const storeId = `refill-first-store-${key}`;
   const flavourId = `refill-first-flavour-${key}`;
@@ -106,9 +117,8 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
     assert.equal(jar.lockedByRefillOrderId, orderId);
   }
 
-  // Exercise checkout creation with fake credentials and an unroutable URL.
-  // The signed form stays in this process and is never submitted.
-  async function withSyntheticCheckout<T>(run: () => Promise<T>) {
+  // The signed checkout form is never submitted. Any LINE push is intercepted above.
+  async function withSimulatedExternalEffects<T>(run: () => Promise<T>) {
     process.env.APP_ENV = 'production';
     process.env.EXTERNAL_EFFECTS_MODE = 'enabled';
     try {
@@ -118,7 +128,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
       process.env.EXTERNAL_EFFECTS_MODE = 'disabled';
     }
   }
-  const checkout = await withSyntheticCheckout(() => initiateRefillPayment({ orderId: order.id, customerId }));
+  const checkout = await withSimulatedExternalEffects(() => initiateRefillPayment({ orderId: order.id, customerId }));
   assert.equal(checkout.checkout.paymentUrl, 'https://checkout.invalid/refill');
   assert.equal(checkout.checkout.fields.TotalAmount, String(amount));
 
@@ -201,7 +211,7 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
     await assert.rejects(completeRefillDelivery(delivery), { code: 'INVALID_STATUS' });
 
     const topupRequest = { orderId, customerId, purpose: 'extra_topup' as const };
-    const [extraCheckout, retryCheckout] = await withSyntheticCheckout(() => Promise.all([
+    const [extraCheckout, retryCheckout] = await withSimulatedExternalEffects(() => Promise.all([
       initiateRefillPayment(topupRequest),
       initiateRefillPayment(topupRequest),
     ]));
@@ -231,10 +241,12 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
     assert.equal(released.returnedAt, null);
   }
 
-  const deliveries = await Promise.all([
+  assert.equal(outbound.mock.callCount(), 0);
+  await prisma.customer.update({ where: { id: customerId }, data: { lineUserId } });
+  const deliveries = await withSimulatedExternalEffects(() => Promise.all([
     completeRefillDelivery(delivery),
     completeRefillDelivery(delivery),
-  ]);
+  ]));
   assert.deepEqual(deliveries.map((result) => result.repeated).sort(), [false, true]);
   const completed = await getRefillOrderForCustomer(orderId, customerId);
   assert.equal(completed.status, 'completed');
@@ -271,7 +283,22 @@ async function verifyPreorder(t: TestContext, scenario: 'first' | 'exchange' | '
   assert.equal(deliveryAudit[0].actorId, delivery.actorId);
   assert.equal(deliveryAudit[0].merchantId, merchantId);
   assert.equal((deliveryAudit[0].detail as { emptyJarConfirmed: boolean }).emptyJarConfirmed, isExchange && !topup);
-  assert.equal(outbound.mock.callCount(), 0);
+  const pointsInstruction = isExchange && !topup
+    ? '拿到新罐後，把罐底 8 位數字傳給我就會自動入點'
+    : '本次取罐不計點。';
+  assert.equal(outbound.mock.callCount(), 1);
+  assert.deepEqual(linePushes, [[{
+    type: 'text',
+    text: [
+      '換罐完成 🎉',
+      '毛孩 的新罐已經領到',
+      '',
+      `領取店家｜${storeName}`,
+      pointsInstruction,
+      '',
+      '下次要換罐，直接打「我要換罐」就好',
+    ].join('\n'),
+  }]]);
 }
 
 test('NT$129 first jar: booked without an appointment, paid by signed test callback and delivered once',
