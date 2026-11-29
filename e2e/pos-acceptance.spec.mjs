@@ -203,35 +203,35 @@ test('merchant service pages expose usable controls without creating business re
   expect(await db.restockRequest.count({ where: { merchantId } })).toBe(beforeRequests);
 });
 
-test('only the original POS store can complete pickup after the same-order top-up', async ({ page, browser, baseURL }) => {
-  const key = randomUUID();
-  async function createPickupStore(label) {
-    const name = `CI換罐${label}-${key}`;
-    const slug = `ci_refill_${label}_${key.replace(/-/g, '_')}`;
-    const password = randomUUID();
-    const username = `ci-refill-${label}-${key}`;
-    const merchant = await db.merchant.create({
-      data: {
-        merchantId: slug,
-        name,
-        users: { create: { username, passwordHash: await bcrypt.hash(password, 10) } },
-      },
-    });
-    const store = await db.store.create({
-      data: { slug, name, secretToken: randomUUID() },
-    });
-    return { storeId: store.id, merchantId: merchant.id, username, password };
-  }
+async function createPickupStore(key, label) {
+  const name = `CI換罐${label}-${key}`;
+  const slug = `ci_refill_${label}_${key.replace(/-/g, '_')}`;
+  const password = randomUUID();
+  const username = `ci-refill-${label}-${key}`;
+  const merchant = await db.merchant.create({
+    data: {
+      merchantId: slug,
+      name,
+      users: { create: { username, passwordHash: await bcrypt.hash(password, 10) } },
+    },
+  });
+  const store = await db.store.create({
+    data: { slug, name, secretToken: randomUUID() },
+  });
+  return { storeId: store.id, merchantId: merchant.id, username, password };
+}
 
-  const [owner, other] = await Promise.all([createPickupStore('owner'), createPickupStore('other')]);
+async function createPaidRefillFixture() {
+  const key = randomUUID();
+  const owner = await createPickupStore(key, 'owner');
   const customer = await db.customer.create({
     data: { customerId: `CI-REFILL-${key}`, name: `CI換罐會員-${key}`, storeId: owner.storeId },
   });
   const flavour = await db.refillFlavour.create({
     data: { code: `CI-REFILL-${key}`, name: 'CI 換罐口味', weightGrams: 20 },
   });
-  await db.merchantRefillStock.createMany({
-    data: [owner.storeId, other.storeId].map(storeId => ({ storeId, flavourId: flavour.id, quantity: 1 })),
+  await db.merchantRefillStock.create({
+    data: { storeId: owner.storeId, flavourId: flavour.id, quantity: 1 },
   });
   // A synthetic paid order exercises POS through its real login. This fixture has no LINE account or payment.
   const order = await db.refillOrder.create({
@@ -241,24 +241,34 @@ test('only the original POS store can complete pickup after the same-order top-u
       deliveryMode: 'exchange', baseAmount: 99, totalAmount: 99,
     },
   });
+  return { key, owner, customer, flavour, order };
+}
+
+async function signInForRefill(pos, { username, password }) {
+  await pos.goto('/pos/login');
+  await pos.getByLabel('帳號', { exact: true }).fill(username);
+  await pos.getByLabel('密碼', { exact: true }).fill(password);
+  await pos.getByRole('button', { name: '登入', exact: true }).click();
+  await expect(pos.getByRole('heading', { name: '店內商品', exact: true })).toBeVisible();
+}
+
+test('only the original POS store can complete pickup after the same-order top-up', async ({ page, browser, baseURL }) => {
+  const { key, owner, customer, flavour, order } = await createPaidRefillFixture();
+  const other = await createPickupStore(key, 'other');
+  await db.merchantRefillStock.create({
+    data: { storeId: other.storeId, flavourId: flavour.id, quantity: 1 },
+  });
   const path = '/api/merchant/refill-orders';
   const completePath = `${path}/${order.id}/complete`;
   const delivery = { flavourId: flavour.id, quantity: 1, emptyJarConfirmed: true };
-  async function signIn(pos, user, pass) {
-    await pos.goto('/pos/login');
-    await pos.getByLabel('帳號', { exact: true }).fill(user);
-    await pos.getByLabel('密碼', { exact: true }).fill(pass);
-    await pos.getByRole('button', { name: '登入', exact: true }).click();
-    await expect(pos.getByRole('heading', { name: '店內商品', exact: true })).toBeVisible();
-  }
 
-  await signIn(page, owner.username, owner.password);
+  await signInForRefill(page, owner);
   await page.goto('/pos/refill');
   await expect(page.getByRole('button', { name: new RegExp(customer.name) })).toBeVisible();
   const otherContext = await browser.newContext({ baseURL, viewport: page.viewportSize() });
   try {
     const otherPos = await otherContext.newPage();
-    await signIn(otherPos, other.username, other.password);
+    await signInForRefill(otherPos, other);
     const list = await otherPos.request.get(path);
     expect(list.ok()).toBe(true);
     expect((await list.json()).orders).toEqual([]);
@@ -316,6 +326,54 @@ test('only the original POS store can complete pickup after the same-order top-u
   );
   expect(await db.refillAuditLog.count({
     where: { refillOrderId: order.id, merchantId: owner.merchantId, action: 'refill_delivered' },
+  })).toBe(1);
+});
+
+test('POS keeps the paid NT$99 order until the customer returns with an empty jar', async ({ page }) => {
+  const { owner, customer, flavour, order } = await createPaidRefillFixture();
+  const stock = () => db.merchantRefillStock.findUniqueOrThrow({
+    where: { storeId_flavourId: { storeId: owner.storeId, flavourId: flavour.id } },
+    select: { quantity: true },
+  });
+  const confirm = page.getByRole('button', { name: '確認交付並扣除庫存', exact: true });
+  const keep = page.getByRole('button', { name: '保留下次領取', exact: true });
+  await signInForRefill(page, owner);
+  await page.goto('/pos/refill');
+  await expect(keep).toBeDisabled();
+  await page.getByRole('combobox', { name: /空罐未通過驗收的原因/ }).selectOption('not_brought');
+  await keep.click();
+  await expect(page.getByText('已保留訂單，客人下次帶合格空罐再領取。')).toBeVisible();
+  expect(await stock()).toEqual({ quantity: 1 });
+  expect(await db.refillStockTxn.count({ where: { flavourId: flavour.id } })).toBe(0);
+  const kept = await db.refillAuditLog.findFirstOrThrow({
+    where: { refillOrderId: order.id, merchantId: owner.merchantId, action: 'missing_container_keep' },
+  });
+  expect(kept.detail).toEqual({ reason: 'not_brought' });
+
+  // Reopen POS as on a later visit. The elapsed time and reservation are tested in the database suite.
+  await page.reload();
+  await expect(page.locator('p').filter({ hasText: /^顧客未帶空罐$/ })).toBeVisible();
+  await expect(page.getByText('續罐 NT$99', { exact: true })).toHaveCount(2);
+  await expect(confirm).toBeDisabled();
+  await page.getByRole('checkbox', { name: /已驗收合格空罐/ }).check();
+  await expect(confirm).toBeEnabled();
+  const [response] = await Promise.all([
+    page.waitForResponse(result => result.url().endsWith(`/refill-orders/${order.id}/complete`) &&
+      result.request().method() === 'POST'),
+    confirm.click(),
+  ]);
+  expect(response.ok()).toBe(true);
+  await expect(page.getByText('目前沒有需要店員確認交付的訂單。')).toBeVisible();
+  const completed = await db.refillOrder.findMany({
+    where: { customerId: customer.id },
+    select: { id: true, status: true, totalAmount: true, oldContainerReturnedAt: true },
+  });
+  expect(completed).toEqual([{
+    id: order.id, status: 'completed', totalAmount: 99, oldContainerReturnedAt: expect.any(Date),
+  }]);
+  expect(await stock()).toEqual({ quantity: 0 });
+  expect(await db.refillStockTxn.count({
+    where: { flavourId: flavour.id, storeId: owner.storeId, reason: 'refill_delivery', changeQty: -1 },
   })).toBe(1);
 });
 
