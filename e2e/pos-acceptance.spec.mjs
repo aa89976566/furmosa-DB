@@ -203,6 +203,98 @@ test('merchant service pages expose usable controls without creating business re
   expect(await db.restockRequest.count({ where: { merchantId } })).toBe(beforeRequests);
 });
 
+test('refill pickup is visible and deliverable only at its original store', async ({ page, browser, baseURL }) => {
+  const key = randomUUID();
+  const ownerSlug = merchantCode.toLowerCase().replace(/-/g, '_');
+  const ownerStore = await db.store.upsert({
+    where: { slug: ownerSlug },
+    update: {},
+    create: {
+      slug: ownerSlug,
+      name: merchantName,
+      secretToken: randomUUID(),
+    },
+  });
+  const otherSlug = `ci_refill_${key.replace(/-/g, '_')}`;
+  const otherStore = await db.store.create({
+    data: { slug: otherSlug, name: `CI對照店-${key}`, secretToken: randomUUID() },
+  });
+  const otherPassword = randomUUID();
+  const otherUsername = `ci-refill-${key}`;
+  await db.merchant.create({
+    data: {
+      merchantId: otherSlug,
+      name: otherStore.name,
+      users: {
+        create: { username: otherUsername, passwordHash: await bcrypt.hash(otherPassword, 10) },
+      },
+    },
+  });
+  const customer = await db.customer.create({
+    data: { customerId: `CI-REFILL-${key}`, name: `CI換罐會員-${key}`, storeId: ownerStore.id },
+  });
+  const flavour = await db.refillFlavour.create({
+    data: { code: `CI-REFILL-${key}`, name: 'CI 換罐口味', weightGrams: 20 },
+  });
+  await db.merchantRefillStock.createMany({
+    data: [ownerStore.id, otherStore.id].map(storeId => ({ storeId, flavourId: flavour.id, quantity: 1 })),
+  });
+  // A synthetic paid order exercises POS through its real login. This fixture has no LINE account or payment.
+  const order = await db.refillOrder.create({
+    data: {
+      customerId: customer.id, merchantId, requestedFlavourId: flavour.id,
+      status: 'paid_waiting_return', paidAt: new Date(), orderType: 'exchange',
+      deliveryMode: 'exchange', baseAmount: 99, totalAmount: 99,
+    },
+  });
+  const path = '/api/merchant/refill-orders';
+  const completePath = `${path}/${order.id}/complete`;
+  const delivery = { flavourId: flavour.id, quantity: 1, emptyJarConfirmed: true };
+  async function signIn(pos, user, pass) {
+    await pos.goto('/pos/login');
+    await pos.getByLabel('帳號', { exact: true }).fill(user);
+    await pos.getByLabel('密碼', { exact: true }).fill(pass);
+    await pos.getByRole('button', { name: '登入', exact: true }).click();
+    await expect(pos.getByRole('heading', { name: '店內商品', exact: true })).toBeVisible();
+  }
+
+  await signIn(page, username, password);
+  await page.goto('/pos/refill');
+  await expect(page.getByRole('button', { name: new RegExp(customer.name) })).toBeVisible();
+  const otherContext = await browser.newContext({ baseURL, viewport: page.viewportSize() });
+  try {
+    const otherPos = await otherContext.newPage();
+    await signIn(otherPos, otherUsername, otherPassword);
+    const list = await otherPos.request.get(path);
+    expect(list.ok()).toBe(true);
+    expect((await list.json()).orders).toEqual([]);
+    const attemptedDelivery = await otherPos.request.post(completePath, { data: delivery });
+    expect(attemptedDelivery.status()).toBe(404);
+    const attemptedTopup = await otherPos.request.post(`${path}/${order.id}/mark-missing-container`, {
+      data: { choice: 'topup', reason: 'not_brought' },
+    });
+    expect(attemptedTopup.status()).toBe(403);
+    expect((await db.refillOrder.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('paid_waiting_return');
+    expect(await db.refillAuditLog.count({ where: { refillOrderId: order.id } })).toBe(0);
+    expect(await db.refillStockTxn.count({ where: { flavourId: flavour.id } })).toBe(0);
+  } finally {
+    await otherContext.close();
+  }
+
+  const completed = await page.request.post(completePath, { data: delivery });
+  expect(completed.ok()).toBe(true);
+  expect(await completed.json()).toEqual({ ok: true, status: 'completed', repeated: false });
+  const stock = await db.merchantRefillStock.findMany({
+    where: { flavourId: flavour.id }, select: { storeId: true, quantity: true },
+  });
+  expect(new Map(stock.map(({ storeId, quantity }) => [storeId, quantity]))).toEqual(
+    new Map([[ownerStore.id, 0], [otherStore.id, 1]]),
+  );
+  expect(await db.refillAuditLog.count({
+    where: { refillOrderId: order.id, merchantId, action: 'refill_delivered' },
+  })).toBe(1);
+});
+
 test('merchant can review, return, complete one sale and find/export its record', async ({ page }) => {
   await page.goto('/pos/login');
   await page.getByLabel('帳號', { exact: true }).fill(username);
