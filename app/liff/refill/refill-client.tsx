@@ -6,6 +6,8 @@ import { LiffStatus } from '@/components/liff/liff-status';
 import { Button } from '@/components/ui/button';
 import { REFILL_PRICES } from '@/lib/refill/constants';
 import { getRefillOrderStep, getRefillPickupCopy, REFILL_COPY } from '@/lib/refill/copy';
+import { RefillError } from '@/lib/refill/errors';
+import { buildRefillPagePath, isRefillLineLoginExpired } from '@/lib/refill/liff-navigation';
 import { FURMOSA_OFFICIAL_LINE_CHAT_URL } from '@/lib/line/official-line';
 
 type Props = {
@@ -71,19 +73,15 @@ type Step =
   | 'success'
   | 'confirming'
   | 'view'
+  | 'reconnect'
   | 'error';
 
 export function LiffRefillClient(props: Props) {
-  const query = new URLSearchParams();
-  if (props.storeId) query.set('storeId', props.storeId);
-  if (props.orderId) query.set('orderId', props.orderId);
-  if (props.paidHint) query.set('paid', '1');
-
   return (
     <LiffShell
       liffId={props.liffId}
       title="線上預購換罐"
-      reconnectPath={query.size ? `/liff/refill?${query}` : '/liff/refill'}
+      reconnectPath={buildRefillPagePath(props)}
     >
       {({ idToken }) => <RefillFlow idToken={idToken} {...props} />}
     </LiffShell>
@@ -104,25 +102,23 @@ function RefillFlow({
   const [order, setOrder] = useState<OrderView | null>(null);
   const [busy, setBusy] = useState(false);
   const [eligibilityCheck, setEligibilityCheck] = useState(0);
+  const [reconnectOrderId, setReconnectOrderId] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<PreorderCatalog | null>(null);
   const [selectedFlavourId, setSelectedFlavourId] = useState<string | null>(null);
   const preorderAttempt = useRef<{ flavourId: string; key: string } | null>(null);
   const actionPending = useRef(false);
 
-  const restartLineLogin = useCallback(async () => {
-    const returnUrl = new URL('/liff/refill', window.location.origin);
-    if (storeId) returnUrl.searchParams.set('storeId', storeId);
-    if (orderId) returnUrl.searchParams.set('orderId', orderId);
-    if (paidHint) returnUrl.searchParams.set('paid', '1');
+  const restartLineLogin = useCallback(async (resumeOrderId = orderId) => {
+    const path = buildRefillPagePath({ storeId, orderId: resumeOrderId, paidHint });
+    const returnUrl = new URL(path, window.location.origin);
 
     try {
       const liff = (await import('@line/liff')).default;
       if (liff.isLoggedIn()) liff.logout();
-    } finally {
-      // Reload the canonical LIFF URL. LiffShell will initialize LIFF again and
-      // start a fresh LINE Login without reusing an expired OAuth code.
-      window.location.replace(returnUrl.toString());
+    } catch {
+      // Reload may still recover if LIFF could not log out.
     }
+    window.location.replace(returnUrl.toString());
   }, [storeId, orderId, paidHint]);
 
   const loadEligibility = useCallback(async () => {
@@ -137,7 +133,7 @@ function RefillFlow({
       setStep('register');
       return null;
     }
-    if (!res.ok) throw new Error(data.error ?? REFILL_COPY.genericError);
+    if (!res.ok) throw new RefillError(data.error ?? REFILL_COPY.genericError, data.code ?? '', res.status);
     setElig(data as Eligibility);
     return data as Eligibility;
   }, [idToken, storeId, appointmentId]);
@@ -150,7 +146,7 @@ function RefillFlow({
         body: JSON.stringify({ idToken }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? REFILL_COPY.genericError);
+      if (!res.ok) throw new RefillError(data.error ?? REFILL_COPY.genericError, data.code ?? '', res.status);
       setOrder(data.order as OrderView);
       return data.order as OrderView;
     },
@@ -159,6 +155,7 @@ function RefillFlow({
 
   useEffect(() => {
     let cancelled = false;
+    let lookupOrderId = orderId;
     (async () => {
       try {
         if (orderId) {
@@ -188,6 +185,7 @@ function RefillFlow({
         const openOrder = e.openOrders?.find((item) => item.status === 'awaiting_extra_payment')
           ?? e.openOrders?.find((item) => item.status === 'paid_waiting_return');
         if (openOrder) {
+          lookupOrderId = openOrder.id;
           const current = await loadOrder(openOrder.id);
           if (cancelled) return;
           if (current.status === 'awaiting_extra_payment') {
@@ -207,11 +205,7 @@ function RefillFlow({
           });
           const data = await res.json();
           if (cancelled) return;
-          if (res.status === 401 && data.code === 'LINE_TOKEN_EXPIRED') {
-            await restartLineLogin();
-            return;
-          }
-          if (!res.ok) throw new Error(data.error ?? REFILL_COPY.genericError);
+          if (!res.ok) throw new RefillError(data.error ?? REFILL_COPY.genericError, data.code ?? '', res.status);
           setCatalog(data as PreorderCatalog);
           setStep('pick_flavour');
           return;
@@ -228,6 +222,11 @@ function RefillFlow({
         }
       } catch (err) {
         if (!cancelled) {
+          if (err instanceof RefillError && isRefillLineLoginExpired(err.status, err.code)) {
+            setReconnectOrderId(lookupOrderId);
+            setStep('reconnect');
+            return;
+          }
           setError(err instanceof Error ? err.message : REFILL_COPY.genericError);
           setStep('error');
         }
@@ -236,7 +235,7 @@ function RefillFlow({
     return () => {
       cancelled = true;
     };
-  }, [orderId, paidHint, loadEligibility, loadOrder, eligibilityCheck, standalonePreorder, idToken, restartLineLogin]);
+  }, [orderId, paidHint, loadEligibility, loadOrder, eligibilityCheck, standalonePreorder, idToken]);
 
   async function preparePreorder() {
     if (!selectedFlavourId || actionPending.current) return;
@@ -257,7 +256,7 @@ function RefillFlow({
         }),
       });
       const data = await res.json();
-      if (res.status === 401 && data.code === 'LINE_TOKEN_EXPIRED') {
+      if (isRefillLineLoginExpired(res.status, data.code)) {
         await restartLineLogin();
         return;
       }
@@ -288,7 +287,7 @@ function RefillFlow({
           body: JSON.stringify({ idToken, appointmentId }),
         });
         const created = await createRes.json();
-        if (createRes.status === 401 && created.code === 'LINE_TOKEN_EXPIRED') {
+        if (isRefillLineLoginExpired(createRes.status, created.code)) {
           await restartLineLogin();
           return;
         }
@@ -303,8 +302,8 @@ function RefillFlow({
         body: JSON.stringify({ idToken }),
       });
       const pay = await payRes.json();
-      if (payRes.status === 401 && pay.code === 'LINE_TOKEN_EXPIRED') {
-        await restartLineLogin();
+      if (isRefillLineLoginExpired(payRes.status, pay.code)) {
+        await restartLineLogin(oid);
         return;
       }
       if (!payRes.ok) throw new Error(pay.error ?? REFILL_COPY.genericError);
@@ -464,8 +463,29 @@ function RefillFlow({
     );
   }
 
+  if (step === 'reconnect') {
+    return (
+      <div className="space-y-3">
+        <LiffStatus message="LINE 登入已過期，請重新連線後繼續。" variant="error" />
+        <Button type="button" onClick={() => void restartLineLogin(reconnectOrderId)}>
+          重新連線 LINE
+        </Button>
+      </div>
+    );
+  }
+
   if (step === 'error') {
-    return <LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />;
+    return (
+      <div className="space-y-3">
+        <LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />
+        <Button type="button" variant="outline" onClick={() => {
+          setStep('load');
+          setEligibilityCheck((count) => count + 1);
+        }}>
+          重新查詢
+        </Button>
+      </div>
+    );
   }
 
   if ((step === 'success' || step === 'view') && order) {
