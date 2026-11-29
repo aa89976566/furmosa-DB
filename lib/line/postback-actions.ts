@@ -84,7 +84,7 @@ async function replyShopCategory(
   page = 1,
 ) {
   try {
-    const products = await listLineShopProducts(category, { limit: 100 });
+    const products = await listLineShopProducts(category);
     await replyLineMessage(
       replyToken,
       buildShopProductMessages(category, products, { page }),
@@ -206,7 +206,7 @@ export async function handleLinePostback(
   if (action === 'shop_product') {
     const variantId = params.get('variant') ?? '';
     try {
-      const products = await listLineShopProducts('all', { limit: 100 });
+      const products = await listLineShopProducts('all');
       const product = products.find((entry) => entry.variantId === variantId);
       if (!product) {
         await replyLineMessage(replyToken, buildShopHomeMessages());
@@ -229,9 +229,10 @@ export async function handleLinePostback(
   if (action === 'shop_add') {
     const variantId = params.get('variant') ?? '';
     try {
-      const result = await addLineShopItem(lineUserId, variantId);
+      const quantity = params.get('quantity') ?? '1';
+      const result = await addLineShopItem(lineUserId, variantId, /^[1-9]\d?$/.test(quantity) ? Number(quantity) : 0);
       if (!result.ok) {
-        await replyLineMessage(replyToken, buildShopHomeMessages());
+        await replyLineText(replyToken, result.error);
         return;
       }
       if (result.status === 'locked') {

@@ -204,6 +204,8 @@ function productBubble(product: LineShopProduct) {
           type: 'text', text: product.title, size: 'md', color: BLUE,
           weight: 'bold', wrap: true, maxLines: 2,
         },
+        { type: 'text', text: product.variantTitle, size: 'sm', color: SITE_MUTED, wrap: true },
+        { type: 'text', text: `商品 ${product.variantId}`, size: 'xs', color: SITE_MUTED, wrap: true },
         {
           type: 'text', text: formatPrice(product.price), size: 'lg',
           color: BLUE, weight: 'bold',
@@ -277,7 +279,8 @@ export function buildShopProductMessages(
     styles: { body: { backgroundColor: PAPER }, footer: { backgroundColor: PAPER } },
     body: { type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '18px', contents: [
       { type: 'text', text: hasMore ? `還有更多${label}` : '接下來要去哪裡？', size: 'lg', color: BLUE, weight: 'bold', wrap: true },
-      { type: 'text', text: hasMore ? '繼續看，或先確認購物車。' : '購物車和其他分類都在這裡。', size: 'sm', color: '#5B6F86', wrap: true },
+      { type: 'text', text: '也可輸入卡片上的「商品」與編號，例如「商品 123」。', size: 'sm', color: '#5B6F86', wrap: true },
+      ...(hasMore ? [{ type: 'text', text: `下一頁可輸入「逛${{ treats: '零食', toys: '玩具', gifts: '禮品', lifestyle: '生活用品', all: '全部' }[category]} ${page + 1}」。`, size: 'sm', color: SITE_MUTED, wrap: true }] : []),
     ] },
     footer: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', paddingTop: '0px', contents: [
       { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm', action: hasMore ? {
@@ -357,6 +360,7 @@ export function buildShopProductDetailMessages(product: LineShopProduct): LineRe
             { type: 'text', text: '商品介紹', size: 'xs', color: SITE_MUTED },
             { type: 'text', text: description, size: 'sm', color: SITE_BLUE, wrap: true, maxLines: 5 },
             { type: 'separator', color: SITE_LINE, margin: 'md' },
+            { type: 'text', text: `要買 2 件可輸入「加購 ${product.variantId} 2」。`, size: 'xs', color: SITE_MUTED, wrap: true },
             {
               type: 'box', layout: 'horizontal', alignItems: 'center',
               contents: [
@@ -388,7 +392,19 @@ export function buildShopProductDetailMessages(product: LineShopProduct): LineRe
   };
   return [{
     type: 'flex', altText: `${product.title}｜商品介紹`, contents: bubble,
-    quickReply: { items: [cartQuickReply(), ...categoryQuickReplies()] },
+    quickReply: { items: [
+      ...[2, 3].map(quantity => ({
+        type: 'action' as const,
+        action: {
+          type: 'postback' as const,
+          label: `加入 ${quantity} 件`,
+          data: `jd=shop_add&variant=${encodeURIComponent(product.variantId)}&quantity=${quantity}`,
+          displayText: `加入 ${quantity} 件`,
+        },
+      })),
+      cartQuickReply(),
+      ...categoryQuickReplies(),
+    ] },
   }];
 }
 

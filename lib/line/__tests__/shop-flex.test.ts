@@ -45,7 +45,8 @@ describe('LINE hybrid shopping Flex', () => {
     assert.doesNotMatch(raw, /products\/beef-freeze-dried/);
     assert.match(raw, /"style":"primary"/);
     assert.match(raw, /"style":"secondary"/);
-    assert.doesNotMatch(raw, /100g/);
+    assert.match(raw, /100g/);
+    assert.match(raw, /商品 11/);
     assert.match(raw, /jd=shop_category&amp;category=treats|jd=shop_category&category=treats/);
     assert.doesNotMatch(raw, /"type":"message"/);
   });
@@ -84,6 +85,8 @@ describe('LINE hybrid shopping Flex', () => {
       variantId: '11', variantTitle: '45g', price: 299, available: true,
       description: '台灣雞胸肉製作，適合日常犒賞。',
     }));
+    assert.match(raw, /加購 11 2/);
+    assert.match(raw, /jd=shop_add&variant=11&quantity=2/);
     assert.match(raw, /台灣雞胸肉製作/);
     assert.match(raw, /45g/);
     assert.match(raw, /jd=shop_add/);

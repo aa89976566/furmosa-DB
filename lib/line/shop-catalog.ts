@@ -54,36 +54,35 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 
 let catalogCache: { expiresAt: number; products: LineShopProduct[] } | null = null;
 
-function firstAvailableVariant(product: ShopifyProductJson) {
-  const variants = product.variants ?? [];
-  return (
-    variants.find((variant) => variant.available !== false) ?? variants[0] ?? null
-  );
-}
-
 export function normalizeShopifyProducts(
   payload: ShopifyProductsResponse,
 ): LineShopProduct[] {
   return (payload.products ?? []).flatMap((product) => {
-    const variant = firstAvailableVariant(product);
-    if (!product.handle || !variant?.id) return [];
-    const price = Number(variant.price ?? 0);
-    if (!Number.isFinite(price) || price < 0) return [];
-    return [
-      {
-        id: String(product.id),
-        title: product.title.trim(),
-        handle: product.handle,
-        productType: product.product_type?.trim() ?? '',
-        tags: Array.isArray(product.tags) ? product.tags : [],
-        imageUrl: product.images?.[0]?.src ?? product.image?.src ?? null,
-        variantId: String(variant.id),
-        variantTitle: variant.title?.trim() || '單一規格',
+    if (!product.handle) return [];
+    const shared = {
+      id: String(product.id),
+      title: product.title.trim(),
+      handle: product.handle,
+      productType: product.product_type?.trim() ?? '',
+      tags: Array.isArray(product.tags) ? product.tags : [],
+      imageUrl: product.images?.[0]?.src ?? product.image?.src ?? null,
+      description: plainDescription(product.body_html),
+    };
+    return (product.variants ?? []).flatMap((variant) => {
+      const variantId = String(variant.id);
+      const price = Number(variant.price ?? 0);
+      if (!/^\d{1,24}$/.test(variantId) || variant.available === false || !Number.isFinite(price) || price < 0) {
+        return [];
+      }
+      const title = variant.title?.trim();
+      return [{
+        ...shared,
+        variantId,
+        variantTitle: title && title !== 'Default Title' ? title : '單一規格',
         price,
-        available: variant.available !== false,
-        description: plainDescription(product.body_html),
-      } satisfies LineShopProduct,
-    ];
+        available: true,
+      }];
+    });
   });
 }
 
@@ -151,8 +150,7 @@ export async function listLineShopProducts(
     .filter(
       (product) => product.available && productMatchesCategory(product, category),
     )
-    .sort(() => 0)
-    .slice(0, options.limit ?? 8);
+    .slice(0, options.limit);
 }
 
 export function clearLineShopCatalogCache() {
