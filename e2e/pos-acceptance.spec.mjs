@@ -203,7 +203,7 @@ test('merchant service pages expose usable controls without creating business re
   expect(await db.restockRequest.count({ where: { merchantId } })).toBe(beforeRequests);
 });
 
-test('refill pickup is visible and deliverable only at its original store', async ({ page, browser, baseURL }) => {
+test('only the original POS store can complete pickup after the same-order top-up', async ({ page, browser, baseURL }) => {
   const key = randomUUID();
   async function createPickupStore(label) {
     const name = `CI換罐${label}-${key}`;
@@ -275,9 +275,39 @@ test('refill pickup is visible and deliverable only at its original store', asyn
     await otherContext.close();
   }
 
-  const completed = await page.request.post(completePath, { data: delivery });
+  const confirmDelivery = page.getByRole('button', { name: '確認交付並扣除庫存', exact: true });
+  const topUp = page.getByRole('button', { name: '補付 NT$30', exact: true });
+  await expect(topUp).toBeDisabled();
+  await page.getByRole('combobox', { name: /空罐未通過驗收的原因/ }).selectOption('not_brought');
+  await topUp.click();
+  await expect(page.getByText('已付 NT$99・待補 NT$30', { exact: true })).toHaveCount(2);
+  await expect(confirmDelivery).toBeDisabled();
+  expect((await page.request.post(completePath, { data: delivery })).status()).toBe(409);
+  expect(await db.refillStockTxn.count({ where: { flavourId: flavour.id } })).toBe(0);
+  expect(await db.refillAuditLog.count({
+    where: { refillOrderId: order.id, merchantId: owner.merchantId, action: 'missing_container_topup' },
+  })).toBe(1);
+
+  // Load the verified callback's resulting order snapshot. The signed callback itself is covered in
+  // lib/refill/__tests__/first-jar-acceptance.test.ts. This browser test sends no payment.
+  await db.refillOrder.update({
+    where: { id: order.id, status: 'awaiting_extra_payment' },
+    data: { status: 'paid_waiting_return', deliveryMode: 'first', extraAmount: 30, totalAmount: 129 },
+  });
+  await page.reload();
+  await expect(page.getByText('已補差額・共付 NT$129', { exact: true })).toHaveCount(2);
+  await expect(page.getByRole('checkbox', { name: /已驗收合格空罐/ })).toHaveCount(0);
+  await expect(confirmDelivery).toBeEnabled();
+  const [completed] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith(completePath) && response.request().method() === 'POST'),
+    confirmDelivery.click(),
+  ]);
   expect(completed.ok()).toBe(true);
   expect(await completed.json()).toEqual({ ok: true, status: 'completed', repeated: false });
+  await expect(page.getByText('目前沒有需要店員確認交付的訂單。')).toBeVisible();
+  expect(await db.refillOrder.findUniqueOrThrow({
+    where: { id: order.id }, select: { status: true, totalAmount: true, oldContainerReturnedAt: true },
+  })).toEqual({ status: 'completed', totalAmount: 129, oldContainerReturnedAt: null });
   const stock = await db.merchantRefillStock.findMany({
     where: { flavourId: flavour.id }, select: { storeId: true, quantity: true },
   });
