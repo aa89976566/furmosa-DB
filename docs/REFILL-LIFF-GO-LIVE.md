@@ -115,4 +115,6 @@ NODE_ENV=test REFILL_SERIAL_ACCEPTANCE=1 node --import tsx --test \
   lib/refill/__tests__/first-jar-acceptance.test.ts
 ```
 
-逐案輸出預期與實際點數、原單綁定、增開銷售及門市和主倉庫存。任一條件未通過即回傳失敗。測試會保留已入帳的合成資料作為證據，請在單次使用的隔離資料庫執行。一般 CI 未開啟此選項，綠燈不代表這項驗收通過。
+逐案輸出預期與實際點數、原單綁定、增開銷售及門市和主倉庫存。任一條件未通過即回傳失敗。測試會保留已入帳的合成資料作為證據，請在單次使用的隔離資料庫執行。
+
+草稿 PR #714 的 CI 另設「Refill serial and accounting acceptance」步驟，結果與四案明細在該次執行的摘要。專項失敗時仍會執行既有建置及瀏覽器測試。一般 CI 的結論無法代替專項結果。
