@@ -75,6 +75,7 @@ type Step =
   | 'paying'
   | 'success'
   | 'confirming'
+  | 'closed'
   | 'view'
   | 'reconnect'
   | 'error';
@@ -465,6 +466,21 @@ function RefillFlow({
           </Button>
         )}
       </div>
+    );
+  }
+
+  if (step === 'closed' && order) {
+    return (
+      <section className="space-y-4">
+        <h2 className="text-lg font-semibold">
+          {order.status === 'cancelled' ? '這筆換罐訂單已取消' : '這筆換罐訂單已逾期'}
+        </h2>
+        <p className="text-sm text-muted-foreground">如需確認付款或取罐資訊，請提供訂單編號給匠寵客服。</p>
+        <Row label="訂單編號" value={order.id.slice(0, 8).toUpperCase()} />
+        <Button asChild className="min-h-12 w-full">
+          <a href={FURMOSA_OFFICIAL_LINE_CHAT_URL}>回 LINE 聯絡匠寵</a>
+        </Button>
+      </section>
     );
   }
 

@@ -761,3 +761,10 @@ test('an order link offers retry after confirmed failure and waits for unresolve
   assert.equal(getRefillOrderStep('awaiting_extra_payment', false), 'topup');
   assert.equal(getRefillOrderStep('awaiting_extra_payment', true), 'confirming');
 });
+
+test('a cancelled or expired order stops payment polling even with a paid return hint', () => {
+  assert.equal(getRefillOrderStep('cancelled', true), 'closed');
+  assert.equal(getRefillOrderStep('expired', true), 'closed');
+  assert.equal(getRefillOrderStep('cancelled', false), 'closed');
+  assert.equal(getRefillOrderStep('expired', false), 'closed');
+});
