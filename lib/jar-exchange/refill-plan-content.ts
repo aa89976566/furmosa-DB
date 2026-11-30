@@ -95,7 +95,7 @@ export const REFILL_INTRO_COPY = {
   ctaStores: '查看合作店',
 } as const;
 
-/** LINE 對外介紹用的三款換罐內容；不參與 SKU、庫存或資格判斷。 */
+/** 換罐計畫三款品項與展示資料。預購另查原店的換罐庫存與預留量。 */
 export const REFILL_INTRO_PRODUCTS = [
   {
     name: '棒棒牛',
