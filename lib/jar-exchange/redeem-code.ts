@@ -22,6 +22,7 @@ export type RedeemJarCodeResult =
 export async function redeemJarCode(
   customerId: string,
   codeRaw: string,
+  refillOrderId?: string,
 ): Promise<RedeemJarCodeResult> {
   const code = normalizeJarCode(codeRaw);
   if (!code) return { ok: false, error: '請輸入序號', status: 400 };
@@ -52,12 +53,49 @@ export async function redeemJarCode(
         if (row.status === 'expired') throw new JarExchangeError('序號已過期', 409);
 
         const paidRefills = await findCompletedPaidRefillsBySerial(tx, row.code);
-        const [refill] = paidRefills;
+        let [refill] = paidRefills;
         if (paidRefills.length > 1 || (refill && refill.customerId !== customerId)) {
           throw new JarExchangeError('序號無法登錄，請核對後再試或聯絡門市。', 409);
         }
 
-        const resolvedMerchantId = resolveJarCodeMerchantId(
+        let orderMerchantId: string | undefined;
+        if (refillOrderId) {
+          const order = await tx.refillOrder.findFirst({
+            where: { id: refillOrderId, customerId, status: 'completed' },
+            select: { id: true, merchantId: true, paidAt: true, newContainerSerial: true },
+          });
+          if (!order) throw new JarExchangeError('找不到可登錄新罐的訂單', 404);
+          if (order.newContainerSerial || refill) {
+            throw new JarExchangeError('這筆訂單或序號已有登錄紀錄', 409);
+          }
+          if (!order.paidAt || (row.issuedMerchantId && row.issuedMerchantId !== order.merchantId)) {
+            throw new JarExchangeError('序號無法登錄，請核對後再試或聯絡門市。', 409);
+          }
+          const bound = await tx.refillOrder.updateMany({
+            where: { id: order.id, newContainerSerial: null, status: 'completed' },
+            data: { newContainerSerial: code },
+          });
+          if (!bound.count) throw new JarExchangeError('這筆訂單已有登錄紀錄', 409);
+          const matches = await findCompletedPaidRefillsBySerial(tx, code);
+          if (matches.length !== 1 || matches[0].id !== order.id) {
+            throw new JarExchangeError('序號無法登錄，請核對後再試或聯絡門市。', 409);
+          }
+          [refill] = matches;
+          orderMerchantId = order.merchantId;
+        } else if (!refill) {
+          const unregisteredPickup = await tx.refillOrder.findFirst({
+            where: {
+              customerId, status: 'completed', paidAt: { not: null }, newContainerSerial: null,
+              OR: [{ appointmentId: null }, { pointsAwardedAt: { not: null } }],
+            },
+            select: { id: true },
+          });
+          if (unregisteredPickup) {
+            throw new JarExchangeError('請從 LINE 的換罐完成通知開啟原單，再點「登錄新罐」。', 409);
+          }
+        }
+
+        const resolvedMerchantId = orderMerchantId ?? resolveJarCodeMerchantId(
           row.issuedMerchantId,
           attributedMerchantId,
         );
@@ -108,6 +146,7 @@ export async function redeemJarCode(
           balanceAfter: ledger.balanceAfter,
           code,
           ledgerId: ledger.id,
+          linkedRefill: Boolean(refill),
           jarCodeId: row.id,
           resolvedMerchantId,
         };
@@ -117,7 +156,7 @@ export async function redeemJarCode(
 
     // 營收單是可由換罐序號冪等補建的衍生紀錄，不能阻塞會員收到核銷結果。
     // recordJarExchangeSaleOnRedeem 已以序號檢查既有單，重送不會重複入帳。
-    runAfterReply(
+    if (!result.linkedRefill) runAfterReply(
       recordJarExchangeSaleOnRedeem(
         customerId,
         result.jarCodeId,
