@@ -11,7 +11,7 @@ describe('LINE refill introduction Flex', () => {
     const json = JSON.stringify(messages[0]);
     assert.match(
       json,
-      /https:\/\/hq\.furmosa\.com\/line\/refill\/intro-products\.jpg/,
+      /https:\/\/hq\.furmosa\.com\/line\/refill\/intro-products\.png/,
     );
     assert.match(json, /\"hero\"/);
     assert.match(json, /\"type\":\"image\"/);

@@ -378,7 +378,7 @@ describe('換罐說明', () => {
     assert.match(raw, /"text":"開始換罐"/);
     assert.match(raw, /"type":"image"/);
     assert.match(raw, /"hero"/);
-    assert.match(raw, /https:\/\/hq\.furmosa\.com\/line\/refill\/intro-products\.jpg/);
+    assert.match(raw, /https:\/\/hq\.furmosa\.com\/line\/refill\/intro-products\.png/);
     assert.doesNotMatch(raw, /dialogue-bg-nose-v3\.jpg/);
     assert.doesNotMatch(raw, /7 種|每兩週|菜菜雞/);
   });
