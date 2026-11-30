@@ -34,8 +34,8 @@ npm run refill:seed-test
 | `ECPAY_HASH_KEY` | HashKey |
 | `ECPAY_HASH_IV` | HashIV |
 | `ECPAY_PAYMENT_URL` | Stage 或正式 AIO URL |
-| `ECPAY_RETURN_URL` | 可選；預設 `{APP_URL}/api/payments/ecpay/return` |
-| `ECPAY_ORDER_RESULT_URL` | 可選；預設 `{APP_URL}/api/payments/ecpay/callback` |
+| `ECPAY_RETURN_URL` | 顧客瀏覽器回跳；送出時對應綠界 `OrderResultURL`。預設 `{APP_URL}/api/payments/ecpay/return` |
+| `ECPAY_ORDER_RESULT_URL` | 伺服器付款通知；送出時對應綠界 `ReturnURL`。預設 `{APP_URL}/api/payments/ecpay/callback` |
 | `NEXT_PUBLIC_APP_URL` | 公開網域（組 return／callback 用） |
 | `WAITING_FOR_JAR_RESERVATION_DAYS` | 忘帶罐保留天數（預設 14） |
 
@@ -50,10 +50,12 @@ npm run refill:seed-test
 
 ## 綠界設定
 
-1. 使用 Stage 金鑰驗證 CheckMacValue  
-2. OrderResultURL（Server）：`https://<domain>/api/payments/ecpay/callback`  
-3. Client 導回：`https://<domain>/api/payments/ecpay/return`  
-4. **付款真相以 callback 為準**；前端僅 polling 狀態  
+1. 隔離環境使用 Stage 金鑰驗證 CheckMacValue，並核對下列網址皆指向同一測試環境。
+2. 綠界 `ReturnURL` 接收伺服器付款通知，指向 `https://<domain>/api/payments/ecpay/callback`。
+3. 綠界 `OrderResultURL` 接收顧客瀏覽器送回的付款結果，指向 `https://<domain>/api/payments/ecpay/return`，再導回 LINE 原單。
+4. 綠界 `ClientBackURL` 是「返回商店」連結。顧客可回到同一張原單查詢，付款狀態依後端紀錄顯示。
+
+欄位定義可參考[綠界全方位金流付款文件](https://developers.ecpay.com.tw/2864/)。
 
 ## Migration
 
