@@ -5,7 +5,6 @@ import { prisma } from '@/lib/prisma';
 import { PageHeader } from '@/components/shared/page-header';
 import { SectionCard } from '@/components/shared/section-card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import {
   Table,
   TableBody,
@@ -16,8 +15,7 @@ import {
 } from '@/components/ui/table';
 import { StatusBadge } from '@/components/shared/status-badge';
 import { formatCurrency, formatDateTime, formatNumber } from '@/lib/format';
-import { productCategoryLabel } from '@/lib/labels';
-import { ArrowLeft, Layers } from 'lucide-react';
+import { Layers } from 'lucide-react';
 import { ProductForm } from './product-form';
 import { updateProduct, deleteProduct } from '../actions';
 import { PriceTierManager } from './price-tier-manager';
@@ -26,8 +24,8 @@ import { summarizeVariations } from '@/lib/product-variations';
 import { getCurrentUser } from '@/lib/auth';
 import { inventoryUnit } from '@/lib/inventory/workbench';
 import { OperatorProductStock } from './operator-product-stock';
-import { ShopifyProductPushForm } from '@/components/products/shopify-product-push-form';
-import { productPushFingerprint } from '@/lib/shopify/product-push';
+import { ProductDetailLayout, ProductDetailSave } from './product-detail-layout';
+import { resolvePurchaseSource } from '@/lib/products/purchase-source';
 
 export const dynamic = 'force-dynamic';
 
@@ -128,7 +126,6 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
     />;
   }
 
-  const totalOnHand = (product.productCategory === 'JAR_EXCHANGE' ? product.inventorySourceProduct?.inventoryBalances.filter(b => b.warehouse.code === 'WH-MAIN') ?? [] : product.inventoryBalances).reduce((sum, b) => sum + b.quantity, 0);
   const recipeTiers = product.productCategory === 'JAR_EXCHANGE'
     ? product.priceTiers.filter(tier => tier.bundleComponents.length > 0)
     : [];
@@ -140,48 +137,61 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
     && product.inventoryBalances.length === 0
     && product.inventoryTransactions.length === 0;
 
-  const statusLabel =
-    product.status === 'active' ? '上架' : product.status === 'draft' ? '草稿' : '下架';
+  const source = resolvePurchaseSource(product.notes, product.vendor?.notes);
+  const activeTiers = variations.filter(tier => tier.status === 'active');
+  const costs = [...new Set(activeTiers.map(tier => tier.cost))];
+  const settlement = costs.length === 1 && costs[0] != null ? formatCurrency(costs[0]) : costs.length > 1 ? '依規格' : variations.length ? '—' : formatCurrency(product.cost);
+  const wearable = variations.length > 0 && variations.every(tier => / \/ (?:XS|S|M|L|XL|XXL|2XL|3XL)$/.test(tier.variantName ?? ''));
+  const wearSizes = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL'];
+  const wearRows = wearable ? variations.map(tier => {
+    const [style, size] = tier.variantName!.split(/ \/ (?=[^/]+$)/);
+    return { tier, style, size };
+  }).sort((a, b) => (a.tier.sku ?? '').replace(/-[^-]+$/, '').localeCompare((b.tier.sku ?? '').replace(/-[^-]+$/, ''))
+    || a.style.localeCompare(b.style, 'zh-TW') || wearSizes.indexOf(a.size) - wearSizes.indexOf(b.size)) : [];
 
   return (
     <>
-      <PageHeader
-        title={product.name}
-        description={
-          <span className="flex flex-wrap items-center gap-2">
-            {product.sourceSku ? (
-              <span className="font-mono font-semibold">{product.sourceSku}</span>
-            ) : (
-              <span className="font-mono font-semibold">{product.sku}</span>
-            )}
-            <span className="text-muted-foreground">·</span>
-            <span className="font-mono text-xs text-muted-foreground">HQ {product.sku}</span>
-            <span className="font-mono text-xs text-muted-foreground">{product.productId}</span>
-            <Badge variant="secondary">{productCategoryLabel[product.category]}</Badge>
-            <Badge variant="info">可變商品</Badge>
-            <Badge variant={product.status === 'active' ? 'success' : 'muted'}>{statusLabel}</Badge>
-          </span>
-        }
-        actions={
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/products">
-              <ArrowLeft className="mr-1 h-4 w-4" />
-              返回列表
-            </Link>
-          </Button>
-        }
-      />
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 sm:p-6">
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <SummaryChip label="規格" value={`${formatNumber(variationSummary.count)} 個`} />
-          <SummaryChip label="售價" value={product.productCategory === 'JAR_EXCHANGE' ? refillPriceLabel() : variationSummary.priceRange} />
-          {product.productCategory === 'JAR_EXCHANGE'
-            ? <SummaryChip label="來源庫存" value={recipeTiers.length ? '依配方扣原料' : product.inventorySourceProduct ? `${formatNumber(totalOnHand)}g` : '尚未設定'} />
-            : <SummaryChip label="庫存" value={variantInventory.length ? "依香氣分別記帳" : formatNumber(totalOnHand)} />}
-        </div>
-
+      <ProductDetailLayout count={variationSummary.count}
+        header={<header className="mb-5 sm:mb-7">
+          <nav aria-label="麵包屑" className="text-sm text-muted-foreground">
+            <Link className="font-medium text-foreground hover:underline" href="/products">商品</Link>
+            <span className="px-2">/</span>{product.productId}
+          </nav>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <h1 className="min-w-0 break-words text-2xl font-bold tracking-tight sm:text-3xl xl:text-4xl">{product.name}</h1>
+            <ProductDetailSave />
+          </div>
+        </header>}
+        summary={<dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card p-3 sm:px-4 sm:py-5"><dt className="text-sm text-muted-foreground">供應商</dt><dd className="min-w-0 break-words font-medium">
+            {product.vendor ? <Link className="hover:underline" href={`/vendors/${product.vendor.id}`}>{product.vendor.name}</Link> : '—'}
+          </dd></div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card p-3 sm:px-4 sm:py-5"><dt className="text-sm text-muted-foreground">貨源</dt><dd className="flex min-w-0 flex-wrap items-center gap-2">
+            {source.isLine && <span className="font-semibold">LINE</span>}
+            {source.url ? <Button asChild size="sm" variant="outline"><a href={source.url} target="_blank" rel="noopener noreferrer">{source.isLine ? '開啟 LINE' : '前往購買'}</a></Button>
+              : <span className="text-sm text-muted-foreground">連結待填</span>}
+          </dd></div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card p-3 sm:px-4 sm:py-5"><dt className="text-sm text-muted-foreground">售價</dt><dd className="min-w-0 break-words font-medium">{product.productCategory === 'JAR_EXCHANGE' ? refillPriceLabel() : variations.length ? variationSummary.priceRange : formatCurrency(product.price)}</dd></div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card p-3 sm:px-4 sm:py-5"><dt className="text-sm text-muted-foreground">{product.vendor?.supplierConsignmentEnabled ? '每件結算' : '成本'}</dt><dd className="min-w-0 break-words font-medium">{settlement}</dd></div>
+        </dl>}
+        variants={<div className="space-y-5">
         {variantInventory.length > 0 ? <VariantInventoryTable rows={variantInventory} /> : null}
 
+        {wearable && <div className="overflow-hidden rounded-lg border bg-card">
+          <Table>
+            <TableHeader className="bg-muted"><TableRow className="border-border">
+              <TableHead>款式</TableHead><TableHead>尺寸</TableHead><TableHead>售價</TableHead>
+              <TableHead>{product.vendor?.supplierConsignmentEnabled ? '每件結算' : '成本'}</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>{wearRows.map(({ tier, style, size }) => <TableRow key={tier.id}>
+              <TableCell>{style}{tier.status !== 'active' && <span className="ml-2 text-xs text-muted-foreground">停用</span>}</TableCell>
+              <TableCell>{size}</TableCell><TableCell>{formatCurrency(tier.price)}</TableCell>
+              <TableCell>{tier.cost == null ? '—' : formatCurrency(tier.cost)}</TableCell>
+            </TableRow>)}</TableBody>
+          </Table>
+        </div>}
+        <details open={!wearable}>
+          <summary className="cursor-pointer text-sm font-semibold">管理規格</summary>
         <div
           id="product-variants"
           className="scroll-mt-28 rounded-2xl target:ring-4 target:ring-foreground/10"
@@ -201,15 +211,14 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
             />
           </SectionCard>
         </div>
-
-        <SectionCard
-          title="基本資料"
-          description="只保留日常需要修改的內容"
-          contentClassName="pt-6"
-        >
+        </details>
+        </div>}
+        information={<>
+        <section aria-label="基本資料" className="rounded-lg border border-border bg-card p-4 sm:p-5">
           <ProductForm
             key={`${product.id}:${product.updatedAt.toISOString()}:${product.commercialTermsVersion ?? 0}`}
             layout="studio"
+            formId="hq-product-details"
             productType="variable"
             product={{
               id: product.id,
@@ -245,17 +254,7 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
             saveAction={updateProduct}
             deleteAction={deleteProduct}
           />
-        </SectionCard>
-
-        {user?.role === 'admin' ? <SectionCard title="同步至 Shopify" description="使用 HQ 已儲存的販售規格">
-          <ShopifyProductPushForm productId={product.id}
-            fingerprint={productPushFingerprint({ id: product.id, status: product.status, productCategory: product.productCategory,
-              priceTiers: product.priceTiers.map(t => ({ id: t.id, status: t.status, sku: t.sku, shopifySku: t.shopifySku,
-                shopifyVariantId: t.shopifyVariantId, weightGrams: t.weightGrams, price: t.price, cost: t.cost,
-                unit: t.unit, unitQty: t.unitQty, inventoryPolicy: t.inventoryPolicy })) })}
-            disabled={process.env.HQ_SHOPIFY_PRODUCT_PUSH_ENABLED !== 'true'}
-            reason={process.env.HQ_SHOPIFY_PRODUCT_PUSH_ENABLED !== 'true' ? '反向同步尚未啟用。' : undefined} />
-        </SectionCard> : null}
+        </section>
 
         <details className="group rounded-2xl border bg-card">
           <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 font-semibold">
@@ -270,6 +269,7 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
             </p>
             {product.vendor ? (
               <VendorInfoCard
+                productNotes={product.notes}
                 vendor={{
                   id: product.vendor.id,
                   vendorId: product.vendor.vendorId,
@@ -369,17 +369,9 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
           </Table>
           </div>
         </details>
-      </div>
+        </>}
+      />
     </>
-  );
-}
-
-function SummaryChip({ label, value }: { label: string; value: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1.5">
-      <span className="text-muted-foreground">{label}</span>
-      <strong className="font-semibold tabular-nums">{value}</strong>
-    </span>
   );
 }
 
