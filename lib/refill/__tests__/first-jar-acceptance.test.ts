@@ -1,7 +1,9 @@
+import 'next/dist/server/node-environment-baseline';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
+import { NextRequest } from 'next/server';
 import { refillPickupView } from '@/lib/pos/refill-view';
 import { getRefillOrderStep, getRefillPickupCopy } from '@/lib/refill/copy';
 import { selectRefillOrderToResume } from '@/lib/refill/liff-navigation';
@@ -46,6 +48,7 @@ async function verifyPreorder(
   process.env.NEXT_PUBLIC_APP_URL = 'https://return.invalid';
   const key = randomUUID();
   const lineUserId = `U${key.replaceAll('-', '')}`;
+  const idToken = `refill-test-${key}`;
   const lineSecret = 'refill-ci-fake-line-secret';
   process.env.LINE_CHANNEL_SECRET = lineSecret;
   process.env.LINE_LIFF_ID_REFILL = '1234567890-refilltest';
@@ -54,6 +57,14 @@ async function verifyPreorder(
   const lineReplies: { replyToken: string; messages: { type: string; text?: string; altText?: string }[] }[] = [];
   const outbound = t.mock.method(globalThis, 'fetch', async (url: unknown, init?: RequestInit) => {
     assert.equal(init?.method, 'POST');
+    if (url === 'https://api.line.me/oauth2/v2.1/verify') {
+      const tokenParams = new URLSearchParams(String(init?.body));
+      assert.equal(tokenParams.get('client_id'), '1234567890');
+      if (tokenParams.get('id_token') !== idToken) {
+        return Response.json({ error_description: 'invalid id token' }, { status: 400 });
+      }
+      return Response.json({ sub: lineUserId });
+    }
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer refill-ci-fake-line-token');
     assert.equal(typeof init?.body, 'string');
     const body = JSON.parse(init?.body as string);
@@ -569,7 +580,7 @@ async function verifyPreorder(
   const runtime = globalThis as typeof globalThis & Record<symbol, unknown>;
   const previousContext = runtime[requestContext];
   runtime[requestContext] = { get: () => ({ waitUntil: (task: Promise<unknown>) => tasks.push(task) }) };
-  const registrations: Awaited<ReturnType<typeof redeemJarCode>>[] = [];
+  let registration: { code: string; pointsEarned: number; balanceAfter: number } | undefined;
   try {
     if (prelinkSerialFixture) {
       const rejected = { ok: false, error: '序號無法登錄，請核對後再試或聯絡門市。', status: 409 };
@@ -597,13 +608,13 @@ async function verifyPreorder(
       assert.equal(tasks.length, 0, 'Rejecting a known serial must not schedule a standalone sale');
     }
     const { POST: lineWebhook } = await import('@/app/api/line/webhook/route');
-    function sendTypedSerial(attempt: 'original' | 'repeat' | 'before-binding') {
+    function sendLineText(attempt: string, message: string) {
       const body = JSON.stringify({ events: [{
         type: 'message',
         webhookEventId: `${key}-${attempt}`,
         replyToken: `${key}-${attempt}`,
         source: { type: 'user', userId: lineUserId },
-        message: { type: 'text', text: newSerial, id: `${key}-${attempt}` },
+        message: { type: 'text', text: message, id: `${key}-${attempt}` },
       }] });
       return lineWebhook(new Request('https://return.invalid/api/line/webhook', {
         method: 'POST',
@@ -611,8 +622,37 @@ async function verifyPreorder(
         body,
       }));
     }
+    function sendTypedSerial(attempt: 'original' | 'repeat' | 'before-binding') {
+      return sendLineText(attempt, newSerial);
+    }
     await withSimulatedExternalEffects(async () => {
       if (!prelinkSerialFixture) {
+        if (scenario === 'first') {
+          const customerModel = prisma.customer;
+          const findFirst = customerModel.findFirst;
+          let lookupAttempts = 0;
+          customerModel.findFirst = () => {
+            lookupAttempts++;
+            throw new Error('Temporary lookup failure in the isolated test');
+          };
+          try {
+            for (const [index, [message, retry]] of [
+              ['開始換罐', '開始換罐'],
+              ['我的會員', '我的會員'],
+              ['罐庫', '我的會員'],
+              ['查點數', '我的會員'],
+            ].entries()) {
+              assert.equal((await sendLineText(`lookup-failed-${index}`, message)).status, 200);
+              for (const task of tasks) await task;
+              assert.deepEqual(lineReplies.shift()?.messages, [{
+                type: 'text', text: `暫時無法查詢會員資料。請稍後再傳「${retry}」。`,
+              }]);
+            }
+            assert.equal(lookupAttempts, 4);
+          } finally {
+            customerModel.findFirst = findFirst;
+          }
+        }
         await sendTypedSerial('before-binding');
         for (const task of tasks) await task;
         assert.equal(lineReplies.shift()?.messages[0]?.text, '請從 LINE 的換罐完成通知開啟原單，再點「登錄新罐」。');
@@ -623,10 +663,48 @@ async function verifyPreorder(
             ok: false, error: '找不到可登錄新罐的訂單', status: 404,
           });
         }
-        registrations.push(...await Promise.all([
-          redeemJarCode(customerId, newSerial, orderId),
-          redeemJarCode(customerId, newSerial, orderId),
-        ]));
+        const { POST: registerJar } = await import('@/app/api/refill/orders/[id]/register-jar/route');
+        const { createRequestStoreForAPI } = await import('next/dist/server/async-storage/request-store');
+        const { createWorkStore } = await import('next/dist/server/async-storage/work-store');
+        const { workAsyncStorage } = await import('next/dist/server/app-render/work-async-storage.external');
+        const { workUnitAsyncStorage } = await import('next/dist/server/app-render/work-unit-async-storage.external');
+        const { getImplicitTags } = await import('next/dist/server/lib/implicit-tags');
+        const page = '/api/refill/orders/[id]/register-jar/route';
+        const pathname = `/api/refill/orders/${orderId}/register-jar`;
+        const implicitTags = await getImplicitTags(page, { pathname }, null);
+        function registerFromLiff(token: string) {
+          const request = new NextRequest(`https://return.invalid${pathname}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ idToken: token, code: newSerial }),
+          });
+          // Provide the request context used by next/headers in the real route.
+          const requestStore = createRequestStoreForAPI(request, { pathname }, implicitTags, undefined, undefined);
+          const workStore = createWorkStore({
+            page,
+            buildId: 'refill-acceptance',
+            previouslyRevalidatedTags: [],
+            renderOpts: {
+              supportsDynamicResponse: true,
+              experimental: { cacheComponents: false, authInterrupts: false },
+              waitUntil: (task) => { tasks.push(task); },
+              onClose: () => {},
+              onAfterTaskError: undefined,
+            },
+          });
+          return workAsyncStorage.run(workStore, () =>
+            workUnitAsyncStorage.run(requestStore, () =>
+              registerJar(request, { params: Promise.resolve({ id: orderId }) })));
+        }
+        assert.equal((await registerFromLiff('')).status, 401);
+        assert.equal((await registerFromLiff('invalid-test-token')).status, 401);
+        assert.equal(await prisma.jarCode.count({ where: { id: newJarId, status: 'unused' } }), 1);
+        const attempts = await Promise.all([registerFromLiff(idToken), registerFromLiff(idToken)]);
+        const [accepted, duplicate] = attempts.sort((left, right) => left.status - right.status);
+        assert.equal(accepted.status, 200);
+        assert.equal(duplicate.status, 409);
+        registration = await accepted.json();
+        assert.equal(registration?.code, newSerial);
       }
       const receipts = await Promise.all([
         sendTypedSerial('original'), sendTypedSerial('repeat'), sendTypedSerial('original'),
@@ -676,7 +754,10 @@ async function verifyPreorder(
   const paidPayments = beforeReplays.paymentOrders.filter(payment => payment.status === 'paid' && payment.provider === 'ecpay');
   const [pickupReplay, ...paymentReplays] = await withSimulatedExternalEffects(() => Promise.all([
     completeRefillDelivery(delivery),
-    ...paidPayments.map(payment => sendCallback(payment.amount, payment.merchantTradeNo)),
+    ...paidPayments.flatMap(payment => [
+      sendCallback(payment.amount, payment.merchantTradeNo),
+      sendCallback(payment.amount, payment.merchantTradeNo, '0'),
+    ]),
   ] as const));
   const afterReplays = await readSettlement();
   const { original, ledger, sales, storeMoves, remainingStock, hqStock } = afterReplays;
@@ -685,18 +766,17 @@ async function verifyPreorder(
   const expectedAward = 0;
   const successfulRegistrations = lineReplies.filter(reply =>
     reply.messages.some(message => message.type === 'flex' && message.altText?.startsWith('存罐成功')));
-  const successfulOrderRegistrations = registrations.filter(reply => reply.ok);
   const registrationPointsMatch = prelinkSerialFixture
     ? successfulRegistrations[0]?.messages.some(message => message.altText === `存罐成功 +${expectedAward}`) === true
       && successfulRegistrations[0]?.messages.some(message => message.text?.includes(`罐庫點數：${expectedPoints}`)) === true
-    : successfulOrderRegistrations[0]?.pointsEarned === expectedAward && successfulOrderRegistrations[0]?.balanceAfter === expectedPoints;
+    : registration?.pointsEarned === expectedAward && registration.balanceAfter === expectedPoints;
+  const registrationCount = successfulRegistrations.length + Number(Boolean(registration));
   const results = {
     originalOrderLinked: original.newContainerSerial === newSerial,
     points: actualPoints === expectedPoints
       && registrationPointsMatch
       && ledger.some(row => row.balanceAfter === expectedPoints),
-    oneSerialRegistration: successfulRegistrations.length + successfulOrderRegistrations.length === 1
-      && (prelinkSerialFixture || registrations.some(reply => !reply.ok && reply.status === 409))
+    oneSerialRegistration: registrationCount === 1
       && lineReplies.some(reply => reply.messages.some(message => message.text === '序號已使用')),
     oneReplyPerWebhookEvent: lineReplies.length === 2
       && lineReplies.some(reply => reply.replyToken === `${key}-original`)
@@ -710,7 +790,7 @@ async function verifyPreorder(
     noAdditionalSale: sales.length === 0,
     shopStockDeductedOnce: storeMoves === 1 && remainingStock.quantity === 0,
     hqStockUnchanged: hqStock.quantity === 100,
-    latePaymentCallbacksAcknowledged: paymentReplays.length === (topup && !storeTopup ? 2 : 1)
+    latePaymentCallbacksAcknowledged: paymentReplays.length === (topup && !storeTopup ? 4 : 2)
       && paymentReplays.every(response => response === '1|OK'),
     latePosDeliveryWasReplay: pickupReplay.repeated === true,
     settledStateUnchanged: isDeepStrictEqual(afterReplays, beforeReplays),
@@ -720,7 +800,7 @@ async function verifyPreorder(
     scenario, prelinkSerialFixture, previousPosAward, newSerial, orderId, expectedPoints, actualPoints,
     sameStoreOtherMemberRejected: prelinkSerialFixture ? true : null,
     conflictingOriginalsRejected: prelinkSerialFixture && scenario === 'keep' ? true : null,
-    successfulRegistrations: successfulRegistrations.length + successfulOrderRegistrations.length, sales, hqGrams: hqStock.quantity, results,
+    successfulRegistrations: registrationCount, sales, hqGrams: hqStock.quantity, results,
   }));
   assert.deepEqual(Object.entries(results).filter(([, passed]) => !passed).map(([name]) => name), [],
     'Original order, points, revenue and inventory must agree after LINE registration');
@@ -754,4 +834,11 @@ test('an order link offers retry after confirmed failure and waits for unresolve
   assert.equal(getRefillOrderStep('payment_failed', false), 'confirm_preorder');
   assert.equal(getRefillOrderStep('awaiting_extra_payment', false), 'topup');
   assert.equal(getRefillOrderStep('awaiting_extra_payment', true), 'confirming');
+});
+
+test('a cancelled or expired order stops payment polling even with a paid return hint', () => {
+  assert.equal(getRefillOrderStep('cancelled', true), 'closed');
+  assert.equal(getRefillOrderStep('expired', true), 'closed');
+  assert.equal(getRefillOrderStep('cancelled', false), 'closed');
+  assert.equal(getRefillOrderStep('expired', false), 'closed');
 });

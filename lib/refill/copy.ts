@@ -61,6 +61,9 @@ export function getRefillPickupCopy(order: {
 
 export function getRefillOrderStep(status: string, paidHint: boolean) {
   switch (status) {
+    case 'cancelled':
+    case 'expired':
+      return 'closed';
     case 'payment_failed':
       return 'confirm_preorder';
     case 'draft':

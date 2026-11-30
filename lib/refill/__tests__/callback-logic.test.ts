@@ -249,4 +249,43 @@ describe('ecpay callback duplicate payment guard', () => {
       payload: { refillOrderId: 'refill-paid' },
     });
   });
+
+  it('keeps a payment and its order paid when failure reads an older pending snapshot', async () => {
+    process.env.ECPAY_MERCHANT_ID = 'test-late-failure';
+    process.env.ECPAY_HASH_KEY = 'test-late-failure-key';
+    process.env.ECPAY_HASH_IV = 'test-late-failure-iv';
+    process.env.NEXT_PUBLIC_APP_URL = 'https://app.example.test';
+
+    const audits: Array<{ detail: { applied: boolean } }> = [];
+    const transaction = {
+      paymentOrder: {
+        updateMany: async ({ where }: { where: unknown }) => {
+          assert.deepEqual(where, { id: 'payment-1', status: 'pending' });
+          return { count: 0 };
+        },
+        update: () => assert.fail('The failure callback must not overwrite a newer paid state'),
+      },
+      refillOrder: {
+        update: () => assert.fail('The paid order must not regress'),
+        updateMany: () => assert.fail('The paid order must not regress'),
+      },
+      refillAuditLog: {
+        create: async ({ data }: { data: { detail: { applied: boolean } } }) => { audits.push(data); },
+      },
+    };
+    (prisma.paymentOrder as unknown as { findUnique: () => Promise<unknown> }).findUnique =
+      async () => ({
+        id: 'payment-1', refillOrderId: 'order-1', purpose: 'refill', status: 'pending', provider: 'ecpay',
+        refillOrder: { status: 'payment_pending' },
+      });
+    (prisma as unknown as {
+      $transaction: (fn: (tx: typeof transaction) => Promise<unknown>) => Promise<unknown>;
+    }).$transaction = (fn) => fn(transaction);
+    const notice = { MerchantTradeNo: 'CI-LATE-FAILURE', TradeNo: 'CI-TRADE', RtnCode: '0', TradeAmt: '99' };
+    assert.deepEqual(await handleEcpayCallback({
+      ...notice,
+      CheckMacValue: generateCheckMacValue(notice, 'test-late-failure-key', 'test-late-failure-iv'),
+    }), { ack: '1|OK', updated: false, reason: 'failed' });
+    assert.deepEqual(audits.map(({ detail }) => detail.applied), [false]);
+  });
 });

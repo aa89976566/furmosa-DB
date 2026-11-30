@@ -76,6 +76,7 @@ type Step =
   | 'paying'
   | 'success'
   | 'confirming'
+  | 'closed'
   | 'view'
   | 'reconnect'
   | 'error';
@@ -171,6 +172,11 @@ function RefillFlow({
         body: JSON.stringify({ idToken, code: jarSerial }),
       });
       const data = await res.json();
+      if (isRefillLineLoginExpired(res.status, data.code)) {
+        setReconnectOrderId(order.id);
+        setStep('reconnect');
+        return;
+      }
       if (!res.ok) throw new Error(data.error ?? '登錄失敗，請稍後重試。');
       setOrder({ ...order, newContainerSerial: data.code });
       setJarFeedback({ text: data.pointsEarned ? `本次入 ${data.pointsEarned} 點，累積 ${data.balanceAfter} 點。` : '新罐已登錄，本次不計點。', error: false });
@@ -440,9 +446,13 @@ function RefillFlow({
     );
     return (
       <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">先完成會員註冊，就能繼續換罐</p>
-        <Button asChild className="w-full min-h-[48px]">
-          <a href={`/liff/register?return=${returnTo}`}>先去註冊</a>
+        <p className="text-sm text-muted-foreground">目前的 LINE 帳號查不到換罐會員資料。</p>
+        <p className="text-sm text-muted-foreground">已註冊的會員，請用原先綁定的 LINE 帳號重新連線。</p>
+        <Button type="button" className="w-full min-h-[48px]" onClick={() => void restartLineLogin()}>
+          已註冊，重新連線 LINE
+        </Button>
+        <Button asChild variant="outline" className="w-full min-h-[48px]">
+          <a href={`/liff/register?return=${returnTo}`}>首次使用，註冊會員</a>
         </Button>
       </div>
     );
@@ -464,6 +474,21 @@ function RefillFlow({
           </Button>
         )}
       </div>
+    );
+  }
+
+  if (step === 'closed' && order) {
+    return (
+      <section className="space-y-4">
+        <h2 className="text-lg font-semibold">
+          {order.status === 'cancelled' ? '這筆換罐訂單已取消' : '這筆換罐訂單已逾期'}
+        </h2>
+        <p className="text-sm text-muted-foreground">如需確認付款或取罐資訊，請提供訂單編號給匠寵客服。</p>
+        <Row label="訂單編號" value={order.id.slice(0, 8).toUpperCase()} />
+        <Button asChild className="min-h-12 w-full">
+          <a href={FURMOSA_OFFICIAL_LINE_CHAT_URL}>回 LINE 聯絡匠寵</a>
+        </Button>
+      </section>
     );
   }
 

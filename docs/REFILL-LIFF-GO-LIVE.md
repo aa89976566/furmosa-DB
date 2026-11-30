@@ -34,8 +34,8 @@ npm run refill:seed-test
 | `ECPAY_HASH_KEY` | HashKey |
 | `ECPAY_HASH_IV` | HashIV |
 | `ECPAY_PAYMENT_URL` | Stage 或正式 AIO URL |
-| `ECPAY_RETURN_URL` | 可選；預設 `{APP_URL}/api/payments/ecpay/return` |
-| `ECPAY_ORDER_RESULT_URL` | 可選；預設 `{APP_URL}/api/payments/ecpay/callback` |
+| `ECPAY_RETURN_URL` | 顧客瀏覽器回跳；送出時對應綠界 `OrderResultURL`。預設 `{APP_URL}/api/payments/ecpay/return` |
+| `ECPAY_ORDER_RESULT_URL` | 伺服器付款通知；送出時對應綠界 `ReturnURL`。預設 `{APP_URL}/api/payments/ecpay/callback` |
 | `NEXT_PUBLIC_APP_URL` | 公開網域（組 return／callback 用） |
 | `WAITING_FOR_JAR_RESERVATION_DAYS` | 忘帶罐保留天數（預設 14） |
 
@@ -50,10 +50,12 @@ npm run refill:seed-test
 
 ## 綠界設定
 
-1. 使用 Stage 金鑰驗證 CheckMacValue  
-2. OrderResultURL（Server）：`https://<domain>/api/payments/ecpay/callback`  
-3. Client 導回：`https://<domain>/api/payments/ecpay/return`  
-4. **付款真相以 callback 為準**；前端僅 polling 狀態  
+1. 隔離環境使用 Stage 金鑰驗證 CheckMacValue，並核對下列網址皆指向同一測試環境。
+2. 綠界 `ReturnURL` 接收伺服器付款通知，指向 `https://<domain>/api/payments/ecpay/callback`。
+3. 綠界 `OrderResultURL` 接收顧客瀏覽器送回的付款結果，指向 `https://<domain>/api/payments/ecpay/return`，再導回 LINE 原單。
+4. 綠界 `ClientBackURL` 是「返回商店」連結。顧客可回到同一張原單查詢，付款狀態依後端紀錄顯示。
+
+欄位定義可參考[綠界全方位金流付款文件](https://developers.ecpay.com.tw/2864/)。
 
 ## Migration
 
@@ -174,3 +176,9 @@ NODE_ENV=test REFILL_SERIAL_ACCEPTANCE=1 node --import tsx --test \
 - 顧客可線上付 NT$30。店員也可從同一筆原單先選店家現金代收，收到現金後按確認。已有另一個補款嘗試時先查核結果。
 - 只有已確認的店家現金代收會列入店家應回匯。線上補款顯示為匠寵已收。每筆紀錄依原單店家和台北時間結算期間歸屬。
 - 預購限棒棒牛、棒棒雞、脆脆鴨，實際顯示按原取罐店的可用換罐庫存和預留量。上線前須在隔離環境核對三款口味與實機 LINE 原單登錄。
+
+### 付款成功後收到較晚的失敗回呼
+
+失敗回呼以資料庫當下的待付款狀態為準。付款完成後抵達的失敗通知只寫入稽核，保留原單、付款與通知狀態。
+
+隔離驗收以四案的新序號完成交付和 LINE 登錄，再對每筆已付款款項重送原本的成功回呼及模擬失敗回呼。補差額案分別重送 NT$99 和 NT$30。核對原單、點數、庫存、付款紀錄與交付通知均未改動。

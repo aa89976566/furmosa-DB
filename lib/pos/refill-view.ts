@@ -134,11 +134,6 @@ export function parseRefillLookupQuery(raw: string): ParsedRefillLookup {
   const value = normalizeRefillLookupInput(raw);
   if (!value) return { kind: 'unknown', value };
 
-  const digits = value.replace(/\D/g, '');
-  if (/^\d{8}$/.test(digits)) {
-    return { kind: 'serial', value: digits };
-  }
-
   const display = value.toUpperCase().replace(/^#/, '');
   const displayMatch = /^RFP-(\d{6})-([A-Z0-9]{4})$/.exec(display);
   if (displayMatch) {
@@ -148,6 +143,11 @@ export function parseRefillLookupQuery(raw: string): ParsedRefillLookup {
       yymmdd: displayMatch[1],
       suffix: displayMatch[2],
     };
+  }
+
+  const digits = value.replace(/\D/g, '');
+  if (/^\d{8}$/.test(digits)) {
+    return { kind: 'serial', value: digits };
   }
 
   if (/^[a-z0-9]{20,}$/i.test(value)) {

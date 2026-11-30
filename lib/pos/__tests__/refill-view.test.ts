@@ -43,6 +43,16 @@ describe('refill lookup parse', () => {
     const id = parseRefillLookupQuery('clxyzabcdefghijklmnopqrst');
     assert.equal(id.kind, 'id');
   });
+
+  it('preserves a display order number when it contains exactly eight digits', () => {
+    const formatted = formatRefillOrderNo('order-a1b2', new Date(2026, 10, 30));
+    assert.deepEqual(parseRefillLookupQuery(formatted), {
+      kind: 'display',
+      value: '#RFP-261130-A1B2',
+      yymmdd: '261130',
+      suffix: 'A1B2',
+    });
+  });
 });
 
 describe('refill staff view', () => {
