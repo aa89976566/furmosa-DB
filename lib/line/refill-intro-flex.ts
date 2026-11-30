@@ -25,7 +25,7 @@ const INTRO_THEME = {
 } as const;
 
 const REFILL_INTRO_HERO_URL =
-  'https://hq.furmosa.com/line/refill/intro-products.jpg';
+  'https://hq.furmosa.com/line/refill/intro-products.png';
 
 type FlexComponent = Record<string, unknown>;
 
