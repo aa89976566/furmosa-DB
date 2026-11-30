@@ -5,7 +5,7 @@ import { toRefillHttp } from '@/lib/refill/errors';
 
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: Request, props: { params: Promise<{ id: string }> | { id: string } }) {
+export async function POST(req: Request, props: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await props.params;
     const body = await req.json();
