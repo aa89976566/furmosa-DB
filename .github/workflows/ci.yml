@@ -77,7 +77,7 @@ jobs:
         run: npm test
 
       - name: Refill points with a pre-linked fixture (draft PR only)
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.head_ref == 'codex/709-refill-order-readers'
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft && (github.head_ref == 'codex/709-refill-order-readers' || github.head_ref == 'codex/refill-dual-topup')
         timeout-minutes: 3
         env:
           NODE_ENV: test
@@ -85,7 +85,7 @@ jobs:
         run: node --import tsx --test lib/refill/__tests__/first-jar-acceptance.test.ts
 
       - name: Refill serial and accounting acceptance (draft PR only)
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.head_ref == 'codex/709-refill-order-readers'
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft && (github.head_ref == 'codex/709-refill-order-readers' || github.head_ref == 'codex/refill-dual-topup')
         timeout-minutes: 3
         env:
           NODE_ENV: test

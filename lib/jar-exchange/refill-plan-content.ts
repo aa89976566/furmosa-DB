@@ -58,7 +58,7 @@ export const REFILL_PLAN_FAQ: RefillPlanFaqItem[] = [
   {
     id: 'how-points',
     question: '如何集點？',
-    answer: '首罐不計點；交回完整空罐並完成到店換罐後，每罐累積 1 點。',
+    answer: '首罐與續罐完成領取後，每罐累積 1 點。',
   },
   {
     id: 'ten-points',
@@ -84,18 +84,18 @@ export const REFILL_INTRO_COPY = {
   pointsHeadline: '到店換罐，每罐累積 1 點',
   pointsReward: '集滿 10 點，兌換 NT$200 店家折價券',
   notes: [
-    '首罐不計點；交回完整空罐、完成換罐後才入點',
+    '首罐與續罐完成領取後，各累積 1 點',
     '點數與折價券限同一間店家使用',
     '棒棒牛、脆脆鴨含鴨肉；棒棒雞不含鴨',
   ] as const,
   altText:
-    '換罐計畫｜第一罐 NT$129，不用帶空罐；吃完帶完整空罐回原店，棒棒牛、棒棒雞、脆脆鴨可依供應口味用 NT$99 續罐。完成到店換罐每罐累積 1 點，集滿 10 點兌換 NT$200 店家折價券（首罐不計點）。',
+    '換罐計畫｜第一罐 NT$129，不用帶空罐；吃完帶完整空罐回原店，棒棒牛、棒棒雞、脆脆鴨可依供應口味用 NT$99 續罐。首罐與續罐完成領取後，每罐累積 1 點，集滿 10 點兌換 NT$200 店家折價券。',
   ctaStart: '線上預購換罐',
   ctaFlavours: '看本期口味',
   ctaStores: '查看合作店',
 } as const;
 
-/** LINE 對外介紹用的三款換罐內容；不參與 SKU、庫存或資格判斷。 */
+/** 換罐計畫三款品項與展示資料。預購另查原店的換罐庫存與預留量。 */
 export const REFILL_INTRO_PRODUCTS = [
   {
     name: '棒棒牛',

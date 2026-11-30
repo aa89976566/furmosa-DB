@@ -97,6 +97,7 @@ describe('ecpay callback duplicate payment guard', () => {
         id: 'payment-loser',
         refillOrderId: 'refill-1',
         purpose: 'refill',
+        provider: 'ecpay',
         amount: 129,
         status: 'pending',
         refillOrder: {
@@ -172,6 +173,7 @@ describe('ecpay callback duplicate payment guard', () => {
         id: 'payment-paid',
         refillOrderId: 'refill-paid',
         purpose: 'refill',
+        provider: 'ecpay',
         amount: 129,
         status: 'pending',
         refillOrder: {
@@ -273,7 +275,7 @@ describe('ecpay callback duplicate payment guard', () => {
     };
     (prisma.paymentOrder as unknown as { findUnique: () => Promise<unknown> }).findUnique =
       async () => ({
-        id: 'payment-1', refillOrderId: 'order-1', purpose: 'refill', status: 'pending',
+        id: 'payment-1', refillOrderId: 'order-1', purpose: 'refill', status: 'pending', provider: 'ecpay',
         refillOrder: { status: 'payment_pending' },
       });
     (prisma as unknown as {

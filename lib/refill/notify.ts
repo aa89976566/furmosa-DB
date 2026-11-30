@@ -3,7 +3,6 @@ import { pushLineMessages } from '@/lib/line/push';
 import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
 import { getPointsBalance } from '@/lib/jar-exchange/points';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
-import { refillDeliveryRequiresEmptyJar } from '@/lib/refill/constants';
 import type { LinePushMessage } from '@/lib/line/push';
 
 function refillProgressUrl(orderId: string): string | null {
@@ -81,17 +80,11 @@ export async function notifyRefillCompleted(refillOrderId: string, pointsAwarded
     `領取店家｜${order.merchant.name}`,
   ];
 
-  const canRegister = order.appointmentId === null && !order.newContainerSerial;
+  const canRegister = Boolean(order.paidAt && !order.newContainerSerial);
   const registrationUrl = canRegister ? refillProgressUrl(order.id) : null;
-  if (!refillDeliveryRequiresEmptyJar(order)) {
-    lines.push('本次取罐不計點。');
-  } else if (pointsAwarded) {
+  if (pointsAwarded) {
     const balance = await getPointsBalance(prisma, order.customer.id);
     lines.push(`這次 +1 點，目前有 ${balance} 點`);
-  } else {
-    lines.push(canRegister
-      ? '登錄新罐後會入 1 點。'
-      : '拿到新罐後，把罐底 8 位數字傳給我就會自動入點');
   }
 
   if (canRegister) {

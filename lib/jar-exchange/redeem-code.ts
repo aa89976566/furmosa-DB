@@ -61,7 +61,7 @@ export async function redeemJarCode(
         let orderMerchantId: string | undefined;
         if (refillOrderId) {
           const order = await tx.refillOrder.findFirst({
-            where: { id: refillOrderId, customerId, appointmentId: null, status: 'completed' },
+            where: { id: refillOrderId, customerId, status: 'completed' },
             select: { id: true, merchantId: true, paidAt: true, newContainerSerial: true },
           });
           if (!order) throw new JarExchangeError('找不到可登錄新罐的訂單', 404);
@@ -84,7 +84,10 @@ export async function redeemJarCode(
           orderMerchantId = order.merchantId;
         } else if (!refill) {
           const unregisteredPickup = await tx.refillOrder.findFirst({
-            where: { customerId, appointmentId: null, status: 'completed', paidAt: { not: null }, newContainerSerial: null },
+            where: {
+              customerId, status: 'completed', paidAt: { not: null }, newContainerSerial: null,
+              OR: [{ appointmentId: null }, { pointsAwardedAt: { not: null } }],
+            },
             select: { id: true },
           });
           if (unregisteredPickup) {

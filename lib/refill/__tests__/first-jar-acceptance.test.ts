@@ -16,11 +16,12 @@ const options = { skip: !databaseUrl && 'Requires a dedicated loopback PostgreSQ
 
 async function verifyPreorder(
   t: TestContext,
-  scenario: 'first' | 'exchange' | 'topup' | 'keep',
+  scenario: 'first' | 'exchange' | 'topup' | 'store_topup' | 'keep',
   previousPosAward = false,
 ) {
   const isExchange = scenario !== 'first';
-  const topup = scenario === 'topup';
+  const storeTopup = scenario === 'store_topup';
+  const topup = scenario === 'topup' || storeTopup;
   const orderType = isExchange ? 'exchange' : 'first';
   const amount = isExchange ? 99 : 129;
   const database = new URL(databaseUrl!);
@@ -87,7 +88,7 @@ async function verifyPreorder(
   const { prisma } = await import('@/lib/prisma');
   const { createRefillOrder, getRefillEligibility, getRefillOrderForCustomer } = await import('@/lib/refill/service');
   const { getRefillPreorderCatalog } = await import('@/lib/refill/preorder-catalog');
-  const { completeRefillDelivery, listMerchantRefillOrders, markMissingContainer } = await import('@/lib/refill/merchant');
+  const { completeRefillDelivery, listMerchantRefillOrders, markMissingContainer, recordMerchantRefillTopup } = await import('@/lib/refill/merchant');
   const { initiateRefillPayment } = await import('@/lib/refill/payment');
   const { generateJarCode } = await import('@/lib/jar-exchange/codes');
   const { redeemJarCode } = await import('@/lib/jar-exchange/redeem-code');
@@ -149,7 +150,7 @@ async function verifyPreorder(
   await prisma.$transaction([
     prisma.merchant.create({ data: { id: merchantId, merchantId, name: storeName, types: ['jar_exchange'] } }),
     prisma.store.create({ data: { id: storeId, slug: merchantId.replaceAll('-', '_'), name: storeName, secretToken: key } }),
-    prisma.refillFlavour.create({ data: { id: flavourId, code: flavourId, name: '首罐驗收測試口味', weightGrams: 20 } }),
+    prisma.refillFlavour.create({ data: { id: flavourId, code: flavourId, name: scenario === 'first' ? '棒棒牛' : topup ? '脆脆鴨' : '棒棒雞', weightGrams: 20 } }),
     prisma.customer.create({ data: { id: customerId, customerId, name: '首罐驗收測試會員', storeId, lineUserId: null } }),
     prisma.merchantRefillStock.create({ data: { storeId, flavourId, quantity: 1 } }),
   ]);
@@ -340,50 +341,97 @@ async function verifyPreorder(
     await assert.rejects(completeRefillDelivery({ ...delivery, emptyJarConfirmed: true }), { code: 'INVALID_STATUS' });
 
     const topupRequest = { orderId, customerId, purpose: 'extra_topup' as const };
-    const [extraCheckout, retryCheckout] = await withSimulatedExternalEffects(() => Promise.all([
-      initiateRefillPayment(topupRequest),
-      initiateRefillPayment(topupRequest),
-    ]));
-    assert.equal(extraCheckout.checkout.fields.TotalAmount, '30');
-    assert.equal(extraCheckout.paymentOrderId, retryCheckout.paymentOrderId);
-    assert.equal(extraCheckout.merchantTradeNo, retryCheckout.merchantTradeNo);
-    const backUrl = new URL(extraCheckout.checkout.fields.ClientBackURL);
-    assert.equal(backUrl.searchParams.get('orderId'), orderId);
-    const backResponse = await browserBack(new Request(backUrl));
-    assert.equal(backResponse.status, 303);
-    assert.equal(backResponse.headers.get('location'), `https://return.invalid/liff/refill?orderId=${orderId}`);
-    assert.equal((await getRefillOrderForCustomer(orderId, customerId)).status, 'awaiting_extra_payment');
+    const merchantTopup = { orderId, merchantId, actorId };
+    if (storeTopup) {
+      await assert.rejects(recordMerchantRefillTopup({ ...merchantTopup, merchantId: otherMerchantId, action: 'reserve' }), { code: 'ORDER_NOT_FOUND' });
+      await assert.rejects(recordMerchantRefillTopup({ ...merchantTopup, action: 'confirm' }), { code: 'TOPUP_NOT_RESERVED' });
+      const reservations = await Promise.all([
+        recordMerchantRefillTopup({ ...merchantTopup, action: 'reserve' }),
+        recordMerchantRefillTopup({ ...merchantTopup, action: 'reserve' }),
+      ]);
+      assert.deepEqual(reservations.map(result => result.repeated).sort(), [false, true]);
+      await assert.rejects(withSimulatedExternalEffects(() => initiateRefillPayment(topupRequest)), { code: 'TOPUP_PAYMENT_REVIEW_REQUIRED' });
+      await assert.rejects(completeRefillDelivery(delivery), { code: 'INVALID_STATUS' });
+      const payments = await Promise.all([
+        recordMerchantRefillTopup({ ...merchantTopup, action: 'confirm' }),
+        recordMerchantRefillTopup({ ...merchantTopup, action: 'confirm' }),
+      ]);
+      assert.deepEqual(payments.map(result => result.repeated).sort(), [false, true]);
+      const cash = await prisma.paymentOrder.findMany({
+        where: { refillOrderId: orderId, purpose: 'extra_topup' },
+        select: { provider: true, status: true, amount: true },
+      });
+      assert.deepEqual(cash, [{ provider: 'store_cash', status: 'paid', amount: 30 }]);
+      const { classifyPaymentOrder, summarizeStoreLedger } = await import('@/lib/pos/store-ledger');
+      const entry = classifyPaymentOrder({
+        ...cash[0], id: 'cash-fixture', purpose: 'extra_topup', paidAt: new Date(), createdAt: new Date(),
+        refillOrderId: orderId, refillDisplay: orderId, refillOrderType: 'exchange', customerId,
+        customerName: '測試會員', jarSerial: oldSerial, storeId,
+      });
+      assert.ok(entry);
+      assert.equal(summarizeStoreLedger([entry]).storeOwesFurmosa, 30);
+    } else {
+      const [extraCheckout, retryCheckout] = await withSimulatedExternalEffects(() => Promise.all([
+        initiateRefillPayment(topupRequest),
+        initiateRefillPayment(topupRequest),
+      ]));
+      await assert.rejects(recordMerchantRefillTopup({ ...merchantTopup, action: 'reserve' }), { code: 'TOPUP_PAYMENT_REVIEW_REQUIRED' });
+      assert.equal(extraCheckout.checkout.fields.TotalAmount, '30');
+      assert.equal(extraCheckout.paymentOrderId, retryCheckout.paymentOrderId);
+      assert.equal(extraCheckout.merchantTradeNo, retryCheckout.merchantTradeNo);
+      const backUrl = new URL(extraCheckout.checkout.fields.ClientBackURL);
+      assert.equal(backUrl.searchParams.get('orderId'), orderId);
+      const backResponse = await browserBack(new Request(backUrl));
+      assert.equal(backResponse.status, 303);
+      assert.equal(backResponse.headers.get('location'), `https://return.invalid/liff/refill?orderId=${orderId}`);
+      assert.equal((await getRefillOrderForCustomer(orderId, customerId)).status, 'awaiting_extra_payment');
 
-    assert.equal(await sendCallback(29, extraCheckout.merchantTradeNo), '0|AmountError');
-    await assert.rejects(completeRefillDelivery(delivery), { code: 'INVALID_STATUS' });
-    const pending = await getRefillOrderForCustomer(orderId, customerId);
-    assert.equal(pending.totalAmount, 99);
-    assert.equal(pending.status, 'awaiting_extra_payment');
-    const pendingPosOrder = (await listMerchantRefillOrders(merchantId)).find((order) => order.id === orderId);
-    assert.ok(pendingPosOrder);
-    const pendingPosPickup = refillPickupView(pendingPosOrder);
-    assert.equal(pendingPosPickup.priceLabel, '已付 NT$99・待補 NT$30');
-    assert.equal(pendingPosPickup.canFulfill, false);
-    const held = await prisma.jarCode.findUniqueOrThrow({ where: { id: oldJarId } });
-    assert.equal(held.lockedByRefillOrderId, orderId);
+      assert.equal(await sendCallback(29, extraCheckout.merchantTradeNo), '0|AmountError');
+      await assert.rejects(completeRefillDelivery(delivery), { code: 'INVALID_STATUS' });
+      const pending = await getRefillOrderForCustomer(orderId, customerId);
+      assert.equal(pending.totalAmount, 99);
+      assert.equal(pending.status, 'awaiting_extra_payment');
+      const pendingPosOrder = (await listMerchantRefillOrders(merchantId)).find((order) => order.id === orderId);
+      assert.ok(pendingPosOrder);
+      const pendingPosPickup = refillPickupView(pendingPosOrder);
+      assert.equal(pendingPosPickup.priceLabel, '已付 NT$99・待補 NT$30');
+      assert.equal(pendingPosPickup.canFulfill, false);
+      const held = await prisma.jarCode.findUniqueOrThrow({ where: { id: oldJarId } });
+      assert.equal(held.lockedByRefillOrderId, orderId);
 
-    assert.deepEqual(await Promise.all([
-      sendCallback(30, extraCheckout.merchantTradeNo),
-      sendCallback(30, extraCheckout.merchantTradeNo),
-    ]), ['1|OK', '1|OK']);
-    const browserFields = {
-      MerchantID: 'refill-ci', MerchantTradeNo: extraCheckout.merchantTradeNo,
-      TradeNo: `synthetic-${extraCheckout.merchantTradeNo}`,
-      RtnCode: '1', TradeAmt: '30', CustomField1: orderId,
-    };
-    const returnResponse = await browserResult(new Request(extraCheckout.checkout.fields.OrderResultURL, {
-      method: 'POST',
-      body: new URLSearchParams({
-        ...browserFields, CheckMacValue: generateCheckMacValue(browserFields, hashKey, hashIV),
-      }),
-    }));
-    assert.equal(returnResponse.status, 303);
-    assert.equal(returnResponse.headers.get('location'), `https://return.invalid/liff/refill?orderId=${orderId}&paid=1`);
+      assert.deepEqual(await Promise.all([
+        sendCallback(30, extraCheckout.merchantTradeNo),
+        sendCallback(30, extraCheckout.merchantTradeNo),
+      ]), ['1|OK', '1|OK']);
+      const browserFields = {
+        MerchantID: 'refill-ci', MerchantTradeNo: extraCheckout.merchantTradeNo,
+        TradeNo: `synthetic-${extraCheckout.merchantTradeNo}`,
+        RtnCode: '1', TradeAmt: '30', CustomField1: orderId,
+      };
+      const returnResponse = await browserResult(new Request(extraCheckout.checkout.fields.OrderResultURL, {
+        method: 'POST',
+        body: new URLSearchParams({
+          ...browserFields, CheckMacValue: generateCheckMacValue(browserFields, hashKey, hashIV),
+        }),
+      }));
+      assert.equal(returnResponse.status, 303);
+      assert.equal(returnResponse.headers.get('location'), `https://return.invalid/liff/refill?orderId=${orderId}&paid=1`);
+    }
+    const { loadStoreLedger } = await import('@/lib/pos/load-store-ledger');
+    const { buildTaipeiRefillSummaryRange } = await import('@/lib/refill/merchant-dashboard');
+    const periodStart = buildTaipeiRefillSummaryRange().monthStartedAt;
+    const periodEnd = new Date();
+    const [ownLedger, otherLedger] = await Promise.all([
+      loadStoreLedger({ merchantId, periodStart, periodEnd }),
+      loadStoreLedger({ merchantId: otherMerchantId, periodStart, periodEnd }),
+    ]);
+    const ownTopup = ownLedger.entries.filter(entry =>
+      entry.relatedOrderId === orderId && entry.transactionType === 'EMPTY_JAR_SURCHARGE');
+    assert.equal(ownTopup.length, 1);
+    assert.equal(ownTopup[0].amount, 30);
+    assert.equal(ownTopup[0].paymentCollector, storeTopup ? 'STORE' : 'FURMOSA');
+    assert.equal(ownTopup[0].fundDirection, storeTopup ? 'STORE_TO_FURMOSA' : 'NO_SETTLEMENT');
+    assert.equal(otherLedger.entries.some(entry => entry.relatedOrderId === orderId), false);
     const pickup = await getRefillOrderForCustomer(orderId, customerId);
     assert.equal(pickup.id, orderId);
     assert.equal(pickup.totalAmount, 129);
@@ -405,7 +453,7 @@ async function verifyPreorder(
   assert.ok(posOrder);
   const posPickup = refillPickupView(posOrder);
   const expectedPosPrice = {
-    first: '首罐 NT$129', exchange: '續罐 NT$99', keep: '續罐 NT$99', topup: '已補差額・共付 NT$129',
+    first: '首罐 NT$129', exchange: '續罐 NT$99', keep: '續罐 NT$99', topup: '已補差額・共付 NT$129', store_topup: '已補差額・共付 NT$129',
   };
   assert.equal(posPickup.priceLabel, expectedPosPrice[scenario]);
   assert.equal(posPickup.canFulfill, true);
@@ -426,7 +474,7 @@ async function verifyPreorder(
       { ok: false, error: '序號已使用', status: 409 },
     ]);
   }
-  assert.equal(await prisma.memberPointsLedger.count({ where: { customerId } }), 0);
+  assert.equal(await prisma.memberPointsLedger.count({ where: { customerId, sourceType: 'refill_completed', sourceRefId: orderId, pointsChange: 1 } }), 1);
   const completed = await getRefillOrderForCustomer(orderId, customerId);
   assert.equal(completed.status, 'completed');
   assert.equal(getRefillOrderStep(completed.status, false), 'success');
@@ -461,7 +509,7 @@ async function verifyPreorder(
   assert.deepEqual(movements, [{ changeQty: -1, quantityAfter: 0, reason: 'refill_delivery' }]);
   assert.equal(await prisma.refillAuditLog.count({
     where: { refillOrderId: orderId, action: 'ecpay_payment_paid' },
-  }), topup ? 2 : 1);
+  }), topup && !storeTopup ? 2 : 1);
   const deliveryAudit = await prisma.refillAuditLog.findMany({
     where: { refillOrderId: orderId, action: 'refill_delivered' },
     select: { actorId: true, merchantId: true, detail: true },
@@ -470,9 +518,7 @@ async function verifyPreorder(
   assert.equal(deliveryAudit[0].actorId, delivery.actorId);
   assert.equal(deliveryAudit[0].merchantId, merchantId);
   assert.equal((deliveryAudit[0].detail as { emptyJarConfirmed: boolean }).emptyJarConfirmed, isExchange && !topup);
-  const pointsInstruction = isExchange && !topup
-    ? '登錄新罐後會入 1 點。'
-    : '本次取罐不計點。';
+  const pointsInstruction = '這次 +1 點，目前有 1 點';
   assert.equal(outbound.mock.callCount(), 1);
   assert.deepEqual(linePushes, [[{
     type: 'text',
@@ -525,11 +571,8 @@ async function verifyPreorder(
     });
   }
   if (previousPosAward) {
-    const { appendPointsLedger } = await import('@/lib/jar-exchange/points');
-    // Match the legacy POS award on an order whose historical award timestamp is missing.
-    await prisma.$transaction(tx => appendPointsLedger(tx, {
-      customerId, sourceType: 'refill_completed', sourceRefId: orderId, pointsChange: 1,
-    }));
+    // Model an existing award ledger entry whose historical timestamp is missing.
+    await prisma.refillOrder.update({ where: { id: orderId }, data: { pointsAwardedAt: null } });
   }
 
   const tasks: Promise<unknown>[] = [];
@@ -708,7 +751,7 @@ async function verifyPreorder(
   }
 
   const beforeReplays = await readSettlement();
-  const paidPayments = beforeReplays.paymentOrders.filter(payment => payment.status === 'paid');
+  const paidPayments = beforeReplays.paymentOrders.filter(payment => payment.status === 'paid' && payment.provider === 'ecpay');
   const [pickupReplay, ...paymentReplays] = await withSimulatedExternalEffects(() => Promise.all([
     completeRefillDelivery(delivery),
     ...paidPayments.flatMap(payment => [
@@ -718,9 +761,9 @@ async function verifyPreorder(
   ] as const));
   const afterReplays = await readSettlement();
   const { original, ledger, sales, storeMoves, remainingStock, hqStock } = afterReplays;
-  const expectedPoints = isExchange && !topup ? 1 : 0;
+  const expectedPoints = 1;
   const actualPoints = ledger.reduce((total, row) => total + row.pointsChange, 0);
-  const expectedAward = previousPosAward ? 0 : expectedPoints;
+  const expectedAward = 0;
   const successfulRegistrations = lineReplies.filter(reply =>
     reply.messages.some(message => message.type === 'flex' && message.altText?.startsWith('存罐成功')));
   const registrationPointsMatch = prelinkSerialFixture
@@ -738,7 +781,7 @@ async function verifyPreorder(
     oneReplyPerWebhookEvent: lineReplies.length === 2
       && lineReplies.some(reply => reply.replyToken === `${key}-original`)
       && lineReplies.some(reply => reply.replyToken === `${key}-repeat`),
-    noDuplicatePoints: ledger.length === (previousPosAward ? 2 : 1)
+    noDuplicatePoints: ledger.length === 2
       && ledger.filter(row => row.pointsChange !== 0).length <= 1,
     ledgerMatchesOriginal: expectedPoints > 0
       ? ledger.some(row => row.sourceType === 'refill_completed' && row.sourceRefId === orderId && row.pointsChange === 1)
@@ -747,7 +790,7 @@ async function verifyPreorder(
     noAdditionalSale: sales.length === 0,
     shopStockDeductedOnce: storeMoves === 1 && remainingStock.quantity === 0,
     hqStockUnchanged: hqStock.quantity === 100,
-    latePaymentCallbacksAcknowledged: paymentReplays.length === (topup ? 4 : 2)
+    latePaymentCallbacksAcknowledged: paymentReplays.length === (topup && !storeTopup ? 4 : 2)
       && paymentReplays.every(response => response === '1|OK'),
     latePosDeliveryWasReplay: pickupReplay.repeated === true,
     settledStateUnchanged: isDeepStrictEqual(afterReplays, beforeReplays),
@@ -769,6 +812,8 @@ test('NT$99 exchange: a reserved LINE jar and confirmed physical return permit o
   options, (t) => verifyPreorder(t, 'exchange'));
 test('NT$30 top-up: the original order remains blocked until one additional payment is recorded',
   options, (t) => verifyPreorder(t, 'topup'));
+test('NT$30 store top-up: reserves the original order, records cash once and posts store settlement',
+  options, (t) => verifyPreorder(t, 'store_topup'));
 test('later pickup: keep the paid NT$99 order and reserved stock until the customer returns with the empty jar',
   options, (t) => verifyPreorder(t, 'keep'));
 test('an existing POS point on the linked original order is not awarded again by LINE',

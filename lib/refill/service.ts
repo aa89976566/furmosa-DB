@@ -12,7 +12,7 @@ import { isBookableForRefill } from '@/lib/refill/eligibility';
 import { RefillError } from '@/lib/refill/errors';
 import { writeRefillAudit } from '@/lib/refill/audit';
 import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
-import { getRefillPreorderCatalog } from '@/lib/refill/preorder-catalog';
+import { getRefillPreorderCatalog, REFILL_PREORDER_FLAVOUR_NAMES } from '@/lib/refill/preorder-catalog';
 import { assertTransition } from '@/lib/refill/transitions';
 
 /**
@@ -505,7 +505,7 @@ export async function createRefillOrder(input: {
         `;
         const stock = locked[0] ? await tx.merchantRefillStock.findUnique({
           where: { id: locked[0].id },
-          select: { quantity: true, isAvailable: true, flavour: { select: { isActive: true } } },
+          select: { quantity: true, isAvailable: true, flavour: { select: { isActive: true, name: true } } },
         }) : null;
         const reserved = await tx.refillOrder.count({
           where: {
@@ -515,7 +515,8 @@ export async function createRefillOrder(input: {
             status: { in: REFILL_STOCK_RESERVATION_STATUSES },
           },
         });
-        if (!stock?.isAvailable || !stock.flavour.isActive || reserved >= stock.quantity) {
+        if (!stock?.isAvailable || !stock.flavour.isActive ||
+            !REFILL_PREORDER_FLAVOUR_NAMES.some(name => name === stock.flavour.name) || reserved >= stock.quantity) {
           throw new RefillError('這個口味目前已預訂完，請重新選擇。', 'INSUFFICIENT_STOCK', 409);
         }
       }
@@ -624,7 +625,7 @@ export function serializeOrder(order: {
     status: string;
     serviceName: string;
   } | null;
-  payments?: { id: string; purpose: string; amount: number; status: string; merchantTradeNo: string }[];
+  payments?: { id: string; purpose: string; amount: number; status: string; merchantTradeNo: string; provider?: string }[];
 }) {
   return {
     id: order.id,
@@ -647,6 +648,8 @@ export function serializeOrder(order: {
     missingContainerNote: order.missingContainerNote,
     paidAt: order.paidAt?.toISOString() ?? null,
     completedAt: order.completedAt?.toISOString() ?? null,
-    payments: order.payments ?? [],
+    payments: (order.payments ?? []).map(({ id, purpose, amount, status, merchantTradeNo, provider }) => ({
+      id, purpose, amount, status, merchantTradeNo, provider,
+    })),
   };
 }
