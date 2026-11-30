@@ -41,6 +41,7 @@ jobs:
       DIRECT_URL: postgresql://ci:ci@127.0.0.1:5432/ci
       INVENTORY_TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
       JAR_EXCHANGE_TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+      REFILL_TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
       AUTH_SECRET: ci-only-not-a-production-secret
       NEXT_PUBLIC_APP_URL: http://localhost:3000
     steps:
@@ -74,6 +75,39 @@ jobs:
         env:
           NODE_ENV: test
         run: npm test
+
+      - name: Refill points with a pre-linked fixture (draft PR only)
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.head_ref == 'codex/709-refill-order-readers'
+        timeout-minutes: 3
+        env:
+          NODE_ENV: test
+          REFILL_SERIAL_ACCEPTANCE: linked-fixture
+        run: node --import tsx --test lib/refill/__tests__/first-jar-acceptance.test.ts
+
+      - name: Refill serial and accounting acceptance (draft PR only)
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.head_ref == 'codex/709-refill-order-readers'
+        timeout-minutes: 3
+        env:
+          NODE_ENV: test
+          REFILL_SERIAL_ACCEPTANCE: '1'
+        run: |
+          set +e
+          node --import tsx --test --test-reporter=tap lib/refill/__tests__/first-jar-acceptance.test.ts > "$RUNNER_TEMP/refill-serial.tap" 2>&1
+          result=$?
+          set -e
+          cat "$RUNNER_TEMP/refill-serial.tap"
+          {
+            printf '### 換罐序號與對帳專項\n\n'
+            if [ "$result" -eq 0 ]; then
+              printf '結果：通過\n\n'
+            else
+              printf '結果：未通過。此專項獨立於一般 CI，詳見步驟紀錄。\n\n'
+            fi
+            printf '\x60\x60\x60json\n'
+            sed -n 's/^# \({"scenario":.*}\)$/\1/p' "$RUNNER_TEMP/refill-serial.tap"
+            printf '\x60\x60\x60\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
 
       - name: Next.js build
         env:

@@ -181,7 +181,29 @@ export async function resolveJarCodeSaleUnitPrice(
   };
 }
 
-/** 客人輸入序號返航 → 記一筆換罐銷售收入（source=jar_exchange） */
+export function findCompletedPaidRefillsBySerial(db: DbClient, serial: string) {
+  return db.refillOrder.findMany({
+    take: 2,
+    where: {
+      newContainerSerial: serial,
+      status: 'completed',
+      OR: [
+        { paidAt: { not: null } },
+        { payments: { some: { purpose: 'refill', status: 'paid' } } },
+      ],
+    },
+    select: {
+      id: true,
+      customerId: true,
+      orderType: true,
+      deliveryMode: true,
+      oldContainerReturnedAt: true,
+      pointsAwardedAt: true,
+    },
+  });
+}
+
+/** 獨立序號返航記錄銷售，已付款換罐原單保留其既有營收。 */
 export async function recordJarExchangeSaleOnRedeem(
   customerId: string,
   jarCodeId: string,
@@ -194,6 +216,10 @@ export async function recordJarExchangeSaleOnRedeem(
     select: { id: true, code: true, productSku: true },
   });
   if (!jarCode) return null;
+
+  // A completed paid refill owns this serial's sale, regardless of who attempted registration.
+  const paidRefills = await findCompletedPaidRefillsBySerial(db, jarCode.code);
+  if (paidRefills.length) return null;
 
   const existing = await db.order.findFirst({
     where: { note: { contains: `換罐序號 ${code}` } },

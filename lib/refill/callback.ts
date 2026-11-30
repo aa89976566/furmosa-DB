@@ -81,26 +81,23 @@ export async function handleEcpayCallback(
   const tradeAmt = Number(params.TradeAmt ?? params.TotalAmount ?? NaN);
 
   if (rtnCode !== '1') {
-    await prisma.$transaction(async (tx) => {
-      if (payment.status === 'pending') {
-        await tx.paymentOrder.update({
-          where: { id: payment.id },
-          data: {
-            status: 'failed',
-            callbackPayload: params,
-            providerTradeNo: params.TradeNo ?? null,
-          },
+    const updated = await prisma.$transaction(async (tx) => {
+      // The initial read can precede a successful callback for the same payment.
+      const failedPayment = payment.status === 'pending' ? await tx.paymentOrder.updateMany({
+        where: { id: payment.id, status: 'pending' },
+        data: {
+          status: 'failed',
+          callbackPayload: params,
+          providerTradeNo: params.TradeNo ?? null,
+        },
+      }) : null;
+      const applied = failedPayment?.count === 1;
+      if (applied && payment.purpose === 'refill') {
+        assertTransition('payment_pending', 'payment_failed');
+        await tx.refillOrder.updateMany({
+          where: { id: payment.refillOrderId, status: 'payment_pending', paidAt: null },
+          data: { status: 'payment_failed' },
         });
-        if (
-          payment.purpose === 'refill' &&
-          payment.refillOrder.status === 'payment_pending'
-        ) {
-          assertTransition('payment_pending', 'payment_failed');
-          await tx.refillOrder.update({
-            where: { id: payment.refillOrderId },
-            data: { status: 'payment_failed' },
-          });
-        }
       }
       await writeRefillAudit(tx, {
         refillOrderId: payment.refillOrderId,
@@ -108,10 +105,11 @@ export async function handleEcpayCallback(
         action: 'ecpay_payment_failed',
         actorType: 'ecpay',
         success: false,
-        detail: { rtnCode, tradeAmt, merchantTradeNo: tradeNo },
+        detail: { rtnCode, tradeAmt, merchantTradeNo: tradeNo, applied },
       });
+      return applied;
     });
-    return { ack: '1|OK', updated: true, reason: 'failed' };
+    return { ack: '1|OK', updated, reason: 'failed' };
   }
 
   // Amount must match
@@ -234,6 +232,19 @@ export async function handleEcpayCallback(
                 : '已補差額 NT$30',
             },
           });
+          // The customer paid the difference and kept their empty jar.
+          // Preserve the original order's serial for audit, but free its reservation.
+          if (refill.oldContainerSerial) {
+            await tx.jarCode.updateMany({
+              where: {
+                code: refill.oldContainerSerial,
+                redeemedByCustomerId: refill.customerId,
+                lockedByRefillOrderId: refill.id,
+                status: { in: ['used', 'issued'] },
+              },
+              data: { lockedByRefillOrderId: null },
+            });
+          }
         }
       }
 

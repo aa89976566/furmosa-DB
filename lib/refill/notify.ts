@@ -3,6 +3,7 @@ import { pushLineMessages } from '@/lib/line/push';
 import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
 import { getPointsBalance } from '@/lib/jar-exchange/points';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
+import { refillDeliveryRequiresEmptyJar } from '@/lib/refill/constants';
 import type { LinePushMessage } from '@/lib/line/push';
 
 function refillProgressUrl(orderId: string): string | null {
@@ -23,14 +24,16 @@ export async function notifyRefillPaid(refillOrderId: string) {
   });
   if (!order?.customer.lineUserId) return;
 
-  const pet = order.petName ?? order.appointment.petName ?? '毛孩';
-  const date = `${formatLocalDate(order.appointment.startsAt)} ${formatLocalTime(order.appointment.startsAt)}`;
+  const pet = order.petName ?? order.appointment?.petName ?? '毛孩';
+  const date = order.appointment
+    ? `${formatLocalDate(order.appointment.startsAt)} ${formatLocalTime(order.appointment.startsAt)}`
+    : null;
   const isFirstJar = order.orderType === 'first' || order.deliveryMode === 'first';
   const text = [
     '付款完成啦',
     `${pet} 的換罐已經預約好`,
     '',
-    `${order.merchant.name}｜${date}`,
+    date ? `${order.merchant.name}｜${date}` : order.merchant.name,
     isFirstJar
       ? '這次是首罐 NT$129，不用帶空罐'
       : '這次是續罐 NT$99，記得帶空罐到店裡',
@@ -78,18 +81,35 @@ export async function notifyRefillCompleted(refillOrderId: string, pointsAwarded
     `領取店家｜${order.merchant.name}`,
   ];
 
-  if (pointsAwarded) {
+  const canRegister = order.appointmentId === null && !order.newContainerSerial;
+  const registrationUrl = canRegister ? refillProgressUrl(order.id) : null;
+  if (!refillDeliveryRequiresEmptyJar(order)) {
+    lines.push('本次取罐不計點。');
+  } else if (pointsAwarded) {
     const balance = await getPointsBalance(prisma, order.customer.id);
     lines.push(`這次 +1 點，目前有 ${balance} 點`);
   } else {
-    lines.push('拿到新罐後，把罐底 8 位數字傳給我就會自動入點');
+    lines.push(canRegister
+      ? '登錄新罐後會入 1 點。'
+      : '拿到新罐後，把罐底 8 位數字傳給我就會自動入點');
   }
 
+  if (canRegister) {
+    lines.push(registrationUrl
+      ? '請開啟這筆訂單，輸入新罐底部的 8 位序號。'
+      : '請從 LINE 的付款通知開啟原單，再登錄新罐。');
+  }
   lines.push('', '下次要換罐，直接打「我要換罐」就好');
 
   const result = await pushLineMessages(
     order.customer.lineUserId,
-    [{ type: 'text', text: lines.join('\n') }],
+    [{
+      type: 'text',
+      text: lines.join('\n'),
+      ...(registrationUrl ? {
+        quickReply: { items: [{ type: 'action', action: { type: 'uri', label: '登錄新罐', uri: registrationUrl } }] },
+      } : {}),
+    }],
     { expand: false },
   );
   if (!result.ok) throw new Error(result.error);

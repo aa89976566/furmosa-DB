@@ -1,3 +1,5 @@
+import { refillDeliveryRequiresEmptyJar } from '@/lib/refill/constants';
+
 /** 顧客／店家可懂文案；勿暴露 webhook、token、internal error */
 
 export const REFILL_COPY = {
@@ -26,6 +28,57 @@ export const REFILL_COPY = {
   missingJarKeep: '已幫你保留，下次帶空罐再來領',
   missingJarTopup: '補付 NT$30 後就能領取',
 } as const;
+
+export function getRefillPickupCopy(order: {
+  status: string;
+  orderType: string;
+  deliveryMode: string;
+  extraAmount: number;
+}) {
+  if (order.status === 'completed') {
+    return {
+      title: REFILL_COPY.refillDone,
+      statusLabel: REFILL_COPY.refillDone,
+      message: '這筆訂單已完成交付。',
+    };
+  }
+
+  if (order.status === 'old_container_verified') {
+    return {
+      title: REFILL_COPY.payDone,
+      statusLabel: '空罐已驗收，等待交付',
+      message: '空罐已驗收。請出示這筆訂單，由店員確認交付。',
+    };
+  }
+
+  const message = refillDeliveryRequiresEmptyJar(order)
+    ? '記得帶完整空罐到店，店員驗收後就能領取新罐。'
+    : order.extraAmount > 0
+      ? '補款已確認。可到原店領取，這次不需帶空罐。'
+      : '這次是第一罐，不用帶空罐。到店後請出示這筆訂單。';
+  return { title: REFILL_COPY.payDone, statusLabel: REFILL_COPY.waitingAtStore, message };
+}
+
+export function getRefillOrderStep(status: string, paidHint: boolean) {
+  switch (status) {
+    case 'cancelled':
+    case 'expired':
+      return 'closed';
+    case 'payment_failed':
+      return 'confirm_preorder';
+    case 'draft':
+    case 'payment_pending':
+      return paidHint ? 'confirming' : 'confirm_preorder';
+    case 'awaiting_extra_payment':
+      return paidHint ? 'confirming' : 'topup';
+    case 'paid_waiting_return':
+    case 'old_container_verified':
+    case 'completed':
+      return 'success';
+    default:
+      return 'confirming';
+  }
+}
 
 export function mapRefillErrorToCopy(code: string, storeName?: string): string {
   switch (code) {

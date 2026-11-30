@@ -4,6 +4,7 @@ import {
   applyJarExchangeConsignmentPricing,
   isJarExchangeConsignmentDelivery,
   isJarExchangeProductLine,
+  recordJarExchangeSaleOnRedeem,
 } from '@/lib/jar-exchange/revenue';
 
 test('isJarExchangeProductLine uses productCategory only', () => {
@@ -80,4 +81,41 @@ test('applyJarExchangeConsignmentPricing zeros amounts', () => {
   assert.equal(payload.total, 0);
   assert.equal(payload.items[0].unitPrice, 0);
   assert.match(payload.note ?? '', /不計營收/);
+});
+
+test('a jar linked to a completed paid refill does not create another sale even for a different member', async () => {
+  const db = {
+    jarCode: {
+      findUnique: async () => ({ id: 'new-jar', code: '87654321', productSku: 'REFILL' }),
+    },
+    refillOrder: {
+      findMany: async (query: unknown) => {
+        assert.deepEqual(query, {
+          take: 2,
+          where: {
+            newContainerSerial: '87654321',
+            status: 'completed',
+            OR: [
+              { paidAt: { not: null } },
+              { payments: { some: { purpose: 'refill', status: 'paid' } } },
+            ],
+          },
+          select: {
+            id: true,
+            customerId: true,
+            orderType: true,
+            deliveryMode: true,
+            oldContainerReturnedAt: true,
+            pointsAwardedAt: true,
+          },
+        });
+        return [{ id: 'already-paid-refill', customerId: 'original-member' }];
+      },
+    },
+    order: {
+      findFirst: async () => assert.fail('An already-paid refill must not enter the standalone sale path'),
+    },
+  } as unknown as Parameters<typeof recordJarExchangeSaleOnRedeem>[3];
+
+  assert.equal(await recordJarExchangeSaleOnRedeem('member', 'new-jar', '87654321', db), null);
 });

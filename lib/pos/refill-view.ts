@@ -1,5 +1,14 @@
 /** POS 換罐畫面用的狀態與查詢整理。不改後端訂單狀態機。 */
 
+import { REFILL_PRICES, refillDeliveryRequiresEmptyJar } from '@/lib/refill/constants';
+
+export function selectRefillDeliveryItem(
+  requestedFlavourId: string | null,
+  selection: { flavourId: string; quantity: number },
+) {
+  return requestedFlavourId ? { flavourId: requestedFlavourId, quantity: 1 } : selection;
+}
+
 export type RefillLookupKind = 'serial' | 'id' | 'display' | 'unknown';
 
 export type ParsedRefillLookup =
@@ -39,7 +48,7 @@ export type RefillViewInput = {
 export type RefillStaffView = {
   orderNo: string;
   paymentLabel: '已付款' | '尚未付款' | '已補差額';
-  progressLabel: '待帶空罐' | '等待交付' | '換罐完成' | '尚未付款';
+  progressLabel: '待帶空罐' | '等待交付' | '換罐完成' | '尚未付款' | '待補差額';
   canFulfill: boolean;
   skipOldJar: boolean;
   unpaidBlock: boolean;
@@ -98,6 +107,7 @@ export function formatRefillDateTime(value?: string | Date | null): string {
 }
 
 export function refillListHint(view: RefillStaffView): string {
+  if (view.progressLabel === '待補差額') return view.progressLabel;
   if (view.unpaidBlock) return '尚未完成付款';
   if (view.progressLabel === '待帶空罐') return '待客人帶空罐';
   return view.progressLabel;
@@ -124,11 +134,6 @@ export function parseRefillLookupQuery(raw: string): ParsedRefillLookup {
   const value = normalizeRefillLookupInput(raw);
   if (!value) return { kind: 'unknown', value };
 
-  const digits = value.replace(/\D/g, '');
-  if (/^\d{8}$/.test(digits)) {
-    return { kind: 'serial', value: digits };
-  }
-
   const display = value.toUpperCase().replace(/^#/, '');
   const displayMatch = /^RFP-(\d{6})-([A-Z0-9]{4})$/.exec(display);
   if (displayMatch) {
@@ -140,6 +145,11 @@ export function parseRefillLookupQuery(raw: string): ParsedRefillLookup {
     };
   }
 
+  const digits = value.replace(/\D/g, '');
+  if (/^\d{8}$/.test(digits)) {
+    return { kind: 'serial', value: digits };
+  }
+
   if (/^[a-z0-9]{20,}$/i.test(value)) {
     return { kind: 'id', value };
   }
@@ -148,8 +158,9 @@ export function parseRefillLookupQuery(raw: string): ParsedRefillLookup {
 }
 
 export function refillStaffView(input: RefillViewInput): RefillStaffView {
-  const skipOldJar =
-    input.deliveryMode === 'first' || input.orderType === 'first';
+  const skipOldJar = !refillDeliveryRequiresEmptyJar({
+    orderType: input.orderType ?? 'exchange', deliveryMode: input.deliveryMode,
+  });
   const extraPaid =
     skipOldJar &&
     (input.extraAmount ?? 0) > 0 &&
@@ -170,6 +181,7 @@ export function refillStaffView(input: RefillViewInput): RefillStaffView {
 
   let progressLabel: RefillStaffView['progressLabel'] = '尚未付款';
   if (input.status === 'completed') progressLabel = '換罐完成';
+  else if (input.paid && input.status === 'awaiting_extra_payment') progressLabel = '待補差額';
   else if (unpaidBlock) progressLabel = '尚未付款';
   else if (input.status === 'old_container_verified' || skipOldJar) progressLabel = '等待交付';
   else progressLabel = '待帶空罐';
@@ -182,6 +194,30 @@ export function refillStaffView(input: RefillViewInput): RefillStaffView {
     skipOldJar,
     unpaidBlock,
     extraPaid,
+  };
+}
+
+export function refillPickupView(order: RefillViewInput & { totalAmount: number }) {
+  const staffView = refillStaffView(order);
+  const amount = `NT$${order.totalAmount}`;
+  if (staffView.progressLabel === '待補差額') {
+    return {
+      ...staffView,
+      priceLabel: `已付 ${amount}・待補 NT$${REFILL_PRICES.extraTopup}`,
+      pickupHint: '補款確認後才能交付。',
+    };
+  }
+  if (staffView.extraPaid) {
+    return {
+      ...staffView,
+      priceLabel: `已補差額・共付 ${amount}`,
+      pickupHint: '原單補款已確認，這次可直接交付，不需收空罐。',
+    };
+  }
+  return {
+    ...staffView,
+    priceLabel: `${staffView.skipOldJar ? '首罐' : '續罐'} ${amount}`,
+    pickupHint: staffView.skipOldJar ? '這次可直接交付，不需收空罐。' : '請驗收客人帶回的合格空罐。',
   };
 }
 

@@ -35,7 +35,9 @@ export function buildEcpayAioCheckout(input: {
   itemName: string;
   tradeDesc?: string;
   clientBackUrl?: string;
+  returnToOrderOnBack?: boolean;
   customField1?: string;
+  tradeDate?: Date;
 }): EcpayCheckoutForm {
   // Fail-closed：讀取 merchant config／產生 CheckMac／form／付款 URL 之前先拒絕。
   if (!isEcpayExternalEffectsAllowed()) {
@@ -43,10 +45,17 @@ export function buildEcpayAioCheckout(input: {
   }
 
   const cfg = getEcpayConfig();
+  let clientBackUrl = input.clientBackUrl ?? cfg.returnUrl;
+  if (!input.clientBackUrl && input.returnToOrderOnBack && input.customField1) {
+    const back = new URL(cfg.returnUrl);
+    back.searchParams.set('orderId', input.customField1);
+    back.searchParams.set('checkoutBack', '1');
+    clientBackUrl = back.toString();
+  }
   const fields: Record<string, string | number> = {
     MerchantID: cfg.merchantId,
     MerchantTradeNo: input.merchantTradeNo,
-    MerchantTradeDate: formatTradeDate(),
+    MerchantTradeDate: formatTradeDate(input.tradeDate),
     PaymentType: 'aio',
     TotalAmount: input.amount,
     TradeDesc: input.tradeDesc ?? 'FurmosaRefill',
@@ -55,7 +64,7 @@ export function buildEcpayAioCheckout(input: {
     ReturnURL: cfg.orderResultUrl,
     // OrderResultURL is posted in the customer's browser and must redirect to LIFF.
     OrderResultURL: cfg.returnUrl,
-    ClientBackURL: input.clientBackUrl ?? cfg.returnUrl,
+    ClientBackURL: clientBackUrl,
     ChoosePayment: 'ALL',
     EncryptType: 1,
     CustomField1: input.customField1 ?? '',

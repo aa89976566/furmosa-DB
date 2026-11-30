@@ -39,12 +39,24 @@ export const REFILL_ACTIVE_STATUSES: RefillOrderStatus[] = [
   'awaiting_extra_payment',
 ];
 
+/** 付款失敗的預購單可重試，取消或到期前仍保留原口味。 */
+export const REFILL_STOCK_RESERVATION_STATUSES: RefillOrderStatus[] = [
+  ...REFILL_ACTIVE_STATUSES,
+  'payment_failed',
+];
+
 /** 已付款、等待到店處理 */
 export const REFILL_PAID_OPEN_STATUSES: RefillOrderStatus[] = [
   'paid_waiting_return',
   'old_container_verified',
   'awaiting_extra_payment',
 ];
+
+export const REFILL_EMPTY_JAR_ISSUES = {
+  not_brought: '顧客未帶空罐',
+  not_eligible: '空罐驗收不符',
+} as const;
+export type RefillEmptyJarIssue = keyof typeof REFILL_EMPTY_JAR_ISSUES;
 
 export const PAYMENT_PURPOSES = ['refill', 'extra_topup'] as const;
 export type PaymentPurpose = (typeof PAYMENT_PURPOSES)[number];
