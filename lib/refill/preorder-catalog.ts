@@ -1,8 +1,11 @@
+import { REFILL_INTRO_PRODUCTS } from '@/lib/jar-exchange/refill-plan-content';
 import { prisma } from '@/lib/prisma';
 import { resolveCustomerJarMerchantId } from '@/lib/jar-exchange/customer-store-attribution';
 import { resolveCouponStoreForMerchant } from '@/lib/coupons/merchant-store-access';
 import { REFILL_STOCK_RESERVATION_STATUSES } from '@/lib/refill/constants';
 import { RefillError } from '@/lib/refill/errors';
+
+export const REFILL_PREORDER_FLAVOUR_NAMES = REFILL_INTRO_PRODUCTS.map(product => product.name);
 
 export async function getRefillPreorderCatalog(customerId: string) {
   const customer = await prisma.customer.findUnique({
@@ -34,7 +37,7 @@ export async function getRefillPreorderCatalog(customerId: string) {
   }
 
   const stockQuery = prisma.merchantRefillStock.findMany({
-    where: { storeId: store.id, isAvailable: true, quantity: { gt: 0 }, flavour: { isActive: true } },
+    where: { storeId: store.id, isAvailable: true, quantity: { gt: 0 }, flavour: { isActive: true, name: { in: REFILL_PREORDER_FLAVOUR_NAMES } } },
     select: { quantity: true, flavour: { select: { id: true, name: true, weightGrams: true } } },
     orderBy: { flavourId: 'asc' },
   });

@@ -1,3 +1,4 @@
+import { applyRefillTopup, canApplyRefillTopup } from '@/lib/refill/topup';
 import { Prisma } from '@prisma/client';
 import { deductLinkedRefillProductStock } from '@/lib/refill/counted-product-stock';
 import { prisma } from '@/lib/prisma';
@@ -12,6 +13,7 @@ import {
 } from '@/lib/automation/line-jobs';
 import {
   REFILL_PAID_OPEN_STATUSES,
+  REFILL_PRICES,
   REFILL_STOCK_RESERVATION_STATUSES,
   REFILL_EMPTY_JAR_ISSUES,
   refillDeliveryRequiresEmptyJar,
@@ -111,8 +113,8 @@ export async function listMerchantRefillOrders(merchantId: string) {
       },
       customer: { select: { name: true } },
       payments: {
-        where: { status: 'paid' },
-        select: { amount: true, purpose: true },
+        where: { OR: [{ status: 'paid' }, { purpose: 'extra_topup' }] },
+        select: { amount: true, purpose: true, provider: true, status: true },
       },
     },
   });
@@ -131,7 +133,8 @@ export async function listMerchantRefillOrders(merchantId: string) {
     time: o.appointment ? formatLocalTime(o.appointment.startsAt) : '',
     startsAt: o.appointment?.startsAt.toISOString() ?? '',
     createdAt: o.createdAt.toISOString(),
-    paid: Boolean(o.paidAt) || o.payments.length > 0,
+    paid: Boolean(o.paidAt) || o.payments.some(payment => payment.status === 'paid'),
+    topup: o.payments.find(payment => payment.purpose === 'extra_topup') ?? null,
     oldContainerSerial: o.oldContainerSerial,
     newContainerSerial: o.newContainerSerial,
     missingContainerNote: o.missingContainerNote,
@@ -285,6 +288,7 @@ export async function completeRefillDelivery(input: {
 
     assertTransition(order.status as RefillOrderStatus, 'completed');
     const now = new Date();
+    const points = await awardRefillPickupPoint(tx, order, now);
     const completed = await tx.refillOrder.updateMany({
       where: { id: order.id, merchantId: input.merchantId, status: order.status },
       data: {
@@ -293,6 +297,7 @@ export async function completeRefillDelivery(input: {
         oldContainerReturnedAt: !isFirstPath ? now : order.oldContainerReturnedAt,
         deliveredFlavourId: stock.flavourId,
         deliveredQuantity: quantity,
+        pointsAwardedAt: points.at,
       },
     });
     if (completed.count !== 1) {
@@ -314,11 +319,12 @@ export async function completeRefillDelivery(input: {
         emptyJarConfirmed: !isFirstPath,
         orderType: order.orderType,
         totalAmount: order.totalAmount,
+        pointsAwarded: points.awarded,
       },
     });
     const notificationJob = await enqueueRefillCompletedNotification(
       order.id,
-      false,
+      true,
       tx,
     );
     return {
@@ -572,13 +578,25 @@ type AssignNewCompletionTxResult = {
   notificationJobId?: string;
 };
 
-function deliveredPointsAwarded(order: {
-  orderType: string;
-  deliveryMode: string;
-  pointsAwardedAt: Date | null;
-}): boolean {
-  const isFirstPath = order.deliveryMode === 'first' || order.orderType === 'first';
-  return order.orderType === 'exchange' && !isFirstPath && order.pointsAwardedAt != null;
+async function awardRefillPickupPoint(
+  tx: Prisma.TransactionClient,
+  order: { id: string; customerId: string; pointsAwardedAt: Date | null },
+  now: Date,
+) {
+  if (order.pointsAwardedAt) return { awarded: false, at: order.pointsAwardedAt };
+  const existing = await tx.memberPointsLedger.findFirst({
+    where: { customerId: order.customerId, sourceType: 'refill_completed', sourceRefId: order.id },
+    select: { createdAt: true },
+  });
+  if (existing) return { awarded: false, at: existing.createdAt ?? now };
+  await appendPointsLedger(tx, {
+    customerId: order.customerId,
+    sourceType: 'refill_completed',
+    sourceRefId: order.id,
+    pointsChange: 1,
+    note: `換罐計畫交付 ${order.id}`,
+  });
+  return { awarded: true, at: now };
 }
 
 async function lockRefillOrder(
@@ -663,7 +681,7 @@ export async function assignNewAndComplete(input: {
         outcome: 'ALREADY_COMPLETED',
         orderId: fresh.id,
         customerId: fresh.customerId,
-        pointsAwarded: deliveredPointsAwarded(fresh),
+        pointsAwarded: fresh.pointsAwardedAt != null,
       };
     }
 
@@ -767,32 +785,7 @@ export async function assignNewAndComplete(input: {
       throw new RefillError('這個序號已經使用過。', 'SERIAL_USED', 409);
     }
 
-    // Points: only exchange delivery (not first / topup-as-first)
-    let pointsAwarded = false;
-    const shouldAward =
-      !isFirstPath && fresh.orderType === 'exchange' && !fresh.pointsAwardedAt;
-
-    if (shouldAward) {
-      const existing = await tx.memberPointsLedger.findFirst({
-        where: {
-          sourceType: 'refill_completed',
-          sourceRefId: fresh.id,
-        },
-      });
-      if (!existing) {
-        await appendPointsLedger(tx, {
-          customerId: fresh.customerId,
-          sourceType: 'refill_completed',
-          sourceRefId: fresh.id,
-          pointsChange: 1,
-          note: `換罐完成 ${fresh.id}`,
-        });
-        pointsAwarded = true;
-      }
-    }
-
-    const pointsAwardedAt =
-      pointsAwarded || fresh.pointsAwardedAt ? now : fresh.pointsAwardedAt;
+    const { awarded: pointsAwarded, at: pointsAwardedAt } = await awardRefillPickupPoint(tx, fresh, now);
 
     const completed = await tx.refillOrder.updateMany({
       where: {
@@ -826,11 +819,7 @@ export async function assignNewAndComplete(input: {
       },
     });
 
-    const finalPointsAwarded = deliveredPointsAwarded({
-      orderType: fresh.orderType,
-      deliveryMode: fresh.deliveryMode,
-      pointsAwardedAt,
-    });
+    const finalPointsAwarded = pointsAwardedAt != null;
     const notificationJob = await enqueueRefillCompletedNotification(
       fresh.id,
       finalPointsAwarded,
@@ -902,4 +891,64 @@ export async function markMissingContainer(input: {
   });
 
   return { ok: true as const, choice: input.choice, status };
+}
+
+
+export async function recordMerchantRefillTopup(input: {
+  orderId: string;
+  merchantId: string;
+  actorId: string;
+  action: 'reserve' | 'confirm';
+}) {
+  return prisma.$transaction(async (tx) => {
+    await lockRefillOrder(tx, input.orderId, input.merchantId);
+    const order = await tx.refillOrder.findUniqueOrThrow({ where: { id: input.orderId } });
+    const attempts = await tx.paymentOrder.findMany({
+      where: { refillOrderId: order.id, purpose: 'extra_topup' },
+      take: 2,
+    });
+    const [existing] = attempts;
+    if (attempts.length > 1 || (existing &&
+        (existing.provider !== 'store_cash' || existing.amount !== REFILL_PRICES.extraTopup ||
+          !['pending', 'paid'].includes(existing.status)))) {
+      throw new RefillError('此訂單已有補款紀錄，請先確認原交易結果，勿重複收款。', 'TOPUP_PAYMENT_REVIEW_REQUIRED', 409);
+    }
+    if (existing?.status === 'paid') return { ok: true as const, status: 'paid', repeated: true };
+    if (!canApplyRefillTopup(order)) {
+      throw new RefillError('這筆訂單目前不能記錄店家補款。', 'INVALID_STATUS', 409);
+    }
+    if (input.action === 'reserve') {
+      if (existing) return { ok: true as const, status: 'pending', repeated: true };
+      const payment = await tx.paymentOrder.create({
+        data: {
+          refillOrderId: order.id,
+          purpose: 'extra_topup',
+          provider: 'store_cash',
+          merchantTradeNo: `store-topup-${order.id}`,
+          amount: REFILL_PRICES.extraTopup,
+          status: 'pending',
+        },
+      });
+      await writeRefillAudit(tx, {
+        refillOrderId: order.id, paymentOrderId: payment.id, action: 'store_topup_reserved',
+        actorType: 'merchant', actorId: input.actorId, merchantId: input.merchantId,
+        detail: { provider: payment.provider, amount: payment.amount, status: payment.status },
+      });
+      return { ok: true as const, status: 'pending', repeated: false };
+    }
+    if (!existing) {
+      throw new RefillError('請先選擇店家代收，再向顧客收款。', 'TOPUP_NOT_RESERVED', 409);
+    }
+    const payment = await tx.paymentOrder.update({
+      where: { id: existing.id },
+      data: { status: 'paid', paidAt: new Date() },
+    });
+    await applyRefillTopup(tx, order);
+    await writeRefillAudit(tx, {
+      refillOrderId: order.id, paymentOrderId: payment.id, action: 'store_topup_paid',
+      actorType: 'merchant', actorId: input.actorId, merchantId: input.merchantId,
+      detail: { provider: payment.provider, amount: payment.amount, status: payment.status },
+    });
+    return { ok: true as const, status: 'paid', repeated: false };
+  });
 }

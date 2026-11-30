@@ -517,7 +517,7 @@ describe('assignNewAndComplete 完成交付併發防護（mock，非 PostgreSQL 
     assert.equal(seq.includes('automationJob.upsert'), false);
   });
 
-  it('首罐完成不加換罐點數，其餘完成行為仍在', async () => {
+  it('首罐完成加一點，不建立空罐回收記錄', async () => {
     reset({
       orders: [order({
         status: 'paid_waiting_return',
@@ -528,18 +528,18 @@ describe('assignNewAndComplete 完成交付併發防護（mock，非 PostgreSQL 
       jars: [jar({ id: 'jar_b', code: NEW_CODE, status: 'unused' })],
     });
     const result = await complete();
-    assert.equal(result.pointsAwarded, false);
-    assert.equal(result.pointsBalance, 0);
+    assert.equal(result.pointsAwarded, true);
+    assert.equal(result.pointsBalance, 1);
     assert.equal(result.status, 'completed');
-    assert.equal(state.ledger.length, 0);
+    assert.equal(state.ledger.length, 1);
     assert.equal(state.audits.length, 1);
     assert.equal(state.audits[0].action, 'refill_completed');
-    assert.equal((state.audits[0].detail as Row).pointsAwarded, false);
+    assert.equal((state.audits[0].detail as Row).pointsAwarded, true);
     assert.equal(writes.some((item) => item.model === 'jar-old'), false);
-    assert.equal(state.orders[0].pointsAwardedAt, null);
-    assert.deepEqual(rawKinds(), ['order', 'jar']);
+    assert.ok(state.orders[0].pointsAwardedAt);
+    assert.deepEqual(rawKinds(), ['order', 'jar', 'points']);
     assert.equal(notifications.length, 1);
-    assert.equal(((notifications[0].create as Row).payload as Row).pointsAwarded, false);
+    assert.equal(((notifications[0].create as Row).payload as Row).pointsAwarded, true);
   });
 
   it('已完成且是同一新罐時成功，並且不再寫入或通知', async () => {

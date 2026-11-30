@@ -373,7 +373,7 @@ describe('換罐說明', () => {
     assert.match(raw, /27g／罐/);
     assert.match(raw, /到店換罐，每罐累積 1 點/);
     assert.match(raw, /集滿 10 點，兌換 NT\$200 店家折價券/);
-    assert.match(raw, /首罐不計點/);
+    assert.match(raw, /首罐與續罐完成領取/);
     assert.match(raw, /線上預購換罐/);
     assert.match(raw, /"text":"開始換罐"/);
     assert.match(raw, /"type":"image"/);
@@ -440,7 +440,7 @@ describe('換罐說明', () => {
     assert.match(raw, /NT\$129/);
     assert.match(raw, /NT\$99/);
     assert.match(raw, /到店完成換罐/);
-    assert.match(raw, /首罐不計點/);
+    assert.match(raw, /首罐與續罐完成領取/);
     assert.match(raw, /滿 10 點/);
     assert.match(raw, /NT\$200/);
     assert.match(raw, /同一間店/);

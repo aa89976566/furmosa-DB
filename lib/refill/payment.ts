@@ -1,3 +1,4 @@
+import { canApplyRefillTopup } from '@/lib/refill/topup';
 import { allowsExternalEffects } from '@/lib/external-effects';
 import { prisma } from '@/lib/prisma';
 import { assertTransition } from '@/lib/refill/transitions';
@@ -138,15 +139,7 @@ export async function initiateRefillPayment(input: {
         hasValidReservation,
       });
     } else {
-      if (
-        order.status !== 'awaiting_extra_payment' ||
-        order.orderType !== 'exchange' ||
-        order.deliveryMode !== 'exchange' ||
-        !order.paidAt ||
-        order.baseAmount !== REFILL_PRICES.exchange ||
-        order.totalAmount !== REFILL_PRICES.exchange ||
-        order.extraAmount !== 0
-      ) {
+      if (!canApplyRefillTopup(order)) {
         throw new RefillError('這筆訂單目前無法線上補差額，請先確認訂單狀態。', 'INVALID_STATUS', 409);
       }
     }

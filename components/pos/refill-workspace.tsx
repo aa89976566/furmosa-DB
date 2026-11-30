@@ -99,6 +99,28 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
     }
   }
 
+  async function handleStoreTopup(action: "reserve" | "confirm") {
+    if (!selected || submitting) return;
+    setSubmitting(true);
+    setMessage(null);
+    try {
+      const response = await fetch(`/api/merchant/refill-orders/${selected.id}/store-topup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const result = await response.json() as { ok?: boolean; status?: string; error?: string };
+      if (!response.ok || !result.ok) throw new Error(result.error || "處理失敗，請重新整理後再試。");
+      setMessage(result.status === "paid" ? "已記錄店家代收 NT$30，原單可以交付。"
+        : "已保留店家代收，請核對尚未收款再收 NT$30。收到後請按確認。");
+      router.refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "處理失敗，請稍後再試。");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   if (!orders.length) {
     return <section className="rounded-[24px] border border-[#dce8e1] bg-white px-5 py-6"><div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#eaf3ed] text-[#2e7d4f]"><ShoppingBag className="h-5 w-5" /></span><div><h2 className="font-semibold">到店交付確認</h2><p className="text-sm text-zinc-500">目前沒有需要店員確認交付的訂單。</p></div></div></section>;
   }
@@ -191,6 +213,17 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
                 <button type="button" disabled={submitting || !emptyJarIssue} onClick={() => handleMissingJar("keep")} className="flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-medium text-amber-950 disabled:opacity-50">保留下次領取</button>
                 <button type="button" disabled={submitting || !emptyJarIssue} onClick={() => handleMissingJar("topup")} className="flex-1 rounded-lg bg-amber-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">補付 NT$30</button>
               </div>
+            </div>
+          )}
+          {awaitingTopup && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+              {selected.topup?.provider === "store_cash" && selected.topup.status === "pending" ? (
+                <button type="button" disabled={submitting} onClick={() => handleStoreTopup("confirm")} className="min-h-11 w-full rounded-lg bg-amber-700 px-3 text-white disabled:opacity-50">確認店家已收 NT$30</button>
+              ) : selected.topup ? (
+                <p className="text-sm">已有線上補款紀錄，請先確認結果。店家請勿再收款。</p>
+              ) : (
+                <button type="button" disabled={submitting} onClick={() => handleStoreTopup("reserve")} className="min-h-11 w-full rounded-lg bg-amber-700 px-3 text-white disabled:opacity-50">選擇店家代收 NT$30</button>
+              )}
             </div>
           )}
           {message ? <p aria-live="polite" className="rounded-xl bg-neutral-50 px-4 py-3 text-sm text-zinc-700">{message}</p> : null}

@@ -58,6 +58,7 @@ type OrderView = {
   merchantName: string;
   date: string;
   time: string;
+  payments?: { purpose: string; status: string; provider?: string }[];
 };
 
 type Step =
@@ -328,19 +329,22 @@ function RefillFlow({
   }
 
   if (step === 'topup' && order) {
+    const storeReserved = order.payments?.some(payment => payment.purpose === 'extra_topup' && payment.provider === 'store_cash');
     return (
       <section className="space-y-4">
         <h2 className="text-lg font-semibold">原單待補差額</h2>
         <dl className="space-y-2 text-sm">
           <Row label="取罐店" value={order.merchantName} />
-          <Row label="已付款" value={`NT${order.baseAmount}`} />
-          <Row label="待補差額" value={`NT${REFILL_PRICES.extraTopup}`} />
+          <Row label="已付款" value={`NT$${order.baseAmount}`} />
+          <Row label="待補差額" value={`NT$${REFILL_PRICES.extraTopup}`} />
         </dl>
         <p className="text-sm">可自行線上補款，或請原取罐店代收。選擇線上付款後，請先確認交易結果，避免重複付款。</p>
         {error && <LiffStatus message={error} variant="error" />}
-        <Button type="button" className="min-h-12 w-full" disabled={busy} onClick={onConfirmPay}>
-          {busy ? '處理中…' : `補付 NT${REFILL_PRICES.extraTopup}`}
-        </Button>
+        {storeReserved ? <p>取罐店已保留代收，請向店員確認。</p> : (
+          <Button type="button" className="min-h-12 w-full" disabled={busy} onClick={onConfirmPay}>
+            {busy ? '處理中…' : `線上補付 NT$${REFILL_PRICES.extraTopup}`}
+          </Button>
+        )}
       </section>
     );
   }

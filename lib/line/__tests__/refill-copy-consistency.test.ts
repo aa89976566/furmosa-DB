@@ -23,7 +23,7 @@ describe('LINE 換罐文案一致性', () => {
     assert.ok(copy.includes('NT$99 續罐'));
     assert.match(copy, /完整空罐/);
     assert.match(copy, /口味都可以改選|其他口味/);
-    assert.match(copy, /首罐不計點/);
+    assert.match(copy, /首罐與續罐完成領取/);
     assert.match(copy, /完成到店換罐|到店換罐/);
     assert.match(copy, /10 點/);
     assert.ok(copy.includes('NT$200'));

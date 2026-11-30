@@ -1,9 +1,10 @@
+import { applyRefillTopup } from '@/lib/refill/topup';
 import { prisma } from '@/lib/prisma';
 import { verifyCheckMacValue } from '@/lib/payments/ecpay/check-mac';
 import { getEcpayConfig } from '@/lib/payments/ecpay/config';
 import { assertTransition } from '@/lib/refill/transitions';
 import { writeRefillAudit } from '@/lib/refill/audit';
-import { amountsAfterExtraTopup, type RefillOrderStatus } from '@/lib/refill/constants';
+import { type RefillOrderStatus } from '@/lib/refill/constants';
 import {
   enqueueRefillPaidNotification,
   safelyAttemptAutomationJob,
@@ -77,14 +78,16 @@ export async function handleEcpayCallback(
     return { ack: '1|OK', updated: false, reason: 'unknown_trade' };
   }
 
+  if (payment.provider !== 'ecpay') return { ack: '0|ProviderMismatch', updated: false };
+
   const rtnCode = params.RtnCode;
   const tradeAmt = Number(params.TradeAmt ?? params.TotalAmount ?? NaN);
 
   if (rtnCode !== '1') {
     await prisma.$transaction(async (tx) => {
       if (payment.status === 'pending') {
-        await tx.paymentOrder.update({
-          where: { id: payment.id },
+        const failed = await tx.paymentOrder.updateMany({
+          where: { id: payment.id, status: 'pending' },
           data: {
             status: 'failed',
             callbackPayload: params,
@@ -92,7 +95,7 @@ export async function handleEcpayCallback(
           },
         });
         if (
-          payment.purpose === 'refill' &&
+          failed.count === 1 && payment.purpose === 'refill' &&
           payment.refillOrder.status === 'payment_pending'
         ) {
           assertTransition('payment_pending', 'payment_failed');
@@ -151,6 +154,9 @@ export async function handleEcpayCallback(
     | { kind: 'unchanged' };
   try {
     outcome = await prisma.$transaction(async (tx) => {
+      if (payment.purpose === 'extra_topup') {
+        await tx.$queryRaw`SELECT "id" FROM "refill_orders" WHERE "id" = ${payment.refillOrderId} FOR UPDATE`;
+      }
       const existingPaid = await tx.paymentOrder.findFirst({
         where: {
           refillOrderId: payment.refillOrderId,
@@ -219,34 +225,9 @@ export async function handleEcpayCallback(
           });
         }
       } else if (payment.purpose === 'extra_topup') {
-        const top = amountsAfterExtraTopup(refill.baseAmount);
         if (refill.status === 'awaiting_extra_payment') {
           assertTransition('awaiting_extra_payment', 'paid_waiting_return');
-          await tx.refillOrder.update({
-            where: { id: refill.id },
-            data: {
-              status: 'paid_waiting_return',
-              deliveryMode: 'first',
-              extraAmount: top.extraAmount,
-              totalAmount: top.totalAmount,
-              missingContainerNote: refill.missingContainerNote
-                ? `${refill.missingContainerNote}；已補差額`
-                : '已補差額 NT$30',
-            },
-          });
-          // The customer paid the difference and kept their empty jar.
-          // Preserve the original order's serial for audit, but free its reservation.
-          if (refill.oldContainerSerial) {
-            await tx.jarCode.updateMany({
-              where: {
-                code: refill.oldContainerSerial,
-                redeemedByCustomerId: refill.customerId,
-                lockedByRefillOrderId: refill.id,
-                status: { in: ['used', 'issued'] },
-              },
-              data: { lockedByRefillOrderId: null },
-            });
-          }
+          await applyRefillTopup(tx, refill);
         }
       }
 

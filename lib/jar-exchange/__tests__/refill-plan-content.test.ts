@@ -61,7 +61,7 @@ describe('refill plan content', () => {
     assert.match(REFILL_INTRO_PRODUCTS[2].description, /鴨喉 12g.*鴨肺 15g/);
     assert.equal(REFILL_INTRO_COPY.pointsHeadline, '到店換罐，每罐累積 1 點');
     assert.match(REFILL_INTRO_COPY.pointsReward, /10 點.*NT\$200/);
-    assert.match(REFILL_INTRO_COPY.notes.join('\n'), /首罐不計點/);
+    assert.match(REFILL_INTRO_COPY.notes.join('\n'), /首罐與續罐完成領取/);
     assert.match(REFILL_INTRO_COPY.notes.join('\n'), /同一間店家/);
   });
 });

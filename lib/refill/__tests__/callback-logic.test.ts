@@ -97,6 +97,7 @@ describe('ecpay callback duplicate payment guard', () => {
         id: 'payment-loser',
         refillOrderId: 'refill-1',
         purpose: 'refill',
+        provider: 'ecpay',
         amount: 129,
         status: 'pending',
         refillOrder: {
@@ -172,6 +173,7 @@ describe('ecpay callback duplicate payment guard', () => {
         id: 'payment-paid',
         refillOrderId: 'refill-paid',
         purpose: 'refill',
+        provider: 'ecpay',
         amount: 129,
         status: 'pending',
         refillOrder: {
