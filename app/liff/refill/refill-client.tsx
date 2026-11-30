@@ -49,6 +49,9 @@ type Eligibility = {
 type OrderView = {
   id: string;
   status: string;
+  appointmentId: string | null;
+  newContainerSerial: string | null;
+  paidAt: string | null;
   orderType: string;
   deliveryMode: string;
   totalAmount: number;
@@ -100,6 +103,8 @@ function RefillFlow({
   const [elig, setElig] = useState<Eligibility | null>(null);
   const [appointmentId, setAppointmentId] = useState<string | null>(null);
   const [order, setOrder] = useState<OrderView | null>(null);
+  const [jarSerial, setJarSerial] = useState('');
+  const [jarFeedback, setJarFeedback] = useState<{ text: string; error: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [eligibilityCheck, setEligibilityCheck] = useState(0);
   const [reconnectOrderId, setReconnectOrderId] = useState<string | null>(null);
@@ -152,6 +157,29 @@ function RefillFlow({
     },
     [idToken],
   );
+
+  async function registerNewJar() {
+    if (!order || actionPending.current) return;
+    actionPending.current = true;
+    setBusy(true);
+    setJarFeedback(null);
+    try {
+      const res = await fetch(`/api/refill/orders/${order.id}/register-jar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken, code: jarSerial }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? '登錄失敗，請稍後重試。');
+      setOrder({ ...order, newContainerSerial: data.code });
+      setJarFeedback({ text: data.pointsEarned ? `本次入 ${data.pointsEarned} 點，累積 ${data.balanceAfter} 點。` : '新罐已登錄，本次不計點。', error: false });
+    } catch (err) {
+      setJarFeedback({ text: err instanceof Error ? err.message : '登錄失敗，請稍後重試。', error: true });
+    } finally {
+      actionPending.current = false;
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -501,6 +529,30 @@ function RefillFlow({
           <Row label="訂單編號" value={order.id.slice(0, 8).toUpperCase()} />
           <Row label="狀態" value={statusLabel} />
         </dl>
+        {order.status === 'completed' && order.appointmentId === null && order.paidAt && (
+          order.newContainerSerial ? (
+            <p role="status">{jarFeedback?.text ?? '這筆訂單的新罐已登錄。'}</p>
+          ) : (
+            <form className="space-y-2" onSubmit={(event) => {
+              event.preventDefault();
+              void registerNewJar();
+            }}>
+              <label htmlFor="refill-jar-serial" className="text-sm font-medium">新罐底部 8 位序號</label>
+              <input
+                id="refill-jar-serial"
+                className="w-full min-h-12 rounded-md border px-3"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={8}
+                value={jarSerial}
+                onChange={(event) => setJarSerial(event.target.value)}
+                required
+              />
+              <Button type="submit" disabled={busy} className="w-full min-h-12">登錄新罐</Button>
+              {jarFeedback && <p role="alert">{jarFeedback.text}</p>}
+            </form>
+          )
+        )}
         <Button
           type="button"
           variant="outline"

@@ -47,6 +47,7 @@ async function verifyPreorder(
   const lineUserId = `U${key.replaceAll('-', '')}`;
   const lineSecret = 'refill-ci-fake-line-secret';
   process.env.LINE_CHANNEL_SECRET = lineSecret;
+  process.env.LINE_LIFF_ID_REFILL = '1234567890-refilltest';
   process.env.LINE_CHANNEL_ACCESS_TOKEN = 'refill-ci-fake-line-token';
   const linePushes: unknown[] = [];
   const lineReplies: { replyToken: string; messages: { type: string; text?: string; altText?: string }[] }[] = [];
@@ -459,7 +460,7 @@ async function verifyPreorder(
   assert.equal(deliveryAudit[0].merchantId, merchantId);
   assert.equal((deliveryAudit[0].detail as { emptyJarConfirmed: boolean }).emptyJarConfirmed, isExchange && !topup);
   const pointsInstruction = isExchange && !topup
-    ? '拿到新罐後，把罐底 8 位數字傳給我就會自動入點'
+    ? '登錄新罐後會入 1 點。'
     : '本次取罐不計點。';
   assert.equal(outbound.mock.callCount(), 1);
   assert.deepEqual(linePushes, [[{
@@ -470,9 +471,14 @@ async function verifyPreorder(
       '',
       `領取店家｜${storeName}`,
       pointsInstruction,
+      '請開啟這筆訂單，輸入新罐底部的 8 位序號。',
       '',
       '下次要換罐，直接打「我要換罐」就好',
     ].join('\n'),
+    quickReply: { items: [{
+      type: 'action',
+      action: { type: 'uri', label: '登錄新罐', uri: `https://liff.line.me/1234567890-refilltest?orderId=${orderId}&paid=1` },
+    }] },
   }]]);
 
   if (!checkSerialAccounting) return;
@@ -520,6 +526,7 @@ async function verifyPreorder(
   const runtime = globalThis as typeof globalThis & Record<symbol, unknown>;
   const previousContext = runtime[requestContext];
   runtime[requestContext] = { get: () => ({ waitUntil: (task: Promise<unknown>) => tasks.push(task) }) };
+  const registrations: Awaited<ReturnType<typeof redeemJarCode>>[] = [];
   try {
     if (prelinkSerialFixture) {
       const rejected = { ok: false, error: '序號無法登錄，請核對後再試或聯絡門市。', status: 409 };
@@ -547,7 +554,7 @@ async function verifyPreorder(
       assert.equal(tasks.length, 0, 'Rejecting a known serial must not schedule a standalone sale');
     }
     const { POST: lineWebhook } = await import('@/app/api/line/webhook/route');
-    function sendTypedSerial(attempt: 'original' | 'repeat') {
+    function sendTypedSerial(attempt: 'original' | 'repeat' | 'before-binding') {
       const body = JSON.stringify({ events: [{
         type: 'message',
         webhookEventId: `${key}-${attempt}`,
@@ -562,6 +569,22 @@ async function verifyPreorder(
       }));
     }
     await withSimulatedExternalEffects(async () => {
+      if (!prelinkSerialFixture) {
+        await sendTypedSerial('before-binding');
+        for (const task of tasks) await task;
+        assert.equal(lineReplies.shift()?.messages[0]?.text, '請從 LINE 的換罐完成通知開啟原單，再點「登錄新罐」。');
+        assert.equal(await prisma.order.count({ where: { customerId } }), 0);
+        assert.equal(await prisma.jarCode.count({ where: { id: newJarId, status: 'unused' } }), 1);
+        if (scenario === 'keep') {
+          assert.deepEqual(await redeemJarCode(otherCustomerId, newSerial, orderId), {
+            ok: false, error: '找不到可登錄新罐的訂單', status: 404,
+          });
+        }
+        registrations.push(...await Promise.all([
+          redeemJarCode(customerId, newSerial, orderId),
+          redeemJarCode(customerId, newSerial, orderId),
+        ]));
+      }
       const receipts = await Promise.all([
         sendTypedSerial('original'), sendTypedSerial('repeat'), sendTypedSerial('original'),
       ]);
@@ -619,13 +642,18 @@ async function verifyPreorder(
   const expectedAward = previousPosAward ? 0 : expectedPoints;
   const successfulRegistrations = lineReplies.filter(reply =>
     reply.messages.some(message => message.type === 'flex' && message.altText?.startsWith('存罐成功')));
+  const successfulOrderRegistrations = registrations.filter(reply => reply.ok);
+  const registrationPointsMatch = prelinkSerialFixture
+    ? successfulRegistrations[0]?.messages.some(message => message.altText === `存罐成功 +${expectedAward}`) === true
+      && successfulRegistrations[0]?.messages.some(message => message.text?.includes(`罐庫點數：${expectedPoints}`)) === true
+    : successfulOrderRegistrations[0]?.pointsEarned === expectedAward && successfulOrderRegistrations[0]?.balanceAfter === expectedPoints;
   const results = {
     originalOrderLinked: original.newContainerSerial === newSerial,
     points: actualPoints === expectedPoints
-      && successfulRegistrations[0]?.messages.some(message => message.altText === `存罐成功 +${expectedAward}`) === true
-      && successfulRegistrations[0]?.messages.some(message => message.text?.includes(`罐庫點數：${expectedPoints}`)) === true
+      && registrationPointsMatch
       && ledger.some(row => row.balanceAfter === expectedPoints),
-    oneSerialRegistration: successfulRegistrations.length === 1
+    oneSerialRegistration: successfulRegistrations.length + successfulOrderRegistrations.length === 1
+      && (prelinkSerialFixture || registrations.some(reply => !reply.ok && reply.status === 409))
       && lineReplies.some(reply => reply.messages.some(message => message.text === '序號已使用')),
     oneReplyPerWebhookEvent: lineReplies.length === 2
       && lineReplies.some(reply => reply.replyToken === `${key}-original`)
@@ -649,7 +677,7 @@ async function verifyPreorder(
     scenario, prelinkSerialFixture, previousPosAward, newSerial, orderId, expectedPoints, actualPoints,
     sameStoreOtherMemberRejected: prelinkSerialFixture ? true : null,
     conflictingOriginalsRejected: prelinkSerialFixture && scenario === 'keep' ? true : null,
-    successfulRegistrations: successfulRegistrations.length, sales, hqGrams: hqStock.quantity, results,
+    successfulRegistrations: successfulRegistrations.length + successfulOrderRegistrations.length, sales, hqGrams: hqStock.quantity, results,
   }));
   assert.deepEqual(Object.entries(results).filter(([, passed]) => !passed).map(([name]) => name), [],
     'Original order, points, revenue and inventory must agree after LINE registration');

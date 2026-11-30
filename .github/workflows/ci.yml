@@ -86,7 +86,6 @@ jobs:
 
       - name: Refill serial and accounting acceptance (draft PR only)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.head_ref == 'codex/709-refill-order-readers'
-        continue-on-error: true
         timeout-minutes: 3
         env:
           NODE_ENV: test

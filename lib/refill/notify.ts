@@ -81,20 +81,35 @@ export async function notifyRefillCompleted(refillOrderId: string, pointsAwarded
     `領取店家｜${order.merchant.name}`,
   ];
 
+  const canRegister = order.appointmentId === null && !order.newContainerSerial;
+  const registrationUrl = canRegister ? refillProgressUrl(order.id) : null;
   if (!refillDeliveryRequiresEmptyJar(order)) {
     lines.push('本次取罐不計點。');
   } else if (pointsAwarded) {
     const balance = await getPointsBalance(prisma, order.customer.id);
     lines.push(`這次 +1 點，目前有 ${balance} 點`);
   } else {
-    lines.push('拿到新罐後，把罐底 8 位數字傳給我就會自動入點');
+    lines.push(canRegister
+      ? '登錄新罐後會入 1 點。'
+      : '拿到新罐後，把罐底 8 位數字傳給我就會自動入點');
   }
 
+  if (canRegister) {
+    lines.push(registrationUrl
+      ? '請開啟這筆訂單，輸入新罐底部的 8 位序號。'
+      : '請從 LINE 的付款通知開啟原單，再登錄新罐。');
+  }
   lines.push('', '下次要換罐，直接打「我要換罐」就好');
 
   const result = await pushLineMessages(
     order.customer.lineUserId,
-    [{ type: 'text', text: lines.join('\n') }],
+    [{
+      type: 'text',
+      text: lines.join('\n'),
+      ...(registrationUrl ? {
+        quickReply: { items: [{ type: 'action', action: { type: 'uri', label: '登錄新罐', uri: registrationUrl } }] },
+      } : {}),
+    }],
     { expand: false },
   );
   if (!result.ok) throw new Error(result.error);
