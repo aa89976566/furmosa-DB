@@ -442,9 +442,13 @@ function RefillFlow({
     );
     return (
       <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">先完成會員註冊，就能繼續換罐</p>
-        <Button asChild className="w-full min-h-[48px]">
-          <a href={`/liff/register?return=${returnTo}`}>先去註冊</a>
+        <p className="text-sm text-muted-foreground">目前的 LINE 帳號查不到換罐會員資料。</p>
+        <p className="text-sm text-muted-foreground">已註冊的會員，請用原先綁定的 LINE 帳號重新連線。</p>
+        <Button type="button" className="w-full min-h-[48px]" onClick={() => void restartLineLogin()}>
+          已註冊，重新連線 LINE
+        </Button>
+        <Button asChild variant="outline" className="w-full min-h-[48px]">
+          <a href={`/liff/register?return=${returnTo}`}>首次使用，註冊會員</a>
         </Button>
       </div>
     );
