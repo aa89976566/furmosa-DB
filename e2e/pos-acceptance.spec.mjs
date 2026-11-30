@@ -309,12 +309,27 @@ test('only the original POS store can complete pickup after the same-order top-u
   await expect(page.getByText('已補差額・共付 NT$129', { exact: true })).toHaveCount(2);
   await expect(page.getByRole('checkbox', { name: /已驗收合格空罐/ })).toHaveCount(0);
   await expect(confirmDelivery).toBeEnabled();
-  const [completed] = await Promise.all([
-    page.waitForResponse(response => response.url().endsWith(completePath) && response.request().method() === 'POST'),
-    confirmDelivery.click(),
-  ]);
-  expect(completed.ok()).toBe(true);
-  expect(await completed.json()).toEqual({ ok: true, status: 'completed', repeated: false });
+  let releaseRefresh;
+  const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+  const dashboardUrl = (url) => url.pathname === '/pos/refill';
+  await page.route(dashboardUrl, async (route) => {
+    if (route.request().headers().rsc === '1') await refreshGate;
+    await route.continue();
+  });
+  try {
+    const [completed] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith(completePath) && response.request().method() === 'POST'),
+      confirmDelivery.click(),
+    ]);
+    expect(completed.ok()).toBe(true);
+    expect(await completed.json()).toEqual({ ok: true, status: 'completed', repeated: false });
+    await expect(page.getByText('交付完成，庫存與對帳已同步更新。', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: new RegExp(customer.name) })).toHaveCount(0);
+    await expect(page.getByText('目前沒有需要店員確認交付的訂單。')).toBeVisible();
+  } finally {
+    releaseRefresh();
+  }
+  await page.reload();
   await expect(page.getByText('目前沒有需要店員確認交付的訂單。')).toBeVisible();
   expect(await db.refillOrder.findUniqueOrThrow({
     where: { id: order.id }, select: { status: true, totalAmount: true, oldContainerReturnedAt: true },

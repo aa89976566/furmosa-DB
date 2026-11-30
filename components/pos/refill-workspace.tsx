@@ -33,7 +33,8 @@ function TransactionDetail({ item }: { item: MerchantRefillTransaction }) {
 
 function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }) {
   const router = useRouter();
-  const orders = dashboard.pendingOrders;
+  const [deliveredIds, setDeliveredIds] = useState<ReadonlySet<string>>(() => new Set());
+  const orders = dashboard.pendingOrders.filter((order) => !deliveredIds.has(order.id));
   const [selectedId, setSelectedId] = useState(orders[0]?.id ?? null);
   const selected = orders.find((order) => order.id === selectedId) ?? null;
   const firstAvailable = dashboard.inventory.find((item) => item.isAvailable && item.quantity > 0);
@@ -69,6 +70,7 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
       });
       const result = await response.json() as { ok?: boolean; error?: string };
       if (!response.ok || !result.ok) throw new Error(result.error || "交付失敗，請重新整理後再試。");
+      setDeliveredIds((ids) => new Set(ids).add(selected.id));
       setMessage("交付完成，庫存與對帳已同步更新。");
       router.refresh();
     } catch (error) {
@@ -100,7 +102,12 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
   }
 
   if (!orders.length) {
-    return <section className="rounded-[24px] border border-[#dce8e1] bg-white px-5 py-6"><div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#eaf3ed] text-[#2e7d4f]"><ShoppingBag className="h-5 w-5" /></span><div><h2 className="font-semibold">到店交付確認</h2><p className="text-sm text-zinc-500">目前沒有需要店員確認交付的訂單。</p></div></div></section>;
+    return (
+      <section className="rounded-[24px] border border-[#dce8e1] bg-white px-5 py-6">
+        <div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#eaf3ed] text-[#2e7d4f]"><ShoppingBag className="h-5 w-5" /></span><div><h2 className="font-semibold">到店交付確認</h2><p className="text-sm text-zinc-500">目前沒有需要店員確認交付的訂單。</p></div></div>
+        {message && <p role="status" className="mt-3 text-sm text-zinc-700">{message}</p>}
+      </section>
+    );
   }
 
   const pickup = selected ? refillPickupView(selected) : null;
@@ -196,7 +203,7 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
           {message ? <p aria-live="polite" className="rounded-xl bg-neutral-50 px-4 py-3 text-sm text-zinc-700">{message}</p> : null}
           <button type="button" disabled={!canSubmit || submitting} onClick={completeDelivery} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#17613f] px-4 py-3 font-semibold text-white transition hover:bg-[#124e33] disabled:cursor-not-allowed disabled:bg-zinc-300">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CircleCheck className="h-4 w-4" />}{submitting ? "正在完成交付與扣除庫存…" : "確認交付並扣除庫存"}</button>
           <p className="text-xs leading-5 text-zinc-500">完成交付後會扣除本店庫存並留下異動紀錄。店家對帳只列入由店家代收的款項。</p>
-        </div> : null}
+        </div> : message ? <p role="status" className="p-5 text-sm text-zinc-700">{message}</p> : null}
       </div>
     </section>
   );
