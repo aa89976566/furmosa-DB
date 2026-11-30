@@ -218,11 +218,11 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
           {awaitingTopup && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
               {selected.topup?.provider === "store_cash" && selected.topup.status === "pending" ? (
-                <button type="button" disabled={submitting} onClick={() => handleStoreTopup("confirm")} className="min-h-11 w-full rounded-lg bg-amber-700 px-3 text-white disabled:opacity-50">確認店家已收 NT$30</button>
+                <button type="button" disabled={submitting} onClick={() => handleStoreTopup("confirm")} className="min-h-11 w-full rounded-lg bg-amber-700 px-3 text-white disabled:opacity-50">確認店家已收現金 NT$30</button>
               ) : selected.topup ? (
                 <p className="text-sm">已有線上補款紀錄，請先確認結果。店家請勿再收款。</p>
               ) : (
-                <button type="button" disabled={submitting} onClick={() => handleStoreTopup("reserve")} className="min-h-11 w-full rounded-lg bg-amber-700 px-3 text-white disabled:opacity-50">選擇店家代收 NT$30</button>
+                <button type="button" disabled={submitting} onClick={() => handleStoreTopup("reserve")} className="min-h-11 w-full rounded-lg bg-amber-700 px-3 text-white disabled:opacity-50">選擇店家現金代收 NT$30</button>
               )}
             </div>
           )}

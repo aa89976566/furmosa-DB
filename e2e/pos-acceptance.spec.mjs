@@ -299,13 +299,9 @@ test('only the original POS store can complete pickup after the same-order top-u
     where: { refillOrderId: order.id, merchantId: owner.merchantId, action: 'missing_container_topup' },
   })).toBe(1);
 
-  // Load the verified callback's resulting order snapshot. The signed callback itself is covered in
-  // lib/refill/__tests__/first-jar-acceptance.test.ts. This browser test sends no payment.
-  await db.refillOrder.update({
-    where: { id: order.id, status: 'awaiting_extra_payment' },
-    data: { status: 'paid_waiting_return', deliveryMode: 'first', extraAmount: 30, totalAmount: 129 },
-  });
-  await page.reload();
+  await page.getByRole('button', { name: '選擇店家現金代收 NT$30', exact: true }).click();
+  await expect(confirmDelivery).toBeDisabled();
+  await page.getByRole('button', { name: '確認店家已收現金 NT$30', exact: true }).click();
   await expect(page.getByText('已補差額・共付 NT$129', { exact: true })).toHaveCount(2);
   await expect(page.getByRole('checkbox', { name: /已驗收合格空罐/ })).toHaveCount(0);
   await expect(confirmDelivery).toBeEnabled();
@@ -328,6 +324,10 @@ test('only the original POS store can complete pickup after the same-order top-u
   expect(await db.refillAuditLog.count({
     where: { refillOrderId: order.id, merchantId: owner.merchantId, action: 'refill_delivered' },
   })).toBe(1);
+  expect(await db.paymentOrder.findMany({
+    where: { refillOrderId: order.id, purpose: 'extra_topup' },
+    select: { provider: true, status: true, amount: true },
+  })).toEqual([{ provider: 'store_cash', status: 'paid', amount: 30 }]);
 });
 
 test('POS keeps the paid NT$99 order until the customer returns with an empty jar', async ({ page }) => {
@@ -419,9 +419,10 @@ for (const [orderType, priceLabel] of [['first', '首罐 NT$129'], ['exchange', 
     expect(await db.refillStockTxn.count({
       where: { storeId: owner.storeId, flavourId: flavour.id, reason: 'refill_delivery', changeQty: -1 },
     })).toBe(1);
-    if (orderType === 'first') {
-      expect(await db.memberPointsLedger.count({ where: { customerId: customer.id } })).toBe(0);
-    }
+    expect(await db.memberPointsLedger.findMany({
+      where: { customerId: customer.id },
+      select: { sourceType: true, sourceRefId: true, pointsChange: true },
+    })).toEqual([{ sourceType: 'refill_completed', sourceRefId: order.id, pointsChange: 1 }]);
   });
 }
 
