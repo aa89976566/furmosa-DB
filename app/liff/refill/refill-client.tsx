@@ -170,6 +170,11 @@ function RefillFlow({
         body: JSON.stringify({ idToken, code: jarSerial }),
       });
       const data = await res.json();
+      if (isRefillLineLoginExpired(res.status, data.code)) {
+        setReconnectOrderId(order.id);
+        setStep('reconnect');
+        return;
+      }
       if (!res.ok) throw new Error(data.error ?? '登錄失敗，請稍後重試。');
       setOrder({ ...order, newContainerSerial: data.code });
       setJarFeedback({ text: data.pointsEarned ? `本次入 ${data.pointsEarned} 點，累積 ${data.balanceAfter} 點。` : '新罐已登錄，本次不計點。', error: false });
