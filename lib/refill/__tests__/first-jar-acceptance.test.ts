@@ -633,7 +633,10 @@ async function verifyPreorder(
   const paidPayments = beforeReplays.paymentOrders.filter(payment => payment.status === 'paid');
   const [pickupReplay, ...paymentReplays] = await withSimulatedExternalEffects(() => Promise.all([
     completeRefillDelivery(delivery),
-    ...paidPayments.map(payment => sendCallback(payment.amount, payment.merchantTradeNo)),
+    ...paidPayments.flatMap(payment => [
+      sendCallback(payment.amount, payment.merchantTradeNo),
+      sendCallback(payment.amount, payment.merchantTradeNo, '0'),
+    ]),
   ] as const));
   const afterReplays = await readSettlement();
   const { original, ledger, sales, storeMoves, remainingStock, hqStock } = afterReplays;
@@ -667,7 +670,7 @@ async function verifyPreorder(
     noAdditionalSale: sales.length === 0,
     shopStockDeductedOnce: storeMoves === 1 && remainingStock.quantity === 0,
     hqStockUnchanged: hqStock.quantity === 100,
-    latePaymentCallbacksAcknowledged: paymentReplays.length === (topup ? 2 : 1)
+    latePaymentCallbacksAcknowledged: paymentReplays.length === (topup ? 4 : 2)
       && paymentReplays.every(response => response === '1|OK'),
     latePosDeliveryWasReplay: pickupReplay.repeated === true,
     settledStateUnchanged: isDeepStrictEqual(afterReplays, beforeReplays),
