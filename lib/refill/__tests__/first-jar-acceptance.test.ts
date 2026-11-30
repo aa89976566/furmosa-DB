@@ -565,13 +565,13 @@ async function verifyPreorder(
       assert.equal(tasks.length, 0, 'Rejecting a known serial must not schedule a standalone sale');
     }
     const { POST: lineWebhook } = await import('@/app/api/line/webhook/route');
-    function sendTypedSerial(attempt: 'original' | 'repeat' | 'before-binding') {
+    function sendLineText(attempt: string, message: string) {
       const body = JSON.stringify({ events: [{
         type: 'message',
         webhookEventId: `${key}-${attempt}`,
         replyToken: `${key}-${attempt}`,
         source: { type: 'user', userId: lineUserId },
-        message: { type: 'text', text: newSerial, id: `${key}-${attempt}` },
+        message: { type: 'text', text: message, id: `${key}-${attempt}` },
       }] });
       return lineWebhook(new Request('https://return.invalid/api/line/webhook', {
         method: 'POST',
@@ -579,8 +579,37 @@ async function verifyPreorder(
         body,
       }));
     }
+    function sendTypedSerial(attempt: 'original' | 'repeat' | 'before-binding') {
+      return sendLineText(attempt, newSerial);
+    }
     await withSimulatedExternalEffects(async () => {
       if (!prelinkSerialFixture) {
+        if (scenario === 'first') {
+          const customerModel = prisma.customer;
+          const findFirst = customerModel.findFirst;
+          let lookupAttempts = 0;
+          customerModel.findFirst = () => {
+            lookupAttempts++;
+            throw new Error('Temporary lookup failure in the isolated test');
+          };
+          try {
+            for (const [index, [message, retry]] of [
+              ['開始換罐', '開始換罐'],
+              ['我的會員', '我的會員'],
+              ['罐庫', '我的會員'],
+              ['查點數', '我的會員'],
+            ].entries()) {
+              assert.equal((await sendLineText(`lookup-failed-${index}`, message)).status, 200);
+              for (const task of tasks) await task;
+              assert.deepEqual(lineReplies.shift()?.messages, [{
+                type: 'text', text: `暫時無法查詢會員資料。請稍後再傳「${retry}」。`,
+              }]);
+            }
+            assert.equal(lookupAttempts, 4);
+          } finally {
+            customerModel.findFirst = findFirst;
+          }
+        }
         await sendTypedSerial('before-binding');
         for (const task of tasks) await task;
         assert.equal(lineReplies.shift()?.messages[0]?.text, '請從 LINE 的換罐完成通知開啟原單，再點「登錄新罐」。');
