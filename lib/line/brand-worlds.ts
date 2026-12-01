@@ -219,7 +219,11 @@ export const CHAOS_COPY: Record<string, string> = Object.fromEntries(
  */
 export function buildJarHubItems(
   registered: boolean,
-  opts?: { registerLiffUrl?: string | null; refillLiffUrl?: string | null },
+  opts?: {
+    registerLiffUrl?: string | null;
+    refillLiffUrl?: string | null;
+    profileLiffUrl?: string | null;
+  },
 ): {
   items: WorldMenuItem[];
   primaryId: string;
@@ -276,7 +280,9 @@ export function buildJarHubItems(
       label: '我的會員與紀錄',
       subtitle: '查毛孩資料、點數、序號與最近換罐紀錄。',
       heroKey: 'jar-vault',
-      message: '我的會員與紀錄',
+      ...(registered && opts?.profileLiffUrl?.trim()
+        ? { uri: opts.profileLiffUrl.trim() }
+        : { message: '我的會員與紀錄' }),
     },
     {
       id: 'redeem_coupon',

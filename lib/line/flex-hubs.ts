@@ -664,6 +664,7 @@ export function buildWorldHubMessages(
     const hubCfg = buildJarHubItems(registered, {
       registerLiffUrl: getLiffUrlIfConfigured('register'),
       refillLiffUrl: getLiffUrlIfConfigured('refill'),
+      profileLiffUrl: getLiffUrlIfConfigured('profile'),
     });
     const messages: LineReplyMessage[] = [];
     if (opts?.body) {

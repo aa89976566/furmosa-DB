@@ -175,6 +175,15 @@ describe('換罐計劃選單', () => {
     assert.equal(register?.message, undefined);
   });
 
+  it('已開戶且有會員 LIFF URL 時，會員入口直接打開完整會員頁', () => {
+    const hub = buildJarHubItems(true, {
+      profileLiffUrl: 'https://liff.line.me/2009953429-profile',
+    });
+    const member = hub.items.find((item) => item.id === 'jar_member');
+    assert.equal(member?.uri, 'https://liff.line.me/2009953429-profile');
+    assert.equal(member?.message, undefined);
+  });
+
   it('只回選單卡；換罐介紹為 primary highlight', () => {
     const guest = buildWorldHubMessages('jar', { registered: false });
     assert.equal(guest.length, 1);
