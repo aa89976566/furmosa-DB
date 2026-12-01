@@ -7,11 +7,13 @@ import {
   type RefillOrderType,
   type RefillOrderStatus,
 } from '@/lib/refill/constants';
-import { isBookableForRefill } from '@/lib/refill/eligibility';
 import { RefillError } from '@/lib/refill/errors';
 import { writeRefillAudit } from '@/lib/refill/audit';
 import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
 import { assertTransition } from '@/lib/refill/transitions';
+import { listActiveRefillFlavours } from '@/lib/jar-exchange/refill-flavours';
+import { REFILL_INTRO_PRODUCTS } from '@/lib/jar-exchange/refill-plan-content';
+import { resolveCustomerJarMerchantId } from '@/lib/jar-exchange/customer-store-attribution';
 
 /**
  * Count jar ownership evidence for refill pricing.
@@ -327,21 +329,20 @@ export async function listRefillBookings(input: {
 export async function getRefillEligibility(input: {
   customerId: string;
   customerName: string;
-  appointmentId?: string | null;
-  storeId?: string | null;
 }) {
-  // These reads do not depend on one another. Running them together avoids
-  // stacking four database round trips on the LIFF page's critical path.
-  const [issuedCount, customer, bookings, openPaid] = await Promise.all([
+  const [issuedCount, customer, activeFlavours, openPaid] = await Promise.all([
     countIssuedJars(input.customerId),
     prisma.customer.findUnique({
       where: { id: input.customerId },
-      select: { name: true, petName: true },
+      select: {
+        name: true,
+        petName: true,
+        signupStore: true,
+        storeId: true,
+        storeName: true,
+      },
     }),
-    listRefillBookings({
-      customerId: input.customerId,
-      storeId: input.storeId,
-    }),
+    listActiveRefillFlavours(),
     prisma.refillOrder.findMany({
       where: {
         customerId: input.customerId,
@@ -353,49 +354,51 @@ export async function getRefillEligibility(input: {
         id: true,
         status: true,
         totalAmount: true,
-        appointmentId: true,
         merchantId: true,
+        requestedFlavourId: true,
       },
     }),
   ]);
+  if (!customer) {
+    throw new RefillError('請先完成會員註冊。', 'NOT_REGISTERED', 404);
+  }
+  const merchantId = await resolveCustomerJarMerchantId(customer);
+  if (!merchantId) {
+    throw new RefillError(
+      '會員尚未綁定合作店家，請聯絡匠寵協助設定。',
+      'STORE_NOT_BOUND',
+      409,
+    );
+  }
+  const merchant = await prisma.merchant.findUnique({
+    where: { id: merchantId },
+    select: { id: true, name: true, merchantId: true },
+  });
+  if (!merchant) {
+    throw new RefillError('綁定店家目前無法使用。', 'STORE_NOT_READY', 409);
+  }
   const hasIssuedJar = issuedCount > 0;
   const orderType: RefillOrderType = hasIssuedJar ? 'exchange' : 'first';
   const amounts = amountsForOrderType(orderType);
 
-  let selected = null as (typeof bookings)[number] | null;
-  if (input.appointmentId) {
-    selected = bookings.find((b) => b.appointmentId === input.appointmentId) ?? null;
-    if (!selected) {
-      const appt = await prisma.appointment.findUnique({
-        where: { id: input.appointmentId },
-        include: { merchant: { select: { name: true } } },
-      });
-      if (!appt || appt.customerId !== input.customerId) {
-        throw new RefillError('目前找不到可換罐的預約。', 'NO_BOOKING', 404);
-      }
-      const check = isBookableForRefill({
-        status: appt.status,
-        startsAt: appt.startsAt,
-        merchantId: appt.merchantId,
-      });
-      if (!check.ok) {
-        throw new RefillError(
-          check.code === 'BOOKING_NOT_CONFIRMED'
-            ? '這筆預約尚未確認，確認後才能付款。'
-            : '目前找不到可換罐的預約。',
-          check.code ?? 'NO_BOOKING',
-          400,
-        );
-      }
-    }
-  } else if (bookings.length === 1) {
-    selected = bookings[0];
-  }
+  const productDetails = new Map<string, (typeof REFILL_INTRO_PRODUCTS)[number]>(
+    REFILL_INTRO_PRODUCTS.map((item) => [item.name, item]),
+  );
+  const flavours = activeFlavours
+    .filter((flavour) => productDetails.has(flavour.name))
+    .map((flavour) => ({
+      id: flavour.id,
+      code: flavour.code,
+      name: flavour.name,
+      imageUrl: flavour.imageUrl,
+      size: productDetails.get(flavour.name)?.size ?? flavour.label,
+      description: productDetails.get(flavour.name)?.description ?? '',
+    }));
 
   return {
     registered: true,
-    customerName: customer?.name ?? input.customerName,
-    petName: customer?.petName ?? selected?.petName ?? null,
+    customerName: customer.name ?? input.customerName,
+    petName: customer.petName,
     hasIssuedJar,
     issuedJarCount: issuedCount,
     orderType,
@@ -403,45 +406,52 @@ export async function getRefillEligibility(input: {
     message: hasIssuedJar
       ? null
       : '目前沒有可使用的空罐紀錄，這次請選首罐 NT$129。',
-    bookings,
-    selectedBooking: selected,
+    store: {
+      merchantId: merchant.id,
+      merchantCode: merchant.merchantId,
+      name: customer.storeName ?? merchant.name,
+    },
+    flavours,
     openOrders: openPaid,
   };
 }
 
 export async function createRefillOrder(input: {
   customerId: string;
-  appointmentId: string;
+  requestedFlavourId: string;
   /** 前端傳入金額一律忽略 */
   clientAmount?: number;
   idempotencyKey?: string | null;
 }) {
-  const appointment = await prisma.appointment.findUnique({
-    where: { id: input.appointmentId },
-    include: { merchant: { select: { id: true, name: true } } },
+  const customer = await prisma.customer.findUnique({
+    where: { id: input.customerId },
+    select: {
+      petName: true,
+      signupStore: true,
+      storeId: true,
+      storeName: true,
+    },
   });
-  if (!appointment || appointment.customerId !== input.customerId) {
-    throw new RefillError('目前找不到可換罐的預約。', 'NO_BOOKING', 404);
+  if (!customer) throw new RefillError('請先完成會員註冊。', 'NOT_REGISTERED', 404);
+  const merchantId = await resolveCustomerJarMerchantId(customer);
+  if (!merchantId) {
+    throw new RefillError('會員尚未綁定合作店家。', 'STORE_NOT_BOUND', 409);
   }
-
-  const bookOk = isBookableForRefill({
-    status: appointment.status,
-    startsAt: appointment.startsAt,
-    merchantId: appointment.merchantId,
+  const flavour = await prisma.refillFlavour.findFirst({
+    where: {
+      id: input.requestedFlavourId,
+      isActive: true,
+      name: { in: REFILL_INTRO_PRODUCTS.map((item) => item.name) },
+    },
+    select: { id: true, name: true },
   });
-  if (!bookOk.ok) {
-    throw new RefillError(
-      bookOk.code === 'BOOKING_NOT_CONFIRMED'
-        ? '這筆預約尚未確認，確認後才能付款。'
-        : '目前找不到可換罐的預約。',
-      bookOk.code ?? 'NO_BOOKING',
-      400,
-    );
+  if (!flavour) {
+    throw new RefillError('請選擇目前可預購的換罐品項。', 'FLAVOUR_NOT_AVAILABLE', 400);
   }
 
   const idem =
     input.idempotencyKey?.trim() ||
-    `refill:${input.customerId}:${input.appointmentId}`;
+    `refill:${input.customerId}:${merchantId}:${flavour.id}:${Date.now()}`;
 
   const existingByKey = await prisma.refillOrder.findUnique({
     where: { idempotencyKey: idem },
@@ -456,7 +466,9 @@ export async function createRefillOrder(input: {
 
   const active = await prisma.refillOrder.findFirst({
     where: {
-      appointmentId: input.appointmentId,
+      customerId: input.customerId,
+      merchantId,
+      requestedFlavourId: flavour.id,
       status: { in: [...REFILL_ACTIVE_STATUSES] },
     },
   });
@@ -468,20 +480,16 @@ export async function createRefillOrder(input: {
     return { order: refreshed ?? active, reused: true as const };
   }
 
-  const customer = await prisma.customer.findUnique({
-    where: { id: input.customerId },
-    select: { petName: true },
-  });
-
   try {
     const order = await prisma.$transaction(async (tx) => {
       const firstAmounts = amountsForOrderType('first');
       let created = await tx.refillOrder.create({
         data: {
           customerId: input.customerId,
-          appointmentId: appointment.id,
-          merchantId: appointment.merchantId,
-          petName: appointment.petName ?? customer?.petName ?? null,
+          appointmentId: null,
+          merchantId,
+          petName: customer.petName,
+          requestedFlavourId: flavour.id,
           orderType: 'first',
           baseAmount: firstAmounts.baseAmount,
           extraAmount: firstAmounts.extraAmount,
@@ -518,8 +526,10 @@ export async function createRefillOrder(input: {
         action: 'order_created',
         actorType: 'customer',
         actorId: input.customerId,
-        merchantId: appointment.merchantId,
+        merchantId,
         detail: {
+          requestedFlavourId: flavour.id,
+          requestedFlavourName: flavour.name,
           orderType,
           totalAmount: amounts.totalAmount,
           reservedJarCode: reservedJar?.code ?? null,
@@ -545,6 +555,7 @@ export async function getRefillOrderForCustomer(orderId: string, customerId: str
       appointment: {
         select: { id: true, startsAt: true, petName: true, status: true, serviceName: true },
       },
+      requestedFlavour: { select: { id: true, name: true, weightGrams: true } },
       payments: {
         orderBy: { createdAt: 'desc' },
         take: 5,
@@ -578,7 +589,8 @@ export function serializeOrder(order: {
     petName: string | null;
     status: string;
     serviceName: string;
-  };
+  } | null;
+  requestedFlavour?: { id: string; name: string; weightGrams: number } | null;
   payments?: { id: string; purpose: string; amount: number; status: string; merchantTradeNo: string }[];
 }) {
   return {
@@ -589,14 +601,15 @@ export function serializeOrder(order: {
     baseAmount: order.baseAmount,
     extraAmount: order.extraAmount,
     totalAmount: order.totalAmount,
-    petName: order.petName ?? order.appointment.petName,
+    petName: order.petName ?? order.appointment?.petName ?? null,
     merchantId: order.merchant.id,
     merchantName: order.merchant.name,
     merchantCode: order.merchant.merchantId,
-    appointmentId: order.appointment.id,
-    date: formatLocalDate(order.appointment.startsAt),
-    time: formatLocalTime(order.appointment.startsAt),
-    serviceName: order.appointment.serviceName,
+    appointmentId: order.appointment?.id ?? null,
+    date: order.appointment ? formatLocalDate(order.appointment.startsAt) : null,
+    time: order.appointment ? formatLocalTime(order.appointment.startsAt) : null,
+    serviceName: order.appointment?.serviceName ?? null,
+    requestedFlavour: order.requestedFlavour ?? null,
     oldContainerSerial: order.oldContainerSerial,
     newContainerSerial: order.newContainerSerial,
     missingContainerNote: order.missingContainerNote,

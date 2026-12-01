@@ -106,6 +106,7 @@ export async function listMerchantRefillOrders(merchantId: string) {
       appointment: {
         select: { startsAt: true, petName: true, serviceName: true },
       },
+      requestedFlavour: { select: { name: true } },
       customer: { select: { name: true } },
       payments: {
         where: { status: 'paid' },
@@ -121,19 +122,19 @@ export async function listMerchantRefillOrders(merchantId: string) {
     deliveryMode: o.deliveryMode,
     totalAmount: o.totalAmount,
     extraAmount: o.extraAmount,
-    petName: o.petName ?? o.appointment.petName,
+    petName: o.petName ?? o.appointment?.petName ?? null,
     customerName: o.customer.name,
-    date: formatLocalDate(o.appointment.startsAt),
-    time: formatLocalTime(o.appointment.startsAt),
-    startsAt: o.appointment.startsAt.toISOString(),
+    date: o.appointment ? formatLocalDate(o.appointment.startsAt) : '預購',
+    time: o.appointment ? formatLocalTime(o.appointment.startsAt) : '待通知',
+    startsAt: o.appointment?.startsAt.toISOString() ?? o.createdAt.toISOString(),
     createdAt: o.createdAt.toISOString(),
     paid: Boolean(o.paidAt) || o.payments.length > 0,
     oldContainerSerial: o.oldContainerSerial,
     newContainerSerial: o.newContainerSerial,
     missingContainerNote: o.missingContainerNote,
     oldContainerReturnedAt: o.oldContainerReturnedAt?.toISOString() ?? null,
-    productLabel:
-      o.deliveryMode === 'first' || o.orderType === 'first' ? '首罐' : '雞肉換罐',
+    productLabel: o.requestedFlavour?.name ??
+      (o.deliveryMode === 'first' || o.orderType === 'first' ? '首罐' : '換罐'),
   }));
 }
 

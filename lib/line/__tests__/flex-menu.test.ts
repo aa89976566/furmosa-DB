@@ -372,7 +372,7 @@ describe('換罐說明', () => {
     assert.equal(msgs[0]?.type, 'flex');
     const raw = JSON.stringify(msgs[0]);
     assert.match(raw, /棒棒牛/);
-    assert.match(raw, /棒棒雞/);
+    assert.match(raw, /菜菜雞/);
     assert.match(raw, /脆脆鴨/);
     assert.match(raw, /5條／罐/);
     assert.match(raw, /27g／罐/);
@@ -385,7 +385,7 @@ describe('換罐說明', () => {
     assert.match(raw, /"hero"/);
     assert.match(raw, /https:\/\/hq\.furmosa\.com\/line\/refill\/intro-products\.png/);
     assert.doesNotMatch(raw, /dialogue-bg-nose-v3\.jpg/);
-    assert.doesNotMatch(raw, /7 種|每兩週|菜菜雞/);
+    assert.doesNotMatch(raw, /7 種|每兩週|棒棒雞/);
   });
 
   it('開始換罐：已開戶回下一步卡，不含開戶文案', () => {
@@ -441,7 +441,7 @@ describe('換罐說明', () => {
     assert.match(raw, /"position":"absolute"/);
     assert.match(raw, /換罐循環故事/);
     assert.match(raw, /線上預購第一罐/);
-    assert.match(raw, /棒棒牛、棒棒雞、脆脆鴨/);
+    assert.match(raw, /棒棒牛、菜菜雞、脆脆鴨/);
     assert.match(raw, /NT\$129/);
     assert.match(raw, /NT\$99/);
     assert.match(raw, /到店完成換罐/);

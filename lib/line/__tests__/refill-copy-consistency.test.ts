@@ -8,8 +8,10 @@ describe('LINE 換罐文案一致性', () => {
   it('只介紹目前三款換罐內容', () => {
     assert.deepEqual(
       REFILL_INTRO_PRODUCTS.map((item) => item.name),
-      ['棒棒牛', '棒棒雞', '脆脆鴨'],
+      ['棒棒牛', '菜菜雞', '脆脆鴨'],
     );
+    const veggieChicken = REFILL_INTRO_PRODUCTS.find((item) => item.name === '菜菜雞');
+    assert.match(veggieChicken?.description ?? '', /鴨喉嚨/);
   });
 
   it('所有主要入口都使用相同集點規則', () => {
@@ -28,6 +30,6 @@ describe('LINE 換罐文案一致性', () => {
     assert.match(copy, /10 點/);
     assert.ok(copy.includes('NT$200'));
     assert.match(copy, /同一間/);
-    assert.doesNotMatch(copy, /菜菜雞|7 種|每兩週|毛孩去美容|美容店確認預約|金額依.*門市/);
+    assert.doesNotMatch(copy, /棒棒雞|7 種|每兩週|毛孩去美容|美容店確認預約|金額依.*門市/);
   });
 });
