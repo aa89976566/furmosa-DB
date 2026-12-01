@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { deductLinkedRefillProductStock } from '@/lib/refill/counted-product-stock';
 import { prisma } from '@/lib/prisma';
 import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes';
-import { appendPointsLedger, getPointsBalance } from '@/lib/jar-exchange/points';
+import { getPointsBalance } from '@/lib/jar-exchange/points';
 import { assertTransition } from '@/lib/refill/transitions';
 import { RefillError } from '@/lib/refill/errors';
 import { writeRefillAudit } from '@/lib/refill/audit';
@@ -736,32 +736,10 @@ export async function assignNewAndComplete(input: {
       throw new RefillError('這個序號已經使用過。', 'SERIAL_USED', 409);
     }
 
-    // Points: only exchange delivery (not first / topup-as-first)
-    let pointsAwarded = false;
-    const shouldAward =
-      !isFirstPath && fresh.orderType === 'exchange' && !fresh.pointsAwardedAt;
-
-    if (shouldAward) {
-      const existing = await tx.memberPointsLedger.findFirst({
-        where: {
-          sourceType: 'refill_completed',
-          sourceRefId: fresh.id,
-        },
-      });
-      if (!existing) {
-        await appendPointsLedger(tx, {
-          customerId: fresh.customerId,
-          sourceType: 'refill_completed',
-          sourceRefId: fresh.id,
-          pointsChange: 1,
-          note: `換罐完成 ${fresh.id}`,
-        });
-        pointsAwarded = true;
-      }
-    }
-
-    const pointsAwardedAt =
-      pointsAwarded || fresh.pointsAwardedAt ? now : fresh.pointsAwardedAt;
+    // POS 只完成實體交付。點數必須由會員在 LINE 輸入新罐 8 位序號後取得，
+    // 避免交付與序號核銷各加一次點數。
+    const pointsAwarded = false;
+    const pointsAwardedAt = fresh.pointsAwardedAt;
 
     const completed = await tx.refillOrder.updateMany({
       where: {

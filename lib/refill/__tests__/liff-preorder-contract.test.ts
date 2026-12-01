@@ -42,6 +42,12 @@ describe('LINE 換罐預購流程契約', () => {
     assert.match(clientSource, /selectedOrderType === 'exchange' \? 99 : 129/);
   });
 
+  it('付款與集點說明清楚分開：綠界付款，輸入新罐 8 位序號才加點', () => {
+    assert.match(clientSource, /綠界安全付款頁/);
+    assert.match(clientSource, /輸入新罐的 8 位序號/);
+    assert.doesNotMatch(clientSource, /完成到店換罐累積 1 點/);
+  });
+
   it('訂單保留預購品項且相容既有美容預約資料', () => {
     assert.match(schemaSource, /requestedFlavourId\s+String\?/);
     assert.match(schemaSource, /appointmentId\s+String\?/);
