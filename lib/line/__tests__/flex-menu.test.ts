@@ -128,12 +128,18 @@ describe('換罐計劃選單', () => {
     assert.ok(!ids.includes('jar_stores'));
   });
 
-  it('已開戶：同樣六鍵與語境文案', () => {
+  it('已開戶：不再顯示開戶，直接保留會員與換罐功能', () => {
     const hub = buildJarHubItems(true);
     const ids = hub.items.map((i) => i.id);
-    assert.deepEqual(ids, baseIds);
+    assert.deepEqual(ids, [
+      'jar_explain_intro',
+      'jar_enter',
+      'jar_member',
+      'redeem_coupon',
+      'jar_faq',
+    ]);
     assert.equal(hub.primaryId, 'jar_explain_intro');
-    assert.equal(hub.items.find((i) => i.id === 'jar_reg')!.label, '幫毛孩開戶');
+    assert.equal(hub.items.find((i) => i.id === 'jar_reg'), undefined);
     assert.equal(hub.items.find((i) => i.id === 'jar_member')!.label, '我的會員與紀錄');
     assert.equal(hub.items.find((i) => i.id === 'redeem_coupon')!.label, '點數換折價');
     assert.equal(hub.items.find((i) => i.id === 'jar_faq')!.label, '毛爸媽常問');
@@ -143,15 +149,14 @@ describe('換罐計劃選單', () => {
     const hub = buildJarHubItems(true, {
       refillLiffUrl: 'https://liff.line.me/2009953429-1hqRSGV8',
     });
-    assert.equal(hub.items[2]?.id, 'jar_refill_pay');
-    assert.equal(hub.items[2]?.label, '線上預購換罐');
-    assert.equal(hub.items[2]?.uri, 'https://liff.line.me/2009953429-1hqRSGV8');
+    assert.equal(hub.items[1]?.id, 'jar_refill_pay');
+    assert.equal(hub.items[1]?.label, '線上預購換罐');
+    assert.equal(hub.items[1]?.uri, 'https://liff.line.me/2009953429-1hqRSGV8');
     assert.equal(hub.primaryId, 'jar_explain_intro');
     assert.deepEqual(
       hub.items.map((i) => i.id),
       [
         'jar_explain_intro',
-        'jar_reg',
         'jar_refill_pay',
         'jar_enter',
         'jar_member',
@@ -214,7 +219,7 @@ describe('換罐計劃選單', () => {
     const memberRaw = JSON.stringify(memberFlex.contents);
     assert.match(memberRaw, /輸入序號/);
     assert.match(memberRaw, /點數換折價/);
-    assert.match(memberRaw, /幫毛孩開戶/);
+    assert.doesNotMatch(memberRaw, /幫毛孩開戶/);
     assert.match(memberRaw, /我的會員與紀錄/);
     assert.match(memberRaw, /"type":"message"/);
     assert.match(memberRaw, /"backgroundColor":"#2F6FBB"/);

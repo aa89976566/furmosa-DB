@@ -218,7 +218,7 @@ export const CHAOS_COPY: Record<string, string> = Object.fromEntries(
  * 順序：什麼是換罐計劃？→ 開戶 →（有 LIFF）線上預購換罐 → 輸入序號（highlight）→ 點數換折價 → 毛爸媽常問
  */
 export function buildJarHubItems(
-  _registered: boolean,
+  registered: boolean,
   opts?: { registerLiffUrl?: string | null; refillLiffUrl?: string | null },
 ): {
   items: WorldMenuItem[];
@@ -234,17 +234,20 @@ export function buildJarHubItems(
       heroKey: 'jar-explain',
       message: '什麼是換罐計劃？',
     },
-    {
-      id: 'jar_reg',
-      mark: '',
-      label: '幫毛孩開戶',
-      subtitle: '開好戶，罐底序號才能進你家毛孩名下。',
-      heroKey: 'jar-reg',
-      ...(opts?.registerLiffUrl?.trim()
-        ? { uri: opts.registerLiffUrl.trim() }
-        : { message: '幫毛孩開戶' }),
-    },
   ];
+
+  if (!registered) {
+    items.push({
+          id: 'jar_reg',
+          mark: '',
+          label: '幫毛孩開戶',
+          subtitle: '選好合作店家，會員就會連到該店 POS。',
+          heroKey: 'jar-reg',
+          ...(opts?.registerLiffUrl?.trim()
+            ? { uri: opts.registerLiffUrl.trim() }
+            : { message: '幫毛孩開戶' }),
+        });
+  }
 
   const refillUrl = opts?.refillLiffUrl?.trim();
   if (refillUrl) {

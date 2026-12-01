@@ -12,18 +12,83 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FURMOSA_OFFICIAL_LINE_CHAT_URL } from '@/lib/line/official-line';
 
-type Props = { liffId: string };
+type PartnerStoreOption = { slug: string; name: string };
+type MemberDashboard =
+  | { registered: false }
+  | {
+      registered: true;
+      name: string;
+      petName: string | null;
+      storeName: string | null;
+      pointsBalance: number;
+    };
+type Props = { liffId: string; stores: PartnerStoreOption[] };
 type ReturnMode = 'line' | 'mobile' | 'desktop';
 
-export function LiffRegisterClient({ liffId }: Props) {
+export function LiffRegisterClient({ liffId, stores }: Props) {
   return (
     <LiffShell liffId={liffId} title="加入匠寵會員" variant="sunny">
-      {({ idToken }) => <RegisterForm idToken={idToken} />}
+      {({ idToken }) => <RegisterGate idToken={idToken} stores={stores} />}
     </LiffShell>
   );
 }
 
-function RegisterForm({ idToken }: { idToken: string }) {
+function RegisterGate({ idToken, stores }: { idToken: string; stores: PartnerStoreOption[] }) {
+  const [dashboard, setDashboard] = useState<MemberDashboard | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const res = await fetch('/api/line/liff/me', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        });
+        const data = (await res.json()) as { dashboard?: MemberDashboard; error?: string };
+        if (!res.ok) throw new Error(data.error ?? '讀取會員資料失敗');
+        if (active) setDashboard(data.dashboard ?? { registered: false });
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : '讀取會員資料失敗');
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [idToken]);
+
+  if (error) return <LiffStatus message={error} variant="error" />;
+  if (!dashboard) return <LiffStatus message="正在確認會員資料…" variant="info" />;
+  if (dashboard.registered) return <ExistingMember dashboard={dashboard} />;
+  return <RegisterForm idToken={idToken} stores={stores} />;
+}
+
+function ExistingMember({ dashboard }: { dashboard: Extract<MemberDashboard, { registered: true }> }) {
+  return (
+    <section className="space-y-4 rounded-[28px] border-2 border-[#5b9bec] bg-white p-5 text-[#17345f] shadow-[6px_7px_0_#ffd84d]">
+      <div>
+        <p className="text-xs font-bold tracking-[0.12em] text-[#5a78a0]">已找到會員</p>
+        <h2 className="mt-1 text-2xl font-bold">不用再次註冊</h2>
+        <p className="mt-2 text-sm leading-6 text-[#52677e]">
+          這個 LINE 已經和匠寵會員連結，直接查看資料或預購換罐即可。
+        </p>
+      </div>
+      <dl className="divide-y divide-[#d8e6f7] rounded-2xl bg-[#eef6ff] px-4">
+        <div className="flex items-center justify-between py-3"><dt>會員</dt><dd className="font-bold">{dashboard.name}</dd></div>
+        {dashboard.petName ? <div className="flex items-center justify-between py-3"><dt>毛孩</dt><dd className="font-bold">{dashboard.petName}</dd></div> : null}
+        <div className="flex items-center justify-between py-3"><dt>合作店家</dt><dd className="font-bold">{dashboard.storeName ?? '請洽原店或 HQ 補登'}</dd></div>
+        <div className="flex items-center justify-between py-3"><dt>換罐點數</dt><dd className="font-bold">{dashboard.pointsBalance} 點</dd></div>
+      </dl>
+      <p className="text-sm leading-6 text-[#52677e]">每完成 1 罐累積 1 點；集滿 10 點，可兌換 NT$200 店家折價券。</p>
+      <a href="/liff/refill" className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">線上預購換罐</a>
+      <a href="/liff/profile" className="flex min-h-12 w-full items-center justify-center rounded-full border-2 border-[#91bdf3] bg-white px-5 text-base font-bold text-[#17345f]">我的會員與紀錄</a>
+      <p className="text-center text-xs leading-5 text-zinc-500">需要更換合作店家時，由原店或 HQ 協助變更。</p>
+    </section>
+  );
+}
+
+function RegisterForm({ idToken, stores }: { idToken: string; stores: PartnerStoreOption[] }) {
   const searchParams = useSearchParams();
   const returnPath = searchParams.get('return');
   const autoCloseTimerRef = useRef<number | null>(null);
@@ -87,6 +152,7 @@ function RegisterForm({ idToken }: { idToken: string }) {
       idToken,
       name: String(fd.get('name') ?? ''),
       phone: String(fd.get('phone') ?? '').trim() || null,
+      signupStore: String(fd.get('signupStore') ?? '').trim(),
       petSpecies,
       petSpeciesOther: String(fd.get('petSpeciesOther') ?? '').trim() || null,
       petName: String(fd.get('petName') ?? '').trim() || null,
@@ -256,6 +322,19 @@ function RegisterForm({ idToken }: { idToken: string }) {
             autoComplete="tel"
             className="h-12 rounded-2xl border-2 border-[#91bdf3] bg-[#f8fbff] px-4 text-base text-[#17345f] focus-visible:ring-[#2368b5]"
           />
+        </Field>
+
+        <Field label="合作店家（必填）">
+          <select
+            name="signupStore"
+            required
+            defaultValue=""
+            className="h-12 w-full rounded-2xl border-2 border-[#91bdf3] bg-[#f8fbff] px-4 text-base text-[#17345f] focus:outline-none focus:ring-2 focus:ring-[#2368b5]"
+          >
+            <option value="" disabled>請選擇平常換罐的店家</option>
+            {stores.map((store) => <option key={store.slug} value={store.slug}>{store.name}</option>)}
+          </select>
+          <p className="mt-2 text-xs leading-5 text-[#52677e]">會員會連到這間店的 POS；之後需變更時，由原店或 HQ 協助。</p>
         </Field>
       </section>
 

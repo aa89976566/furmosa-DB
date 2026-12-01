@@ -1,18 +1,23 @@
 import { Suspense } from 'react';
 import { getLiffId, isLiffConfigured } from '@/lib/line/liff-config';
+import { listPartnerStoresFromDb } from '@/lib/stores/partner-stores';
 import { LiffRegisterClient } from './register-client';
 
 export const dynamic = 'force-dynamic';
 
-export default function LiffRegisterPage() {
+export default async function LiffRegisterPage() {
   if (!isLiffConfigured()) {
     return <LiffSetupMissing page="register" />;
   }
 
   const liffId = getLiffId('register');
+  const stores = await listPartnerStoresFromDb();
   return (
     <Suspense fallback={<p className="p-6 text-sm text-muted-foreground">載入中…</p>}>
-      <LiffRegisterClient liffId={liffId} />
+      <LiffRegisterClient
+        liffId={liffId}
+        stores={stores.map(({ slug, name }) => ({ slug, name }))}
+      />
     </Suspense>
   );
 }

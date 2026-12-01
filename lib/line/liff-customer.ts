@@ -11,6 +11,7 @@ export type LineRegisterInput = {
   idToken: string;
   name: string;
   phone?: string | null;
+  signupStore?: string | null;
 } & ParsedPetFields;
 
 export async function authenticateLineIdToken(idToken: string) {
@@ -73,6 +74,7 @@ export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
   const created = await createCustomerRecord({
     name,
     phone,
+    signupStore: input.signupStore ?? null,
     lineUserId,
     lineDisplay,
     petSpecies: pet.petSpecies,
@@ -111,6 +113,7 @@ export async function getLineMemberDashboard(idToken: string) {
         petAgeYears: true,
         petBirthday: true,
         phone: true,
+        storeName: true,
       },
     }),
     getJarExchangeStatsForCustomer(customer.id),
@@ -127,6 +130,7 @@ export async function getLineMemberDashboard(idToken: string) {
     petAgeYears: full.petAgeYears,
     petBirthday: full.petBirthday?.toISOString().slice(0, 10) ?? null,
     phone: full.phone,
+    storeName: full.storeName,
     pointsBalance: stats.pointsBalance,
     jarsDeposited: stats.codesRedeemed,
     rewardsRedeemed: stats.rewardsRedeemed,
