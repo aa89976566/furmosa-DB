@@ -33,6 +33,7 @@ function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string })
   const [step, setStep] = useState<Step>(paidHint || orderId ? 'confirming' : 'load');
   const [error, setError] = useState<string | null>(null);
   const [elig, setElig] = useState<Eligibility | null>(null);
+  const [selectedOrderType, setSelectedOrderType] = useState<'first' | 'exchange' | null>(null);
   const [selectedFlavourId, setSelectedFlavourId] = useState<string | null>(null);
   const [expandedFlavourId, setExpandedFlavourId] = useState<string | null>(null);
   const [order, setOrder] = useState<OrderView | null>(null);
@@ -90,12 +91,12 @@ function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string })
   }, [loadEligibility, loadOrder, orderId]);
 
   async function onConfirmPay() {
-    if (!selectedFlavourId) return;
+    if (!selectedFlavourId || !selectedOrderType) return;
     setBusy(true); setError(null);
     try {
       const createRes = await fetch('/api/refill/orders', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken, requestedFlavourId: selectedFlavourId, idempotencyKey, amount: 1 }),
+        body: JSON.stringify({ idToken, requestedFlavourId: selectedFlavourId, requestedOrderType: selectedOrderType, idempotencyKey, amount: selectedOrderType === 'exchange' ? 99 : 129 }),
       });
       const created = await createRes.json();
       if (!createRes.ok) throw new Error(created.error ?? REFILL_COPY.genericError);
@@ -130,14 +131,15 @@ function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string })
   if (step === 'pick' && elig) {
     return <div className="space-y-5 text-[#173f78]">
       <div className="overflow-hidden rounded-[28px] border-2 border-[#87b7f4] bg-[#fffaf0]"><Image src="/line/refill/intro-products.png" alt="棒棒牛、菜菜雞與脆脆鴨換罐商品" width={1200} height={804} priority className="h-auto w-full" /></div>
-      <section className="rounded-[26px] border-2 border-[#87b7f4] bg-white p-5 shadow-[7px_7px_0_#ffd447]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">已自動確認</p><h2 className="mt-1 text-xl font-black">{elig.petName ?? '毛孩'}的換罐預購</h2><div className="mt-4 grid grid-cols-2 gap-3 text-sm"><Info label="本次價格" value={elig.orderType === 'exchange' ? '續罐 NT$99' : '第一罐 NT$129'} /><Info label="綁定店家" value={elig.store.name} /></div><p className="mt-4 rounded-2xl bg-[#fff4c4] px-4 py-3 text-sm font-bold">每次完成到店換罐累積 1 點，集滿 10 點可兌換 NT$200 店家折價券。</p></section>
+      <section className="rounded-[26px] border-2 border-[#87b7f4] bg-white p-5 shadow-[7px_7px_0_#ffd447]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">已自動確認</p><h2 className="mt-1 text-xl font-black">{elig.petName ?? '毛孩'}的換罐預購</h2><div className="mt-4"><Info label="綁定店家" value={elig.store.name} /></div><p className="mt-4 rounded-2xl bg-[#fff4c4] px-4 py-3 text-sm font-bold">每次完成到店換罐累積 1 點，集滿 10 點可兌換 NT$200 店家折價券。</p></section>
+      <section className="space-y-3"><div><p className="text-xs font-bold tracking-widest text-[#5277a8]">先選方式</p><h3 className="text-xl font-black">這次要換罐嗎？</h3></div><div className="grid grid-cols-2 gap-3"><button type="button" className={`rounded-[22px] border-2 p-4 text-left ${selectedOrderType === 'first' ? 'border-[#173f78] bg-[#fff4c4]' : 'border-[#b9d3f5] bg-white'}`} onClick={() => setSelectedOrderType('first')}><span className="font-black">第一次買罐</span><span className="mt-1 block text-sm">不用帶空罐</span></button><button type="button" disabled={!elig.hasIssuedJar} className={`rounded-[22px] border-2 p-4 text-left disabled:opacity-45 ${selectedOrderType === 'exchange' ? 'border-[#173f78] bg-[#fff4c4]' : 'border-[#b9d3f5] bg-white'}`} onClick={() => setSelectedOrderType('exchange')}><span className="font-black">我要換罐</span><span className="mt-1 block text-sm">領取時帶空罐</span></button></div>{!elig.hasIssuedJar ? <p className="text-sm text-[#5277a8]">尚未找到空罐紀錄；輸入罐身序號後即可選擇換罐。</p> : null}{selectedOrderType ? <Info label="本次計算價格" value={selectedOrderType === 'exchange' ? '換罐 NT$99' : '第一罐 NT$129'} /> : null}</section>
       <section className="space-y-3"><div><p className="text-xs font-bold tracking-widest text-[#5277a8]">選一罐</p><h3 className="text-xl font-black">這次想換哪一款？</h3></div>{elig.flavours.map((flavour) => { const selected = selectedFlavourId === flavour.id; const expanded = expandedFlavourId === flavour.id; return <article key={flavour.id} className={`rounded-[24px] border-2 bg-white p-4 transition ${selected ? 'border-[#173f78] shadow-[5px_5px_0_#ffd447]' : 'border-[#b9d3f5]'}`}><button type="button" className="w-full text-left" onClick={() => setSelectedFlavourId(flavour.id)}><div className="flex items-start justify-between gap-3"><div><h4 className="text-lg font-black">{flavour.name}</h4><p className="mt-1 text-sm text-[#5277a8]">{flavour.size}</p></div><span className={`mt-1 grid h-7 w-7 place-items-center rounded-full border-2 ${selected ? 'border-[#173f78] bg-[#ffd447]' : 'border-[#87b7f4]'}`}>{selected ? '✓' : ''}</span></div></button><button type="button" className="mt-3 text-sm font-bold underline underline-offset-4" onClick={() => setExpandedFlavourId(expanded ? null : flavour.id)}>{expanded ? '收起內容' : '看內容與製作方式'}</button>{expanded ? <p className="mt-3 rounded-2xl bg-[#eef5ff] p-3 text-sm leading-6">{flavour.description}</p> : null}</article>; })}</section>
-      <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white hover:bg-[#173f78]/90" disabled={!selectedFlavourId} onClick={() => setStep('confirm')}>確認這一罐</Button>
+      <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white hover:bg-[#173f78]/90" disabled={!selectedFlavourId || !selectedOrderType} onClick={() => setStep('confirm')}>確認這一罐</Button>
     </div>;
   }
   const selected = elig?.flavours.find((flavour) => flavour.id === selectedFlavourId);
-  const amount = elig?.amount ?? 129;
-  return <div className="space-y-5 text-[#173f78]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">最後確認</p><h2 className="text-2xl font-black">預購資料</h2><dl className="rounded-[24px] border-2 border-[#87b7f4] bg-white p-5 shadow-[6px_6px_0_#ffd447]"><Row label="毛孩" value={elig?.petName ?? '—'} /><Row label="綁定店家" value={elig?.store.name ?? '—'} /><Row label="預購品項" value={selected?.name ?? '—'} /><Row label="金額" value={`NT$${amount}`} /></dl>{error && <LiffStatus message={error} variant="error" />}<Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !selectedFlavourId} onClick={onConfirmPay}>{busy ? '處理中…' : REFILL_COPY.confirmPayAmount(amount)}</Button><button type="button" className="w-full text-sm font-bold underline underline-offset-4" onClick={() => setStep('pick')}>回上一頁換口味</button></div>;
+  const amount = selectedOrderType === 'exchange' ? 99 : 129;
+  return <div className="space-y-5 text-[#173f78]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">最後確認</p><h2 className="text-2xl font-black">預購資料</h2><dl className="rounded-[24px] border-2 border-[#87b7f4] bg-white p-5 shadow-[6px_6px_0_#ffd447]"><Row label="毛孩" value={elig?.petName ?? '—'} /><Row label="綁定店家" value={elig?.store.name ?? '—'} /><Row label="方式" value={selectedOrderType === 'exchange' ? '換罐（需帶空罐）' : '第一次買罐'} /><Row label="預購品項" value={selected?.name ?? '—'} /><Row label="金額" value={`NT$${amount}`} /></dl>{error && <LiffStatus message={error} variant="error" />}<Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !selectedFlavourId || !selectedOrderType} onClick={onConfirmPay}>{busy ? '處理中…' : REFILL_COPY.confirmPayAmount(amount)}</Button><button type="button" className="w-full text-sm font-bold underline underline-offset-4" onClick={() => setStep('pick')}>回上一頁修改</button></div>;
 }
 
 function Info({ label, value }: { label: string; value: string }) { return <div className="rounded-2xl bg-[#eef5ff] p-3"><p className="text-xs text-[#5277a8]">{label}</p><p className="mt-1 font-bold">{value}</p></div>; }

@@ -30,7 +30,16 @@ describe('LINE 換罐預購流程契約', () => {
 
   it('建立訂單必須提交預購品項，而不是美容預約', () => {
     assert.match(orderRouteSource, /requestedFlavourId/);
+    assert.match(orderRouteSource, /requestedOrderType/);
     assert.doesNotMatch(orderRouteSource, /請選擇美容預約/);
+  });
+
+  it('先讓客人選首罐或換罐，選擇後才顯示對應價格', () => {
+    assert.match(clientSource, /selectedOrderType/);
+    assert.match(clientSource, /第一次買罐/);
+    assert.match(clientSource, /我要換罐/);
+    assert.match(clientSource, /requestedOrderType/);
+    assert.match(clientSource, /selectedOrderType === 'exchange' \? 99 : 129/);
   });
 
   it('訂單保留預購品項且相容既有美容預約資料', () => {

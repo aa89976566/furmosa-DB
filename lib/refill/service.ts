@@ -419,6 +419,7 @@ export async function getRefillEligibility(input: {
 export async function createRefillOrder(input: {
   customerId: string;
   requestedFlavourId: string;
+  requestedOrderType: RefillOrderType;
   /** 前端傳入金額一律忽略 */
   clientAmount?: number;
   idempotencyKey?: string | null;
@@ -433,6 +434,9 @@ export async function createRefillOrder(input: {
     },
   });
   if (!customer) throw new RefillError('請先完成會員註冊。', 'NOT_REGISTERED', 404);
+  if (!['first', 'exchange'].includes(input.requestedOrderType)) {
+    throw new RefillError('請選擇第一次買罐或換罐。', 'ORDER_TYPE_REQUIRED', 400);
+  }
   const merchantId = await resolveCustomerJarMerchantId(customer);
   if (!merchantId) {
     throw new RefillError('會員尚未綁定合作店家。', 'STORE_NOT_BOUND', 409);
@@ -457,11 +461,7 @@ export async function createRefillOrder(input: {
     where: { idempotencyKey: idem },
   });
   if (existingByKey) {
-    const refreshed = await refreshUnpaidOrderQualification(
-      existingByKey.id,
-      input.customerId,
-    );
-    return { order: refreshed ?? existingByKey, reused: true as const };
+    return { order: existingByKey, reused: true as const };
   }
 
   const active = await prisma.refillOrder.findFirst({
@@ -469,20 +469,17 @@ export async function createRefillOrder(input: {
       customerId: input.customerId,
       merchantId,
       requestedFlavourId: flavour.id,
+      orderType: input.requestedOrderType,
       status: { in: [...REFILL_ACTIVE_STATUSES] },
     },
   });
   if (active) {
-    const refreshed = await refreshUnpaidOrderQualification(
-      active.id,
-      input.customerId,
-    );
-    return { order: refreshed ?? active, reused: true as const };
+    return { order: active, reused: true as const };
   }
 
   try {
     const order = await prisma.$transaction(async (tx) => {
-      const firstAmounts = amountsForOrderType('first');
+      const requestedAmounts = amountsForOrderType(input.requestedOrderType);
       let created = await tx.refillOrder.create({
         data: {
           customerId: input.customerId,
@@ -490,22 +487,31 @@ export async function createRefillOrder(input: {
           merchantId,
           petName: customer.petName,
           requestedFlavourId: flavour.id,
-          orderType: 'first',
-          baseAmount: firstAmounts.baseAmount,
-          extraAmount: firstAmounts.extraAmount,
-          totalAmount: firstAmounts.totalAmount,
+          orderType: input.requestedOrderType,
+          baseAmount: requestedAmounts.baseAmount,
+          extraAmount: requestedAmounts.extraAmount,
+          totalAmount: requestedAmounts.totalAmount,
           status: 'draft',
-          deliveryMode: 'first',
+          deliveryMode: input.requestedOrderType,
           idempotencyKey: idem,
         },
       });
 
-      const reservedJar = await reserveAvailableJar(tx, {
-        customerId: input.customerId,
-        refillOrderId: created.id,
-      });
-      const orderType: RefillOrderType = reservedJar ? 'exchange' : 'first';
-      const amounts = amountsForOrderType(orderType);
+      const reservedJar = input.requestedOrderType === 'exchange'
+        ? await reserveAvailableJar(tx, {
+            customerId: input.customerId,
+            refillOrderId: created.id,
+          })
+        : null;
+      if (input.requestedOrderType === 'exchange' && !reservedJar) {
+        throw new RefillError(
+          '目前沒有可使用的空罐紀錄，請先輸入罐身序號，或選擇第一次買罐。',
+          'NO_RETURNABLE_JAR',
+          409,
+        );
+      }
+      const orderType = input.requestedOrderType;
+      const amounts = requestedAmounts;
 
       if (reservedJar) {
         created = await tx.refillOrder.update({
@@ -530,6 +536,7 @@ export async function createRefillOrder(input: {
         detail: {
           requestedFlavourId: flavour.id,
           requestedFlavourName: flavour.name,
+          requestedOrderType: input.requestedOrderType,
           orderType,
           totalAmount: amounts.totalAmount,
           reservedJarCode: reservedJar?.code ?? null,
