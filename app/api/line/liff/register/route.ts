@@ -5,6 +5,7 @@ import { buildMainMenuMessages } from '@/lib/line/flex-menu';
 import { pushLineMessages } from '@/lib/line/push';
 import type { PetSpeciesCode } from '@/lib/customers/pet-fields';
 import { PET_SPECIES_CODES } from '@/lib/customers/pet-fields';
+import { isSignupStoreId } from '@/lib/stores/signup-stores';
 import {
   createRefillLineSession,
   REFILL_LINE_SESSION_COOKIE,
@@ -20,6 +21,7 @@ type Body = {
   petSpecies?: string;
   petSpeciesOther?: string | null;
   petName?: string;
+  signupStore?: string;
 };
 
 export async function POST(req: Request) {
@@ -35,6 +37,10 @@ export async function POST(req: Request) {
       rawSpecies && PET_SPECIES_CODES.includes(rawSpecies as PetSpeciesCode)
         ? (rawSpecies as PetSpeciesCode)
         : null;
+    const signupStore = (body.signupStore ?? '').trim();
+    if (!signupStore || !(await isSignupStoreId(signupStore))) {
+      return NextResponse.json({ error: '請選擇有效的合作店家' }, { status: 400 });
+    }
 
     const result = await registerOrUpdateLineCustomer({
       idToken,
@@ -43,6 +49,7 @@ export async function POST(req: Request) {
       petSpecies,
       petSpeciesOther: petSpecies === 'other' ? (body.petSpeciesOther?.trim() || null) : null,
       petName: (body.petName ?? '').trim() || null,
+      signupStore,
       petBreed: null,
       petAgeYears: null,
       petBirthday: null,

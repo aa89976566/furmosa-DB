@@ -28,11 +28,26 @@ test('LINE LIFF registration renders and submits only the minimal pet fields', (
   assert.doesNotMatch(linePetFieldsSource, /name="petSpecies"/);
   assert.doesNotMatch(linePetFieldsSource, /name="petSpeciesOther"/);
   assert.match(linePetFieldsSource, /name="petName"/);
+  assert.match(registerClientSource, /name="signupStore"/);
+  assert.match(registerClientSource, /合作店家（必填）/);
 
   for (const field of retiredFields) {
     assert.equal(registerClientSource.includes(field), false, `register client still uses ${field}`);
     assert.equal(linePetFieldsSource.includes(field), false, `LINE fields still render ${field}`);
   }
+});
+
+test('LINE LIFF registration detects existing members before rendering the form', () => {
+  assert.match(registerClientSource, /fetch\('\/api\/line\/liff\/me'/);
+  assert.match(registerClientSource, /if \(dashboard\.registered\) return <ExistingMember/);
+  assert.match(registerClientSource, /不用再次註冊/);
+  assert.match(registerClientSource, /需要更換合作店家時，由原店或 HQ 協助變更/);
+});
+
+test('LINE registration persists a valid partner store for new members', () => {
+  assert.match(routeSource, /isSignupStoreId/);
+  assert.match(routeSource, /signupStore/);
+  assert.match(liffCustomerSource, /signupStore: input\.signupStore \?\? null/);
 });
 
 test('successful LINE registration returns directly to its originating chat and keeps non-chat navigation inside LINE', () => {
