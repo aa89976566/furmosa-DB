@@ -166,6 +166,12 @@ describe('jar deposit copy', () => {
     assert.match(rewardProgress(3).progressLine, /NT\$200 店家折價券/);
     assert.match(rewardProgress(10).progressLine, /NT\$200 店家折價券/);
     assert.doesNotMatch(rewardProgress(3).progressLine, /美容/);
+    const legacySpecialStore = rewardProgress(3, {
+      storeId: 'zhuwo_zhonghe',
+      storeName: '豬窩 中和店',
+    }).progressLine;
+    assert.match(legacySpecialStore, /200 元/);
+    assert.doesNotMatch(legacySpecialStore, /250 元/);
   });
 
   it('escalates eco notes by jar count', () => {

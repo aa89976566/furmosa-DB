@@ -3,7 +3,7 @@
 import {
   GROOMING_COUPON_DISCOUNT,
   GROOMING_COUPON_POINTS,
-  getGroomingCouponDiscountForStore,
+  getRefillStoreCouponDiscount,
 } from '@/lib/coupons/constants';
 
 export type JarDepositSnapshot = {
@@ -26,7 +26,7 @@ export type JarDepositSnapshot = {
 function storeDiscountLine(s: Pick<JarDepositSnapshot, 'storeId' | 'storeName'>): string | null {
   const storeId = s.storeId?.trim();
   if (!storeId) return null;
-  const amount = getGroomingCouponDiscountForStore(storeId, s.storeName);
+  const amount = getRefillStoreCouponDiscount(storeId, s.storeName);
   const store = s.storeName?.trim() || '你綁定的合作門市';
   return `「${store}」可折 ${amount} 元`;
 }
