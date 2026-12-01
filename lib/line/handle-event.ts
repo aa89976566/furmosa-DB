@@ -395,7 +395,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return;
   }
   if (parsed.kind === 'redeem_coupon') {
-    // 與 postback jd=cp_groom 同一套美容折價券兌換
+    // 與 postback jd=cp_groom 同一套換罐店家折價券兌換
     await handleLinePostback(replyToken, lineUserId, 'jd=cp_groom');
     return;
   }

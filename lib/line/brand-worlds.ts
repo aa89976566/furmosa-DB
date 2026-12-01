@@ -282,7 +282,7 @@ export function buildJarHubItems(
       id: 'redeem_coupon',
       mark: '',
       label: '點數換折價',
-      subtitle: '存滿點數，換成合作店美容折價券。',
+      subtitle: '集滿 10 點，換綁定合作店 NT$200 折價券。',
       heroKey: 'jar-vault',
       message: '點數換折價',
     },

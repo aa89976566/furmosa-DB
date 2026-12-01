@@ -46,7 +46,7 @@ export async function listActiveRewardsForLine(): Promise<LineRewardOption[]> {
     rewardCode: row.rewardCode,
     rewardName:
       row.rewardType === 'grooming_coupon' && row.pointsRequired === 10
-        ? '美容折價券（依綁定店家）'
+        ? 'NT$200 店家折價券（限綁定店家）'
         : row.rewardName,
     pointsRequired: row.pointsRequired,
   }));

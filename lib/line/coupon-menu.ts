@@ -2,10 +2,7 @@ import { format } from 'date-fns';
 import { zhTW } from 'date-fns/locale';
 import type { CouponView } from '@/lib/coupons/service';
 import { formatCouponStatus } from '@/lib/coupons/labels';
-import {
-  GROOMING_COUPON_DISCOUNT_LABEL,
-  GROOMING_COUPON_POINTS,
-} from '@/lib/coupons/constants';
+import { GROOMING_COUPON_POINTS } from '@/lib/coupons/constants';
 import { buildJarDialogueBubble } from '@/lib/line/jar-dialogue-shell';
 import { LINE_BTN, LINE_COUPON_VERIFY_HINT } from '@/lib/line/line-copy';
 import type { LineReplyMessage } from '@/lib/line/reply';
@@ -80,7 +77,7 @@ export function buildCouponListMessages(groups: {
     return [
       {
         type: 'text',
-        text: `目前沒有優惠券。累積 10 點可兌換美容折價（${GROOMING_COUPON_DISCOUNT_LABEL}），請點「${LINE_BTN.redeemGrooming}」。`,
+        text: `目前沒有優惠券。累積 10 點可兌換 NT$200 店家折價券（限綁定合作店），請點「${LINE_BTN.redeemGrooming}」。`,
       },
     ];
   }
@@ -152,11 +149,11 @@ export function buildGroomingRedeemConfirmMessages(opts: {
   return [
     {
       type: 'flex',
-      altText: '兌換美容折價券',
+      altText: '兌換 NT$200 店家折價券',
       contents: buildJarDialogueBubble({
         spacing: 'md',
         bodyContents: [
-          { type: 'text', text: `兌換美容折 ${opts.discountAmount} 元`, weight: 'bold', size: 'md' },
+          { type: 'text', text: `兌換 NT$${opts.discountAmount} 店家折價券`, weight: 'bold', size: 'md' },
           {
             type: 'text',
             text: [

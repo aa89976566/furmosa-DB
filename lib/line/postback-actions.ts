@@ -1,4 +1,4 @@
-import { GROOMING_COUPON_POINTS, getGroomingCouponDiscountForStore } from '@/lib/coupons/constants';
+import { GROOMING_COUPON_POINTS, getRefillStoreCouponDiscount } from '@/lib/coupons/constants';
 import {
   listCouponsForCustomer,
   redeemGroomingCouponForCustomer,
@@ -418,7 +418,7 @@ export async function handleLinePostback(
         storeId,
         storeName,
         pointsBalance: stats.pointsBalance,
-        discountAmount: getGroomingCouponDiscountForStore(storeId, storeName),
+        discountAmount: getRefillStoreCouponDiscount(storeId, storeName),
       }),
     );
     return;

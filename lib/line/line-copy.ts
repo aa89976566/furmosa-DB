@@ -11,7 +11,7 @@ export const LINE_BTN = {
   hubWild: '回家',
   /** 舊鍵相容 */
   myCoupons: '我的優惠券',
-  redeemGrooming: '兌換美容折價券',
+  redeemGrooming: '兌換店家折價券',
   redeem: '兌換好康',
   activity: '一起野放',
   unboxing: '嗷嗚計劃',
