@@ -62,10 +62,11 @@ describe('buildMainMenuMessages', () => {
     const raw = JSON.stringify(flex.contents);
     assert.match(raw, /線上購物/);
     assert.match(raw, /換罐計畫/);
-    assert.match(raw, /會員點數/);
+    assert.match(raw, /會員中心/);
+    assert.match(raw, /輸入序號/);
+    assert.match(raw, /點數折價券/);
     assert.match(raw, /申請合作/);
-    assert.match(raw, /問問匠寵/);
-    assert.match(raw, /一起野放/);
+    assert.doesNotMatch(raw, /問問匠寵|一起野放/);
     assert.doesNotMatch(raw, /預約美容|漂亮一下/);
     assert.match(raw, /"type":"button"/);
     assert.doesNotMatch(raw, /carousel/);

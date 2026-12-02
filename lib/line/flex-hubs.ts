@@ -588,10 +588,10 @@ export function buildThreeWorldsMenuMessages(opts?: { body?: string }): LineRepl
       items: [
         { label: '線上購物', action: { type: 'message', text: '線上購物' } },
         { label: '換罐計畫', action: { type: 'message', text: '換罐計畫' } },
-        { label: '會員點數', action: { type: 'message', text: '會員點數' } },
+        { label: '會員中心', action: { type: 'message', text: '會員中心' } },
+        { label: '輸入序號', action: { type: 'message', text: '輸入序號' } },
+        { label: '點數折價券', action: { type: 'message', text: '點數折價券' } },
         { label: '申請合作', action: { type: 'message', text: '申請合作' } },
-        { label: '問問匠寵', action: { type: 'message', text: '問問匠寵' } },
-        { label: '一起野放', action: { type: 'message', text: '一起野放' } },
       ],
     }),
   ];

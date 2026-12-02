@@ -2,7 +2,7 @@
  * 四格漫畫 Rich Menu。
  *
  * ┌────────────┬────────────┐
- * 舊圖文選單相容層。現行入口是線上購物、換罐計畫、會員點數與申請合作。
+ * 舊圖文選單相容層。正式六入口由 rich-menu-config 與備援首頁共同定義。
  */
 
 import { WORLD_THEME } from '@/lib/line/card-theme';
