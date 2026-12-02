@@ -114,6 +114,8 @@ test('LINE registration uses the branded single-column form and a single success
   assert.match(registerClientSource, /正在帶您回到 LINE…/);
   assert.doesNotMatch(registerClientSource, />已完成</);
   assert.doesNotMatch(registerClientSource, /status\.type === 'ok' \? '已完成'/);
+  assert.match(registerClientSource, /\/line\/refill\/intro-products\.png/);
+  assert.doesNotMatch(registerClientSource, /member-register-bath-dog|\/洗完澡|預約美容/);
 });
 
 test('optional pet name remains mounted in an accessible mobile disclosure without species questions', () => {

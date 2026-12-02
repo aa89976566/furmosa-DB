@@ -264,8 +264,8 @@ function RegisterForm({ idToken, stores }: { idToken: string; stores: PartnerSto
       <section className="overflow-hidden rounded-[28px] border-2 border-[#5b9bec] bg-white shadow-[6px_7px_0_#ffd84d]">
         <div className="relative mx-auto h-44 w-full bg-[#fffaf0]">
           <Image
-            src="/line/grooming/member-register-bath-dog.png"
-            alt="洗完澡披著黃色毛巾的藍色狗狗插畫"
+            src="/line/refill/intro-products.png"
+            alt="匠寵換罐計畫的棒棒牛、菜菜雞與脆脆鴨真實罐裝"
             fill
             priority
             sizes="(max-width: 448px) 100vw, 416px"
