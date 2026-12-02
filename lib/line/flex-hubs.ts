@@ -17,7 +17,6 @@ import {
 } from '@/lib/line/brand-worlds';
 import {
   BRAND_SURFACE,
-  GROOMING_THEME,
   WORLD_THEME,
   type WorldTheme,
 } from '@/lib/line/card-theme';
@@ -626,29 +625,6 @@ export function buildHomeHubMessages(opts?: { body?: string }): LineReplyMessage
       items,
       primaryId: 'wild_web',
     }),
-  ];
-}
-
-/** 預約美容：coming soon（封面＋短文，不塞按鈕選單） */
-export const GROOMING_SOON_COPY = `系統還在吹毛。
-很快就能直接在這裡約。`;
-
-export function groomingSoonCoverUrl(): string {
-  return lineAssetUrl('/line/grooming/soon-cover.jpg');
-}
-
-export function buildGroomingSoonMessages(_line?: string): LineReplyMessage[] {
-  const cover = groomingSoonCoverUrl();
-  return [
-    {
-      type: 'image',
-      originalContentUrl: cover,
-      previewImageUrl: cover,
-    },
-    {
-      type: 'text',
-      text: GROOMING_SOON_COPY,
-    },
   ];
 }
 

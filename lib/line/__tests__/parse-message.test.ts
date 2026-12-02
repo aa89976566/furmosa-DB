@@ -45,10 +45,10 @@ describe('parseLineUserText', () => {
     assert.equal(parseLineUserText('野放中').kind, 'hub_wild');
   });
 
-  it('recognizes four-panel comic rich menu labels', () => {
+  it('routes legacy rich-menu labels into current features', () => {
     assert.equal(parseLineUserText('一起野放').kind, 'comic_roam');
-    assert.equal(parseLineUserText('預約美容').kind, 'comic_grooming');
-    assert.equal(parseLineUserText('漂亮一下').kind, 'comic_grooming');
+    assert.equal(parseLineUserText('預約美容').kind, 'shop_home');
+    assert.equal(parseLineUserText('漂亮一下').kind, 'shop_home');
     assert.equal(parseLineUserText('回家').kind, 'comic_home');
   });
 

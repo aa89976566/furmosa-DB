@@ -48,17 +48,6 @@ export const WORLD_THEME: Record<WorldHubId, WorldTheme> = {
   },
 };
 
-/** 預約美容（coming soon）單獨色——浴室泡沫感 */
-export const GROOMING_THEME: WorldTheme = {
-  accent: '#3D5A80',
-  soft: '#F0F4F8',
-  card: '#FFFFFF',
-  ink: '#1B2838',
-  muted: '#5C6B7A',
-  hero: '#D9E4F0',
-  rule: '#C5D2E0',
-};
-
 export const BRAND_SURFACE = {
   page: '#FAFAF8',
   ink: '#1A1A1A',

@@ -12,7 +12,6 @@ import {
 } from '@/lib/line/jar-deposit-copy';
 import { buildRedeemPickerMessages } from '@/lib/line/flex-menu';
 import {
-  buildComicGroomingMessages,
   buildComicHomeMessages,
   buildComicJarMessages,
   buildComicRoamMessages,
@@ -76,7 +75,6 @@ import { buildLineShopCartMessages, getLineShopCart } from '@/lib/line/shop-chec
 const RICH_MENU_HUB_KINDS = new Set([
   'hub_jar',
   'comic_roam',
-  'comic_grooming',
   'comic_home',
   'hub_chaos',
   'hub_wild',
@@ -141,10 +139,16 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     if (!follow.source?.userId) return;
     const lineUserId = follow.source.userId;
     await replyTriggerOnce(lineUserId, 'welcome', async () => {
-      const promptFlags = await getOnboardingPromptFlags(lineUserId);
+      const [promptFlags, customer] = await Promise.all([
+        getOnboardingPromptFlags(lineUserId),
+        findCustomerByLineUserId(lineUserId).catch((err) => {
+          console.error('[line] find member on follow failed', err);
+          return null;
+        }),
+      ]);
       await replyMenuHub(event.replyToken!, lineUserId, {
         body: buildGuestWelcomeText(promptFlags),
-        registered: false,
+        registered: Boolean(customer),
         promptFlags,
         bodyPromptMarks: guestWelcomePromptMarks(promptFlags),
         alwaysReplyBody: false,
@@ -229,16 +233,15 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
     try {
       if (parsed.kind === 'hub_jar') {
-        // 「線上預購換罐」已併進選單（有 LINE_LIFF_ID_REFILL 時），不再依賴背景 Push
-        await replyLineMessage(replyToken, buildComicJarMessages(), {
+        const customer = await findCustomerByLineUserId(lineUserId).catch((err) => {
+          console.error('[line] find member on refill hub failed', err);
+          return null;
+        });
+        await replyLineMessage(replyToken, buildComicJarMessages(Boolean(customer)), {
           lineUserId,
         });
       } else if (parsed.kind === 'comic_roam' || parsed.kind === 'hub_chaos') {
         await replyLineMessage(replyToken, buildComicRoamMessages(), {
-          lineUserId,
-        });
-      } else if (parsed.kind === 'comic_grooming') {
-        await replyLineMessage(replyToken, buildComicGroomingMessages(), {
           lineUserId,
         });
       } else if (parsed.kind === 'comic_home' || parsed.kind === 'hub_wild') {

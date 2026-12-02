@@ -9,17 +9,15 @@ import {
   buildJarExplainMessages,
   buildButtonMenuFlex,
   buildHomeHubMessages,
-  buildGroomingSoonMessages,
   buildFrogProjectMessages,
   buildEventsCenterMessages,
   buildJarExplainTopicMessages,
   buildJarStartMessages,
-  GROOMING_SOON_COPY,
 } from '../flex-hubs';
 import { WORLD_THEME } from '../card-theme';
 import {
-  buildComicGroomingMessages,
   buildComicHomeMessages,
+  buildComicJarMessages,
   buildComicRoamMessages,
 } from '../comic-menu';
 
@@ -143,6 +141,15 @@ describe('換罐計劃選單', () => {
     assert.equal(hub.items.find((i) => i.id === 'jar_member')!.label, '我的會員與紀錄');
     assert.equal(hub.items.find((i) => i.id === 'redeem_coupon')!.label, '點數換折價');
     assert.equal(hub.items.find((i) => i.id === 'jar_faq')!.label, '毛爸媽常問');
+  });
+
+  it('圖文選單入口會依會員狀態隱藏重複開戶', () => {
+    const guestRaw = JSON.stringify(buildComicJarMessages(false));
+    const memberRaw = JSON.stringify(buildComicJarMessages(true));
+
+    assert.match(guestRaw, /幫毛孩開戶/);
+    assert.doesNotMatch(memberRaw, /幫毛孩開戶/);
+    assert.match(memberRaw, /我的會員與紀錄/);
   });
 
   it('有 LIFF URL 時第三鍵為線上預購換罐', () => {
@@ -314,28 +321,6 @@ describe('回家', () => {
   it('漫畫回家入口', () => {
     const msgs = buildComicHomeMessages(false);
     assert.ok(flexFrom(msgs));
-  });
-});
-
-describe('預約美容 coming soon', () => {
-  it('封面圖＋吹毛文案，不是建設中', () => {
-    const msgs = buildGroomingSoonMessages();
-    const img = msgs.find((m) => m.type === 'image') as {
-      type: 'image';
-      originalContentUrl: string;
-    };
-    const text = msgs.find((m) => m.type === 'text') as { type: 'text'; text: string };
-    assert.ok(img?.originalContentUrl.includes('/line/grooming/soon-cover.jpg'));
-    assert.equal(text.text, GROOMING_SOON_COPY);
-    assert.match(text.text, /吹毛/);
-    assert.doesNotMatch(JSON.stringify(msgs), /建設中|敬請期待|carousel|先去換罐/);
-  });
-
-  it('漫畫入口回封面＋文案', () => {
-    const msgs = buildComicGroomingMessages();
-    const raw = JSON.stringify(msgs);
-    assert.doesNotMatch(raw, /建設中/);
-    assert.match(raw, /吹毛|soon-cover/);
   });
 });
 

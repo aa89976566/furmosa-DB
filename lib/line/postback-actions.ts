@@ -251,9 +251,17 @@ export async function handleLinePostback(
     return;
   }
 
-  // Hub 選單不依開戶狀態：先回再不查會員，縮短感知延遲
+  // 換罐 Hub 必須先判斷會員，避免已開戶者重複看到註冊入口。
   if (action === 'hub_jar') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('jar'), { lineUserId });
+    const customer = await findCustomerByLineUserId(lineUserId).catch((err) => {
+      console.error('[line] find member on refill hub postback failed', err);
+      return null;
+    });
+    await replyLineMessage(
+      replyToken,
+      buildWorldHubMessages('jar', { registered: Boolean(customer) }),
+      { lineUserId },
+    );
     return;
   }
   if (action === 'hub_chaos') {
@@ -481,7 +489,7 @@ export async function handleLinePostback(
 
   await replyTriggerOnce(lineUserId, 'menu_fallback', async () => {
     await replyMenuHub(replyToken, lineUserId, {
-      body: '下面四格：一起野放／預約美容／換罐計劃／回家。',
+      body: '從下方選單可以進入線上購物、換罐計畫、會員點數或申請合作。',
       registered,
       alwaysReplyBody: false,
     });

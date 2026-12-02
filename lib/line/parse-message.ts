@@ -23,7 +23,6 @@ export type ParsedLineText =
   | { kind: 'hub_chaos' }
   | { kind: 'hub_wild' }
   | { kind: 'comic_roam' }
-  | { kind: 'comic_grooming' }
   | { kind: 'comic_home' }
   | { kind: 'jar_explain_intro' }
   | { kind: 'jar_explain_flow' }
@@ -62,7 +61,8 @@ const HUB_CHAOS_RE = /^(?:(?:🔥|🎉|🐾)\s*)?(?:一起搞事|一起野放)$/
 const HUB_WILD_RE = /^(?:(?:🌿|🏠)\s*)?(?:野放中|回家)$/;
 /** 四格漫畫 Rich Menu */
 const COMIC_ROAM_RE = /^(?:一起野放|野放一下)$/;
-const COMIC_GROOMING_RE = /^(?:預約美容|漂亮一下)$/;
+/** 舊圖文選單相容：匠寵沒有預約服務，導回現行線上購物。 */
+const LEGACY_GROOMING_RE = /^(?:預約美容|漂亮一下)$/;
 const COMIC_HOME_RE = /^(?:回家|還有很多故事)$/;
 /** 換罐說明子選單（按鈕 displayText／使用者直接打字） */
 const JAR_EXPLAIN_MENU_RE = /^換罐計劃是什麼$/;
@@ -96,7 +96,7 @@ export function parseLineUserText(raw: string): ParsedLineText {
 
   // 四格漫畫優先（與舊三世界別名重疊時走漫畫引導文案）
   if (COMIC_ROAM_RE.test(text)) return { kind: 'comic_roam' };
-  if (COMIC_GROOMING_RE.test(text)) return { kind: 'comic_grooming' };
+  if (LEGACY_GROOMING_RE.test(text)) return { kind: 'shop_home' };
   if (COMIC_HOME_RE.test(text)) return { kind: 'comic_home' };
   if (HUB_JAR_RE.test(text)) return { kind: 'hub_jar' };
   if (HUB_CHAOS_RE.test(text)) return { kind: 'hub_chaos' };
