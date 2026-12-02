@@ -347,6 +347,24 @@ describe('未開戶擋序號', () => {
   });
 });
 
+describe('開戶後返回原入口', () => {
+  it('輸入序號入口會把開戶完成後的下一步帶回序號流程', () => {
+    const raw = JSON.stringify(buildRegisterGateMessages('請先開戶', {
+      registerLiffUrl: 'https://liff.line.me/register-id',
+      returnIntent: 'enter_code',
+    }));
+    assert.match(raw, /next=enter_code/);
+  });
+
+  it('會員中心入口會把開戶完成後的下一步帶到會員頁', () => {
+    const raw = JSON.stringify(buildRegisterGateMessages('請先開戶', {
+      registerLiffUrl: 'https://liff.line.me/register-id',
+      returnIntent: 'profile',
+    }));
+    assert.match(raw, /return=%2Fliff%2Fprofile/);
+  });
+});
+
 describe('換罐說明', () => {
   it('三個說明按鈕（店家改在主選單，不重複）', () => {
     const msgs = buildJarExplainMessages();
@@ -426,7 +444,7 @@ describe('換罐說明', () => {
       registerLiffUrl: 'https://liff.line.me/2009953429-register',
     });
     const raw = JSON.stringify(msgs);
-    assert.match(raw, /https:\/\/liff\.line\.me\/2009953429-register/);
+    assert.match(raw, /https:\/\/liff\.line\.me\/2009953429-register\?return=%2Fliff%2Frefill/);
     assert.doesNotMatch(raw, /jar_reg&next=enter/);
   });
 

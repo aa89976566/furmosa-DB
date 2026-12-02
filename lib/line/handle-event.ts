@@ -461,7 +461,9 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
   if (parsed.kind === 'status' || parsed.kind === 'savings') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST));
+      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST, {
+        returnIntent: 'profile',
+      }));
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);

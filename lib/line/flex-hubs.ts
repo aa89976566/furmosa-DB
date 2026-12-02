@@ -675,13 +675,19 @@ export function buildWorldHubMessages(
 /** 未開戶擋序號：垂直按鈕 */
 export function buildRegisterGateMessages(
   text: string = JAR_ENTER_BLOCKED_GUEST,
-  opts?: { registerLiffUrl?: string | null },
+  opts?: {
+    registerLiffUrl?: string | null;
+    returnIntent?: 'enter_code' | 'profile' | 'refill';
+  },
 ): LineReplyMessage[] {
   const theme = WORLD_THEME.jar;
   const registerLiffUrl =
     opts && 'registerLiffUrl' in opts
       ? opts.registerLiffUrl?.trim() || null
       : getLiffUrlIfConfigured('register');
+  const returnUrl = registerLiffUrl && opts?.returnIntent
+    ? appendRegisterReturnIntent(registerLiffUrl, opts.returnIntent)
+    : registerLiffUrl;
   return [
     buildButtonMenuFlex({
       altText: '先幫毛孩開戶',
@@ -692,8 +698,8 @@ export function buildRegisterGateMessages(
       items: [
         {
           label: LINE_BTN.registerNow,
-          action: registerLiffUrl
-            ? { type: 'uri', uri: registerLiffUrl }
+          action: returnUrl
+            ? { type: 'uri', uri: returnUrl }
             : {
                 type: 'postback',
                 data: 'jd=jar_reg&next=enter',
@@ -704,6 +710,19 @@ export function buildRegisterGateMessages(
       ],
     }),
   ];
+}
+
+function appendRegisterReturnIntent(
+  registerLiffUrl: string,
+  intent: 'enter_code' | 'profile' | 'refill',
+): string {
+  const url = new URL(registerLiffUrl);
+  if (intent === 'enter_code') {
+    url.searchParams.set('next', 'enter_code');
+  } else {
+    url.searchParams.set('return', intent === 'profile' ? '/liff/profile' : '/liff/refill');
+  }
+  return url.toString();
 }
 
 /** 什麼是換罐：相容舊入口；店家已在主選單，這裡不再重複 */
@@ -783,10 +802,13 @@ export function buildJarStartMessages(opts: {
   const theme = WORLD_THEME.jar;
 
   if (!opts.registered) {
-    const registerLiffUrl =
+    const rawRegisterLiffUrl =
       'registerLiffUrl' in opts
         ? opts.registerLiffUrl?.trim() || null
         : getLiffUrlIfConfigured('register');
+    const registerLiffUrl = rawRegisterLiffUrl
+      ? appendRegisterReturnIntent(rawRegisterLiffUrl, 'refill')
+      : null;
     return [
       buildButtonMenuFlex({
         altText: '開始換罐・先開戶',

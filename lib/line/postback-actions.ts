@@ -349,7 +349,9 @@ export async function handleLinePostback(
 
   if (action === 'jar_enter') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST));
+      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST, {
+        returnIntent: 'enter_code',
+      }));
       return;
     }
     await replyLineMessage(replyToken, buildEnterCodePromptMessages());
@@ -358,7 +360,9 @@ export async function handleLinePostback(
 
   if (action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST));
+      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST, {
+        returnIntent: 'profile',
+      }));
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);
