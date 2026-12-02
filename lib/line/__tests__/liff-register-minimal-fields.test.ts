@@ -145,6 +145,11 @@ test('existing LINE customer updates preserve retired profile fields', () => {
   for (const field of retiredFields) {
     assert.equal(updateData.includes(field), false, `existing update still writes ${field}`);
   }
+  assert.equal(
+    updateData.includes('signupStore'),
+    false,
+    'repeat registration must not silently move an existing member to another store',
+  );
 
   for (const field of ['name', 'phone', 'lineUserId', 'lineDisplay', 'petSpecies', 'petSpeciesOther', 'petName']) {
     assert.match(updateData, new RegExp(`\\b${field}\\b`), `existing update lost ${field}`);

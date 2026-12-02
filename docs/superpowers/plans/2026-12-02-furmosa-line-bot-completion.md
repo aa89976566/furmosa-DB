@@ -47,10 +47,10 @@
 
 **Files:** `lib/line/handle-event.ts`, `lib/line/postback-actions.ts`, `app/liff/register/register-client.tsx`, `lib/line/__tests__/`
 
-- [ ] 新增 webhook 層的已註冊／未註冊雙路徑契約測試。
+- [x] 新增 webhook 層的已註冊／未註冊雙路徑契約測試。
 - [ ] 新增「重複點開戶不產生第二筆會員」的服務測試。
 - [ ] 確認新會員必選合作店家，已會員顯示毛孩、店家、點數、訂單與券。
-- [ ] 執行 LINE 會員與 LIFF 註冊回歸，通過後提交。
+- [x] 執行 LINE 會員與 LIFF 註冊回歸（247/247），通過後提交。
 
 ### Task 2: 統一換罐說明與導覽
 
