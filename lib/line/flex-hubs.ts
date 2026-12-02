@@ -575,30 +575,24 @@ function buildJarNavigationMenu(opts: {
   };
 }
 
-/** 聊天內備援：四格入口 */
+/** 聊天內備援：與正式 Rich Menu 同一組六個入口。 */
 export function buildThreeWorldsMenuMessages(opts?: { body?: string }): LineReplyMessage[] {
-  const intro = opts?.body ?? '下面四格，想晃哪格點哪格。';
-  const worlds: Array<{ id: WorldHubId; label: string }> = [
-    { id: 'chaos', label: WORLD_HUB_LABELS.chaos },
-    { id: 'jar', label: WORLD_HUB_LABELS.jar },
-    { id: 'wild', label: WORLD_HUB_LABELS.wild },
-  ];
+  const intro = opts?.body ?? '想做什麼，從這裡開始。';
   return [
     { type: 'text', text: intro },
     buildButtonMenuFlex({
       altText: '匠寵入口',
       theme: WORLD_THEME.chaos,
       title: '匠寵',
-      subtitle: '由上往下點，不用左右滑。',
-      items: worlds.map((w) => ({
-        label: w.label,
-        action: {
-          type: 'postback',
-          data: `jd=hub_${w.id}`,
-          displayText: WORLD_HUB_LABELS[w.id],
-        },
-        style: 'secondary' as const,
-      })),
+      subtitle: '和下方圖文選單是同一組功能。',
+      items: [
+        { label: '線上購物', action: { type: 'message', text: '線上購物' } },
+        { label: '換罐計畫', action: { type: 'message', text: '換罐計畫' } },
+        { label: '會員點數', action: { type: 'message', text: '會員點數' } },
+        { label: '申請合作', action: { type: 'message', text: '申請合作' } },
+        { label: '問問匠寵', action: { type: 'message', text: '問問匠寵' } },
+        { label: '一起野放', action: { type: 'message', text: '一起野放' } },
+      ],
     }),
   ];
 }

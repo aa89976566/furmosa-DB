@@ -53,16 +53,20 @@ function countButtons(flex: ReturnType<typeof flexFrom>): number {
 }
 
 describe('buildMainMenuMessages', () => {
-  it('備援選單是垂直按鈕，不是 carousel', () => {
+  it('備援選單與正式圖文選單使用同一組入口', () => {
     const msgs = buildMainMenuMessages({ body: '測試內文', registered: false });
     const flex = flexFrom(msgs);
     assert.ok(flex);
     assert.equal(flex.contents.type, 'bubble');
-    assert.equal(countButtons(flex), 3);
+    assert.equal(countButtons(flex), 6);
     const raw = JSON.stringify(flex.contents);
-    assert.match(raw, /換罐計劃/);
+    assert.match(raw, /線上購物/);
+    assert.match(raw, /換罐計畫/);
+    assert.match(raw, /會員點數/);
+    assert.match(raw, /申請合作/);
+    assert.match(raw, /問問匠寵/);
     assert.match(raw, /一起野放/);
-    assert.match(raw, /回家/);
+    assert.doesNotMatch(raw, /預約美容|漂亮一下/);
     assert.match(raw, /"type":"button"/);
     assert.doesNotMatch(raw, /carousel/);
     assert.doesNotMatch(raw, /訂閱爆罐|領福利|產品導購|粉絲專頁/);
