@@ -531,6 +531,22 @@ describe('OMS review action result contract', () => {
 });
 
 
+test('changing delivery method does not reuse the previous address or pickup store', () => {
+  const home = reviewDraft({ method: 'home', address: '原宅配地址' });
+  const pickup = reviewDraft({ method: 'convenience', address: '原門市地址', storeName: '原門市', storeId: '123456' });
+
+  const pickupDraft = mergeShopifyFulfillmentDraft(home, reviewDraft({ method: 'convenience' }));
+  assert.equal(pickupDraft.method, 'convenience');
+  assert.equal(pickupDraft.address, '');
+  assert.equal(pickupDraft.storeName, '');
+
+  const homeDraft = mergeShopifyFulfillmentDraft(pickup, reviewDraft({ method: 'home', address: '新宅配地址' }));
+  assert.equal(homeDraft.method, 'home');
+  assert.equal(homeDraft.address, '新宅配地址');
+  assert.equal(homeDraft.storeId, '');
+  assert.equal(homeDraft.storeName, '');
+});
+
 test('infers convenience shipping from a saved store name when Shopify method is blank', () => {
   const merged = mergeShopifyFulfillmentDraft(
     reviewDraft({ method: '', storeName: '', storeId: '', recipient: 'A', phone: '0912345678', address: 'X' }),

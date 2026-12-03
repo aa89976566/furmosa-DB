@@ -89,6 +89,7 @@ test('review retains shipping selection through repeated checks and approval', a
     const check = container.querySelector('button[value="check"]') as HTMLButtonElement;
     const approve = container.querySelector('button[value="approve"]') as HTMLButtonElement;
     assert.equal(form.checkValidity(), false, 'delivery method is still unresolved');
+    assert.equal(check.textContent, '儲存配送並檢查');
     assert.equal(check.formNoValidate, true, 'saving a correction must bypass native required checks');
     assert.equal(approve.formNoValidate, false, 'confirmation must retain native validation');
     field('address').value = 'HQ 更正後地址';
@@ -118,6 +119,11 @@ test('review retains shipping selection through repeated checks and approval', a
       await act(async () => {
         field('method').value = method;
         field('method').dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      });
+      if (method === 'home') {
+        assert.equal(field('address').value, '', 'switching to home delivery must clear the pickup address');
+      }
+      await act(async () => {
         field('address').value = 'HQ 補正地址';
         if (method === 'convenience') {
           const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
