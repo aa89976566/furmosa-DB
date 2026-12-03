@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   checkoutConversationIntent,
+  looksLikeCheckoutField,
   readCheckoutContact,
   readCheckoutName,
   readCheckoutPhone,
@@ -38,4 +39,12 @@ test('門市缺店號時不解析為完整門市，店號保留前導零', () =>
   assert.equal(readCheckoutStore('示範門市'), null);
   assert.equal(readCheckoutStore('示範門市 新北市土城區範例街'), null);
   assert.deepEqual(readCheckoutStore('示範門市（店號：００１２３４）'), { name: '示範門市', id: '001234' });
+});
+
+test('區分疑似欄位輸入與一般聊天', () => {
+  assert.equal(looksLikeCheckoutField('ASK_DESTINATION', '示範門市在土城'), true);
+  assert.equal(looksLikeCheckoutField('ASK_DESTINATION', '我想先跟你們聊一下'), false);
+  assert.equal(looksLikeCheckoutField('ASK_PHONE', '090000000'), true);
+  assert.equal(looksLikeCheckoutField('ASK_PHONE', '可以先問嗎'), false);
+  assert.equal(readCheckoutName('我想先跟你們聊一下'), null);
 });

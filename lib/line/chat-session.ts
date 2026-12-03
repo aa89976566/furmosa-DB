@@ -36,6 +36,7 @@ export type LineShopCartItem = {
 export type LineShopDraft = {
   items: LineShopCartItem[];
   checkoutKey?: string;
+  checkoutHintStep?: string;
   shippingMode?: 'home' | '711';
   recipientName?: string;
   phone?: string;

@@ -3,6 +3,7 @@ import { SEVEN_ELEVEN_STORE_FINDER_URL } from '@/lib/campaigns/jiba-two-piece/st
 import {
   checkoutConversationIntent,
   normalizeCheckoutText,
+  looksLikeCheckoutField,
   readCheckoutContact,
   readCheckoutName,
   readCheckoutPhone,
@@ -162,6 +163,7 @@ export async function addLineShopItem(lineUserId: string, variantId: string) {
     quantity: 1,
     imageUrl: product.imageUrl,
   });
+  delete draft.checkoutHintStep;
   delete draft.shippingMode;
   delete draft.recipientName;
   delete draft.phone;
@@ -188,6 +190,7 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
   };
   const savedStep = current.session.step.replace(/^PAUSED_/, '');
   const step = isCheckoutStep(savedStep) ? savedStep : 'ASK_NAME';
+  delete draft.checkoutHintStep;
   await save(lineUserId, step, draft);
   const intro = step === 'ASK_NAME'
     ? `商品小計 ${money(summary.subtotal)}，${summary.shippingLabel}，運費 ${money(summary.shippingFee)}，合計 ${money(summary.total)}。\n\n`
@@ -305,10 +308,39 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
   });
 }
 
+async function pauseCheckout(
+  replyToken: string,
+  lineUserId: string,
+  step: CheckoutStep,
+  draft: LineShopDraft,
+  message: string,
+) {
+  await save(lineUserId, `PAUSED_${step}`, draft);
+  await replyCheckout(replyToken, message, [checkoutAction('繼續結帳')]);
+}
+
+async function handleCheckoutMismatch(
+  replyToken: string,
+  lineUserId: string,
+  step: CheckoutStep,
+  draft: LineShopDraft,
+  text: string,
+) {
+  if (draft.checkoutHintStep !== step && looksLikeCheckoutField(step, text)) {
+    draft.checkoutHintStep = step;
+    await save(lineUserId, step, draft);
+    await promptCheckout(replyToken, step, draft);
+    return;
+  }
+  await pauseCheckout(replyToken, lineUserId, step, draft,
+    '先把結帳停在這裡。你可以直接留言聊，有需要再點「繼續結帳」。');
+}
+
 export async function handleLineShopMessage(
   replyToken: string,
   lineUserId: string,
   rawText: string,
+  acceptsCheckoutInput = true,
 ): Promise<boolean> {
   const current = await currentShop(lineUserId);
   if (!current) return false;
@@ -320,15 +352,12 @@ export async function handleLineShopMessage(
     return true;
   }
   if (session.step.startsWith('PAUSED_')) return true;
-  if (!isCheckoutStep(session.step)) return false;
+  if (!acceptsCheckoutInput || !isCheckoutStep(session.step)) return false;
   const step = session.step;
   if (intent === 'pause' || intent === 'support') {
-    await save(lineUserId, `PAUSED_${step}`, draft);
-    await replyCheckout(replyToken, intent === 'pause'
+    await pauseCheckout(replyToken, lineUserId, step, draft, intent === 'pause'
       ? '好，這次結帳先暫停。想接著買時，點「繼續結帳」。'
-      : '已暫停自動結帳。你可以在這裡留言，讓客服看前面的對話協助你。', [
-      checkoutAction('繼續結帳'),
-    ]);
+      : '已暫停自動結帳。你可以在這裡留言，讓客服看前面的對話協助你。');
     return true;
   }
   if (intent === 'delivery') {
@@ -343,13 +372,18 @@ export async function handleLineShopMessage(
     const contact = readCheckoutContact(text);
     const name = contact?.name ?? readCheckoutName(text);
     const phone = contact?.phone ?? readCheckoutPhone(text);
+    const previousName = draft.recipientName;
     if (name && (step === 'ASK_NAME' || contact || !readCheckoutName(draft.recipientName ?? '') || /^(?:收件人(?:姓名)?|姓名|名字)[：: ]/.test(text))) {
       draft.recipientName = name;
     }
     if (phone) draft.phone = phone;
     const next = !readCheckoutName(draft.recipientName ?? '') ? 'ASK_NAME'
       : !draft.phone ? 'ASK_PHONE' : 'ASK_DESTINATION';
-    if (name || phone) await save(lineUserId, next, draft);
+    if (!phone && previousName === draft.recipientName) {
+      await handleCheckoutMismatch(replyToken, lineUserId, step, draft, text);
+      return true;
+    }
+    await save(lineUserId, next, draft);
     await promptCheckout(replyToken, next, draft);
     return true;
   }
@@ -361,14 +395,14 @@ export async function handleLineShopMessage(
     }
     if (draft.shippingMode === 'home') {
       if (text.length > 160 || !/[縣市].*(?:\d+|[一二三四五六七八九十]+)(?:之\d+)?\s*號/.test(text)) {
-        await promptCheckout(replyToken, step, draft);
+        await handleCheckoutMismatch(replyToken, lineUserId, step, draft, text);
         return true;
       }
       draft.addressOrStore = text;
     } else {
       const store = readCheckoutStore(text);
       if (!store) {
-        await promptCheckout(replyToken, step, draft);
+        await handleCheckoutMismatch(replyToken, lineUserId, step, draft, text);
         return true;
       }
       draft.addressOrStore = store.name;
@@ -389,7 +423,7 @@ export async function handleLineShopMessage(
       return true;
     }
     if (text !== '確認下單') {
-      await promptCheckout(replyToken, step, draft);
+      await handleCheckoutMismatch(replyToken, lineUserId, step, draft, text);
       return true;
     }
     const transfer = requireJibaTransferAccount();
@@ -421,7 +455,7 @@ export async function handleLineShopMessage(
   if (step === 'ASK_LAST5') {
     const last5 = validLast5(text);
     if (!last5) {
-      await replyLineText(replyToken, '請只輸入轉出帳號末 5 碼。');
+      await handleCheckoutMismatch(replyToken, lineUserId, step, draft, text);
       return true;
     }
     if (!draft.orderId || !draft.orderNumber) {
