@@ -55,7 +55,7 @@ import { prisma } from '@/lib/prisma';
 import {
   addLineShopItem,
   buildLineShopCartMessages,
-  getLineShopCart,
+  getLineShopCartMessages,
   startLineShopCheckout,
 } from '@/lib/line/shop-checkout';
 import { listLineShopProducts, type LineShopCategory } from '@/lib/line/shop-catalog';
@@ -185,7 +185,8 @@ export async function handleLinePostback(
   const action = params.get('jd');
 
   if (action === 'shop_home') {
-    await replyLineMessage(replyToken, buildShopHomeMessages());
+    const resume = await getLineShopCartMessages(lineUserId, true);
+    await replyLineMessage(replyToken, [...resume, ...buildShopHomeMessages()]);
     return;
   }
   if (action === 'shop_category' || action === 'shop_more') {
@@ -219,8 +220,7 @@ export async function handleLinePostback(
   }
 
   if (action === 'shop_cart') {
-    const draft = await getLineShopCart(lineUserId);
-    await replyLineMessage(replyToken, buildLineShopCartMessages(draft));
+    await replyLineMessage(replyToken, await getLineShopCartMessages(lineUserId));
     return;
   }
 

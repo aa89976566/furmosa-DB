@@ -32,6 +32,20 @@ export const LINE_SHOP_711_FEE = 60;
 
 type CheckoutStep = 'ASK_NAME' | 'ASK_PHONE' | 'ASK_DESTINATION' | 'CONFIRM_ORDER' | 'ASK_LAST5';
 type ShopStep = 'CART' | CheckoutStep | `PAUSED_${CheckoutStep}`;
+const EXPLICIT_CART_RECOVERY_MS = 24 * 60 * 60 * 1000;
+
+const checkoutStepLabel: Record<CheckoutStep, string> = {
+  ASK_NAME: '填收件人姓名',
+  ASK_PHONE: '填收件人手機',
+  ASK_DESTINATION: '填取貨門市或宅配地址',
+  CONFIRM_ORDER: '確認訂單',
+  ASK_LAST5: '回報轉帳末五碼',
+};
+
+function resumableStep(step: string) {
+  const savedStep = step.replace(/^PAUSED_/, '');
+  return isCheckoutStep(savedStep) ? savedStep : undefined;
+}
 
 function isCheckoutStep(step: string): step is CheckoutStep {
   return ['ASK_NAME', 'ASK_PHONE', 'ASK_DESTINATION', 'CONFIRM_ORDER', 'ASK_LAST5'].includes(step);
@@ -76,7 +90,10 @@ function money(value: number) {
   return `NT$${Math.round(value).toLocaleString('zh-TW')}`;
 }
 
-export function buildLineShopCartMessages(draft: LineShopDraft): LineReplyMessage[] {
+export function buildLineShopCartMessages(
+  draft: LineShopDraft,
+  checkoutStep?: CheckoutStep,
+): LineReplyMessage[] {
   const summary = computeLineShopCartSummary(draft.items);
   if (draft.items.length === 0) return [{
     type: 'flex',
@@ -101,6 +118,14 @@ export function buildLineShopCartMessages(draft: LineShopDraft): LineReplyMessag
   const shippingLine = summary.shippingMode === 'home'
     ? `目前寄送：宅配到府，運費 NT$0（已達免運）`
     : `目前寄送：7-ELEVEN 取貨，運費 ${money(summary.shippingFee)}\n再買 ${money(summary.freeShippingGap)} → 改宅配到府、免運`;
+  const checkoutLabel = checkoutStep === 'ASK_LAST5' ? '查看付款資訊'
+    : checkoutStep ? '繼續結帳' : '結帳';
+  const progress = checkoutStep === 'ASK_LAST5'
+    ? `訂單 ${draft.orderNumber ?? ''} 已建立｜待回報轉帳末五碼`
+    : checkoutStep ? `上次停在：${checkoutStepLabel[checkoutStep]}` : '尚未下單，金額以結帳確認為準。';
+  const checkoutButton = {
+    type: 'postback' as const, label: checkoutLabel, data: 'jd=shop_checkout', displayText: checkoutLabel,
+  };
   return [{
     type: 'flex',
     altText: `購物車 ${draft.items.reduce((sum, item) => sum + item.quantity, 0)} 件｜小計 ${money(summary.subtotal)}`,
@@ -113,19 +138,17 @@ export function buildLineShopCartMessages(draft: LineShopDraft): LineReplyMessag
         { type: 'separator', color: '#DEDBD5' },
         { type: 'text', text: `商品小計 ${money(summary.subtotal)}`, size: 'lg', color: '#203E54', weight: 'bold', wrap: true },
         { type: 'text', text: shippingLine, size: 'sm', color: '#60717D', wrap: true },
-        { type: 'text', text: '尚未下單，金額以結帳確認為準。', size: 'xs', color: '#60717D', wrap: true },
+        { type: 'text', text: progress, size: 'xs', color: '#60717D', wrap: true },
       ] },
       footer: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', paddingTop: '0px', contents: [
-        { type: 'button', style: 'primary', color: '#203E54', height: 'sm', action: {
-          type: 'postback', label: '結帳', data: 'jd=shop_checkout', displayText: '我要結帳',
-        } },
+        { type: 'button', style: 'primary', color: '#203E54', height: 'sm', action: checkoutButton },
         { type: 'button', style: 'secondary', height: 'sm', action: {
           type: 'postback', label: '繼續逛', data: 'jd=shop_home', displayText: '繼續逛',
         } },
       ] },
     },
     quickReply: { items: [
-      { type: 'action', action: { type: 'postback', label: '結帳', data: 'jd=shop_checkout', displayText: '我要結帳' } },
+      { type: 'action', action: checkoutButton },
       { type: 'action', action: { type: 'postback', label: '繼續逛', data: 'jd=shop_home', displayText: '繼續逛' } },
     ] },
   }];
@@ -135,15 +158,21 @@ async function save(lineUserId: string, step: ShopStep, draft: LineShopDraft) {
   return upsertLineChatSession(lineUserId, 'shop', step, draft);
 }
 
-async function currentShop(lineUserId: string) {
+async function currentShop(lineUserId: string, explicitRecovery = false) {
   const session = await getLineChatSession(lineUserId);
-  if (!session || session.flow !== 'shop' || !isLineSessionRecent(session)) return null;
+  if (!session || session.flow !== 'shop') return null;
+  if (!isLineSessionRecent(session)) {
+    const age = Date.now() - session.updatedAt.getTime();
+    if (!explicitRecovery || age < 0 || age > EXPLICIT_CART_RECOVERY_MS) return null;
+  }
   return { session, draft: parseLineShopDraft(session.payload) };
 }
 
-export async function getLineShopCart(lineUserId: string) {
-  const current = await currentShop(lineUserId);
-  return current?.draft ?? { items: [] };
+export async function getLineShopCartMessages(lineUserId: string, onlyResumable = false) {
+  const current = await currentShop(lineUserId, true);
+  const step = current ? resumableStep(current.session.step) : undefined;
+  if (onlyResumable && (!step || !current?.draft.items.length)) return [];
+  return buildLineShopCartMessages(current?.draft ?? { items: [] }, step);
 }
 
 export async function addLineShopItem(lineUserId: string, variantId: string) {
@@ -177,7 +206,7 @@ export async function addLineShopItem(lineUserId: string, variantId: string) {
 }
 
 export async function startLineShopCheckout(replyToken: string, lineUserId: string) {
-  const current = await currentShop(lineUserId);
+  const current = await currentShop(lineUserId, true);
   if (!current || current.draft.items.length === 0) {
     await replyLineMessage(replyToken, buildLineShopCartMessages({ items: [] }), { lineUserId });
     return;
@@ -188,8 +217,7 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
     shippingMode: summary.shippingMode,
     checkoutKey: current.draft.checkoutKey ?? randomUUID(),
   };
-  const savedStep = current.session.step.replace(/^PAUSED_/, '');
-  const step = isCheckoutStep(savedStep) ? savedStep : 'ASK_NAME';
+  const step = resumableStep(current.session.step) ?? 'ASK_NAME';
   delete draft.checkoutHintStep;
   await save(lineUserId, step, draft);
   const intro = step === 'ASK_NAME'
@@ -220,8 +248,13 @@ async function promptCheckout(replyToken: string, step: CheckoutStep, draft: Lin
         [checkoutAction('確認下單'), checkoutAction('修改收件資料'), checkoutAction('人工客服')],
       );
     }
-    case 'ASK_LAST5':
-      return replyCheckout(replyToken, `${intro}訂單 ${draft.orderNumber ?? ''} 等待轉帳核對。轉帳後請提供轉出帳號末 5 碼。`);
+    case 'ASK_LAST5': {
+      const transfer = requireJibaTransferAccount();
+      const orderLine = `訂單 ${draft.orderNumber ?? ''}｜應付 ${money(computeLineShopCartSummary(draft.items).total)}`;
+      return replyCheckout(replyToken, transfer
+        ? `${orderLine}\n銀行 ${transfer.bankName}（${transfer.bankCode}）\n帳號 ${transfer.account}\n轉帳後請回覆轉出帳號末 5 碼。`
+        : `${orderLine}\n目前無法讀取轉帳資料，請聯絡客服協助。`);
+    }
   }
 }
 
@@ -316,7 +349,14 @@ async function pauseCheckout(
   message: string,
 ) {
   await save(lineUserId, `PAUSED_${step}`, draft);
-  await replyCheckout(replyToken, message, [checkoutAction('繼續結帳')]);
+  const [cart] = buildLineShopCartMessages(draft, step);
+  // Keep the button in the chat history after the quick-reply row is dismissed.
+  const text = `${message} 之後可從 LINE 選單點「線上購物」，或直接輸入「結帳」。`;
+  if (!cart) {
+    await replyLineText(replyToken, text);
+    return;
+  }
+  await replyLineMessage(replyToken, [{ type: 'text', text }, cart]);
 }
 
 async function handleCheckoutMismatch(
@@ -342,15 +382,15 @@ export async function handleLineShopMessage(
   rawText: string,
   acceptsCheckoutInput = true,
 ): Promise<boolean> {
-  const current = await currentShop(lineUserId);
-  if (!current) return false;
   const text = normalizeCheckoutText(rawText);
   const intent = checkoutConversationIntent(text);
-  const { draft, session } = current;
   if (intent === 'resume') {
     await startLineShopCheckout(replyToken, lineUserId);
     return true;
   }
+  const current = await currentShop(lineUserId);
+  if (!current) return false;
+  const { draft, session } = current;
   if (session.step.startsWith('PAUSED_')) return true;
   if (!acceptsCheckoutInput || !isCheckoutStep(session.step)) return false;
   const step = session.step;

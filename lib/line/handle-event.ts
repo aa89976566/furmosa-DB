@@ -70,8 +70,7 @@ import {
   buildShopHomeMessages,
   buildShopProductMessages,
 } from '@/lib/line/shop-flex';
-import { handleLineShopMessage } from '@/lib/line/shop-checkout';
-import { buildLineShopCartMessages, getLineShopCart } from '@/lib/line/shop-checkout';
+import { getLineShopCartMessages, handleLineShopMessage } from '@/lib/line/shop-checkout';
 
 const RICH_MENU_HUB_KINDS = new Set([
   'hub_jar',
@@ -184,6 +183,12 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
   const parsed = parseLineUserText(msgEvent.message.text);
 
+  if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
+    const messages = await getLineShopCartMessages(lineUserId, parsed.kind === 'shop_home');
+    await replyLineMessage(replyToken, [...messages, ...(parsed.kind === 'shop_home' ? buildShopHomeMessages() : [])], { lineUserId });
+    return;
+  }
+
   try {
     if (await handleLineShopMessage(
       replyToken, lineUserId, msgEvent.message.text,
@@ -198,15 +203,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   // 購物入口不需要會員或 HQ 查詢：先選分類，再由 Shopify 提供商品卡與結帳。
-  if (parsed.kind === 'shop_home' || parsed.kind === 'shop_category' || parsed.kind === 'shop_cart') {
-    if (parsed.kind === 'shop_cart') {
-      await replyLineMessage(replyToken, buildLineShopCartMessages(await getLineShopCart(lineUserId)), { lineUserId });
-      return;
-    }
-    if (parsed.kind === 'shop_home') {
-      await replyLineMessage(replyToken, buildShopHomeMessages(), { lineUserId });
-      return;
-    }
+  if (parsed.kind === 'shop_category') {
     const category = parsed.category;
     let products;
     try {

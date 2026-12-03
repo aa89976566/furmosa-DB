@@ -76,3 +76,20 @@ test('LINE shop at threshold uses free home delivery', () => {
     mode: 'home', fee: 0, label: '宅配免運',
   });
 });
+
+test('a reopened LINE cart shows the saved checkout step and a persistent button', () => {
+  const [message] = buildLineShopCartMessages({
+    items: [{
+      productId: 'p', title: '雞霸', variantId: 'v', variantTitle: '45g',
+      price: 299, quantity: 2,
+    }],
+    recipientName: '陳小安',
+    phone: '0900000000',
+  }, 'ASK_DESTINATION');
+  assert.equal(message.type, 'flex');
+  const raw = JSON.stringify(message.type === 'flex' && message.contents);
+  assert.match(raw, /繼續結帳/);
+  assert.match(raw, /填取貨門市或宅配地址/);
+  assert.match(raw, /jd=shop_checkout/);
+  assert.doesNotMatch(raw, /陳小安|0900000000/);
+});
