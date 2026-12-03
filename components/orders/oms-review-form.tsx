@@ -115,8 +115,9 @@ export function OmsReviewForm({ orderId, sourceHash, status, draft, sourceSummar
   // A blocked check can still commit the draft and move READY back to REVIEW.
   const draftSaved = state.action === 'check' && state.omsStatus === 'REVIEW' && state.kind !== 'error';
   const effectiveStatus = (state.ok || draftSaved) && state.omsStatus ? state.omsStatus : status;
-  const [method, setMethod] = useState(draft.method || (draft.storeName || draft.storeId ? 'convenience' : ''));
-  const [address, setAddress] = useState(draft.address);
+  const savedMethod = draft.method || (draft.storeName || draft.storeId ? 'convenience' : '');
+  const [method, setMethod] = useState(savedMethod);
+  const addressRef = useRef<HTMLInputElement>(null);
   const [storeId, setStoreId] = useState(draft.storeId);
   const [deliveryOpen, setDeliveryOpen] = useState(!draft.recipient || !draft.phone || !draft.address || !draft.method);
   const readyForShipment = effectiveStatus === 'READY';
@@ -184,15 +185,16 @@ export function OmsReviewForm({ orderId, sourceHash, status, draft, sourceSummar
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm"><span className="text-muted-foreground">配送方式</span><select className="h-10 w-full rounded-md border bg-background px-3" name="method" value={method} onChange={event => {
           const nextMethod = event.target.value;
+          if (nextMethod === method) return;
           setMethod(nextMethod);
-          setAddress(nextMethod === draft.method ? draft.address : '');
-          setStoreId(nextMethod === draft.method ? draft.storeId : '');
+          if (addressRef.current) addressRef.current.value = nextMethod === savedMethod ? draft.address : '';
+          setStoreId(nextMethod === savedMethod ? draft.storeId : '');
         }} required><option value="">請選擇</option><option value="home">黑貓宅配</option><option value="convenience">7-11 取貨</option></select></label>
         <label className="space-y-1 text-sm"><span className="text-muted-foreground">配送溫層（選填）</span><select className="h-10 w-full rounded-md border bg-background px-3" name="temperature" defaultValue={draft.temperature}><option value="">依 Shopify 配送設定</option><option value="ambient">常溫</option><option value="chilled">冷藏</option><option value="frozen">冷凍</option></select></label>
         <label className="space-y-1 text-sm"><span className="text-muted-foreground">收件人</span><Input name="recipient" defaultValue={draft.recipient} maxLength={500} required /></label>
         <label className="space-y-1 text-sm"><span className="text-muted-foreground">收件電話</span><Input name="phone" defaultValue={draft.phone} maxLength={500} required /></label>
-        <label className="space-y-1 text-sm sm:col-span-2"><span className="text-muted-foreground">{method === 'convenience' ? '門市地址' : '收件地址'}</span><Input name="address" value={address} onChange={event => setAddress(event.target.value)} maxLength={500} required /></label>
-        {method === 'convenience' ? <><label className="space-y-1 text-sm"><span className="text-muted-foreground">7-11 門市店號（選填）</span><Input name="storeId" value={storeId} onChange={event => setStoreId(event.target.value)} placeholder="可留空" /></label><label className="space-y-1 text-sm"><span className="text-muted-foreground">7-11 門市名稱</span><Input name="storeName" defaultValue={draft.method === 'convenience' ? draft.storeName : ''} onChange={() => setStoreId('')} placeholder="例如：大銅門市" required /></label></> : null}
+        <label className="space-y-1 text-sm sm:col-span-2"><span className="text-muted-foreground">{method === 'convenience' ? '門市地址' : '收件地址'}</span><Input ref={addressRef} name="address" defaultValue={draft.address} maxLength={500} required /></label>
+        {method === 'convenience' ? <><label className="space-y-1 text-sm"><span className="text-muted-foreground">7-11 門市店號（選填）</span><Input name="storeId" value={storeId} onChange={event => setStoreId(event.target.value)} placeholder="可留空" /></label><label className="space-y-1 text-sm"><span className="text-muted-foreground">7-11 門市名稱</span><Input name="storeName" defaultValue={savedMethod === 'convenience' ? draft.storeName : ''} onChange={() => setStoreId('')} placeholder="例如：大銅門市" required /></label></> : null}
       </div>
       <SaveDeliveryButton locked={locked} result={draftSaved || isError || state.action === 'check' ? state.message : ''} />
     </details>}
