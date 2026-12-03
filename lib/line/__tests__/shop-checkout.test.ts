@@ -43,7 +43,10 @@ test('LINE shop cart reply keeps shipping and fee together with postback actions
   assert.match(raw, /"type":"flex"/);
   assert.match(raw, /尚未下單/);
   assert.match(raw, /jd=shop_checkout/);
-  assert.match(raw, /jd=shop_home/);
+  assert.match(raw, /jd=shop_cart/);
+  assert.match(raw, /jd=shop_browse/);
+  assert.match(raw, /https:\/\/furmosa.com/);
+  assert.match(raw, /jd=shop_support/);
   assert.doesNotMatch(raw, /"type":"message"/);
 });
 

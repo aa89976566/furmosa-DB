@@ -64,11 +64,41 @@ const checkoutAction = (label: string) => ({
   action: { type: 'message' as const, label, text: label },
 });
 
+function shoppingNavigationRows() {
+  const postback = (label: string, action: string) => ({
+    type: 'postback', label, data: `jd=${action}`, displayText: label,
+  });
+  const button = (action: Record<string, string>) => ({ type: 'button', style: 'link', height: 'sm', action });
+  return [
+    { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
+      button(postback('購物車', 'shop_cart')),
+      button(postback('繼續逛街', 'shop_browse')),
+    ] },
+    { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
+      button({ type: 'uri', label: '進入官網', uri: 'https://furmosa.com' }),
+      button(postback('聯繫客服', 'shop_support')),
+    ] },
+  ];
+}
+
 async function replyCheckout(replyToken: string, text: string, items = [
   checkoutAction('暫停結帳'),
   checkoutAction('人工客服'),
-] as NonNullable<LineReplyMessage['quickReply']>['items']) {
-  await replyLineMessage(replyToken, [{ type: 'text', text, quickReply: { items } }]);
+] as NonNullable<LineReplyMessage['quickReply']>['items'], showNavigation = false) {
+  if (!showNavigation) {
+    await replyLineMessage(replyToken, [{ type: 'text', text, quickReply: { items } }]);
+    return;
+  }
+  const navigation: LineReplyMessage = {
+    type: 'flex',
+    altText: '購物車｜繼續逛街｜進入官網｜聯繫客服',
+    contents: {
+      type: 'bubble', size: 'kilo',
+      body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: shoppingNavigationRows() },
+    },
+    quickReply: { items },
+  };
+  await replyLineMessage(replyToken, [{ type: 'text', text }, navigation]);
 }
 
 export function shopCartSubtotal(items: LineShopCartItem[]) {
@@ -154,14 +184,12 @@ export function buildLineShopCartMessages(
       ] },
       footer: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', paddingTop: '0px', contents: [
         { type: 'button', style: 'primary', color: '#203E54', height: 'sm', action: checkoutButton },
-        { type: 'button', style: 'secondary', height: 'sm', action: {
-          type: 'postback', label: '繼續逛', data: 'jd=shop_home', displayText: '繼續逛',
-        } },
+        ...shoppingNavigationRows(),
       ] },
     },
     quickReply: { items: [
       { type: 'action', action: checkoutButton },
-      { type: 'action', action: { type: 'postback', label: '繼續逛', data: 'jd=shop_home', displayText: '繼續逛' } },
+      { type: 'action', action: { type: 'postback', label: '繼續逛街', data: 'jd=shop_browse', displayText: '繼續逛街' } },
     ] },
   }];
 }
@@ -178,6 +206,13 @@ async function currentShop(lineUserId: string, explicitRecovery = false) {
     if (!explicitRecovery || age < 0 || age > EXPLICIT_CART_RECOVERY_MS) return null;
   }
   return { session, draft: parseLineShopDraft(session.payload) };
+}
+
+export async function pauseLineShopForNavigation(lineUserId: string) {
+  const current = await currentShop(lineUserId);
+  if (current && isCheckoutStep(current.session.step)) {
+    await save(lineUserId, `PAUSED_${current.session.step}`, current.draft);
+  }
 }
 
 export async function getLineShopCartMessages(lineUserId: string, onlyResumable = false) {
@@ -253,7 +288,7 @@ async function promptCheckout(replyToken: string, step: CheckoutStep, draft: Lin
         : []),
       checkoutAction(returnToConfirmation),
       checkoutAction('人工客服'),
-    ]);
+    ], true);
   }
   switch (step) {
     case 'ASK_NAME':
@@ -277,7 +312,7 @@ async function promptCheckout(replyToken: string, step: CheckoutStep, draft: Lin
           checkoutAction('確認下單'),
           ...Object.values(checkoutFieldEdits).map(({ action }) => checkoutAction(action)),
           checkoutAction('人工客服'),
-        ],
+        ], true,
       );
     }
     case 'ASK_LAST5': {
