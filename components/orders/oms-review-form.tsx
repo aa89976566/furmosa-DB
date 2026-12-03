@@ -27,6 +27,16 @@ function Actions({ status, summary, alertText, canCreateShipment, pendingShipmen
   </div>;
 }
 
+function SaveDeliveryButton({ locked, result }: { locked: boolean; result: string }) {
+  const { pending } = useFormStatus();
+  return <div className="space-y-2">
+    <Button type="submit" name="action" value="check" formNoValidate disabled={pending || locked} className="min-h-11 w-full sm:w-auto">
+      {pending ? '處理中…' : '儲存配送並檢查'}
+    </Button>
+    <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{result}</p>
+  </div>;
+}
+
 function ConfirmPaymentButton({ locked }: { locked: boolean }) {
   const { pending } = useFormStatus();
   return (
@@ -102,8 +112,11 @@ export function OmsReviewForm({ orderId, sourceHash, status, draft, sourceSummar
     focus?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
   const ok = state.ok ?? null;
-  const effectiveStatus = state.ok && state.omsStatus ? state.omsStatus : status;
+  // A blocked check can still commit the draft and move READY back to REVIEW.
+  const draftSaved = state.action === 'check' && state.omsStatus === 'REVIEW' && state.kind !== 'error';
+  const effectiveStatus = (state.ok || draftSaved) && state.omsStatus ? state.omsStatus : status;
   const [method, setMethod] = useState(draft.method || (draft.storeName || draft.storeId ? 'convenience' : ''));
+  const [address, setAddress] = useState(draft.address);
   const [storeId, setStoreId] = useState(draft.storeId);
   const [deliveryOpen, setDeliveryOpen] = useState(!draft.recipient || !draft.phone || !draft.address || !draft.method);
   const readyForShipment = effectiveStatus === 'READY';
@@ -112,8 +125,6 @@ export function OmsReviewForm({ orderId, sourceHash, status, draft, sourceSummar
   const canConfirmPayment = canManagePayment && !canCreateShipment && sourceSummary.paymentTone === 'hold' && !pendingShipmentReview && ['NEW', 'REVIEW', 'READY'].includes(effectiveStatus);
 
   useEffect(() => {
-    // A check commits the fulfillment draft even when other checks still block approval.
-    const draftSaved = state.action === 'check' && state.omsStatus === 'REVIEW' && state.kind !== 'error';
     if ((!state.ok && !draftSaved) || !state.action) return;
     if (state.next?.href?.startsWith('/shipments')) {
       // Keep the committed result visible; the operator opens shipping explicitly.
@@ -121,13 +132,16 @@ export function OmsReviewForm({ orderId, sourceHash, status, draft, sourceSummar
     }
     // Server Action path invalidation already refreshes the route after approval.
     // Only saved drafts need the explicit refresh used by the existing check flow.
-    if (draftSaved) router.refresh();
+    if (draftSaved) {
+      router.refresh();
+      return;
+    }
     const targetId = state.action === 'ship' ? 'oms-shipping' : 'oms-review';
     const timer = window.setTimeout(() => {
       document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [router, state]);
+  }, [draftSaved, router, state]);
   const isError = ok === false && state.kind === 'error';
   const hasBlockers = state.blockers.length > 0;
   const resultTone = isError ? 'border-destructive/40 bg-destructive/5' : (ok === false || hasBlockers) ? 'border-warning/40 bg-warning/5' : 'border-success/40 bg-success/5';
@@ -166,15 +180,21 @@ export function OmsReviewForm({ orderId, sourceHash, status, draft, sourceSummar
         </div>
       </section>
     </> : <details className="space-y-3 rounded-xl border bg-background p-4" open={deliveryOpen} onToggle={event => setDeliveryOpen(event.currentTarget.open)} onInvalidCapture={event => { event.currentTarget.open = true; setDeliveryOpen(true); }}><summary className="cursor-pointer"><span className="font-semibold">收件與配送</span><span className="mt-1 block text-sm text-muted-foreground">{draft.recipient || '收件人待補'} · {method === 'convenience' ? `7-11 ${draft.storeName || '門市待補'}` : method === 'home' ? '黑貓宅配' : '配送待確認'}　修改</span></summary>
-      <div><h3 className="font-semibold">HQ 履約資料</h3><p className="mt-1 text-sm text-muted-foreground">可直接修改地址或門市後儲存，原配送方式會保留。其他待確認資料不影響保存；HQ 可補正履約資料，Shopify 原始資料保留供比對。</p></div>
+      <div><h3 className="font-semibold">HQ 履約資料</h3><p className="mt-1 text-sm text-muted-foreground">可修改配送方式、地址或門市。切換配送方式後，請填寫對應的地址再儲存。HQ 可補正履約資料，Shopify 原始資料保留供比對。</p></div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-sm"><span className="text-muted-foreground">配送方式</span><select className="h-10 w-full rounded-md border bg-background px-3" name="method" value={method} onChange={event => setMethod(event.target.value)} required><option value="">請選擇</option><option value="home">黑貓宅配</option><option value="convenience">7-11 取貨</option></select></label>
+        <label className="space-y-1 text-sm"><span className="text-muted-foreground">配送方式</span><select className="h-10 w-full rounded-md border bg-background px-3" name="method" value={method} onChange={event => {
+          const nextMethod = event.target.value;
+          setMethod(nextMethod);
+          setAddress(nextMethod === draft.method ? draft.address : '');
+          setStoreId(nextMethod === draft.method ? draft.storeId : '');
+        }} required><option value="">請選擇</option><option value="home">黑貓宅配</option><option value="convenience">7-11 取貨</option></select></label>
         <label className="space-y-1 text-sm"><span className="text-muted-foreground">配送溫層（選填）</span><select className="h-10 w-full rounded-md border bg-background px-3" name="temperature" defaultValue={draft.temperature}><option value="">依 Shopify 配送設定</option><option value="ambient">常溫</option><option value="chilled">冷藏</option><option value="frozen">冷凍</option></select></label>
         <label className="space-y-1 text-sm"><span className="text-muted-foreground">收件人</span><Input name="recipient" defaultValue={draft.recipient} maxLength={500} required /></label>
         <label className="space-y-1 text-sm"><span className="text-muted-foreground">收件電話</span><Input name="phone" defaultValue={draft.phone} maxLength={500} required /></label>
-        <label className="space-y-1 text-sm sm:col-span-2"><span className="text-muted-foreground">地址／門市地址</span><Input name="address" defaultValue={draft.address} maxLength={500} required /></label>
-        {method === 'convenience' ? <><label className="space-y-1 text-sm"><span className="text-muted-foreground">7-11 門市店號（選填）</span><Input name="storeId" value={storeId} onChange={event => setStoreId(event.target.value)} placeholder="可留空" /></label><label className="space-y-1 text-sm"><span className="text-muted-foreground">7-11 門市名稱</span><Input name="storeName" defaultValue={draft.storeName} onChange={() => setStoreId('')} placeholder="例如：大銅門市" required /></label></> : <><input type="hidden" name="storeId" value={draft.storeId} /><input type="hidden" name="storeName" value={draft.storeName} /></>}
+        <label className="space-y-1 text-sm sm:col-span-2"><span className="text-muted-foreground">{method === 'convenience' ? '門市地址' : '收件地址'}</span><Input name="address" value={address} onChange={event => setAddress(event.target.value)} maxLength={500} required /></label>
+        {method === 'convenience' ? <><label className="space-y-1 text-sm"><span className="text-muted-foreground">7-11 門市店號（選填）</span><Input name="storeId" value={storeId} onChange={event => setStoreId(event.target.value)} placeholder="可留空" /></label><label className="space-y-1 text-sm"><span className="text-muted-foreground">7-11 門市名稱</span><Input name="storeName" defaultValue={draft.method === 'convenience' ? draft.storeName : ''} onChange={() => setStoreId('')} placeholder="例如：大銅門市" required /></label></> : null}
       </div>
+      <SaveDeliveryButton locked={locked} result={draftSaved || isError || state.action === 'check' ? state.message : ''} />
     </details>}
     {!readyForShipment ? <details className="text-sm"><summary className="cursor-pointer py-2 text-muted-foreground">處理規則</summary><p className="mt-1 text-muted-foreground">人工調整僅影響 HQ 訂單與出貨內容；Shopify 原單保留。修改後請重新儲存並檢查，再確認訂單。</p></details> : null}<details className={readyForShipment ? "hidden" : "rounded-lg border bg-muted/20 p-3 text-sm"}><summary className="cursor-pointer font-medium">例外確認</summary><label className="mt-3 flex items-start gap-2 text-sm"><input className="mt-0.5" type="checkbox" name="duplicateConfirmed" defaultChecked={draft.duplicateConfirmed} />僅在系統提示疑似重複訂單時勾選：已確認仍需出貨</label></details>{ok != null ? <div className={`space-y-2 rounded-lg border p-3 text-sm ${resultTone}`} aria-live="polite"><p className="flex items-start gap-2 font-medium">{hasBlockers || !ok ? <AlertTriangle className={`mt-0.5 h-4 w-4 shrink-0 ${isError ? 'text-destructive' : 'text-warning'}`} aria-hidden /> : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />}<span>{state.message}</span></p>{hasBlockers ? <><p className="font-medium">尚待條件</p><ul className="list-disc space-y-1 pl-5">{state.blockers.map(item => <li key={item}>{item}</li>)}</ul></> : null}{isError ? <a className="inline-flex font-medium underline underline-offset-4" href={`/orders/${encodeURIComponent(orderId)}`}>重新載入訂單並核對狀態</a> : null}{ok && state.next ? <a className="inline-flex font-medium underline underline-offset-4" href={state.next.href}>{state.next.label}</a> : null}</div> : null}{canConfirmPayment ? <ConfirmPaymentButton locked={locked} /> : null}<Actions status={effectiveStatus} summary={isError ? '' : (ok != null ? state.message : '')} alertText={isError ? state.message : ''} canCreateShipment={canCreateShipment} pendingShipmentReview={pendingShipmentReview} locked={locked} /></form>;
 }
