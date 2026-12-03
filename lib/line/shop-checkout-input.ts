@@ -1,0 +1,43 @@
+export function normalizeCheckoutText(text: string) {
+  return text.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+}
+
+export function checkoutConversationIntent(raw: string) {
+  const text = normalizeCheckoutText(raw).replace(/[。！!？?～~]+$/, '');
+  if (/^(?:我要結帳|繼續結帳|恢復結帳|重試轉帳)$/.test(text)) return 'resume';
+  if (/^(?:先暫停|暫停(?:結帳)?|(?:好的?[，, ]*)?(?:我)?(?:想)?(?:先|再|去)?(?:逛逛|逛官網|逛一下|去官網|繼續逛|晚點再買|先不買))$/.test(text)) return 'pause';
+  if (/^(?:人工客服|真人客服|找客服|轉人工|客服|請客服協助)$/.test(text)) return 'support';
+  if (/(?:什[麼麽]時候|幾天|多久|幾點|哪天|何時|時間).{0,8}(?:到貨|送到|會到|出貨|寄出|可以(?:拿到|取貨|收到))|(?:到貨|出貨|寄出|取貨).{0,6}(?:時間|多久|幾天|何時)/.test(text)) return 'delivery';
+  if (/^(?:好|好的|收到|了解|沒問題|謝謝|ok)$/i.test(text)) return 'ack';
+  return null;
+}
+
+export function readCheckoutName(raw: string) {
+  const text = normalizeCheckoutText(raw).replace(/^(?:收件人(?:姓名)?|姓名|名字)[：: ]+/, '').trim();
+  if (checkoutConversationIntent(text) || /請問|想問|什[麼麽]|怎麼|可以嗎|想知道|不用了|先不要/.test(text)) return null;
+  if (text.length < 2 || text.length > 40 || !/^[\p{L}\p{M}]+(?:[ .·・'’\-][\p{L}\p{M}]+)*$/u.test(text)) return null;
+  return text;
+}
+
+export function readCheckoutPhone(raw: string) {
+  const text = normalizeCheckoutText(raw)
+    .replace(/^(?:收件人手機|手機(?:號碼)?|電話)[：: ]+/, '')
+    .replace(/[\s()-]/g, '')
+    .replace(/^\+886(?=9)/, '0');
+  return /^09\d{8}$/.test(text) ? text : null;
+}
+
+export function readCheckoutContact(raw: string) {
+  const parts = normalizeCheckoutText(raw).split(/\s*\n\s*|\s*[,，、]\s*|\s+(?=(?:手機|電話|09|\+886))/);
+  if (parts.length !== 2) return null;
+  const [first, second] = parts;
+  const name = readCheckoutName(first) ?? readCheckoutName(second);
+  const phone = readCheckoutPhone(first) ?? readCheckoutPhone(second);
+  return name && phone ? { name, phone } : null;
+}
+
+export function readCheckoutStore(raw: string) {
+  const text = normalizeCheckoutText(raw);
+  const match = /^(?:7(?:-ELEVEN|-11|11)\s*)?([\p{L}\p{N}·・ ]{2,24}?門市)\s*[-+，,：: ]*\s*(?:[(（]\s*)?(?:店號\s*[:：]?\s*)?(\d{6})(?:\s*[)）])?$/iu.exec(text);
+  return match ? { name: match[1].trim(), id: match[2] } : null;
+}

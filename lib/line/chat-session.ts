@@ -40,6 +40,7 @@ export type LineShopDraft = {
   recipientName?: string;
   phone?: string;
   addressOrStore?: string;
+  storeId?: string;
   orderId?: string;
   orderNumber?: string;
 };

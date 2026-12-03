@@ -212,7 +212,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   try {
-    if (await handleLineShopMessage(replyToken, lineUserId, msgEvent.message.text)) {
+    if (parsed.kind === 'unknown' && await handleLineShopMessage(replyToken, lineUserId, msgEvent.message.text)) {
       return;
     }
   } catch (err) {
