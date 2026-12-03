@@ -89,7 +89,8 @@ test('a reopened LINE cart shows the saved checkout step and a persistent button
   assert.equal(message.type, 'flex');
   const raw = JSON.stringify(message.type === 'flex' && message.contents);
   assert.match(raw, /繼續結帳/);
-  assert.match(raw, /填取貨門市或宅配地址/);
+  assert.match(raw, /選 7-ELEVEN 取貨門市/);
+  assert.match(raw, /含運合計 NT\$658/);
   assert.match(raw, /jd=shop_checkout/);
   assert.doesNotMatch(raw, /陳小安|0900000000/);
 });

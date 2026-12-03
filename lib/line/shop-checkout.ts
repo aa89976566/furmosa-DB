@@ -42,6 +42,14 @@ const checkoutStepLabel: Record<CheckoutStep, string> = {
   ASK_LAST5: '回報轉帳末五碼',
 };
 
+type CheckoutField = NonNullable<LineShopDraft['editingCheckoutField']>;
+const checkoutFieldEdits: Record<CheckoutField, { action: string; step: CheckoutStep }> = {
+  name: { action: '改姓名', step: 'ASK_NAME' },
+  phone: { action: '改手機', step: 'ASK_PHONE' },
+  destination: { action: '改取貨資料', step: 'ASK_DESTINATION' },
+};
+const returnToConfirmation = '返回訂單確認';
+
 function resumableStep(step: string) {
   const savedStep = step.replace(/^PAUSED_/, '');
   return isCheckoutStep(savedStep) ? savedStep : undefined;
@@ -120,9 +128,12 @@ export function buildLineShopCartMessages(
     : `目前寄送：7-ELEVEN 取貨，運費 ${money(summary.shippingFee)}\n再買 ${money(summary.freeShippingGap)} → 改宅配到府、免運`;
   const checkoutLabel = checkoutStep === 'ASK_LAST5' ? '查看付款資訊'
     : checkoutStep ? '繼續結帳' : '結帳';
+  const nextStep = checkoutStep === 'ASK_DESTINATION'
+    ? summary.shippingMode === '711' ? '選 7-ELEVEN 取貨門市' : '填宅配地址'
+    : checkoutStep ? checkoutStepLabel[checkoutStep] : undefined;
   const progress = checkoutStep === 'ASK_LAST5'
     ? `訂單 ${draft.orderNumber ?? ''} 已建立｜待回報轉帳末五碼`
-    : checkoutStep ? `上次停在：${checkoutStepLabel[checkoutStep]}` : '尚未下單，金額以結帳確認為準。';
+    : nextStep ? `上次停在：${nextStep}` : '尚未下單，金額以結帳確認為準。';
   const checkoutButton = {
     type: 'postback' as const, label: checkoutLabel, data: 'jd=shop_checkout', displayText: checkoutLabel,
   };
@@ -138,7 +149,8 @@ export function buildLineShopCartMessages(
         { type: 'separator', color: '#DEDBD5' },
         { type: 'text', text: `商品小計 ${money(summary.subtotal)}`, size: 'lg', color: '#203E54', weight: 'bold', wrap: true },
         { type: 'text', text: shippingLine, size: 'sm', color: '#60717D', wrap: true },
-        { type: 'text', text: progress, size: 'xs', color: '#60717D', wrap: true },
+        { type: 'text', text: `含運合計 ${money(summary.total)}`, size: 'md', weight: 'bold', color: '#203E54', wrap: true },
+        { type: 'text', text: progress, size: 'sm', color: '#60717D', wrap: true },
       ] },
       footer: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', paddingTop: '0px', contents: [
         { type: 'button', style: 'primary', color: '#203E54', height: 'sm', action: checkoutButton },
@@ -193,6 +205,7 @@ export async function addLineShopItem(lineUserId: string, variantId: string) {
     imageUrl: product.imageUrl,
   });
   delete draft.checkoutHintStep;
+  delete draft.editingCheckoutField;
   delete draft.shippingMode;
   delete draft.recipientName;
   delete draft.phone;
@@ -227,6 +240,21 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
 }
 
 async function promptCheckout(replyToken: string, step: CheckoutStep, draft: LineShopDraft, intro = '') {
+  if (draft.editingCheckoutField) {
+    const destination = draft.shippingMode === 'home' ? '完整的新宅配地址' : '新的 7-ELEVEN 門市名稱與 6 碼店號';
+    const instructions: Record<CheckoutField, string> = {
+      name: '收件人新姓名',
+      phone: '收件人新手機（09 開頭的 10 位數）',
+      destination,
+    };
+    return replyCheckout(replyToken, `${intro}請輸入${instructions[draft.editingCheckoutField]}。其他資料會保留。`, [
+      ...(draft.editingCheckoutField === 'destination' && draft.shippingMode === '711'
+        ? [{ type: 'action' as const, action: { type: 'uri' as const, label: '查詢 7-ELEVEN 門市', uri: SEVEN_ELEVEN_STORE_FINDER_URL } }]
+        : []),
+      checkoutAction(returnToConfirmation),
+      checkoutAction('人工客服'),
+    ]);
+  }
   switch (step) {
     case 'ASK_NAME':
       return replyCheckout(replyToken, `${intro}請提供收件人姓名。也可以把姓名和手機一起貼上。`);
@@ -245,7 +273,11 @@ async function promptCheckout(replyToken: string, step: CheckoutStep, draft: Lin
       const summary = computeLineShopCartSummary(draft.items);
       return replyCheckout(replyToken,
         `${intro}請確認取貨資料\n${draft.recipientName}｜手機末 3 碼 ${draft.phone?.slice(-3)}\n${draft.addressOrStore}${draft.storeId ? `（${draft.storeId}）` : ''}\n商品 ${money(summary.subtotal)} ＋ 運費 ${money(summary.shippingFee)} ＝ ${money(summary.total)}`,
-        [checkoutAction('確認下單'), checkoutAction('修改收件資料'), checkoutAction('人工客服')],
+        [
+          checkoutAction('確認下單'),
+          ...Object.values(checkoutFieldEdits).map(({ action }) => checkoutAction(action)),
+          checkoutAction('人工客服'),
+        ],
       );
     }
     case 'ASK_LAST5': {
@@ -341,6 +373,26 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
   });
 }
 
+function readDestination(draft: LineShopDraft, text: string) {
+  if (draft.shippingMode === 'home') {
+    return text.length <= 160 && /[縣市].*(?:\d+|[一二三四五六七八九十]+)(?:之\d+)?\s*號/.test(text)
+      ? { addressOrStore: text, storeId: undefined }
+      : null;
+  }
+  const store = readCheckoutStore(text);
+  return store ? { addressOrStore: store.name, storeId: store.id } : null;
+}
+
+function readCheckoutEdit(field: CheckoutField, draft: LineShopDraft, text: string) {
+  if (field === 'destination') return readDestination(draft, text);
+  if (field === 'phone') {
+    const phone = readCheckoutPhone(text);
+    return phone ? { phone } : null;
+  }
+  const recipientName = readCheckoutName(text);
+  return recipientName ? { recipientName } : null;
+}
+
 async function pauseCheckout(
   replyToken: string,
   lineUserId: string,
@@ -408,6 +460,21 @@ export async function handleLineShopMessage(
     return true;
   }
   if (intent === 'ack') return true;
+  if (draft.editingCheckoutField) {
+    if (text !== returnToConfirmation) {
+      const update = readCheckoutEdit(draft.editingCheckoutField, draft, text);
+      if (!update) {
+        await handleCheckoutMismatch(replyToken, lineUserId, step, draft, text);
+        return true;
+      }
+      Object.assign(draft, update);
+    }
+    delete draft.editingCheckoutField;
+    delete draft.checkoutHintStep;
+    await save(lineUserId, 'CONFIRM_ORDER', draft);
+    await promptCheckout(replyToken, 'CONFIRM_ORDER', draft);
+    return true;
+  }
   if (step === 'ASK_NAME' || step === 'ASK_PHONE') {
     const contact = readCheckoutContact(text);
     const name = contact?.name ?? readCheckoutName(text);
@@ -433,26 +500,31 @@ export async function handleLineShopMessage(
       await promptCheckout(replyToken, 'ASK_NAME', draft);
       return true;
     }
-    if (draft.shippingMode === 'home') {
-      if (text.length > 160 || !/[縣市].*(?:\d+|[一二三四五六七八九十]+)(?:之\d+)?\s*號/.test(text)) {
-        await handleCheckoutMismatch(replyToken, lineUserId, step, draft, text);
-        return true;
-      }
-      draft.addressOrStore = text;
-    } else {
-      const store = readCheckoutStore(text);
-      if (!store) {
-        await handleCheckoutMismatch(replyToken, lineUserId, step, draft, text);
-        return true;
-      }
-      draft.addressOrStore = store.name;
-      draft.storeId = store.id;
+    const destination = readDestination(draft, text);
+    if (!destination) {
+      await handleCheckoutMismatch(replyToken, lineUserId, step, draft, text);
+      return true;
     }
+    Object.assign(draft, destination);
     await save(lineUserId, 'CONFIRM_ORDER', draft);
     await promptCheckout(replyToken, 'CONFIRM_ORDER', draft);
     return true;
   }
   if (step === 'CONFIRM_ORDER') {
+    if (text === '修改收件資料') {
+      await promptCheckout(replyToken, 'CONFIRM_ORDER', draft);
+      return true;
+    }
+    const field = (Object.keys(checkoutFieldEdits) as CheckoutField[])
+      .find((key) => checkoutFieldEdits[key].action === text);
+    if (field) {
+      draft.editingCheckoutField = field;
+      delete draft.checkoutHintStep;
+      const editStep = checkoutFieldEdits[field].step;
+      await save(lineUserId, editStep, draft);
+      await promptCheckout(replyToken, editStep, draft);
+      return true;
+    }
     if (text === '修改收件資料') {
       delete draft.recipientName;
       delete draft.phone;
