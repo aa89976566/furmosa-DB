@@ -84,7 +84,7 @@ function ExistingMember({
   dashboard: Extract<MemberDashboard, { registered: true }>;
   returnPath: string | null;
 }) {
-  const refillHref = returnPath?.startsWith('/liff/refill') ? returnPath : '/liff/refill';
+  const safeReturnPath = returnPath && returnPath.startsWith('/liff/') ? returnPath : null;
   return (
     <section className="space-y-4 rounded-[28px] border-2 border-[#5b9bec] bg-white p-5 text-[#17345f] shadow-[6px_7px_0_#ffd84d]">
       <div>
@@ -101,7 +101,10 @@ function ExistingMember({
         <div className="flex items-center justify-between py-3"><dt>換罐點數</dt><dd className="font-bold">{dashboard.pointsBalance} 點</dd></div>
       </dl>
       <p className="text-sm leading-6 text-[#52677e]">每完成 1 罐累積 1 點；集滿 10 點，可兌換 NT$200 店家折價券。</p>
-      <a href={refillHref} className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">線上預購換罐</a>
+      {safeReturnPath ? (
+        <a href={safeReturnPath} className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">繼續剛才的操作</a>
+      ) : null}
+      <a href="/liff/refill" className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">線上預購換罐</a>
       <a href="/liff/profile" className="flex min-h-12 w-full items-center justify-center rounded-full border-2 border-[#91bdf3] bg-white px-5 text-base font-bold text-[#17345f]">我的會員與紀錄</a>
       <p className="text-center text-xs leading-5 text-zinc-500">需要更換合作店家時，由原店或 HQ 協助變更。</p>
     </section>
@@ -111,6 +114,7 @@ function ExistingMember({
 function RegisterForm({ idToken, stores }: { idToken: string; stores: PartnerStoreOption[] }) {
   const searchParams = useSearchParams();
   const returnPath = searchParams.get('return');
+  const nextIntent = searchParams.get('next');
   const autoCloseTimerRef = useRef<number | null>(null);
   const autoCloseScheduledRef = useRef(false);
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -176,6 +180,7 @@ function RegisterForm({ idToken, stores }: { idToken: string; stores: PartnerSto
       petSpecies,
       petSpeciesOther: String(fd.get('petSpeciesOther') ?? '').trim() || null,
       petName: String(fd.get('petName') ?? '').trim() || null,
+      next: nextIntent === 'enter_code' ? 'enter_code' : undefined,
     };
 
     try {
@@ -284,8 +289,8 @@ function RegisterForm({ idToken, stores }: { idToken: string; stores: PartnerSto
       <section className="overflow-hidden rounded-[28px] border-2 border-[#5b9bec] bg-white shadow-[6px_7px_0_#ffd84d]">
         <div className="relative mx-auto h-44 w-full bg-[#fffaf0]">
           <Image
-            src="/line/grooming/member-register-bath-dog.png"
-            alt="洗完澡披著黃色毛巾的藍色狗狗插畫"
+            src="/line/refill/intro-products.png"
+            alt="匠寵換罐計畫的棒棒牛、菜菜雞與脆脆鴨真實罐裝"
             fill
             priority
             sizes="(max-width: 448px) 100vw, 416px"

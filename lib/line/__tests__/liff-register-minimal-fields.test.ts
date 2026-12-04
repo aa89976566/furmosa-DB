@@ -51,6 +51,8 @@ test('LINE registration persists a valid partner store for new members', () => {
 });
 
 test('successful LINE registration returns directly to its originating chat and keeps non-chat navigation inside LINE', () => {
+  assert.match(registerClientSource, /const nextIntent = searchParams\.get\('next'\)/);
+  assert.match(registerClientSource, /next: nextIntent === 'enter_code' \? 'enter_code' : undefined/);
   assert.match(registerClientSource, /returnPath && returnPath\.startsWith\('\/liff\/'\)/);
   assert.match(registerClientSource, /window\.location\.href = returnPath;\s*return;/);
   assert.match(registerClientSource, /liff\.isInClient\(\)/);
@@ -65,14 +67,27 @@ test('successful LINE registration returns directly to its originating chat and 
   assert.match(registerClientSource, /window\.clearTimeout\(autoCloseTimerRef\.current\)/);
 });
 
+test('existing members continue to the requested LIFF page without seeing registration again', () => {
+  assert.match(registerClientSource, /<ExistingMember dashboard=\{dashboard\} returnPath=\{returnPath\} \/>/);
+  assert.match(registerClientSource, /returnPath && returnPath\.startsWith\('\/liff\/'\)/);
+  assert.match(registerClientSource, /href=\{safeReturnPath\}/);
+});
+
 test('first-time LIFF registration continues in chat with the registered main menu', () => {
-  assert.match(routeSource, /if \(result\.isNew\)/);
+  assert.match(routeSource, /if \(result\.isNew \|\| nextIntent === 'enter_code'\)/);
   assert.match(routeSource, /pushLineMessages\(/);
   assert.match(routeSource, /result\.lineUserId/);
   assert.match(routeSource, /buildMainMenuMessages\(\{/);
   assert.match(routeSource, /registered: true/);
   assert.match(routeSource, /加入完成！已經幫你把 LINE 和匠寵會員連在一起了。想先去哪裡？/);
   assert.match(routeSource, /runAfterReply\(/);
+});
+
+test('registration entered from serial redemption resumes with the serial prompt', () => {
+  assert.match(routeSource, /next\?: string/);
+  assert.match(routeSource, /const nextIntent = body\.next === 'enter_code' \? 'enter_code' : null/);
+  assert.match(routeSource, /nextIntent === 'enter_code'/);
+  assert.match(routeSource, /buildEnterCodePromptMessages\(\)/);
 });
 
 test('successful LINE registration keeps official-chat navigation separate from registration', () => {
@@ -114,6 +129,8 @@ test('LINE registration uses the branded single-column form and a single success
   assert.match(registerClientSource, /正在帶您回到 LINE…/);
   assert.doesNotMatch(registerClientSource, />已完成</);
   assert.doesNotMatch(registerClientSource, /status\.type === 'ok' \? '已完成'/);
+  assert.match(registerClientSource, /\/line\/refill\/intro-products\.png/);
+  assert.doesNotMatch(registerClientSource, /member-register-bath-dog|\/洗完澡|預約美容/);
 });
 
 test('optional pet name remains mounted in an accessible mobile disclosure without species questions', () => {
@@ -143,6 +160,11 @@ test('existing LINE customer updates preserve retired profile fields', () => {
   for (const field of retiredFields) {
     assert.equal(updateData.includes(field), false, `existing update still writes ${field}`);
   }
+  assert.equal(
+    updateData.includes('signupStore'),
+    false,
+    'repeat registration must not silently move an existing member to another store',
+  );
 
   for (const field of ['name', 'phone', 'lineUserId', 'lineDisplay', 'petSpecies', 'petSpeciesOther', 'petName']) {
     assert.match(updateData, new RegExp(`\\b${field}\\b`), `existing update lost ${field}`);

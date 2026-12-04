@@ -4,6 +4,7 @@ import {
   applyJarExchangeConsignmentPricing,
   isJarExchangeConsignmentDelivery,
   isJarExchangeProductLine,
+  shouldCreateJarExchangeSale,
 } from '@/lib/jar-exchange/revenue';
 
 test('isJarExchangeProductLine uses productCategory only', () => {
@@ -16,6 +17,11 @@ test('isJarExchangeProductLine uses productCategory only', () => {
     false,
   );
   assert.equal(isJarExchangeProductLine({ productName: '換罐-牛肉凍乾' }), false);
+});
+
+test('paid refill preorder serial redemption never creates a second sales order', () => {
+  assert.equal(shouldCreateJarExchangeSale({ linkedRefillOrderId: 'refill_paid_1' }), false);
+  assert.equal(shouldCreateJarExchangeSale({ linkedRefillOrderId: null }), true);
 });
 
 test('isJarExchangeConsignmentDelivery', () => {

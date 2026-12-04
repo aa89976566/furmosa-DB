@@ -1,10 +1,10 @@
 {
-  "source": "public/line/rich-menu-shop-refill-source.png",
+  "source": "public/line/rich-menu-shop-refill-source-v2.png",
   "canvas": {
     "width": 2500,
     "height": 1686
   },
   "method": "cover-center-crop",
   "jpegQuality": 90,
-  "jpegBytes": 571163
+  "jpegBytes": 555381
 }

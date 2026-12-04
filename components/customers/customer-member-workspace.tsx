@@ -118,7 +118,7 @@ function CouponsList({ data, limit }: { data: CustomerDetailData; limit?: number
       {rows.map((row) => (
         <li key={row.id} className="flex min-w-0 items-start justify-between gap-3 py-3 first:pt-1">
           <div className="min-w-0">
-            <p className="truncate text-sm font-medium">美容折價券 · {formatCurrency(row.discountAmount)}</p>
+            <p className="truncate text-sm font-medium">換罐計畫店家折價券 · {formatCurrency(row.discountAmount)}</p>
             <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{row.couponCode}</p>
             <p className="mt-1 text-xs text-muted-foreground">
               {formatDateTime(row.createdAt)}{row.redeemedAt ? ` · ${row.redeemedStore ?? '店家'}核銷 ${formatDateTime(row.redeemedAt)}` : ` · 有效至 ${formatDateTime(row.expiresAt)}`}

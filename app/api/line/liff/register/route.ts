@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { registerOrUpdateLineCustomer } from '@/lib/line/liff-customer';
 import { runAfterReply } from '@/lib/line/defer';
 import { buildMainMenuMessages } from '@/lib/line/flex-menu';
+import { buildEnterCodePromptMessages } from '@/lib/line/flex-hubs';
 import { pushLineMessages } from '@/lib/line/push';
 import type { PetSpeciesCode } from '@/lib/customers/pet-fields';
 import { PET_SPECIES_CODES } from '@/lib/customers/pet-fields';
@@ -22,12 +23,14 @@ type Body = {
   petSpeciesOther?: string | null;
   petName?: string;
   signupStore?: string;
+  next?: string;
 };
 
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as Body;
     const idToken = body.idToken?.trim();
+    const nextIntent = body.next === 'enter_code' ? 'enter_code' : null;
     if (!idToken) {
       return NextResponse.json({ error: '缺少登入資訊，請從 LINE 重新開啟' }, { status: 400 });
     }
@@ -55,14 +58,18 @@ export async function POST(req: Request) {
       petBirthday: null,
     });
 
-    if (result.isNew) {
+    if (result.isNew || nextIntent === 'enter_code') {
+      const followupMessages =
+        nextIntent === 'enter_code'
+          ? buildEnterCodePromptMessages()
+          : buildMainMenuMessages({
+              registered: true,
+              body: '加入完成！已經幫你把 LINE 和匠寵會員連在一起了。想先去哪裡？',
+            });
       runAfterReply(
         pushLineMessages(
           result.lineUserId,
-          buildMainMenuMessages({
-            registered: true,
-            body: '加入完成！已經幫你把 LINE 和匠寵會員連在一起了。想先去哪裡？',
-          }),
+          followupMessages,
           { expand: false },
         ).then((pushResult) => {
           if (!pushResult.ok && !pushResult.skipped) {

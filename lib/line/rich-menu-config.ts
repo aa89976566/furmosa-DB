@@ -24,26 +24,26 @@ export const LINE_RICH_MENU_AREAS: readonly RichMenuArea[] = [
   },
   {
     bounds: { x: 0, y: 1460, width: 625, height: 226 },
-    action: { type: 'message', text: '會員點數' },
+    action: { type: 'message', text: '會員中心' },
   },
   {
     bounds: { x: 625, y: 1460, width: 625, height: 226 },
-    action: { type: 'message', text: '申請合作' },
+    action: { type: 'message', text: '輸入序號' },
   },
   {
     bounds: { x: 1250, y: 1460, width: 625, height: 226 },
-    action: { type: 'message', text: '問問匠寵' },
+    action: { type: 'message', text: '點數折價券' },
   },
   {
     bounds: { x: 1875, y: 1460, width: 625, height: 226 },
-    action: { type: 'message', text: '一起野放' },
+    action: { type: 'message', text: '申請合作' },
   },
 ] as const;
 
 export const LINE_RICH_MENU_BODY = {
   size: LINE_RICH_MENU_SIZE,
   selected: true,
-  name: 'furmosa-shop-refill-v1',
+  name: 'furmosa-shop-refill-v2',
   chatBarText: '今天想找什麼？',
   areas: LINE_RICH_MENU_AREAS,
 } as const;

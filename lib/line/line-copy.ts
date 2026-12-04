@@ -55,7 +55,7 @@ export const LINE_CONTACT_INFO =
 
 /** @deprecated */
 export const LINE_ACTIVITY_INFO =
-  '首罐不計點；交回完整空罐並完成到店換罐後，每罐累積 1 點。滿 10 點可在同一間店兌換 NT$200 折價券。';
+  '第一罐與續罐領取後，輸入新罐罐底 8 位序號可累積 1 點。滿 10 點可在同一間店兌換 NT$200 折價券。';
 
 /** @deprecated */
 export const LINE_UNBOXING_INFO = `【嗷嗚計劃】

@@ -56,9 +56,11 @@ describe('refill plan content', () => {
     assert.match(REFILL_INTRO_PRODUCTS[0].description, /鴨喉嚨.*牛肉.*蔬菜凍乾/);
     assert.match(REFILL_INTRO_PRODUCTS[1].description, /鴨喉嚨.*雞肉.*蔬菜凍乾.*低溫烘乾/);
     assert.match(REFILL_INTRO_PRODUCTS[2].description, /鴨喉 12g.*鴨肺 15g/);
-    assert.equal(REFILL_INTRO_COPY.pointsHeadline, '到店換罐，每罐累積 1 點');
+    assert.ok(REFILL_INTRO_PRODUCTS.every((item) => item.fulfillmentNote === '預訂後製作・依合作店供應'));
+    assert.equal(REFILL_INTRO_COPY.pointsHeadline, '每瓶新罐輸入 8 位序號，累積 1 點');
     assert.match(REFILL_INTRO_COPY.pointsReward, /10 點.*NT\$200/);
-    assert.match(REFILL_INTRO_COPY.notes.join('\n'), /首罐不計點/);
+    assert.match(REFILL_INTRO_COPY.notes.join('\n'), /第一罐與續罐.*8 位序號.*1 點/);
+    assert.doesNotMatch(REFILL_INTRO_COPY.notes.join('\n'), /首罐不計點/);
     assert.match(REFILL_INTRO_COPY.notes.join('\n'), /同一間店家/);
   });
 });

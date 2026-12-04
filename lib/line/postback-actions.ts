@@ -283,15 +283,15 @@ export async function handleLinePostback(
 
   // 換罐選單依開戶狀態顯示：未開戶者不應看到序號、點數與會員入口。
   if (action === 'hub_jar') {
-    let jarCustomer: Awaited<ReturnType<typeof findCustomerByLineUserId>> = null;
+    let customer: Awaited<ReturnType<typeof findCustomerByLineUserId>> = null;
     try {
-      jarCustomer = await findCustomerByLineUserId(lineUserId);
+      customer = await findCustomerByLineUserId(lineUserId);
     } catch (err) {
       console.error('[line] findCustomerByLineUserId failed for hub_jar', err);
     }
     await replyLineMessage(
       replyToken,
-      buildWorldHubMessages('jar', { registered: Boolean(jarCustomer) }),
+      buildWorldHubMessages('jar', { registered: Boolean(customer) }),
       { lineUserId },
     );
     return;
@@ -381,7 +381,9 @@ export async function handleLinePostback(
 
   if (action === 'jar_enter') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST));
+      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST, {
+        returnIntent: 'enter_code',
+      }));
       return;
     }
     await replyLineMessage(replyToken, buildEnterCodePromptMessages());
@@ -390,7 +392,9 @@ export async function handleLinePostback(
 
   if (action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST));
+      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST, {
+        returnIntent: 'profile',
+      }));
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);
@@ -521,7 +525,7 @@ export async function handleLinePostback(
 
   await replyTriggerOnce(lineUserId, 'menu_fallback', async () => {
     await replyMenuHub(replyToken, lineUserId, {
-      body: '下面四格：一起野放／預約美容／換罐計劃／回家。',
+      body: '從下方選單可以進入線上購物、換罐計畫、會員點數或申請合作。',
       registered,
       alwaysReplyBody: false,
     });
