@@ -26,14 +26,27 @@ type Props = { liffId: string; stores: PartnerStoreOption[] };
 type ReturnMode = 'line' | 'mobile' | 'desktop';
 
 export function LiffRegisterClient({ liffId, stores }: Props) {
+  const searchParams = useSearchParams();
+  const returnPath = searchParams.get('return');
+  const reconnectPath = returnPath?.startsWith('/liff/')
+    ? `/liff/register?return=${encodeURIComponent(returnPath)}`
+    : '/liff/register';
+
   return (
-    <LiffShell liffId={liffId} title="加入匠寵會員" variant="sunny">
+    <LiffShell
+      liffId={liffId}
+      title="加入匠寵會員"
+      variant="sunny"
+      reconnectPath={reconnectPath}
+    >
       {({ idToken }) => <RegisterGate idToken={idToken} stores={stores} />}
     </LiffShell>
   );
 }
 
 function RegisterGate({ idToken, stores }: { idToken: string; stores: PartnerStoreOption[] }) {
+  const searchParams = useSearchParams();
+  const returnPath = searchParams.get('return');
   const [dashboard, setDashboard] = useState<MemberDashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,11 +73,18 @@ function RegisterGate({ idToken, stores }: { idToken: string; stores: PartnerSto
 
   if (error) return <LiffStatus message={error} variant="error" />;
   if (!dashboard) return <LiffStatus message="正在確認會員資料…" variant="info" />;
-  if (dashboard.registered) return <ExistingMember dashboard={dashboard} />;
+  if (dashboard.registered) return <ExistingMember dashboard={dashboard} returnPath={returnPath} />;
   return <RegisterForm idToken={idToken} stores={stores} />;
 }
 
-function ExistingMember({ dashboard }: { dashboard: Extract<MemberDashboard, { registered: true }> }) {
+function ExistingMember({
+  dashboard,
+  returnPath,
+}: {
+  dashboard: Extract<MemberDashboard, { registered: true }>;
+  returnPath: string | null;
+}) {
+  const refillHref = returnPath?.startsWith('/liff/refill') ? returnPath : '/liff/refill';
   return (
     <section className="space-y-4 rounded-[28px] border-2 border-[#5b9bec] bg-white p-5 text-[#17345f] shadow-[6px_7px_0_#ffd84d]">
       <div>
@@ -81,7 +101,7 @@ function ExistingMember({ dashboard }: { dashboard: Extract<MemberDashboard, { r
         <div className="flex items-center justify-between py-3"><dt>換罐點數</dt><dd className="font-bold">{dashboard.pointsBalance} 點</dd></div>
       </dl>
       <p className="text-sm leading-6 text-[#52677e]">每完成 1 罐累積 1 點；集滿 10 點，可兌換 NT$200 店家折價券。</p>
-      <a href="/liff/refill" className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">線上預購換罐</a>
+      <a href={refillHref} className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">線上預購換罐</a>
       <a href="/liff/profile" className="flex min-h-12 w-full items-center justify-center rounded-full border-2 border-[#91bdf3] bg-white px-5 text-base font-bold text-[#17345f]">我的會員與紀錄</a>
       <p className="text-center text-xs leading-5 text-zinc-500">需要更換合作店家時，由原店或 HQ 協助變更。</p>
     </section>

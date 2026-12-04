@@ -286,9 +286,19 @@ export async function handleLinePostback(
     return;
   }
 
-  // Hub 選單不依開戶狀態：先回再不查會員，縮短感知延遲
+  // 換罐選單依開戶狀態顯示：未開戶者不應看到序號、點數與會員入口。
   if (action === 'hub_jar') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('jar'), { lineUserId });
+    let jarCustomer: Awaited<ReturnType<typeof findCustomerByLineUserId>> = null;
+    try {
+      jarCustomer = await findCustomerByLineUserId(lineUserId);
+    } catch (err) {
+      console.error('[line] findCustomerByLineUserId failed for hub_jar', err);
+    }
+    await replyLineMessage(
+      replyToken,
+      buildWorldHubMessages('jar', { registered: Boolean(jarCustomer) }),
+      { lineUserId },
+    );
     return;
   }
   if (action === 'hub_chaos') {

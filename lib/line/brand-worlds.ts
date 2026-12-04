@@ -238,53 +238,66 @@ export function buildJarHubItems(
 
   if (!registered) {
     items.push({
-          id: 'jar_reg',
-          mark: '',
-          label: '幫毛孩開戶',
-          subtitle: '選好合作店家，會員就會連到該店 POS。',
-          heroKey: 'jar-reg',
-          ...(opts?.registerLiffUrl?.trim()
-            ? { uri: opts.registerLiffUrl.trim() }
-            : { message: '幫毛孩開戶' }),
-        });
+      id: 'jar_reg',
+      mark: '',
+      label: '幫毛孩開戶',
+      subtitle: '選好合作店家，會員就會連到該店 POS。',
+      heroKey: 'jar-reg',
+      ...(opts?.registerLiffUrl?.trim()
+        ? { uri: opts.registerLiffUrl.trim() }
+        : { message: '幫毛孩開戶' }),
+    });
   }
 
-  const refillUrl = opts?.refillLiffUrl?.trim();
-  if (refillUrl) {
-    items.push({
-      id: 'jar_refill_pay',
-      mark: '',
-      label: '線上預購換罐',
-      subtitle: '預約確認後，在這裡付換罐款、預購下一罐。',
-      heroKey: 'jar-explain',
-      uri: refillUrl,
-    });
+  if (registered) {
+    const refillUrl = opts?.refillLiffUrl?.trim();
+    if (refillUrl) {
+      items.push({
+        id: 'jar_refill_pay',
+        mark: '',
+        label: '線上預購換罐',
+        subtitle: '預約確認後，在這裡付換罐款、預購下一罐。',
+        heroKey: 'jar-explain',
+        uri: refillUrl,
+      });
+    }
+
+    items.push(
+      {
+        id: 'jar_enter',
+        mark: '',
+        label: '輸入序號',
+        subtitle: '罐底那串 8 碼傳上來，就記進去囉。',
+        heroKey: 'jar-enter',
+        message: '輸入序號',
+      },
+      {
+        id: 'jar_member',
+        mark: '',
+        label: '我的會員與紀錄',
+        subtitle: '查毛孩資料、點數、序號與最近換罐紀錄。',
+        heroKey: 'jar-vault',
+        message: '我的會員與紀錄',
+      },
+      {
+        id: 'redeem_coupon',
+        mark: '',
+        label: '點數換折價',
+        subtitle: '存滿點數，換成合作店美容折價券。',
+        heroKey: 'jar-vault',
+        message: '點數換折價',
+      },
+    );
   }
 
   items.push(
     {
-      id: 'jar_enter',
+      id: 'jar_stores',
       mark: '',
-      label: '輸入序號',
-      subtitle: '罐底那串 8 碼傳上來，就記進去囉。',
-      heroKey: 'jar-enter',
-      message: '輸入序號',
-    },
-    {
-      id: 'jar_member',
-      mark: '',
-      label: '我的會員與紀錄',
-      subtitle: '查毛孩資料、點數、序號與最近換罐紀錄。',
-      heroKey: 'jar-vault',
-      message: '我的會員與紀錄',
-    },
-    {
-      id: 'redeem_coupon',
-      mark: '',
-      label: '點數換折價',
-      subtitle: '存滿點數，換成合作店美容折價券。',
-      heroKey: 'jar-vault',
-      message: '點數換折價',
+      label: '查看合作店',
+      subtitle: '找離你最近、可換罐的合作店家。',
+      heroKey: 'jar-reg',
+      message: '查看合作店',
     },
     {
       id: 'jar_faq',

@@ -32,10 +32,24 @@ export function useLiff(liffId: string, reconnectPath?: string) {
           window.location.origin,
         ).toString();
 
+        const reconnectKey = 'furmosa:liff-reconnect-path';
+        const expectedPath = new URL(reconnectUrl).pathname + new URL(reconnectUrl).search;
+        const savedPath = window.sessionStorage.getItem(reconnectKey);
+
         if (!liff.isLoggedIn()) {
+          // LINE can omit query parameters from the OAuth return URL. Keep the
+          // original LIFF route locally so store-specific refill QR links survive login.
+          window.sessionStorage.setItem(reconnectKey, expectedPath);
           liff.login({ redirectUri: reconnectUrl });
           return;
         }
+
+        if (savedPath?.startsWith('/liff/') && savedPath !== window.location.pathname + window.location.search) {
+          window.sessionStorage.removeItem(reconnectKey);
+          window.location.replace(new URL(savedPath, window.location.origin).toString());
+          return;
+        }
+        window.sessionStorage.removeItem(reconnectKey);
 
         const token = liff.getIDToken();
         if (!token || !isLineIdTokenUsable(token)) {
