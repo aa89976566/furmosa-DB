@@ -1,5 +1,5 @@
 import type { LineReplyMessage } from '@/lib/line/reply';
-import { getProductUrl, isStoreListing, type LineShopListing, type LineShopProduct } from './shop-catalog';
+import type { LineShopListing, LineShopProduct } from './shop-catalog';
 
 const PAPER = '#FFF9EC';
 const BLUE = '#123A70';
@@ -253,33 +253,22 @@ export function buildShopHomeMessages(): LineReplyMessage[] {
   }];
 }
 
-export function buildShopWeeklyMessages(): LineReplyMessage[] {
-  return [{
-    type: 'flex',
-    altText: '匠寵｜本週優惠',
-    contents: {
-      type: 'bubble', size: 'mega',
-      body: {
-        type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', backgroundColor: SITE_PAPER,
-        contents: [
-          { type: 'text', text: '本週優惠', size: 'lg', weight: 'bold', color: SITE_BLUE },
-          websiteButton('三寶同行組合', '/products/bundle-06-04-2026'),
-          websiteButton('毛孩海陸三鮮凍乾組', `/products/${encodeURIComponent('毛孩海陸三鮮凍乾組-各30g')}`),
-        ],
-      },
-      footer: { type: 'box', layout: 'vertical', contents: shoppingNavigationRows(true) },
-    },
-  }];
-}
-
 function formatPrice(price: number) {
   return `NT$${Math.round(price).toLocaleString('zh-TW')}`;
 }
 
-function productBubble(product: LineShopProduct, websiteOnly: boolean) {
-  const productAction = websiteOnly
-    ? { type: 'uri', label: '到官網看商品', uri: getProductUrl(product) }
-    : { type: 'postback', label: '看商品介紹', data: `jd=shop_product&variant=${encodeURIComponent(product.variantId)}`, displayText: '看商品介紹' };
+function productPostback(product: LineShopProduct, category: LineShopListing, action: 'shop_product' | 'shop_add') {
+  const label = action === 'shop_add' ? '加入購物車' : '看商品介紹';
+  return {
+    type: 'postback',
+    label,
+    data: `jd=${action}&variant=${encodeURIComponent(product.variantId)}&category=${category}`,
+    displayText: `${label}：${product.title}`.slice(0, 120),
+  };
+}
+
+function productBubble(product: LineShopProduct, category: LineShopListing) {
+  const productAction = productPostback(product, category, 'shop_product');
   const contents: Record<string, unknown> = {
     type: 'bubble',
     size: 'kilo',
@@ -307,15 +296,8 @@ function productBubble(product: LineShopProduct, websiteOnly: boolean) {
       type: 'box', layout: 'vertical',
       contents: [
         { type: 'button', style: 'link', height: 'sm', action: productAction },
-        ...(!websiteOnly ? [{
-          type: 'button', style: 'link', height: 'sm',
-          action: {
-            type: 'postback',
-            label: '加入購物車',
-            data: `jd=shop_add&variant=${encodeURIComponent(product.variantId)}`,
-            displayText: `加入購物車：${product.title}`.slice(0, 120),
-          },
-        }] : []),
+        { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
+          action: productPostback(product, category, 'shop_add') },
       ],
     },
   };
@@ -362,8 +344,7 @@ export function buildShopProductMessages(
   const start = (page - 1) * pageSize;
   const visible = products.slice(start, start + pageSize);
   const hasMore = products.length > start + pageSize;
-  const websiteOnly = isStoreListing(category);
-  const cards = visible.map(product => productBubble(product, websiteOnly));
+  const cards = visible.map(product => productBubble(product, category));
   cards.push({
     type: 'bubble', size: 'kilo',
     styles: { body: { backgroundColor: PAPER }, footer: { backgroundColor: PAPER } },
@@ -378,8 +359,9 @@ export function buildShopProductMessages(
       { type: 'button', style: 'secondary', height: 'sm', action: hasMore ? cartAction() : homeAction() },
     ] },
   });
-  return [{
-    type: 'flex',
+  return [
+    ...(category === 'five_pack' ? [{ type: 'text' as const, text: 'LINE 購物車以卡片單價計算，目前尚未套用五包九折。' }] : []),
+    { type: 'flex',
     altText: `匠寵線上購物｜${label}`,
     contents: { type: 'carousel', contents: cards },
     quickReply: {
@@ -395,7 +377,10 @@ export function buildShopProductMessages(
   }];
 }
 
-export function buildShopProductDetailMessages(product: LineShopProduct): LineReplyMessage[] {
+export function buildShopProductDetailMessages(
+  product: LineShopProduct,
+  category: LineShopListing = 'all',
+): LineReplyMessage[] {
   const description = product.description || '這項商品的完整介紹正在整理中；價格與規格以目前卡片顯示為準。';
   const summaryContents: Record<string, unknown>[] = [];
   if (product.imageUrl) {
@@ -469,11 +454,7 @@ export function buildShopProductDetailMessages(product: LineShopProduct): LineRe
         },
         {
           type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
-          action: {
-            type: 'postback', label: '加入購物車',
-            data: `jd=shop_add&variant=${encodeURIComponent(product.variantId)}`,
-            displayText: `加入購物車：${product.title}`,
-          },
+          action: productPostback(product, category, 'shop_add'),
         },
       ],
     },
