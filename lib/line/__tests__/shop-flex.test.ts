@@ -22,6 +22,8 @@ describe('LINE hybrid shopping Flex', () => {
     assert.equal([...raw.matchAll(/jd=shop_cart/g)].length, 1);
     assert.match(raw, /jd=shop_category&category=budget/);
     assert.match(raw, /jd=shop_weekly/);
+    assert.match(raw, /jd=shop_category&category=snacks/);
+    assert.match(raw, /jd=shop_category&category=christmas/);
     assert.match(raw, /jd=shop_support/);
     assert.match(raw, /任選 5 包 9 折|團購專區/);
     assert.doesNotMatch(raw, /按毛孩找|"label":"(?:狗狗|貓咪|小動物)"/);
@@ -52,11 +54,12 @@ describe('LINE hybrid shopping Flex', () => {
     const messages = buildShopProductMessages('treats', [{
       id: '1', title: '牛肉凍乾', handle: 'beef-freeze-dried', productType: '寵物零食',
       tags: ['凍乾'], imageUrl: 'https://cdn.example.com/beef.jpg', variantId: '11',
-      variantTitle: '100g', price: 359, available: true,
+      variantTitle: '100g', price: 359, available: true, description: '牛肉凍乾，口感酥脆。',
     }]);
     const raw = JSON.stringify(messages);
     assert.match(raw, /carousel/);
     assert.match(raw, /beef\.jpg/);
+    assert.match(raw, /牛肉凍乾，口感酥脆。/);
     assert.match(raw, /NT\$359/);
     assert.match(raw, /看商品介紹/);
     assert.match(raw, /加入購物車/);
@@ -70,6 +73,23 @@ describe('LINE hybrid shopping Flex', () => {
     assert.doesNotMatch(raw, /100g/);
     assert.match(raw, /jd=shop_category&category=treats/);
     assert.doesNotMatch(raw, /"type":"message"/);
+  });
+
+  it('shows one photo and description per featured product and preserves storefront checkout', () => {
+    const products = [
+      { id: '1', title: '三寶同行組合', handle: 'bundle-06-04-2026', imageUrl: 'https://cdn.example.com/bundle.jpg', description: '三種零食一次試。' },
+      { id: '2', title: '雞霸', handle: 'chicken-fillet', imageUrl: 'https://cdn.example.com/chicken.jpg', description: '雞胸肉製成的肉乾。' },
+    ].map(product => ({ ...product, productType: '零食', tags: [], variantId: product.id,
+      variantTitle: '單一規格', price: 359, available: true }));
+    const raw = JSON.stringify(buildShopProductMessages('weekly', products));
+    const cards = JSON.parse(raw)[0].contents.contents;
+    assert.equal(cards.length, 3);
+    for (const [index, product] of products.entries()) {
+      assert.equal(cards[index].hero.url, product.imageUrl);
+      assert.ok(cards[index].body.contents.some((component: { text?: string }) => component.text === product.description));
+      assert.equal(cards[index].footer.contents[0].action.uri, `https://furmosa.com/products/${product.handle}`);
+    }
+    assert.doesNotMatch(raw, /jd=shop_add/);
   });
 
   it('shows five products and a LINE-native more card', () => {
