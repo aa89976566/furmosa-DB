@@ -36,6 +36,7 @@ export function buildEcpayAioCheckout(input: {
   tradeDesc?: string;
   clientBackUrl?: string;
   customField1?: string;
+  channel?: 'line-shop';
 }): EcpayCheckoutForm {
   // Fail-closed：讀取 merchant config／產生 CheckMac／form／付款 URL 之前先拒絕。
   if (!isEcpayExternalEffectsAllowed()) {
@@ -43,6 +44,13 @@ export function buildEcpayAioCheckout(input: {
   }
 
   const cfg = getEcpayConfig();
+  const lineShop = input.channel === 'line-shop';
+  const callbackUrl = lineShop
+    ? new URL('/api/payments/ecpay/line-shop/callback', cfg.orderResultUrl).href
+    : cfg.orderResultUrl;
+  const resultUrl = lineShop
+    ? new URL('/api/payments/ecpay/line-shop/return', cfg.returnUrl).href
+    : cfg.returnUrl;
   const fields: Record<string, string | number> = {
     MerchantID: cfg.merchantId,
     MerchantTradeNo: input.merchantTradeNo,
@@ -52,11 +60,11 @@ export function buildEcpayAioCheckout(input: {
     TradeDesc: input.tradeDesc ?? 'FurmosaRefill',
     ItemName: input.itemName.slice(0, 200),
     // ReturnURL is the server-to-server payment truth and must acknowledge 1|OK.
-    ReturnURL: cfg.orderResultUrl,
+    ReturnURL: callbackUrl,
     // OrderResultURL is posted in the customer's browser and must redirect to LIFF.
-    OrderResultURL: cfg.returnUrl,
-    ClientBackURL: input.clientBackUrl ?? cfg.returnUrl,
-    ChoosePayment: 'ALL',
+    OrderResultURL: resultUrl,
+    ClientBackURL: input.clientBackUrl ?? resultUrl,
+    ChoosePayment: lineShop ? 'Credit' : 'ALL',
     EncryptType: 1,
     CustomField1: input.customField1 ?? '',
   };
