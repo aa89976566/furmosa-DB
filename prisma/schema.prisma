@@ -1534,6 +1534,7 @@ model Order {
   deletionReason            String?    @map("deletion_reason")
   status                    String     @default("draft") // draft / confirmed / packed / shipped / delivered / completed / cancelled
   paymentStatus             String     @default("unpaid") // unpaid / partial / paid / cod / refunded
+  paidAt                    DateTime?  @map("paid_at")
   shippingFeeType           String     @default("unpaid") // free 包郵 / prepaid 已付費 / unpaid 不包郵 / cod 運費貨到付款
   fulfillmentStatus         String     @default("pending") // pending / packed / shipped / delivered / returned
   customerId                String?
@@ -1570,6 +1571,7 @@ model Order {
 
   @@unique([externalStore, externalOrderId])
   @@index([source])
+  @@index([source, paymentStatus, paidAt])
   @@index([status])
   @@index([orderedAt])
   @@index([subscriptionId])
