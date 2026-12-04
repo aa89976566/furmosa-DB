@@ -26,8 +26,19 @@ type Props = { liffId: string; stores: PartnerStoreOption[] };
 type ReturnMode = 'line' | 'mobile' | 'desktop';
 
 export function LiffRegisterClient({ liffId, stores }: Props) {
+  const searchParams = useSearchParams();
+  const returnPath = searchParams.get('return');
+  const reconnectPath = returnPath?.startsWith('/liff/')
+    ? `/liff/register?return=${encodeURIComponent(returnPath)}`
+    : '/liff/register';
+
   return (
-    <LiffShell liffId={liffId} title="加入匠寵會員" variant="sunny">
+    <LiffShell
+      liffId={liffId}
+      title="加入匠寵會員"
+      variant="sunny"
+      reconnectPath={reconnectPath}
+    >
       {({ idToken }) => <RegisterGate idToken={idToken} stores={stores} />}
     </LiffShell>
   );
