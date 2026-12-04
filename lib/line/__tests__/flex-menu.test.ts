@@ -185,7 +185,6 @@ describe('換罐計劃選單', () => {
     assert.equal(flex.contents.type, 'bubble');
     // 未開戶只保留說明、開戶、合作店與常見問題。
     const raw = JSON.stringify(flex.contents);
-    const hasRefillEnv = Boolean(process.env.LINE_LIFF_ID_REFILL?.trim());
     assert.equal(countButtons(flex), 0);
     assert.match(raw, /什麼是換罐計劃？/);
     assert.match(raw, /幫毛孩開戶/);
