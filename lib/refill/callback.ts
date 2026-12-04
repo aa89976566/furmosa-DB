@@ -8,6 +8,7 @@ import {
   enqueueRefillPaidNotification,
   safelyAttemptAutomationJob,
 } from '@/lib/automation/line-jobs';
+import { appendFinancialEventTx } from '@/lib/finance/append-financial-event';
 
 export type EcpayCallbackParams = Record<string, string>;
 
@@ -236,6 +237,25 @@ export async function handleEcpayCallback(
           });
         }
       }
+
+      await appendFinancialEventTx(tx, {
+        orderId: null,
+        refillOrderId: payment.refillOrderId,
+        merchantId: refill.merchantId,
+        sourceKind: 'refill',
+        eventType: 'payment_confirmed',
+        amountTwd: payment.amount,
+        idempotencyKey: `refill:${payment.id}:payment_confirmed`,
+        occurredAt: now,
+        actorType: 'ecpay',
+        actorId: null,
+        metadata: {
+          paymentOrderId: payment.id,
+          purpose: payment.purpose,
+          merchantTradeNo: tradeNo,
+          providerTradeNo: params.TradeNo ?? null,
+        },
+      });
 
       await writeRefillAudit(tx, {
         refillOrderId: payment.refillOrderId,

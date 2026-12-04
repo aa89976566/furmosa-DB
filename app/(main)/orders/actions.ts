@@ -32,6 +32,7 @@ import { nextSourceOrderNumber, SOURCE_ORDER_PREFIX } from '@/lib/orders/source-
 import type { Prisma } from '@prisma/client';
 import { isOrderCancellationReasonCode, orderCancellationReasonLabel } from '@/lib/orders/cancellation-reasons';
 import { planLineShopPaymentHandoff } from '@/lib/orders/line-shop-handoff';
+import { appendFinancialEventTx } from '@/lib/finance/append-financial-event';
 
 const pad = (n: number, width = 3) => String(n).padStart(width, '0');
 
@@ -561,6 +562,21 @@ export async function updateOrderPaymentStatus(formData: FormData) {
     if (!order) throw new Error('訂單不存在');
     const plan = planLineShopPaymentHandoff(order, next);
     await tx.order.update({ where: { id: orderId }, data: plan.orderData });
+    if (order.source === 'line' && next === 'paid') {
+      await appendFinancialEventTx(tx, {
+        orderId: order.id,
+        refillOrderId: null,
+        merchantId: order.merchantId,
+        sourceKind: 'line_shop',
+        eventType: 'payment_confirmed',
+        amountTwd: order.total,
+        idempotencyKey: `line_shop:${order.id}:payment_confirmed`,
+        occurredAt: new Date(),
+        actorType: 'hq',
+        actorId: null,
+        metadata: { paymentMethod: 'manual_transfer' },
+      });
+    }
     if (plan.shipment) {
       const shipmentNumber = await nextShipmentNumber(tx);
       const { items, ...shipment } = plan.shipment;

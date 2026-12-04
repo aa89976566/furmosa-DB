@@ -56,12 +56,15 @@ async function main() {
 
     SELECT
       'refill'::text AS "sourceKind",
-      "id"::text AS "sourceId",
-      "total_amount"::integer AS "amountTwd",
-      "merchant_id"::text AS "merchantId"
-    FROM "refill_orders"
-    WHERE "paid_at" IS NOT NULL
-      AND "status" <> 'cancelled'
+      r."id"::text AS "sourceId",
+      SUM(p."amount")::integer AS "amountTwd",
+      r."merchant_id"::text AS "merchantId"
+    FROM "refill_orders" r
+    INNER JOIN "payment_orders" p
+      ON p."refill_order_id" = r."id"
+      AND p."status" = 'paid'
+    WHERE r."status" <> 'cancelled'
+    GROUP BY r."id", r."merchant_id"
   `;
 
   const eventRows = await prisma.$queryRaw<Array<{

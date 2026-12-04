@@ -54,11 +54,13 @@ export function reconcileFinancialEvents(input: {
 
     const actualAmountTwd = events.reduce((sum, event) => sum + event.amountTwd, 0);
     const row = { ...source, actualAmountTwd, eventCount: events.length };
+    const idempotencyKeys = new Set(events.map((event) => event.idempotencyKey));
+    const merchantsMatch = events.every((event) => event.merchantId === source.merchantId);
     if (!Number.isSafeInteger(source.amountTwd)) {
       mismatched.push({ ...row, reason: 'invalid_source_amount' });
-    } else if (events.length > 1) {
+    } else if (idempotencyKeys.size !== events.length) {
       mismatched.push({ ...row, reason: 'duplicate_events' });
-    } else if (events[0]?.merchantId !== source.merchantId) {
+    } else if (!merchantsMatch) {
       mismatched.push({ ...row, reason: 'merchant_mismatch' });
     } else if (actualAmountTwd !== source.amountTwd) {
       mismatched.push({ ...row, reason: 'amount_mismatch' });

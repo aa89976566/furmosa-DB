@@ -34,16 +34,35 @@ test('read-only reconciliation separates matches, missing, mismatches and unexpe
   assert.deepEqual(report.summary, {
     sourceCount: 3,
     eventCount: 4,
-    matchedCount: 1,
+    matchedCount: 2,
     missingCount: 1,
-    mismatchCount: 1,
+    mismatchCount: 0,
     unexpectedCount: 1,
   });
-  assert.deepEqual(report.matched.map((row) => row.sourceId), ['order-1']);
+  assert.deepEqual(report.matched.map((row) => row.sourceId), ['order-1', 'refill-1']);
   assert.deepEqual(report.missing.map((row) => row.sourceId), ['refill-2']);
+  assert.equal(report.matched[1]?.actualAmountTwd, 129);
+  assert.equal(report.matched[1]?.eventCount, 2);
+  assert.deepEqual(report.unexpected.map((row) => row.sourceId), ['order-orphan']);
+});
+
+test('repeated idempotency keys are reported as duplicate events', () => {
+  const report = reconcileFinancialEvents({
+    sources: [sources[1]],
+    events: [
+      {
+        sourceKind: 'refill', sourceId: 'refill-1', eventType: 'payment_confirmed',
+        amountTwd: 100, merchantId: 'merchant-1', idempotencyKey: 'refill:payment-1:paid',
+      },
+      {
+        sourceKind: 'refill', sourceId: 'refill-1', eventType: 'payment_confirmed',
+        amountTwd: 29, merchantId: 'merchant-1', idempotencyKey: 'refill:payment-1:paid',
+      },
+    ],
+  });
+
   assert.equal(report.mismatched[0]?.reason, 'duplicate_events');
   assert.equal(report.mismatched[0]?.actualAmountTwd, 129);
-  assert.deepEqual(report.unexpected.map((row) => row.sourceId), ['order-orphan']);
 });
 
 test('merchant mismatch is reported even when the amount matches', () => {
