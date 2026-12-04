@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  findLineShopProduct,
   getCartUrl,
   getProductUrl,
   normalizeShopifyProducts,
@@ -51,6 +52,26 @@ describe('LINE shop catalog', () => {
     assert.equal(selected?.variantTitle, '50g');
     assert.equal(selected?.price, 199);
     assert.equal(selected?.available, false);
+  });
+
+  it('resolves a featured product at its storefront price and rejects sold-out variants', async (t) => {
+    const fetchListing = t.mock.method(globalThis, 'fetch', async (_url: string) => Response.json({
+      id: 1, title: '雞霸', handle: 'chicken-fillet', type: '寵物零食',
+      description: '<p>雞胸肉製成</p>', tags: [],
+      featured_image: '//cdn.example.com/chicken.jpg',
+      variants: [
+        { id: 11, title: '50g', price: 16500, available: false },
+        { id: 12, title: '100g', price: 30000, available: true },
+      ],
+    }));
+
+    assert.equal(await findLineShopProduct('11', 'chicken'), undefined);
+    const item = await findLineShopProduct('12', 'chicken', true);
+    assert.equal(item?.price, 300);
+    assert.equal(item?.imageUrl, 'https://cdn.example.com/chicken.jpg');
+    assert.equal(item?.description, '雞胸肉製成');
+    assert.equal(fetchListing.mock.calls.length, 2);
+    assert.equal(fetchListing.mock.calls[0]?.arguments[0], 'https://furmosa.com/products/chicken-fillet.js');
   });
 
   it('classifies products without changing Shopify data', () => {

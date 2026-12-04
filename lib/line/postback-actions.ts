@@ -55,36 +55,34 @@ import { prisma } from '@/lib/prisma';
 import {
   addLineShopItem,
   buildLineShopCartMessages,
-  getLineShopCart,
-  resetLineShopCheckout,
+  changeLineShopCartQuantity,
+  getLineShopCartMessages,
+  isLineShopVariantCheckoutReady,
+  listCheckoutReadyLineShopProducts,
+  pauseLineShopForNavigation,
   startLineShopCheckout,
-  updateLineShopItem,
 } from '@/lib/line/shop-checkout';
-import { listLineShopProducts, type LineShopCategory } from '@/lib/line/shop-catalog';
+import { findLineShopProduct, type LineShopListing } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
+  CATEGORY_LABELS,
   buildShopHomeMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
+  shopCategoryQuickReplies,
 } from '@/lib/line/shop-flex';
 
-const LINE_SHOP_CATEGORIES = new Set<LineShopCategory>([
-  'treats', 'toys', 'gifts', 'lifestyle', 'all',
-]);
-
-function parseShopCategory(value: string | null): LineShopCategory | null {
-  return value && LINE_SHOP_CATEGORIES.has(value as LineShopCategory)
-    ? value as LineShopCategory
-    : null;
+function parseShopCategory(value: string | null): LineShopListing | null {
+  return value && Object.hasOwn(CATEGORY_LABELS, value) ? value as LineShopListing : null;
 }
 
 async function replyShopCategory(
   replyToken: string,
-  category: LineShopCategory,
+  category: LineShopListing,
   page = 1,
 ) {
   try {
-    const products = await listLineShopProducts(category, { limit: 100 });
+    const products = await listCheckoutReadyLineShopProducts(category);
     await replyLineMessage(
       replyToken,
       buildShopProductMessages(category, products, { page }),
@@ -186,8 +184,22 @@ export async function handleLinePostback(
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
 
+  if (action === 'shop_browse' || action === 'shop_support') {
+    await pauseLineShopForNavigation(lineUserId);
+    if (action === 'shop_browse') {
+      await replyLineMessage(replyToken, buildShopHomeMessages());
+    } else {
+      await replyLineText(replyToken, '請直接在這裡留言，客服會在這個對話回覆你。要接著下單時，可從購物車繼續結帳。');
+    }
+    return;
+  }
+  if (action === 'shop_weekly') {
+    await replyShopCategory(replyToken, 'weekly');
+    return;
+  }
   if (action === 'shop_home') {
-    await replyLineMessage(replyToken, buildShopHomeMessages());
+    const resume = await getLineShopCartMessages(lineUserId, true);
+    await replyLineMessage(replyToken, [...resume, ...buildShopHomeMessages()]);
     return;
   }
   if (action === 'shop_category' || action === 'shop_more') {
@@ -205,15 +217,14 @@ export async function handleLinePostback(
 
   if (action === 'shop_product') {
     const variantId = params.get('variant') ?? '';
+    const category = parseShopCategory(params.get('category')) ?? 'all';
     try {
-      const products = await listLineShopProducts('all', { limit: 100 });
-      const product = products.find((entry) =>
-        entry.variantId === variantId || entry.variants?.some((variant) => variant.id === variantId));
-      if (!product) {
-        await replyLineMessage(replyToken, buildShopHomeMessages());
+      const product = await findLineShopProduct(variantId, category);
+      if (!product || !await isLineShopVariantCheckoutReady(variantId)) {
+        await replyShopCategory(replyToken, category);
         return;
       }
-      await replyLineMessage(replyToken, buildShopProductDetailMessages(product));
+      await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
     } catch (err) {
       console.error('[line/shop] product detail unavailable', err);
       await replyLineMessage(replyToken, buildShopHomeMessages());
@@ -221,22 +232,34 @@ export async function handleLinePostback(
     return;
   }
 
-  if (action === 'shop_cart') {
-    const draft = await getLineShopCart(lineUserId);
-    await replyLineMessage(replyToken, buildLineShopCartMessages(draft));
+  if (action === 'shop_cart' || action === 'shop_cart_qty') {
+    const page = Number.parseInt(params.get('page') ?? '1', 10) || 1;
+    let notice: string | undefined;
+    if (action === 'shop_cart_qty') {
+      try {
+        notice = await changeLineShopCartQuantity(
+          lineUserId, params.get('variant') ?? '',
+          Number(params.get('from') ?? NaN), Number(params.get('to') ?? NaN),
+        );
+      } catch (error) {
+        console.error('[line/shop] quantity update failed', error);
+        notice = '剛剛無法更新數量，請稍後再試。';
+      }
+    }
+    const cart = await getLineShopCartMessages(lineUserId, false, page);
+    await replyLineMessage(replyToken, notice ? [{ type: 'text', text: notice }, ...cart] : cart);
     return;
   }
 
   if (action === 'shop_add') {
     const variantId = params.get('variant') ?? '';
+    const category = parseShopCategory(params.get('category')) ?? 'all';
     try {
-      const result = await addLineShopItem(lineUserId, variantId);
+      const result = await addLineShopItem(lineUserId, variantId, category);
       if (!result.ok) {
-        await replyLineText(replyToken, result.error);
-        return;
-      }
-      if (result.status === 'locked') {
-        await replyLineText(replyToken, `訂單 ${result.draft.orderNumber} 已建立，請先回覆轉帳帳號末 5 碼。購物車沒有變更。`);
+        await replyLineMessage(replyToken, [{
+          type: 'text', text: result.error, quickReply: { items: shopCategoryQuickReplies() },
+        }]);
         return;
       }
       await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));
@@ -244,30 +267,6 @@ export async function handleLinePostback(
       console.error('[line/shop] add item failed', err);
       await replyLineMessage(replyToken, buildShopFallbackMessages('all'));
     }
-    return;
-  }
-  if (action === 'shop_increment' || action === 'shop_decrement' || action === 'shop_remove') {
-    const variantId = params.get('variant') ?? '';
-    const operation = action === 'shop_increment'
-      ? 'increment'
-      : action === 'shop_decrement'
-        ? 'decrement'
-        : 'remove';
-    const result = await updateLineShopItem(lineUserId, variantId, operation);
-    if (result.status === 'locked') {
-      await replyLineText(replyToken, `訂單 ${result.draft.orderNumber} 已建立，請先回覆轉帳帳號末 5 碼。購物車沒有變更。`);
-      return;
-    }
-    await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));
-    return;
-  }
-  if (action === 'shop_cancel_checkout' || action === 'shop_clear') {
-    const result = await resetLineShopCheckout(lineUserId, { clearItems: action === 'shop_clear' });
-    if (result.status === 'locked') {
-      await replyLineText(replyToken, `訂單 ${result.draft.orderNumber} 已建立，請先回覆轉帳帳號末 5 碼。`);
-      return;
-    }
-    await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));
     return;
   }
   if (action === 'shop_checkout') {
@@ -282,12 +281,14 @@ export async function handleLinePostback(
     return;
   }
 
-  // 換罐 Hub 必須先判斷會員，避免已開戶者重複看到註冊入口。
+  // 換罐選單依開戶狀態顯示：未開戶者不應看到序號、點數與會員入口。
   if (action === 'hub_jar') {
-    const customer = await findCustomerByLineUserId(lineUserId).catch((err) => {
-      console.error('[line] find member on refill hub postback failed', err);
-      return null;
-    });
+    let customer: Awaited<ReturnType<typeof findCustomerByLineUserId>> = null;
+    try {
+      customer = await findCustomerByLineUserId(lineUserId);
+    } catch (err) {
+      console.error('[line] findCustomerByLineUserId failed for hub_jar', err);
+    }
     await replyLineMessage(
       replyToken,
       buildWorldHubMessages('jar', { registered: Boolean(customer) }),
