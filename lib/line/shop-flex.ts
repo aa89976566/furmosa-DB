@@ -190,33 +190,95 @@ export function shoppingNavigationRows(fromShopHome = false) {
   ];
 }
 
+const SHOP_HOME_INK = '#222019';
+const SHOP_HOME_YELLOW = '#FFD54A';
+const SHOP_HOME_XMAS_IMAGE =
+  'https://cdn.shopify.com/s/files/1/0989/6316/1465/files/E8_81_96_E8_AA_95_E5_93_80_E5_B1_85_E5_B7_A5_E4_BD_9C_E5_8D_80_E5_9F_9F-1-_E6_8B_B7_E8_B2_9D-10-600x600.jpg?v=1796224031';
+
+function shopHomeLink(action: Record<string, unknown> & { label: string }, surface: string, chevron = false) {
+  return {
+    type: 'box', layout: 'horizontal', alignItems: 'center', spacing: 'sm',
+    backgroundColor: surface, cornerRadius: '8px', paddingAll: '8px',
+    minHeight: '36px', action,
+    contents: [
+      { type: 'text', text: action.label, size: 'sm', weight: 'bold', color: SHOP_HOME_INK, wrap: true },
+      ...(chevron ? [{ type: 'text', text: '›', size: 'md', flex: 0, color: SHOP_HOME_INK }] : []),
+    ],
+  };
+}
+
 export function buildShopHomeMessages(): LineReplyMessage[] {
+  const christmas = websiteButton('看禮盒', `/products/${encodeURIComponent('汪喵大盜-大盜聖誕派對禮')}`).action;
+  const offers = '#FFF3CA';
+  const paper = '#FFFDF8';
   return [{
     type: 'flex',
     altText: '匠寵線上購物｜聖誕禮盒、優惠、日常選物',
     contents: {
       type: 'bubble', size: 'mega',
-      styles: { body: { backgroundColor: SITE_PAPER }, footer: { backgroundColor: SITE_PAPER } },
+      styles: { body: { backgroundColor: paper }, footer: { backgroundColor: SHOP_HOME_YELLOW } },
       body: {
-        type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '18px',
+        type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '14px',
         contents: [
-          websiteButton('聖誕禮盒', `/products/${encodeURIComponent('汪喵大盜-大盜聖誕派對禮')}`, 'primary'),
-          { type: 'text', text: '優惠選購', size: 'lg', weight: 'bold', color: SITE_BLUE },
-          shopButtonRow(shopPostbackButton('本週優惠', 'shop_weekly'), websiteButton('雞霸專區', '/products/chicken-fillet')),
-          shopButtonRow(collectionButton('任選 5 包 9 折', '零食任選-5-包-9-折'), categoryButton('budget', 'NT$100 以下')),
-          collectionButton('團購專區', '團購優惠'),
-          { type: 'separator', color: SITE_LINE },
-          { type: 'text', text: '日常與送禮', size: 'lg', weight: 'bold', color: SITE_BLUE },
-          shopButtonRow(collectionButton('寵物零食', '寵物零食與凍乾'), collectionButton('清潔與照顧', '寵物清潔與洗護')),
-          collectionButton('送禮與訂製', '特殊與客製商品'),
+          { type: 'text', text: '匠寵線上購物', size: 'lg', weight: 'bold', color: SHOP_HOME_INK },
+          {
+            type: 'box', layout: 'horizontal', backgroundColor: SHOP_HOME_YELLOW,
+            cornerRadius: '10px', action: christmas,
+            contents: [
+              {
+                type: 'box', layout: 'vertical', justifyContent: 'center',
+                paddingAll: '10px', spacing: 'xs', flex: 1,
+                contents: [
+                  { type: 'text', text: '聖誕禮盒', size: 'lg', weight: 'bold', color: SHOP_HOME_INK, wrap: true },
+                  { type: 'text', text: '狗狗款・貓咪款', size: 'sm', color: SHOP_HOME_INK, wrap: true },
+                  { type: 'text', text: '看禮盒 →', size: 'sm', weight: 'bold', color: SHOP_HOME_INK, wrap: true },
+                ],
+              },
+              { type: 'image', url: SHOP_HOME_XMAS_IMAGE, size: 'full', aspectRatio: '1:1', aspectMode: 'fit', flex: 1 },
+            ],
+          },
+          {
+            type: 'box', layout: 'vertical', spacing: 'xs',
+            contents: [
+              { type: 'text', text: '優惠選購', size: 'md', weight: 'bold', color: SHOP_HOME_INK },
+              shopButtonRow(
+                shopHomeLink(shopPostbackButton('本週優惠', 'shop_weekly').action, offers),
+                shopHomeLink(websiteButton('雞霸專區', '/products/chicken-fillet').action, offers),
+              ),
+              shopButtonRow(
+                shopHomeLink(collectionButton('5 包 9 折', '零食任選-5-包-9-折').action, offers),
+                shopHomeLink(categoryButton('budget', '百元以下').action, offers),
+              ),
+              shopHomeLink(collectionButton('團購專區', '團購優惠').action, offers, true),
+            ],
+          },
+          {
+            type: 'box', layout: 'vertical', spacing: 'xs',
+            contents: [
+              { type: 'text', text: '日常與送禮', size: 'md', weight: 'bold', color: SHOP_HOME_INK },
+              shopHomeLink(collectionButton('寵物零食', '寵物零食與凍乾').action, paper, true),
+              { type: 'separator', color: SITE_LINE },
+              shopHomeLink(collectionButton('清潔與照顧', '寵物清潔與洗護').action, paper, true),
+              { type: 'separator', color: SITE_LINE },
+              shopHomeLink(collectionButton('送禮與訂製', '特殊與客製商品').action, paper, true),
+            ],
+          },
         ],
       },
       footer: {
-        type: 'box', layout: 'vertical', paddingAll: '18px', paddingTop: '0px',
-        contents: shoppingNavigationRows(true),
+        type: 'box', layout: 'vertical', spacing: 'xs', paddingAll: '8px',
+        contents: [
+          shopButtonRow(
+            shopHomeLink(shopPostbackButton('購物車', 'shop_cart').action, SHOP_HOME_YELLOW),
+            shopHomeLink(shopPostbackButton('繼續逛街', 'shop_category&category=all').action, SHOP_HOME_YELLOW),
+          ),
+          shopButtonRow(
+            shopHomeLink(websiteButton('進入官網').action, SHOP_HOME_YELLOW),
+            shopHomeLink(shopPostbackButton('聯繫客服', 'shop_support').action, SHOP_HOME_YELLOW),
+          ),
+        ],
       },
     },
-    quickReply: { items: [cartQuickReply()] },
   }];
 }
 

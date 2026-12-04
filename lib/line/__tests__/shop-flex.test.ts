@@ -10,16 +10,20 @@ import {
 } from '../shop-flex';
 
 describe('LINE hybrid shopping Flex', () => {
-  it('starts with a desktop-safe Flex category picker and keeps mobile quick replies', () => {
+  it('shows a photo-led menu with a single in-card shortcut for the cart', () => {
     const raw = JSON.stringify(buildShopHomeMessages());
     assert.ok(raw.indexOf('聖誕禮盒', raw.indexOf('contents')) < raw.indexOf('優惠選購'));
     assert.match(raw, /"type":"flex"/);
-    assert.match(raw, /quickReply/);
+    assert.doesNotMatch(raw, /quickReply/);
+    assert.match(raw, /cdn\.shopify\.com/);
+    assert.match(raw, /5 包 9 折/);
+    assert.match(raw, /百元以下/);
+    assert.equal([...raw.matchAll(/jd=shop_cart/g)].length, 1);
     assert.match(raw, /jd=shop_category&category=budget/);
     assert.match(raw, /jd=shop_weekly/);
     assert.match(raw, /jd=shop_support/);
     assert.match(raw, /任選 5 包 9 折|團購專區/);
-    assert.doesNotMatch(raw, /按毛孩找|狗狗|貓咪|小動物/);
+    assert.doesNotMatch(raw, /按毛孩找|"label":"(?:狗狗|貓咪|小動物)"/);
     assert.match(raw, /jd=shop_cart/);
     assert.doesNotMatch(raw, /bark-sniff-shopping-hero-v1\.jpg/);
     assert.doesNotMatch(raw, /"type":"message"/);
