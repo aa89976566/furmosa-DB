@@ -1,3 +1,5 @@
+import { buildLineShopCardPaymentMessage } from '@/lib/line/shop-card-payment';
+import { acceptsLineShopCardPayments, lineShopPaymentUrl, registerLineShopPayment } from '@/lib/line/shop-card-payment-service';
 import { shopCategoryQuickReplies, shoppingNavigationRows } from '@/lib/line/shop-flex';
 import { randomUUID } from 'node:crypto';
 import { SEVEN_ELEVEN_STORE_FINDER_URL } from '@/lib/campaigns/jiba-two-piece/store-search';
@@ -424,6 +426,55 @@ function lineShopPaymentText(orderNumber: string, total: number, transfer: JibaT
   return `訂單 ${orderNumber}｜應付 ${money(total)}\n\n匯款資訊\n銀行：${transfer.bankName}（${transfer.bankCode}）\n帳號：${transfer.account}\n\n匯款後請回覆轉出帳號末 5 碼。我們確認入帳後會安排出貨。`;
 }
 
+async function replyLineShopPayment(replyToken: string, draft: LineShopDraft) {
+  const payment = draft.orderId ? await prisma.lineShopPayment.findUnique({
+    where: { orderId: draft.orderId }, include: { order: true },
+  }) : null;
+  if (payment?.order.paymentStatus === 'paid') {
+    return replyLineText(replyToken, `訂單 ${payment.order.orderNumber} 已付款，我們會接續處理。`);
+  }
+  if (payment && (payment.order.deletedAt || payment.order.archivedAt || payment.order.status === 'cancelled' ||
+      payment.order.paymentStatus !== 'unpaid' || payment.order.total !== payment.amount)) {
+    return replyCheckout(replyToken, '目前無法開啟這筆訂單的付款。請聯繫客服查詢。', [checkoutAction('人工客服')]);
+  }
+  if (payment && payment.status !== 'transfer') {
+    if (!acceptsLineShopCardPayments() || payment.expiresAt <= new Date()) {
+      return replyCheckout(replyToken, '目前無法開啟這筆訂單的付款。請聯繫客服查詢。', [checkoutAction('人工客服')]);
+    }
+    const paymentUrl = lineShopPaymentUrl(payment);
+    if (paymentUrl) {
+      return replyLineMessage(replyToken, [buildLineShopCardPaymentMessage({
+        orderNumber: payment.order.orderNumber, total: payment.amount, paymentUrl,
+        paymentId: payment.status === 'ready' ? payment.id : undefined,
+      })]);
+    }
+  }
+  const transfer = requireLineShopTransferAccount();
+  const total = payment?.amount ?? computeLineShopCartSummary(draft.items).total;
+  return replyCheckout(replyToken, transfer
+    ? lineShopPaymentText(draft.orderNumber ?? '', total, transfer)
+    : '目前無法讀取轉帳資料，請在這裡聯繫客服。', [checkoutAction('人工客服')]);
+}
+
+export async function selectLineShopBankTransfer(replyToken: string, lineUserId: string, paymentId: string) {
+  const current = await currentShop(lineUserId, true);
+  if (!current?.draft.orderId || !paymentId) {
+    await replyLineText(replyToken, '請從目前的訂單重新開啟付款方式。');
+    return;
+  }
+  if (!requireLineShopTransferAccount()) {
+    await replyLineText(replyToken, '目前無法讀取轉帳資料，請在這裡聯繫客服。');
+    return;
+  }
+  await prisma.lineShopPayment.updateMany({
+    where: { id: paymentId, lineUserId, orderId: current.draft.orderId, status: 'ready',
+      order: { paymentStatus: 'unpaid', status: { not: 'cancelled' }, deletedAt: null, archivedAt: null },
+    },
+    data: { status: 'transfer' },
+  });
+  await replyLineShopPayment(replyToken, current.draft);
+}
+
 async function promptCheckout(replyToken: string, step: CheckoutStep, draft: LineShopDraft, intro = '') {
   if (draft.editingCheckoutField) {
     const destination = draft.shippingMode === 'home' ? '完整的新宅配地址' : '新的 7-ELEVEN 門市名稱與 6 碼店號';
@@ -473,13 +524,8 @@ async function promptCheckout(replyToken: string, step: CheckoutStep, draft: Lin
         ], true,
       );
     }
-    case 'ASK_LAST5': {
-      const transfer = requireLineShopTransferAccount();
-      const total = computeLineShopCartSummary(draft.items).total;
-      return replyCheckout(replyToken, transfer
-        ? lineShopPaymentText(draft.orderNumber ?? '', total, transfer)
-        : `訂單 ${draft.orderNumber ?? ''}｜應付 ${money(total)}\n目前無法讀取轉帳資料，請在這裡聯繫客服。`);
-    }
+    case 'ASK_LAST5':
+      return replyLineShopPayment(replyToken, draft);
   }
 }
 
@@ -519,12 +565,12 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
     if (missing.length > 0) throw new Error(`SHOP_VARIANT_NOT_LINKED:${missing.map((item) => item.title).join('、')}`);
     const subtotal = shopCartSubtotal(draft.items);
     const note = [
-      '[LINE 對話購物｜人工轉帳待核帳]',
+      acceptsLineShopCardPayments() ? '[LINE 對話購物｜待付款]' : '[LINE 對話購物｜人工轉帳待核帳]',
       `收件人：${draft.recipientName}`,
       `手機：${draft.phone}`,
       shipping.mode === 'home' ? `宅配地址：${draft.addressOrStore}` : `7-ELEVEN 門市：${draft.addressOrStore}`,
     ].join('\n');
-    return tx.order.create({
+    const order = await tx.order.create({
       data: {
         orderNumber,
         source: 'line',
@@ -563,6 +609,8 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
         },
       },
     });
+    await registerLineShopPayment(tx, order, lineUserId);
+    return order;
   });
 }
 
@@ -742,7 +790,7 @@ export async function handleLineShopMessage(
       return true;
     }
     const transfer = requireLineShopTransferAccount();
-    if (!transfer) {
+    if (!transfer && !acceptsLineShopCardPayments()) {
       await replyCheckout(replyToken, '目前無法取得轉帳資料，這次尚未完成下單。取貨資料已暫存，可以稍後再試，或在這裡請客服協助。', [
         checkoutAction('確認下單'),
         checkoutAction('人工客服'),
@@ -754,7 +802,7 @@ export async function handleLineShopMessage(
       draft.orderId = order.id;
       draft.orderNumber = order.orderNumber;
       await save(lineUserId, 'ASK_LAST5', draft);
-      await replyCheckout(replyToken, lineShopPaymentText(order.orderNumber, order.total, transfer), [checkoutAction('人工客服')]);
+      await replyLineShopPayment(replyToken, draft);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (message.startsWith('SHOP_VARIANT_NOT_LINKED:')) {
@@ -774,6 +822,13 @@ export async function handleLineShopMessage(
     if (!draft.orderId || !draft.orderNumber) {
       await clearLineChatSession(lineUserId);
       await replyLineText(replyToken, '找不到這次訂單，請重新從購物車結帳。');
+      return true;
+    }
+    const payment = await prisma.lineShopPayment.findUnique({
+      where: { orderId: draft.orderId }, select: { status: true },
+    });
+    if (payment && payment.status !== 'transfer') {
+      await replyLineShopPayment(replyToken, draft);
       return true;
     }
     await prisma.order.update({

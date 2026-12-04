@@ -26,6 +26,7 @@ export function buildLineShopCardPaymentMessage(input: {
   orderNumber: string;
   total: number;
   paymentUrl: string;
+  paymentId?: string;
 }): LineReplyMessage {
   const total = `NT$${input.total.toLocaleString('zh-TW')}`;
   return {
@@ -45,9 +46,9 @@ export function buildLineShopCardPaymentMessage(input: {
           action: { type: 'uri', label: '信用卡／Apple Pay', uri: input.paymentUrl },
           contents: [{ type: 'text', text: '信用卡／Apple Pay', align: 'center', weight: 'bold', color: '#25231F' }],
         },
-        { type: 'button', style: 'link', height: 'sm', action: {
-          type: 'postback', label: '銀行轉帳', data: 'jd=shop_pay_transfer', displayText: '銀行轉帳',
-        } },
+        ...(input.paymentId ? [{ type: 'button', style: 'link', height: 'sm', action: {
+          type: 'postback', label: '銀行轉帳', data: `jd=shop_pay_transfer&id=${encodeURIComponent(input.paymentId)}`, displayText: '銀行轉帳',
+        } }] : []),
       ] },
     },
   };

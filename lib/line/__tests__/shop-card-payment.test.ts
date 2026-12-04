@@ -43,6 +43,7 @@ test('LINE confirmation card shows the payable total and both payment choices', 
     orderNumber: 'LINE-DEMO-1',
     total: 364,
     paymentUrl: 'https://example.test/line/payment',
+    paymentId: 'payment123',
   }));
   assert.match(raw, /LINE-DEMO-1/);
   assert.match(raw, /NT\$364/);

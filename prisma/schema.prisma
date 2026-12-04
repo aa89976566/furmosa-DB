@@ -1561,6 +1561,7 @@ model Order {
   items             OrderItem[]
   merchantStockTxns MerchantStockTxn[]
   shipments         Shipment[]
+  lineShopPayment   LineShopPayment?
 
   @@unique([externalStore, externalOrderId])
   @@index([source])
@@ -1575,6 +1576,25 @@ model Order {
   @@index([omsReviewedById])
   @@index([archivedAt])
   @@index([archivedById])
+}
+
+/// A LINE order selects one payment channel. The provider identifiers are unique for callback deduplication.
+model LineShopPayment {
+  id              String   @id @default(cuid())
+  orderId         String   @unique @map("order_id")
+  lineUserId      String   @map("line_user_id")
+  merchantTradeNo String   @unique @map("merchant_trade_no")
+  providerTradeNo String?  @unique @map("provider_trade_no")
+  amount          Int
+  status          String   @default("ready") // ready / card_open / transfer / paid
+  expiresAt       DateTime @map("expires_at")
+  paidAt          DateTime? @map("paid_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@map("line_shop_payments")
 }
 
 model OrderItem {
