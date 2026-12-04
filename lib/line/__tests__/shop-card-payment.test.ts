@@ -47,6 +47,7 @@ test('LINE confirmation card shows the payable total and both payment choices', 
   }));
   assert.match(raw, /LINE-DEMO-1/);
   assert.match(raw, /NT\$364/);
-  assert.match(raw, /信用卡／Apple Pay/);
+  assert.match(raw, /信用卡付款/);
+  assert.doesNotMatch(raw, /Apple Pay/);
   assert.match(raw, /銀行轉帳/);
 });

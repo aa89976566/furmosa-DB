@@ -43,8 +43,8 @@ export function buildLineShopCardPaymentMessage(input: {
       footer: { type: 'box', layout: 'vertical', paddingAll: '16px', paddingTop: '0px', spacing: 'sm', contents: [
         { type: 'box', layout: 'vertical', height: '44px', cornerRadius: '8px',
           justifyContent: 'center', backgroundColor: '#FFD84D',
-          action: { type: 'uri', label: '信用卡／Apple Pay', uri: input.paymentUrl },
-          contents: [{ type: 'text', text: '信用卡／Apple Pay', align: 'center', weight: 'bold', color: '#25231F' }],
+          action: { type: 'uri', label: '信用卡付款', uri: input.paymentUrl },
+          contents: [{ type: 'text', text: '信用卡付款', align: 'center', weight: 'bold', color: '#25231F' }],
         },
         ...(input.paymentId ? [{ type: 'button', style: 'link', height: 'sm', action: {
           type: 'postback', label: '銀行轉帳', data: `jd=shop_pay_transfer&id=${encodeURIComponent(input.paymentId)}`, displayText: '銀行轉帳',
