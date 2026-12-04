@@ -24,7 +24,10 @@ function paymentOrigin() {
 export function acceptsLineShopCardPayments() {
   if (process.env.LINE_SHOP_CARD_PAYMENTS_ENABLED !== 'true' ||
       (process.env.LINE_SHOP_CARD_LINK_SECRET?.length ?? 0) < 32 || !paymentOrigin() ||
-      !allowsExternalEffects(process.env)) return false;
+      !allowsExternalEffects({
+        APP_ENV: process.env.APP_ENV,
+        EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE,
+      })) return false;
   try {
     const { paymentUrl, returnUrl, orderResultUrl } = getEcpayConfig();
     const origin = paymentOrigin();
