@@ -560,7 +560,8 @@ export async function updateOrderPaymentStatus(formData: FormData) {
       },
     });
     if (!order) throw new Error('訂單不存在');
-    const plan = planLineShopPaymentHandoff(order, next);
+    const paymentConfirmedAt = new Date();
+    const plan = planLineShopPaymentHandoff(order, next, paymentConfirmedAt);
     await tx.order.update({ where: { id: orderId }, data: plan.orderData });
     if (order.source === 'line' && next === 'paid') {
       await appendFinancialEventTx(tx, {
@@ -571,7 +572,7 @@ export async function updateOrderPaymentStatus(formData: FormData) {
         eventType: 'payment_confirmed',
         amountTwd: order.total,
         idempotencyKey: `line_shop:${order.id}:payment_confirmed`,
-        occurredAt: new Date(),
+        occurredAt: paymentConfirmedAt,
         actorType: 'hq',
         actorId: null,
         metadata: { paymentMethod: 'manual_transfer' },

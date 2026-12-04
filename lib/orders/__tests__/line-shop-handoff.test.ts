@@ -8,6 +8,8 @@ import {
 const baseOrder = {
   source: 'line',
   externalStore: 'line-chat',
+  paymentStatus: 'unpaid',
+  paidAt: null as Date | null,
   status: 'draft',
   shippingMethod: 'convenience',
   shippingAddress: '忠孝門市 123456',
@@ -47,8 +49,9 @@ test('reads only the fixed LINE shop recipient labels', () => {
 });
 
 test('paid LINE chat order creates one structured 7-ELEVEN shipment plan', () => {
-  const plan = planLineShopPaymentHandoff(baseOrder, 'paid');
-  assert.deepEqual(plan.orderData, { paymentStatus: 'paid', status: 'confirmed' });
+  const now = new Date('2026-12-04T16:30:00.000Z');
+  const plan = planLineShopPaymentHandoff(baseOrder, 'paid', now);
+  assert.deepEqual(plan.orderData, { paymentStatus: 'paid', status: 'confirmed', paidAt: now });
   assert.deepEqual(plan.shipment, {
     type: 'customer_order',
     status: 'pending',
@@ -82,9 +85,28 @@ test('unpaid and non-LINE orders keep the existing payment-only behavior', () =>
 });
 
 test('an active shipment prevents duplicate LINE shipment creation', () => {
+  const now = new Date('2026-12-04T16:30:00.000Z');
   assert.deepEqual(
-    planLineShopPaymentHandoff({ ...baseOrder, shipments: [{ status: 'pending' }] }, 'paid'),
-    { orderData: { paymentStatus: 'paid', status: 'confirmed' }, shipment: null },
+    planLineShopPaymentHandoff({ ...baseOrder, shipments: [{ status: 'pending' }] }, 'paid', now),
+    { orderData: { paymentStatus: 'paid', status: 'confirmed', paidAt: now }, shipment: null },
+  );
+});
+
+test('repeated paid status and later refund preserve the first paidAt', () => {
+  const firstPaidAt = new Date('2026-12-04T16:30:00.000Z');
+  const later = new Date('2026-12-05T12:00:00.000Z');
+  assert.deepEqual(
+    planLineShopPaymentHandoff({
+      ...baseOrder,
+      paymentStatus: 'paid',
+      paidAt: firstPaidAt,
+      shipments: [{ status: 'pending' }],
+    }, 'paid', later).orderData,
+    { paymentStatus: 'paid', status: 'confirmed' },
+  );
+  assert.deepEqual(
+    planLineShopPaymentHandoff({ ...baseOrder, paymentStatus: 'paid', paidAt: firstPaidAt }, 'refunded', later).orderData,
+    { paymentStatus: 'refunded' },
   );
 });
 

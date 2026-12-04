@@ -13,6 +13,8 @@ type LineShopShipmentItem = {
 type LineShopPaymentOrder = {
   source: string;
   externalStore: string | null;
+  paymentStatus: string;
+  paidAt: Date | null;
   status: string;
   shippingMethod: string;
   shippingAddress: string | null;
@@ -58,16 +60,24 @@ export function readLineShopRecipientFromNote(note: string | null) {
 export function planLineShopPaymentHandoff(
   order: LineShopPaymentOrder,
   paymentStatus: string,
+  now: Date = new Date(),
 ): {
-  orderData: { paymentStatus: string; status?: 'confirmed' };
+  orderData: { paymentStatus: string; status?: 'confirmed'; paidAt?: Date };
   shipment: LineShopShipmentPlan | null;
 } {
   const isLineShop = order.source === 'line' && order.externalStore === 'line-chat';
+  const isFirstConfirmedLinePayment = order.source === 'line'
+    && order.paymentStatus !== 'paid'
+    && paymentStatus === 'paid'
+    && order.paidAt === null;
+  const paymentData = isFirstConfirmedLinePayment
+    ? { paymentStatus, paidAt: now }
+    : { paymentStatus };
   if (!isLineShop || paymentStatus !== 'paid') {
-    return { orderData: { paymentStatus }, shipment: null };
+    return { orderData: paymentData, shipment: null };
   }
 
-  const orderData = { paymentStatus, status: 'confirmed' as const };
+  const orderData = { ...paymentData, status: 'confirmed' as const };
   if (order.shipments.some((shipment) => shipment.status !== 'cancelled')) {
     return { orderData, shipment: null };
   }
