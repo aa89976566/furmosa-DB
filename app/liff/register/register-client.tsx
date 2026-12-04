@@ -102,8 +102,7 @@ function ExistingMember({
       </dl>
       <p className="text-sm leading-6 text-[#52677e]">每完成 1 罐累積 1 點；集滿 10 點，可兌換 NT$200 店家折價券。</p>
       <a href={refillHref} className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">線上預購換罐</a>
-      <a href="/liff/profile" className="flex min-h-12 w-full items-center justify-center rounded-full border-2 border-[#91bdf3] bg-white px-5 text-base font-bold text-[#17345f]">我的會員與紀錄</a>
-      <p className="text-center text-xs leading-5 text-zinc-500">需要更換合作店家時，由原店或 HQ 協助變更。</p>
+      <p className="text-center text-xs leading-5 text-zinc-500">會員資料、店家與點數已列在上方；需要更換合作店家時，由原店或 HQ 協助變更。</p>
     </section>
   );
 }
