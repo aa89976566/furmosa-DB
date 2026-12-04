@@ -238,15 +238,15 @@ export function buildJarHubItems(
 
   if (!registered) {
     items.push({
-          id: 'jar_reg',
-          mark: '',
-          label: '幫毛孩開戶',
-          subtitle: '選好合作店家，會員就會連到該店 POS。',
-          heroKey: 'jar-reg',
-          ...(opts?.registerLiffUrl?.trim()
-            ? { uri: opts.registerLiffUrl.trim() }
-            : { message: '幫毛孩開戶' }),
-        });
+      id: 'jar_reg',
+      mark: '',
+      label: '幫毛孩開戶',
+      subtitle: '選好合作店家，會員就會連到該店 POS。',
+      heroKey: 'jar-reg',
+      ...(opts?.registerLiffUrl?.trim()
+        ? { uri: opts.registerLiffUrl.trim() }
+        : { message: '幫毛孩開戶' }),
+    });
   }
 
   if (registered) {
