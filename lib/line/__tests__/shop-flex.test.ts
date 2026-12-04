@@ -10,12 +10,12 @@ import {
 } from '../shop-flex';
 
 describe('LINE hybrid shopping Flex', () => {
-  it('shows a photo-led menu with a single in-card shortcut for the cart', () => {
+  it('shows a compact button menu with a single in-card shortcut for the cart', () => {
     const raw = JSON.stringify(buildShopHomeMessages());
-    assert.ok(raw.indexOf('聖誕禮盒', raw.indexOf('contents')) < raw.indexOf('優惠選購'));
+    assert.ok(raw.indexOf('聖誕禮盒', raw.indexOf('contents')) < raw.indexOf('本週優惠'));
     assert.match(raw, /"type":"flex"/);
     assert.doesNotMatch(raw, /quickReply/);
-    assert.match(raw, /cdn\.shopify\.com/);
+    assert.doesNotMatch(raw, /"type":"image"|優惠選購|日常與送禮/);
     assert.equal([...raw.matchAll(/#FFD54A/g)].length, 1);
     assert.match(raw, /5 包 9 折/);
     assert.match(raw, /百元以下/);
