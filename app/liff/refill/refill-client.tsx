@@ -19,7 +19,7 @@ type OrderView = {
   id: string; status: string; orderType: string; totalAmount: number; petName: string | null;
   merchantName: string; requestedFlavour: { id: string; name: string; weightGrams: number } | null;
 };
-type Step = 'load' | 'register' | 'pick' | 'confirm' | 'paying' | 'success' | 'confirming' | 'view' | 'error';
+type Step = 'load' | 'register' | 'pick' | 'confirm' | 'resume' | 'paying' | 'success' | 'confirming' | 'view' | 'error';
 
 export function LiffRefillClient(props: Props) {
   return (
@@ -76,8 +76,15 @@ function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string })
         }
         const current = await loadEligibility();
         if (cancelled || !current) return;
-        if (current.openOrders?.[0]?.status === 'paid_waiting_return') {
-          await loadOrder(current.openOrders[0].id); setStep('view'); return;
+        const existing = current.openOrders?.[0];
+        if (existing) {
+          const existingOrder = await loadOrder(existing.id);
+          if (['paid_waiting_return', 'old_container_verified', 'awaiting_extra_payment'].includes(existingOrder.status)) {
+            setStep('view');
+          } else if (['draft', 'payment_pending', 'payment_failed'].includes(existingOrder.status)) {
+            setStep('resume');
+          }
+          return;
         }
         if (current.flavours.length === 0) {
           setError('目前沒有可預購的換罐品項，請稍後再試。'); setStep('error'); return;
@@ -119,12 +126,56 @@ function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string })
     } finally { setBusy(false); }
   }
 
+  async function onResumePayment() {
+    if (!order) return;
+    setBusy(true); setError(null);
+    try {
+      const payRes = await fetch(`/api/refill/orders/${order.id}/payment`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
+      });
+      const pay = await payRes.json();
+      if (!payRes.ok) throw new Error(pay.error ?? REFILL_COPY.genericError);
+      setStep('paying');
+      const form = document.createElement('form');
+      form.method = 'POST'; form.action = pay.checkout.paymentUrl;
+      for (const [key, value] of Object.entries(pay.checkout.fields as Record<string, string>)) {
+        const input = document.createElement('input'); input.type = 'hidden'; input.name = key; input.value = value; form.appendChild(input);
+      }
+      document.body.appendChild(form); form.submit();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : REFILL_COPY.genericError);
+      setStep('resume');
+    } finally { setBusy(false); }
+  }
+
+  async function onCancelExistingOrder() {
+    if (!order || !['draft', 'payment_failed'].includes(order.status)) return;
+    setBusy(true); setError(null);
+    try {
+      const res = await fetch(`/api/refill/orders/${order.id}/cancel`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken, reason: 'customer_restart_selection' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? REFILL_COPY.genericError);
+      setOrder(null);
+      const current = await loadEligibility();
+      if (current) setStep('pick');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : REFILL_COPY.genericError);
+      setStep('resume');
+    } finally { setBusy(false); }
+  }
+
   if (step === 'register') {
     return <div className="space-y-4"><p className="text-sm text-muted-foreground">先完成會員註冊並選擇合作店家，就能繼續換罐。</p><Button asChild className="min-h-12 w-full"><a href={`/liff/register?return=${encodeURIComponent('/liff/refill')}`}>先去註冊</a></Button></div>;
   }
   if (step === 'load' || step === 'paying') return <p className="text-sm text-muted-foreground">幫你準備中…</p>;
   if (step === 'confirming') return <LiffStatus message={error ?? REFILL_COPY.confirmingPayment} />;
   if (step === 'error') return <LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />;
+  if (step === 'resume' && order) {
+    const canCancel = ['draft', 'payment_failed'].includes(order.status);
+    return <div className="space-y-5 text-[#173f78]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">尚未完成付款</p><h2 className="text-2xl font-black">接著完成這筆預購</h2><dl className="rounded-[24px] border-2 border-[#87b7f4] bg-white p-5 shadow-[6px_6px_0_#ffd447]"><Row label="毛孩" value={order.petName ?? '—'} /><Row label="綁定店家" value={order.merchantName} /><Row label="方式" value={order.orderType === 'exchange' ? '換罐（需帶空罐）' : '第一次買罐'} /><Row label="預購品項" value={order.requestedFlavour?.name ?? '—'} /><Row label="金額" value={`NT$${order.totalAmount}`} /><Row label="訂單編號" value={order.id.slice(0, 8).toUpperCase()} /></dl><p className="rounded-2xl bg-[#eef5ff] p-4 text-sm leading-6">為避免重複訂單，系統已保留原本選擇。繼續付款會沿用同一筆訂單，不會再次建立。</p>{error && <LiffStatus message={error} variant="error" />}<Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy} onClick={onResumePayment}>{busy ? '處理中…' : '繼續線上付款'}</Button>{canCancel ? <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button> : <p className="text-center text-xs text-[#5277a8]">付款已開啟；若長時間沒有結果，請聯絡匠寵協助確認，避免重複付款。</p>}</div>;
+  }
   if (step === 'success' || step === 'view') {
     return <div className="space-y-4"><h2 className="text-xl font-bold text-[#173f78]">{REFILL_COPY.payDone}</h2><dl className="space-y-2 text-sm"><Row label="毛孩" value={order?.petName ?? '—'} /><Row label="綁定店家" value={order?.merchantName ?? '—'} /><Row label="預購品項" value={order?.requestedFlavour?.name ?? '—'} /><Row label="已付款" value={`NT$${order?.totalAmount ?? 0}`} /><Row label="訂單編號" value={order?.id.slice(0, 8).toUpperCase() ?? '—'} /></dl><p className="rounded-2xl bg-[#fff4c4] p-4 text-sm text-[#173f78]">{order?.orderType === 'first' ? '第一罐不用帶空罐，到綁定店家領取即可。' : '續罐記得帶完整空罐，到綁定店家完成換罐。'}</p><p className="rounded-2xl bg-[#eef5ff] p-4 text-sm font-bold text-[#173f78]">領到新罐後，回 LINE 聊天室輸入新罐的 8 位序號，驗證成功才會累積 1 點。</p></div>;
   }

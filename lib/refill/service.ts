@@ -346,7 +346,9 @@ export async function getRefillEligibility(input: {
     prisma.refillOrder.findMany({
       where: {
         customerId: input.customerId,
-        status: { in: [...REFILL_PAID_OPEN_STATUSES, 'payment_pending', 'draft'] },
+        status: {
+          in: [...REFILL_PAID_OPEN_STATUSES, 'payment_pending', 'payment_failed', 'draft'],
+        },
       },
       orderBy: { createdAt: 'desc' as const },
       take: 5,
