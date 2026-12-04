@@ -64,6 +64,7 @@ import { ShopifyIntakePanel } from '@/components/orders/shopify-intake-panel';
 import { HqAdjustmentTrigger } from '@/components/orders/hq-adjustment-trigger';
 import { OmsReviewPanel } from '@/components/orders/oms-review-panel';
 import { snapshotView, omsShipmentNotice } from '@/lib/shopify/snapshot-view';
+import { shopifyPaymentDisplay } from '@/lib/shopify/order-payment-display';
 import { currentReviewDraft } from '@/lib/orders/review-display';
 import { OMS_LABELS } from '@/lib/orders/oms';
 import { OrderDeletionForm } from '@/components/orders/order-deletion-form';
@@ -216,6 +217,32 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
     const orderTotal = sourceView?.total || String(order.total);
     const displayAmount = (amount: string | null | undefined) =>
       amount == null || amount === '' ? '待確認' : `${currency === 'TWD' ? 'NT$' : currency} ${amount}`;
+    const originalPayment = snapshotView(order.shopifySnapshot);
+    const paymentDisplay = shopifyPaymentDisplay({
+      financialStatus: originalPayment?.financialStatus ?? '',
+      hqPaymentStatus: order.paymentStatus,
+      shippingFee: originalPayment?.shippingFee ?? '',
+      active: !order.deletedAt && !order.archivedAt && order.status !== 'cancelled',
+      adjusted: Boolean(adjustmentAudit),
+      cod: order.paymentStatus === 'cod',
+    });
+    const paymentGuidance = {
+      'shipping-paid': [`運費 ${displayAmount(originalPayment?.shippingFee)} 已付清`, '運費已隨訂單付款，無須再收。'],
+      free: ['結帳運費 NT$0', '訂單已付清，無須收運費。'],
+      'paid-unknown-shipping': ['訂單已付清', '來源缺少運費明細。若有追加費用，請先核對 Shopify。'],
+      pending: ['訂單付款待確認', '請先核對 Shopify 或 LINE 入帳，再確認待收金額。'],
+      review: ['先對帳，暫停催款', '請核對 Shopify 和 LINE 的實際入帳，再確認是否須補款。'],
+      cod: ['取貨時收款', '請依物流單的代收金額核對。'],
+      inactive: ['訂單已封存、取消或刪除', '可查看原始金額與付款紀錄。'],
+    }[paymentDisplay];
+    const shopifyStatus = ({
+      paid: '已付款', pending: '付款待確認', partially_paid: '部分付款',
+      authorized: '已授權，待請款', refunded: '已退款', partially_refunded: '部分退款', voided: '已作廢',
+    } as Record<string, string>)[originalPayment?.financialStatus ?? ''] || '待核對';
+    const adminUrl = order.externalStore && /^[a-z0-9-]+\.myshopify\.com$/i.test(order.externalStore)
+      && order.externalOrderId && /^\d+$/.test(order.externalOrderId)
+      ? `https://${order.externalStore}/admin/orders/${order.externalOrderId}`
+      : null;
     const sourceItemCount = sourceItems.length;
     const sourceQuantity = sourceItems.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
     const customerName = order.customer?.name || sourceView?.recipient || recipientName || '待補資料';
@@ -241,6 +268,23 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
             <p className="text-2xl font-semibold tabular-nums">{displayAmount(orderTotal)}</p>
             <p className={cn('mt-1 text-sm font-semibold', omsTask.tone === 'danger' ? 'text-[hsl(var(--coral))]' : 'text-muted-foreground')}>{omsTask.label}</p>
           </div>
+        </section>
+
+        <section aria-label="付款與運費" className="mb-4 rounded-xl border bg-card p-4 sm:p-5">
+          <h2 className="text-xl font-semibold">{paymentGuidance[0]}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{paymentGuidance[1]}</p>
+          {paymentDisplay === 'pending' || paymentDisplay === 'review' ? (
+            <details className="mt-3 text-sm">
+              <summary className="w-fit cursor-pointer font-semibold">查看補款與對帳方式</summary>
+              <p className="mt-2">確認有待收款後，請客人到匠寵官方 LINE（@furmosa）取得匯款資訊，匯款後回報訂單編號與末五碼。</p>
+              <p className="mt-2">LINE 已收款時，請先比對原訂單、銀行入帳與金額。確認全額付清後，可在 Shopify 原訂單登記已付款。</p>
+              {adminUrl ? <a href={adminUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block font-semibold underline">開啟 Shopify 原訂單</a> : null}
+            </details>
+          ) : null}
+          <dl className="mt-3 grid gap-2 border-t pt-3 text-sm sm:grid-cols-2">
+            <div className="flex items-center justify-between gap-3"><dt>Shopify 付款紀錄</dt><dd className="font-medium">{shopifyStatus}</dd></div>
+            <div className="flex items-center justify-between gap-3"><dt>HQ 付款紀錄</dt><dd><StatusBadge kind="payment" value={order.paymentStatus} /></dd></div>
+          </dl>
         </section>
 
         <section className={cn('flex flex-col gap-4 rounded-xl border px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5', omsTask.tone === 'danger' && 'border-[hsl(var(--coral)/.28)] bg-[hsl(var(--coral)/.08)] text-[hsl(var(--coral))]', omsTask.tone === 'attention' && 'border-[hsl(38_70%_70%)] bg-[hsl(38_80%_95%)] text-[hsl(32_70%_28%)]', omsTask.tone === 'ready' && 'border-primary/20 bg-primary/5 text-primary', omsTask.tone === 'muted' && 'bg-muted/30')}>
@@ -276,7 +320,8 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
               </ul>
               <dl className="space-y-2 border-t bg-muted/30 px-4 py-4 text-sm tabular-nums">
                 <div className="flex justify-between gap-3"><dt className="text-muted-foreground">商品小計</dt><dd>{displayAmount(sourceView?.subtotal)}</dd></div>
-                <div className="flex justify-between gap-3"><dt className="text-muted-foreground">運費</dt><dd>{displayAmount(sourceView?.shippingFee)}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-muted-foreground">折扣</dt><dd>{displayAmount(sourceView?.discount)}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-muted-foreground">結帳運費</dt><dd>{displayAmount(sourceView?.shippingFee)}</dd></div>
                 <div className="flex justify-between gap-3 border-t pt-2 text-base font-semibold"><dt>訂單總額</dt><dd>{displayAmount(orderTotal)}</dd></div>
               </dl>
               {order.shipments.some(s => s.status !== 'cancelled') ? <p className="border-t px-5 py-3 text-sm text-muted-foreground">已有出貨單，商品調整需先處理既有出貨單。</p> : null}
@@ -324,7 +369,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
           </div>
 
           <aside className="space-y-5 min-[850px]:sticky min-[850px]:top-5">
-            <details className="rounded-2xl border bg-card p-6">
+            <details open className="rounded-2xl border bg-card p-6">
               <summary className="cursor-pointer text-lg font-semibold">收件與配送</summary><div className="mt-3 flex justify-end"><CopyDeliveryButton value={`${customerName} ${customerPhone}\n${shippingMethodLabel(order)}\n${deliveryAddress}`} /></div>
               <dl className="mt-7 grid grid-cols-[76px_minmax(0,1fr)] gap-x-3 gap-y-5 text-sm">
                 <dt className="text-muted-foreground">收件人</dt><dd className="font-semibold">{customerName} · <span className="font-mono">{customerPhone}</span></dd>
