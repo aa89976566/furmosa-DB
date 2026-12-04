@@ -28,6 +28,22 @@ CREATE TABLE "financial_events" (
     CONSTRAINT "financial_events_not_self_reversing" CHECK ("reverses_event_id" IS NULL OR "reverses_event_id" <> "id")
 );
 
+-- Server-only accounting facts must never be exposed through Supabase's
+-- public Data API. RLS without policies is defense in depth; explicit
+-- revokes also handle projects whose default privileges expose API roles.
+ALTER TABLE "financial_events" ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    REVOKE ALL ON TABLE public."financial_events" FROM anon;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON TABLE public."financial_events" FROM authenticated;
+  END IF;
+END;
+$$;
+
 CREATE UNIQUE INDEX "financial_events_idempotency_key_key"
 ON "financial_events"("idempotency_key");
 

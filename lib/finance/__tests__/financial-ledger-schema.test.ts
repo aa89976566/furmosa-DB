@@ -38,3 +38,12 @@ test('migration binds merchant attribution and reversal semantics to the source 
   assert.match(migration, /NEW\."event_type" <> 'reversal'/);
   assert.match(migration, /BEFORE INSERT ON "financial_events"/);
 });
+
+test('migration keeps the server-only financial ledger out of the Supabase Data API', () => {
+  assert.match(migration, /ALTER TABLE "financial_events" ENABLE ROW LEVEL SECURITY/);
+  assert.match(migration, /rolname = 'anon'/);
+  assert.match(migration, /rolname = 'authenticated'/);
+  assert.match(migration, /REVOKE ALL ON TABLE public\."financial_events" FROM anon/);
+  assert.match(migration, /REVOKE ALL ON TABLE public\."financial_events" FROM authenticated/);
+  assert.doesNotMatch(migration, /CREATE POLICY|GRANT\s+/i);
+});
