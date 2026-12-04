@@ -134,17 +134,18 @@ function cartItemRow(item: LineShopCartItem, page: number, editable: boolean) {
   const title = variant && variant !== '單一規格' && !item.title.normalize('NFKC').includes(variant.normalize('NFKC'))
     ? `${item.title}｜${variant}` : item.title;
   const quantityButton = (label: string, quantity: number, displayText: string) => ({
-    type: 'box', layout: 'vertical', width: '36px', height: '36px', cornerRadius: '6px', justifyContent: 'center',
-    borderWidth: '1px', borderColor: CART_LINE,
+    type: 'box', layout: 'vertical', width: '32px', height: '36px', justifyContent: 'center',
     action: cartPostback(label, `jd=shop_cart_qty&variant=${encodeURIComponent(item.variantId)}&from=${item.quantity}&to=${quantity}&page=${page}`, displayText),
-    contents: [{ type: 'text', text: label, color: CART_INK, size: 'md', align: 'center' }],
+    contents: [{ type: 'text', text: label, color: CART_INK, size: 'sm', align: 'center' }],
   });
   const image = item.imageUrl?.startsWith('https://') ? [{
     type: 'box', layout: 'vertical', width: '48px', height: '48px', cornerRadius: '6px',
     contents: [{ type: 'image', url: item.imageUrl, size: 'full', aspectRatio: '1:1', aspectMode: 'cover' }],
   }] : [];
   const quantity = {
-    type: 'box', layout: 'horizontal', spacing: 'xs', alignItems: 'center', contents: [
+    type: 'box', layout: 'horizontal', alignItems: 'center', flex: 0,
+    borderWidth: '1px', borderColor: CART_LINE, cornerRadius: '8px',
+    contents: [
       quantityButton('−', item.quantity - 1, item.quantity === 1 ? '移除商品' : '減少一件'),
       { type: 'text', text: String(item.quantity), color: CART_INK, size: 'sm', align: 'center', flex: 0 },
       quantityButton('＋', item.quantity + 1, '增加一件'),
@@ -200,7 +201,6 @@ export function buildLineShopCartMessages(
   const checkoutButton = cartPostback(checkoutLabel, 'jd=shop_checkout');
   const browse = cartPostback('繼續逛街', 'jd=shop_browse');
   const support = cartPostback('聯繫客服', 'jd=shop_support');
-  const freeShippingPercent = Math.min(100, Math.max(0, Math.round(summary.subtotal / LINE_SHOP_FREE_SHIPPING_THRESHOLD * 100)));
   return [{
     type: 'flex',
     altText: `購物車 ${draft.items.reduce((sum, item) => sum + item.quantity, 0)} 件｜小計 ${money(summary.subtotal)}`,
@@ -215,14 +215,8 @@ export function buildLineShopCartMessages(
           { type: 'text', text: `${page} / ${pageCount}`, color: CART_INK, size: 'sm', align: 'center' },
           ...(page < pageCount ? [{ type: 'button', height: 'sm', action: cartPostback('下一頁', `jd=shop_cart&page=${page + 1}`) }] : []),
         ] }] : []),
-        { type: 'box', layout: 'vertical', spacing: 'sm', backgroundColor: '#FFF6D8', cornerRadius: '8px', paddingAll: '10px', contents: [
-          { type: 'text', text: summary.freeShippingGap ? `再買 ${money(summary.freeShippingGap)} 即享宅配免運` : '已享宅配免運',
-            size: 'sm', color: CART_INK, weight: 'bold', wrap: true },
-          { type: 'box', layout: 'vertical', height: '6px', cornerRadius: '3px', backgroundColor: '#EDE4CB', contents:
-            freeShippingPercent > 0 ? [{
-              type: 'box', layout: 'vertical', width: `${freeShippingPercent}%`, height: '6px', backgroundColor: CART_YELLOW, contents: [],
-            }] : [] },
-        ] },
+        { type: 'text', text: summary.freeShippingGap ? `再買 ${money(summary.freeShippingGap)} 即享宅配免運` : '已享宅配免運',
+          size: 'sm', color: CART_INK, wrap: true },
         cartAmount('商品小計', summary.subtotal),
         cartAmount(summary.shippingMode === 'home' ? '宅配運費' : '7-ELEVEN 取貨運費', summary.shippingFee),
         { type: 'separator', color: CART_LINE },
@@ -420,7 +414,7 @@ function requireLineShopTransferAccount() {
   });
 }
 
-function lineShopPaymentText(orderNumber: string, total: number, transfer: JibaTransferAccount) {
+export function lineShopPaymentText(orderNumber: string, total: number, transfer: JibaTransferAccount) {
   return `訂單 ${orderNumber}｜應付 ${money(total)}\n\n匯款資訊\n銀行：${transfer.bankName}（${transfer.bankCode}）\n帳號：${transfer.account}\n\n匯款後請回覆轉出帳號末 5 碼。我們確認入帳後會安排出貨。`;
 }
 
@@ -444,7 +438,7 @@ async function promptCheckout(replyToken: string, step: CheckoutStep, draft: Lin
     case 'ASK_NAME':
       if (draft.shippingMode === '711') {
         return replyCheckout(replyToken,
-          `${intro}請複製填寫以下資料，可一次貼上。\n\n收件人：\n手機：\n7-ELEVEN 門市名稱：\n7-ELEVEN 門市店號：`, [
+          `${intro}請填寫取貨資料，可一次貼上。確認下單後會顯示匯款帳號。\n\n收件人：\n手機：\n7-ELEVEN 門市名稱：\n7-ELEVEN 門市店號：`, [
             { type: 'action', action: { type: 'uri', label: '查詢 7-ELEVEN 門市', uri: SEVEN_ELEVEN_STORE_FINDER_URL } },
             checkoutAction('暫停結帳'),
             checkoutAction('人工客服'),
@@ -465,7 +459,7 @@ async function promptCheckout(replyToken: string, step: CheckoutStep, draft: Lin
     case 'CONFIRM_ORDER': {
       const summary = computeLineShopCartSummary(draft.items);
       return replyCheckout(replyToken,
-        `${intro}請確認取貨資料\n${draft.recipientName}｜手機末 3 碼 ${draft.phone?.slice(-3)}\n${draft.addressOrStore}${draft.storeId ? `（${draft.storeId}）` : ''}\n商品 ${money(summary.subtotal)} ＋ 運費 ${money(summary.shippingFee)} ＝ ${money(summary.total)}`,
+        `${intro}請確認取貨資料\n${draft.recipientName}｜手機末 3 碼 ${draft.phone?.slice(-3)}\n${draft.addressOrStore}${draft.storeId ? `（${draft.storeId}）` : ''}\n商品 ${money(summary.subtotal)} ＋ 運費 ${money(summary.shippingFee)} ＝ ${money(summary.total)}\n確認下單後會顯示匯款帳號。`,
         [
           checkoutAction('確認下單'),
           ...Object.values(checkoutFieldEdits).map(({ action }) => checkoutAction(action)),
