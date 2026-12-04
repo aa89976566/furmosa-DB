@@ -16,6 +16,7 @@ describe('LINE hybrid shopping Flex', () => {
     assert.match(raw, /"type":"flex"/);
     assert.doesNotMatch(raw, /quickReply/);
     assert.match(raw, /cdn\.shopify\.com/);
+    assert.equal([...raw.matchAll(/#FFD54A/g)].length, 1);
     assert.match(raw, /5 包 9 折/);
     assert.match(raw, /百元以下/);
     assert.equal([...raw.matchAll(/jd=shop_cart/g)].length, 1);
