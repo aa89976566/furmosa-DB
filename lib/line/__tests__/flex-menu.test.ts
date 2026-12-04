@@ -17,6 +17,7 @@ import {
   GROOMING_SOON_COPY,
 } from '../flex-hubs';
 import { WORLD_THEME } from '../card-theme';
+import { getLiffUrlIfConfigured } from '../liff-config';
 import {
   buildComicGroomingMessages,
   buildComicHomeMessages,
@@ -219,7 +220,9 @@ describe('換罐計劃選單', () => {
     assert.doesNotMatch(raw, /吃完別丟/);
     assert.match(raw, /"backgroundColor":"#2F6FBB"/);
     assert.doesNotMatch(raw, /線上預購換罐/);
-    assert.doesNotMatch(raw, /liff\.line\.me/);
+    const registerUrl = getLiffUrlIfConfigured('register');
+    const guestUris = [...raw.matchAll(/"uri":"([^"]+)"/g)].map((match) => match[1]);
+    assert.deepEqual(guestUris, registerUrl ? [registerUrl] : []);
     assert.doesNotMatch(raw, /點下面按鈕/);
     assert.doesNotMatch(raw, /"type":"button"/);
     assert.match(raw, /"type":"message"/);
@@ -349,7 +352,7 @@ describe('未開戶擋序號', () => {
     const flex = flexFrom(msgs);
     const raw = JSON.stringify(flex);
     assert.match(raw, /立刻開戶|先幫毛孩開戶|開戶/);
-    if (process.env.LINE_LIFF_ID_REGISTER?.trim()) {
+    if (getLiffUrlIfConfigured('register')) {
       assert.match(raw, /https:\/\/liff\.line\.me\//);
       assert.doesNotMatch(raw, /next=enter/);
     } else {
