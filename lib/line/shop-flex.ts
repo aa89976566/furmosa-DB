@@ -197,7 +197,7 @@ function shopHomeButton(action: Record<string, unknown> & { label: string }, tre
     type: 'box', layout: 'vertical', justifyContent: 'center',
     backgroundColor: treatment === 'primary' ? SHOP_HOME_YELLOW : '#FFFFFF',
     ...(treatment === 'outline' ? { borderWidth: '1px', borderColor: SITE_LINE } : {}),
-    cornerRadius: '8px', paddingAll: '8px', minHeight: '40px', action,
+    cornerRadius: '8px', paddingAll: '8px', height: '40px', action,
     contents: [{ type: 'text', text: action.label, size: 'sm', weight: 'bold', align: 'center', color: SHOP_HOME_INK, wrap: true }],
   };
 }

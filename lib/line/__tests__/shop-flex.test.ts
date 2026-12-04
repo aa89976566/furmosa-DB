@@ -30,6 +30,12 @@ describe('LINE hybrid shopping Flex', () => {
     assert.doesNotMatch(raw, /"type":"message"/);
   });
 
+  it('uses the LINE Flex box height field for all shopping menu buttons', () => {
+    const raw = JSON.stringify(buildShopHomeMessages());
+    assert.doesNotMatch(raw, /"minHeight":/);
+    assert.equal([...raw.matchAll(/"height":"40px"/g)].length, 13);
+  });
+
   it('links the featured offers to the two homepage draft products', () => {
     const raw = JSON.stringify(buildShopWeeklyMessages());
     assert.match(raw, /https:\/\/furmosa.com\/products\/bundle-06-04-2026/);
