@@ -1,5 +1,26 @@
 export type LineShopCategory = 'treats' | 'toys' | 'gifts' | 'lifestyle' | 'budget' | 'all';
 
+const STORE_COLLECTIONS = {
+  five_pack: '零食任選-5-包-9-折',
+  group_buy: '團購優惠',
+  snacks: '寵物零食與凍乾',
+  care: '寵物清潔與洗護',
+  gifts_custom: '特殊與客製商品',
+};
+
+const FEATURED_PRODUCTS = {
+  christmas: ['汪喵大盜-大盜聖誕派對禮'],
+  chicken: ['chicken-fillet'],
+  weekly: ['bundle-06-04-2026', '毛孩海陸三鮮凍乾組-各30g'],
+};
+
+type StoreListing = keyof typeof STORE_COLLECTIONS | keyof typeof FEATURED_PRODUCTS;
+export type LineShopListing = LineShopCategory | StoreListing;
+
+export function isStoreListing(category: LineShopListing): category is StoreListing {
+  return Object.hasOwn(STORE_COLLECTIONS, category) || Object.hasOwn(FEATURED_PRODUCTS, category);
+}
+
 export type LineShopProduct = {
   id: string;
   title: string;
@@ -159,4 +180,33 @@ export async function listLineShopProducts(
 
 export function clearLineShopCatalogCache() {
   catalogCache = null;
+}
+
+export async function listLineShopListing(category: LineShopListing): Promise<LineShopProduct[]> {
+  if (!isStoreListing(category)) return listLineShopProducts(category, { limit: 100 });
+
+  const fetchListing = async (path: string) => {
+    const response = await fetch(SHOP_ORIGIN + path, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!response.ok) throw new Error(`Shopify 商品讀取失敗 (${response.status})`);
+    return (await response.json()) as ShopifyProductsResponse & { product?: ShopifyProductJson };
+  };
+
+  if (Object.hasOwn(STORE_COLLECTIONS, category)) {
+    const handle = STORE_COLLECTIONS[category as keyof typeof STORE_COLLECTIONS];
+    return normalizeShopifyProducts(await fetchListing(`/collections/${encodeURIComponent(handle)}/products.json?limit=100`));
+  }
+
+  const handles = FEATURED_PRODUCTS[category as keyof typeof FEATURED_PRODUCTS];
+  const featured = await Promise.allSettled(handles.map(async handle => {
+    const { product } = await fetchListing(`/products/${encodeURIComponent(handle)}.json`);
+    return product ? normalizeShopifyProducts({ products: [product] }) : [];
+  }));
+  const products = featured.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  if (!products.length && featured.some(result => result.status === 'rejected')) {
+    throw new Error('Shopify 主打商品暫時無法讀取');
+  }
+  return products;
 }

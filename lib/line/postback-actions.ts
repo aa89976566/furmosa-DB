@@ -59,39 +59,38 @@ import {
   pauseLineShopForNavigation,
   startLineShopCheckout,
 } from '@/lib/line/shop-checkout';
-import { listLineShopProducts, type LineShopCategory } from '@/lib/line/shop-catalog';
+import { listLineShopListing, listLineShopProducts, type LineShopListing } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
+  CATEGORY_LABELS,
   buildShopHomeMessages,
   buildShopWeeklyMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
 } from '@/lib/line/shop-flex';
 
-const LINE_SHOP_CATEGORIES = new Set<LineShopCategory>([
-  'treats', 'toys', 'gifts', 'lifestyle', 'budget', 'all',
-]);
-
-function parseShopCategory(value: string | null): LineShopCategory | null {
-  return value && LINE_SHOP_CATEGORIES.has(value as LineShopCategory)
-    ? value as LineShopCategory
-    : null;
+function parseShopCategory(value: string | null): LineShopListing | null {
+  return value && Object.hasOwn(CATEGORY_LABELS, value) ? value as LineShopListing : null;
 }
 
 async function replyShopCategory(
   replyToken: string,
-  category: LineShopCategory,
+  category: LineShopListing,
   page = 1,
 ) {
   try {
-    const products = await listLineShopProducts(category, { limit: 100 });
+    const products = await listLineShopListing(category);
     await replyLineMessage(
       replyToken,
-      buildShopProductMessages(category, products, { page }),
+      category === 'weekly' && products.length === 0
+        ? buildShopWeeklyMessages()
+        : buildShopProductMessages(category, products, { page }),
     );
   } catch (err) {
     console.error('[line/shop] catalog unavailable', err);
-    await replyLineMessage(replyToken, buildShopFallbackMessages(category));
+    await replyLineMessage(replyToken, category === 'weekly'
+      ? buildShopWeeklyMessages()
+      : buildShopFallbackMessages(category));
   }
 }
 
@@ -196,7 +195,7 @@ export async function handleLinePostback(
     return;
   }
   if (action === 'shop_weekly') {
-    await replyLineMessage(replyToken, buildShopWeeklyMessages());
+    await replyShopCategory(replyToken, 'weekly');
     return;
   }
   if (action === 'shop_home') {
