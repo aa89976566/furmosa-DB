@@ -55,19 +55,21 @@ import { prisma } from '@/lib/prisma';
 import {
   addLineShopItem,
   buildLineShopCartMessages,
-  getLineShopCart,
+  getLineShopCartMessages,
+  pauseLineShopForNavigation,
   startLineShopCheckout,
 } from '@/lib/line/shop-checkout';
 import { listLineShopProducts, type LineShopCategory } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
   buildShopHomeMessages,
+  buildShopWeeklyMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
 } from '@/lib/line/shop-flex';
 
 const LINE_SHOP_CATEGORIES = new Set<LineShopCategory>([
-  'treats', 'toys', 'gifts', 'lifestyle', 'all',
+  'treats', 'toys', 'gifts', 'lifestyle', 'budget', 'all',
 ]);
 
 function parseShopCategory(value: string | null): LineShopCategory | null {
@@ -184,8 +186,22 @@ export async function handleLinePostback(
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
 
+  if (action === 'shop_browse' || action === 'shop_support') {
+    await pauseLineShopForNavigation(lineUserId);
+    if (action === 'shop_browse') {
+      await replyLineMessage(replyToken, buildShopHomeMessages());
+    } else {
+      await replyLineText(replyToken, '請直接在這裡留言，客服會在這個對話回覆你。要接著下單時，可從購物車繼續結帳。');
+    }
+    return;
+  }
+  if (action === 'shop_weekly') {
+    await replyLineMessage(replyToken, buildShopWeeklyMessages());
+    return;
+  }
   if (action === 'shop_home') {
-    await replyLineMessage(replyToken, buildShopHomeMessages());
+    const resume = await getLineShopCartMessages(lineUserId, true);
+    await replyLineMessage(replyToken, [...resume, ...buildShopHomeMessages()]);
     return;
   }
   if (action === 'shop_category' || action === 'shop_more') {
@@ -219,8 +235,7 @@ export async function handleLinePostback(
   }
 
   if (action === 'shop_cart') {
-    const draft = await getLineShopCart(lineUserId);
-    await replyLineMessage(replyToken, buildLineShopCartMessages(draft));
+    await replyLineMessage(replyToken, await getLineShopCartMessages(lineUserId));
     return;
   }
 

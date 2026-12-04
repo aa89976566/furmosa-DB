@@ -25,6 +25,7 @@ const CATEGORY_LABELS: Record<LineShopCategory, string> = {
   toys: '玩具用品',
   gifts: '禮品選物',
   lifestyle: '生活用品',
+  budget: 'NT$100 以下',
   all: '全部商品',
 };
 
@@ -151,28 +152,90 @@ function categoryButton(category: LineShopCategory, label: string) {
   };
 }
 
+const SHOP_WEBSITE = 'https://furmosa.com';
+
+function shopPostbackButton(label: string, action: string, style = 'secondary') {
+  return {
+    type: 'button', style, height: 'sm',
+    action: { type: 'postback', label, data: `jd=${action}`, displayText: label },
+  };
+}
+
+function websiteButton(label: string, path = '', style = 'secondary') {
+  return {
+    type: 'button', style, height: 'sm',
+    ...(style === 'primary' ? { color: '#B25624' } : {}),
+    action: { type: 'uri', label, uri: SHOP_WEBSITE + path },
+  };
+}
+
+function collectionButton(label: string, handle: string) {
+  return websiteButton(label, `/collections/${encodeURIComponent(handle)}`);
+}
+
+function shopButtonRow(...contents: Array<Record<string, unknown>>) {
+  return { type: 'box', layout: 'horizontal', spacing: 'sm', contents };
+}
+
+export function shoppingNavigationRows(fromShopHome = false) {
+  return [
+    shopButtonRow(
+      shopPostbackButton('購物車', 'shop_cart', 'link'),
+      shopPostbackButton('繼續逛街', fromShopHome ? 'shop_category&category=all' : 'shop_browse', 'link'),
+    ),
+    shopButtonRow(
+      websiteButton('進入官網', '', 'link'),
+      shopPostbackButton('聯繫客服', 'shop_support', 'link'),
+    ),
+  ];
+}
+
 export function buildShopHomeMessages(): LineReplyMessage[] {
   return [{
     type: 'flex',
-    altText: '匠寵線上購物｜選擇商品分類',
+    altText: '匠寵線上購物｜聖誕禮盒、優惠、日常選物',
     contents: {
       type: 'bubble', size: 'mega',
       styles: { body: { backgroundColor: SITE_PAPER }, footer: { backgroundColor: SITE_PAPER } },
       body: {
         type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '18px',
         contents: [
-          { type: 'text', text: '想幫毛孩找哪一種？', size: 'xl', weight: 'bold', color: SITE_BLUE, wrap: true },
-          { type: 'text', text: '點一個分類，商品會直接出來。', size: 'sm', color: SITE_MUTED, wrap: true },
-          { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [categoryButton('treats', '零食'), categoryButton('toys', '玩具')] },
-          { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [categoryButton('gifts', '禮品'), categoryButton('lifestyle', '生活用品')] },
+          websiteButton('聖誕禮盒', `/products/${encodeURIComponent('汪喵大盜-大盜聖誕派對禮')}`, 'primary'),
+          { type: 'text', text: '優惠選購', size: 'lg', weight: 'bold', color: SITE_BLUE },
+          shopButtonRow(shopPostbackButton('本週優惠', 'shop_weekly'), websiteButton('雞霸專區', '/products/chicken-fillet')),
+          shopButtonRow(collectionButton('任選 5 包 9 折', '零食任選-5-包-9-折'), categoryButton('budget', 'NT$100 以下')),
+          collectionButton('團購專區', '團購優惠'),
+          { type: 'separator', color: SITE_LINE },
+          { type: 'text', text: '日常與送禮', size: 'lg', weight: 'bold', color: SITE_BLUE },
+          shopButtonRow(collectionButton('寵物零食', '寵物零食與凍乾'), collectionButton('清潔與照顧', '寵物清潔與洗護')),
+          collectionButton('送禮與訂製', '特殊與客製商品'),
         ],
       },
       footer: {
         type: 'box', layout: 'vertical', paddingAll: '18px', paddingTop: '0px',
-        contents: [{ type: 'button', style: 'link', height: 'sm', action: cartAction() }],
+        contents: shoppingNavigationRows(true),
       },
     },
-    quickReply: { items: [...categoryQuickReplies(), cartQuickReply()] },
+    quickReply: { items: [cartQuickReply()] },
+  }];
+}
+
+export function buildShopWeeklyMessages(): LineReplyMessage[] {
+  return [{
+    type: 'flex',
+    altText: '匠寵｜本週優惠',
+    contents: {
+      type: 'bubble', size: 'mega',
+      body: {
+        type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', backgroundColor: SITE_PAPER,
+        contents: [
+          { type: 'text', text: '本週優惠', size: 'lg', weight: 'bold', color: SITE_BLUE },
+          websiteButton('三寶同行組合', '/products/bundle-06-04-2026'),
+          websiteButton('毛孩海陸三鮮凍乾組', `/products/${encodeURIComponent('毛孩海陸三鮮凍乾組-各30g')}`),
+        ],
+      },
+      footer: { type: 'box', layout: 'vertical', contents: shoppingNavigationRows(true) },
+    },
   }];
 }
 
