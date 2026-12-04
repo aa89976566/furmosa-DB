@@ -117,12 +117,15 @@ function categoryPostback(category: LineShopListing, label: string) {
   };
 }
 
-function categoryQuickReplies() {
+export function shopCategoryQuickReplies() {
   return [
-    categoryPostback('treats', '零食'),
-    categoryPostback('toys', '玩具'),
-    categoryPostback('gifts', '禮品'),
-    categoryPostback('lifestyle', '生活用品'),
+    categoryPostback('weekly', '本週優惠'),
+    categoryPostback('budget', '百元以下'),
+    categoryPostback('snacks', '寵物零食'),
+    categoryPostback('toys', '玩具用品'),
+    categoryPostback('care', '清潔與照顧'),
+    categoryPostback('gifts_custom', '送禮與訂製'),
+    categoryPostback('all', '全部商品'),
   ];
 }
 
@@ -250,6 +253,7 @@ export function buildShopHomeMessages(): LineReplyMessage[] {
         ],
       },
     },
+    quickReply: { items: [cartQuickReply(), ...shopCategoryQuickReplies()] },
   }];
 }
 
@@ -323,19 +327,19 @@ export function buildShopProductMessages(
   if (products.length === 0) {
     return [{
       type: 'flex',
-      altText: `${label}目前沒有可顯示的商品`,
+      altText: `${label}目前沒有可在 LINE 購買的商品`,
       contents: {
         type: 'bubble', size: 'kilo',
         styles: { body: { backgroundColor: PAPER }, footer: { backgroundColor: PAPER } },
         body: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', contents: [
-          { type: 'text', text: `${label}目前沒有可顯示的商品`, size: 'lg', color: BLUE, weight: 'bold', wrap: true },
+          { type: 'text', text: `${label}目前沒有可在 LINE 購買的商品`, size: 'lg', color: BLUE, weight: 'bold', wrap: true },
           { type: 'text', text: '可以先看看其他分類。', size: 'sm', color: SITE_MUTED, wrap: true },
         ] },
         footer: { type: 'box', layout: 'vertical', paddingAll: '18px', paddingTop: '0px', contents: [
           { type: 'button', style: 'secondary', height: 'sm', action: homeAction() },
         ] },
       },
-      quickReply: { items: categoryQuickReplies() },
+      quickReply: { items: [cartQuickReply(), ...shopCategoryQuickReplies()] },
     }];
   }
   const pageSize = 5;
@@ -367,7 +371,7 @@ export function buildShopProductMessages(
     quickReply: {
       items: [
         cartQuickReply(),
-        ...categoryQuickReplies(),
+        ...shopCategoryQuickReplies(),
         {
           type: 'action',
           action: { type: 'postback', label: '回購物首頁', data: 'jd=shop_home', displayText: '回購物首頁' },
@@ -461,7 +465,7 @@ export function buildShopProductDetailMessages(
   };
   return [{
     type: 'flex', altText: `${product.title}｜商品介紹`, contents: bubble,
-    quickReply: { items: [cartQuickReply(), ...categoryQuickReplies()] },
+    quickReply: { items: [cartQuickReply(), ...shopCategoryQuickReplies()] },
   }];
 }
 
@@ -492,7 +496,7 @@ export function buildShopFallbackMessages(category: LineShopListing): LineReplyM
           displayText: `再看一次${CATEGORY_LABELS[category]}`,
         },
       },
-      ...categoryQuickReplies(),
+      ...shopCategoryQuickReplies(),
     ] },
   }];
 }

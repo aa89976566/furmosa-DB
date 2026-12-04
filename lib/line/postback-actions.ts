@@ -55,17 +55,21 @@ import { prisma } from '@/lib/prisma';
 import {
   addLineShopItem,
   buildLineShopCartMessages,
+  changeLineShopCartQuantity,
   getLineShopCartMessages,
+  isLineShopVariantCheckoutReady,
+  listCheckoutReadyLineShopProducts,
   pauseLineShopForNavigation,
   startLineShopCheckout,
 } from '@/lib/line/shop-checkout';
-import { findLineShopProduct, listLineShopListing, type LineShopListing } from '@/lib/line/shop-catalog';
+import { findLineShopProduct, type LineShopListing } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
   CATEGORY_LABELS,
   buildShopHomeMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
+  shopCategoryQuickReplies,
 } from '@/lib/line/shop-flex';
 
 function parseShopCategory(value: string | null): LineShopListing | null {
@@ -78,7 +82,7 @@ async function replyShopCategory(
   page = 1,
 ) {
   try {
-    const products = await listLineShopListing(category);
+    const products = await listCheckoutReadyLineShopProducts(category);
     await replyLineMessage(
       replyToken,
       buildShopProductMessages(category, products, { page }),
@@ -216,8 +220,8 @@ export async function handleLinePostback(
     const category = parseShopCategory(params.get('category')) ?? 'all';
     try {
       const product = await findLineShopProduct(variantId, category);
-      if (!product) {
-        await replyLineMessage(replyToken, buildShopHomeMessages());
+      if (!product || !await isLineShopVariantCheckoutReady(variantId)) {
+        await replyShopCategory(replyToken, category);
         return;
       }
       await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
@@ -228,8 +232,22 @@ export async function handleLinePostback(
     return;
   }
 
-  if (action === 'shop_cart') {
-    await replyLineMessage(replyToken, await getLineShopCartMessages(lineUserId));
+  if (action === 'shop_cart' || action === 'shop_cart_qty') {
+    const page = Number.parseInt(params.get('page') ?? '1', 10) || 1;
+    let notice: string | undefined;
+    if (action === 'shop_cart_qty') {
+      try {
+        notice = await changeLineShopCartQuantity(
+          lineUserId, params.get('variant') ?? '',
+          Number(params.get('from') ?? NaN), Number(params.get('to') ?? NaN),
+        );
+      } catch (error) {
+        console.error('[line/shop] quantity update failed', error);
+        notice = '剛剛無法更新數量，請稍後再試。';
+      }
+    }
+    const cart = await getLineShopCartMessages(lineUserId, false, page);
+    await replyLineMessage(replyToken, notice ? [{ type: 'text', text: notice }, ...cart] : cart);
     return;
   }
 
@@ -239,7 +257,9 @@ export async function handleLinePostback(
     try {
       const result = await addLineShopItem(lineUserId, variantId, category);
       if (!result.ok) {
-        await replyLineText(replyToken, result.error);
+        await replyLineMessage(replyToken, [{
+          type: 'text', text: result.error, quickReply: { items: shopCategoryQuickReplies() },
+        }]);
         return;
       }
       await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));

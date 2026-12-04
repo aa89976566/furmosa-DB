@@ -13,12 +13,16 @@ describe('LINE hybrid shopping Flex', () => {
     const raw = JSON.stringify(buildShopHomeMessages());
     assert.ok(raw.indexOf('聖誕禮盒', raw.indexOf('contents')) < raw.indexOf('本週優惠'));
     assert.match(raw, /"type":"flex"/);
-    assert.doesNotMatch(raw, /quickReply/);
+    const quickReplies = JSON.parse(raw)[0].quickReply.items.map((item: { action: { data: string } }) => item.action.data);
+    assert.ok(quickReplies.includes('jd=shop_cart'));
+    assert.ok(quickReplies.includes('jd=shop_category&category=snacks'));
+    assert.ok(quickReplies.includes('jd=shop_category&category=care'));
+    assert.ok(!quickReplies.includes('jd=shop_category&category=lifestyle'));
     assert.doesNotMatch(raw, /"type":"image"|優惠選購|日常與送禮/);
     assert.equal([...raw.matchAll(/#FFD54A/g)].length, 1);
     assert.match(raw, /5 包 9 折/);
     assert.match(raw, /百元以下/);
-    assert.equal([...raw.matchAll(/jd=shop_cart/g)].length, 1);
+    assert.equal([...JSON.stringify(JSON.parse(raw)[0].contents).matchAll(/jd=shop_cart/g)].length, 1);
     assert.match(raw, /jd=shop_category&category=budget/);
     assert.match(raw, /jd=shop_weekly/);
     assert.match(raw, /jd=shop_category&category=snacks/);
@@ -64,7 +68,7 @@ describe('LINE hybrid shopping Flex', () => {
     assert.match(raw, /"style":"primary"/);
     assert.match(raw, /"style":"secondary"/);
     assert.doesNotMatch(raw, /100g/);
-    assert.match(raw, /jd=shop_category&category=treats/);
+    assert.match(raw, /jd=shop_category&category=snacks/);
     assert.doesNotMatch(raw, /"type":"message"/);
   });
 
