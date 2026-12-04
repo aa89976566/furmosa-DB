@@ -7,6 +7,13 @@ import { loadSalmonStockSource, SALMON_STOCK, StockSourceError, type StockTarget
 import { readSalmonOrderDemand, verifyDemandCoverage, StockDemandError } from './salmon-order-demand.ts';
 
 export type InventorySyncMode = 'inspect' | 'apply';
+
+export class InventoryReconciliationRequiredError extends Error {
+  constructor() {
+    super('PREVIOUS_WRITE_REQUIRES_RECONCILIATION');
+  }
+}
+
 type Dependencies = {
   source: typeof loadSalmonStockSource; orders: typeof readSalmonOrderDemand;
   write: typeof writeVerifiedInventory; token: typeof getShopifyAdminAccessToken;
@@ -29,7 +36,7 @@ export async function runSalmonInventorySync(db: PrismaClient, mode: InventorySy
     if (mode === 'apply' && await db.statusAuditLog.findFirst({ where: {
       entityType: 'shopify_inventory_sync', entityId: stock.productId,
       id: { not: audit.id }, newStatus: { in: ['STARTED', 'NEEDS_VERIFICATION'] },
-    }, select: { id: true } })) throw new StockDemandError('PREVIOUS_WRITE_REQUIRES_RECONCILIATION');
+    }, select: { id: true } })) throw new InventoryReconciliationRequiredError();
     const token = await deps.token(auth);
     const source = await deps.source(db);
     const remote = await deps.orders(domain, token);
@@ -57,9 +64,10 @@ export async function runSalmonInventorySync(db: PrismaClient, mode: InventorySy
     return summary;
   } catch (error) {
     const reason = error instanceof StockSourceError || error instanceof StockDemandError || error instanceof InventoryWriteError
-      ? error.message : 'SYNC_FAILED';
+      || error instanceof InventoryReconciliationRequiredError ? error.message : 'SYNC_FAILED';
     await db.statusAuditLog.update({ where: { id: audit.id }, data: { newStatus: writeAttempted ? 'NEEDS_VERIFICATION' : 'BLOCKED',
       metadataJson: JSON.stringify({ mode, sku: stock.sku, reason }) } });
+    if (error instanceof InventoryReconciliationRequiredError) throw error;
     throw new Error(reason);
   }
 }

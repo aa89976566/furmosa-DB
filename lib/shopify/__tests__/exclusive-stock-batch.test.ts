@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EXCLUSIVE_STOCK_TARGETS, runExclusiveStockBatch } from '../exclusive-stock-batch.ts';
+import { InventoryReconciliationRequiredError } from '../salmon-inventory-sync.ts';
 import { loadSalmonStockSource } from '../salmon-stock-source.ts';
 import { readSalmonOrderDemand } from '../salmon-order-demand.ts';
 
@@ -60,4 +61,18 @@ test('bounded batch isolates a blocked SKU, stays sequential and sanitizes failu
   assert.equal(new Set(EXCLUSIVE_STOCK_TARGETS.map(t => t.productId)).size, 10);
   assert.equal(new Set(EXCLUSIVE_STOCK_TARGETS.map(t => t.variantId)).size, 10);
   assert.ok(EXCLUSIVE_STOCK_TARGETS.every(t => t.gramsPerItem === 40 && t.sku.startsWith('QIQI-')));
+});
+
+test('apply batch distinguishes reconciliation holds from unexpected failures', async () => {
+  const run = (async (_db: unknown, mode: string, target: typeof stock) => {
+    assert.equal(mode, 'apply');
+    if (target.sku === EXCLUSIVE_STOCK_TARGETS[0].sku) throw new InventoryReconciliationRequiredError();
+    if (target.sku === EXCLUSIVE_STOCK_TARGETS[1].sku) throw new Error('PREVIOUS_WRITE_REQUIRES_RECONCILIATION');
+    return {};
+  }) as any;
+
+  const result = await runExclusiveStockBatch({} as any, 'apply', { NODE_ENV: 'test' }, run);
+  assert.equal(result.blocked, 2);
+  assert.equal(result.reconciliationRequired, 1);
+  assert.deepEqual(result.results.slice(0, 3).map(row => row.status), ['blocked', 'blocked', 'verified']);
 });
