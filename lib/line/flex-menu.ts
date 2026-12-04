@@ -76,7 +76,7 @@ export async function buildStorePickerMessages(): Promise<LineReplyMessage[]> {
   return [
     {
       type: 'flex',
-      altText: '選擇美容合作店',
+      altText: '選擇合作店家',
       contents: buildJarDialogueBubble({
         spacing: 'md',
         bodyContents: [

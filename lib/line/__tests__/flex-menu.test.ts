@@ -83,6 +83,8 @@ describe('開戶合作店按鈕', () => {
     const raw = JSON.stringify(msgs[0]);
     assert.match(raw, /"type":"postback"/);
     assert.match(raw, /jd=store&c=/);
+    assert.match(raw, /選擇合作店家/);
+    assert.doesNotMatch(raw, /美容合作店/);
     assert.doesNotMatch(raw, /"displayText"/);
   });
 });
