@@ -305,6 +305,10 @@ export function buildShopProductMessages(
 
 export function buildShopProductDetailMessages(product: LineShopProduct): LineReplyMessage[] {
   const description = product.description || '這項商品的完整介紹正在整理中；價格與規格以目前卡片顯示為準。';
+  const variants = product.variants?.length
+    ? product.variants
+    : [{ id: product.variantId, title: product.variantTitle, price: product.price, available: product.available }];
+  const availableVariants = variants.filter((variant) => variant.available).slice(0, 4);
   const summaryContents: Record<string, unknown>[] = [];
   if (product.imageUrl) {
     summaryContents.push({
@@ -357,31 +361,33 @@ export function buildShopProductDetailMessages(product: LineShopProduct): LineRe
             { type: 'text', text: '商品介紹', size: 'xs', color: SITE_MUTED },
             { type: 'text', text: description, size: 'sm', color: SITE_BLUE, wrap: true, maxLines: 5 },
             { type: 'separator', color: SITE_LINE, margin: 'md' },
-            {
-              type: 'box', layout: 'horizontal', alignItems: 'center',
-              contents: [
-                { type: 'text', text: '規格', size: 'xs', color: SITE_MUTED, flex: 0 },
-                { type: 'text', text: product.variantTitle, size: 'sm', color: SITE_BLUE, weight: 'bold', align: 'end', wrap: true },
-              ],
-            },
+            { type: 'text', text: '規格與庫存', size: 'xs', color: SITE_MUTED },
+            ...variants.map((variant) => ({
+              type: 'text' as const,
+              text: `${variant.title} · ${formatPrice(variant.price)} · ${variant.available ? '有貨' : '售完'}`,
+              size: 'sm' as const,
+              color: variant.available ? SITE_BLUE : SITE_MUTED,
+              weight: variant.available ? 'bold' as const : 'regular' as const,
+              wrap: true,
+            })),
           ],
         },
       ],
     },
     footer: {
-      type: 'box', layout: 'horizontal', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
+      type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
       contents: [
+        ...availableVariants.map((variant) => ({
+          type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
+          action: {
+            type: 'postback', label: variants.length === 1 ? '加入購物車' : `${variant.title} ${formatPrice(variant.price)}`,
+            data: `jd=shop_add&variant=${encodeURIComponent(variant.id)}`,
+            displayText: `加入購物車：${product.title} ${variant.title}`,
+          },
+        })),
         {
           type: 'button', style: 'secondary', height: 'sm',
           action: cartAction(),
-        },
-        {
-          type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
-          action: {
-            type: 'postback', label: '加入購物車',
-            data: `jd=shop_add&variant=${encodeURIComponent(product.variantId)}`,
-            displayText: `加入購物車：${product.title}`,
-          },
         },
       ],
     },

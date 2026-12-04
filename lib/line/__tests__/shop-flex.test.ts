@@ -83,9 +83,18 @@ describe('LINE hybrid shopping Flex', () => {
       tags: ['零食'], imageUrl: 'https://cdn.example.com/jiba.jpg',
       variantId: '11', variantTitle: '45g', price: 299, available: true,
       description: '台灣雞胸肉製作，適合日常犒賞。',
+      variants: [
+        { id: '10', title: '30g', price: 199, available: false },
+        { id: '11', title: '45g', price: 299, available: true },
+        { id: '12', title: '100g', price: 499, available: true },
+      ],
     }));
     assert.match(raw, /台灣雞胸肉製作/);
     assert.match(raw, /45g/);
+    assert.match(raw, /30g · NT\$199 · 售完/);
+    assert.match(raw, /100g · NT\$499 · 有貨/);
+    assert.match(raw, /jd=shop_add&amp;variant=12|jd=shop_add&variant=12/);
+    assert.doesNotMatch(raw, /jd=shop_add&amp;variant=10|jd=shop_add&variant=10/);
     assert.match(raw, /jd=shop_add/);
     assert.match(raw, /jd=shop_cart/);
     assert.match(raw, /商品介紹/);

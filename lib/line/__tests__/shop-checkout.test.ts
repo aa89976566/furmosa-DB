@@ -10,6 +10,7 @@ import {
   planLineShopProductAddition,
   resolveLineShopShipping,
   resetLineShopDraftAfterCartEdit,
+  revalidateLineShopDraft,
   shopCartSubtotal,
   updateLineShopCartItems,
 } from '@/lib/line/shop-checkout';
@@ -134,10 +135,18 @@ test('LINE shop cart reply keeps shipping and fee together with postback actions
   assert.match(raw, /尚未下單/);
   assert.match(raw, /jd=shop_checkout/);
   assert.match(raw, /jd=shop_home/);
+  assert.match(raw, /jd=shop_clear/);
   assert.match(raw, /jd=shop_increment(?:&|&amp;)variant=v/);
   assert.match(raw, /jd=shop_decrement(?:&|&amp;)variant=v/);
   assert.match(raw, /jd=shop_remove(?:&|&amp;)variant=v/);
   assert.doesNotMatch(raw, /"type":"message"/);
+});
+
+test('checkout questions always expose a safe route back to the cart', async () => {
+  const { buildLineShopCheckoutPrompt } = await import('@/lib/line/shop-checkout');
+  const raw = JSON.stringify(buildLineShopCheckoutPrompt('1/3 收件人姓名？'));
+  assert.match(raw, /1\/3 收件人姓名/);
+  assert.match(raw, /jd=shop_cancel_checkout/);
 });
 
 test('LINE shop cart shows variant and total quantity on desktop', () => {
@@ -168,4 +177,25 @@ test('LINE shop at threshold uses free home delivery', () => {
   assert.deepEqual(resolveLineShopShipping(LINE_SHOP_FREE_SHIPPING_THRESHOLD), {
     mode: 'home', fee: 0, label: '宅配免運',
   });
+});
+
+test('checkout revalidates variant availability and current Shopify price', () => {
+  const draft = {
+    items: [{ productId: 'p', title: '雞霸', variantId: 'v1', variantTitle: '45g', price: 299, quantity: 2 }],
+  };
+  const changed = revalidateLineShopDraft(draft, [{
+    id: 'p', title: '雞霸', handle: 'jiba', productType: '零食', tags: [], imageUrl: null,
+    variantId: 'v1', variantTitle: '45g', price: 330, available: true,
+    variants: [{ id: 'v1', title: '45g', price: 330, available: true }],
+  }]);
+  assert.equal(changed.status, 'changed');
+  assert.equal(changed.draft.items[0]?.price, 330);
+
+  const unavailable = revalidateLineShopDraft(draft, [{
+    id: 'p', title: '雞霸', handle: 'jiba', productType: '零食', tags: [], imageUrl: null,
+    variantId: 'v1', variantTitle: '45g', price: 299, available: false,
+    variants: [{ id: 'v1', title: '45g', price: 299, available: false }],
+  }]);
+  assert.equal(unavailable.status, 'unavailable');
+  assert.deepEqual(unavailable.unavailableTitles, ['雞霸｜45g']);
 });

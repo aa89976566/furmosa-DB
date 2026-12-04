@@ -12,6 +12,14 @@ export type LineShopProduct = {
   price: number;
   available: boolean;
   description?: string;
+  variants?: LineShopVariant[];
+};
+
+export type LineShopVariant = {
+  id: string;
+  title: string;
+  price: number;
+  available: boolean;
 };
 
 type ShopifyProductJson = {
@@ -65,6 +73,16 @@ export function normalizeShopifyProducts(
   payload: ShopifyProductsResponse,
 ): LineShopProduct[] {
   return (payload.products ?? []).flatMap((product) => {
+    const variants = (product.variants ?? []).flatMap((entry) => {
+      const price = Number(entry.price ?? 0);
+      if (!entry.id || !Number.isFinite(price) || price < 0) return [];
+      return [{
+        id: String(entry.id),
+        title: entry.title?.trim() || '單一規格',
+        price,
+        available: entry.available !== false,
+      } satisfies LineShopVariant];
+    });
     const variant = firstAvailableVariant(product);
     if (!product.handle || !variant?.id) return [];
     const price = Number(variant.price ?? 0);
@@ -82,9 +100,27 @@ export function normalizeShopifyProducts(
         price,
         available: variant.available !== false,
         description: plainDescription(product.body_html),
+        variants,
       } satisfies LineShopProduct,
     ];
   });
+}
+
+export function selectLineShopVariant(
+  product: LineShopProduct,
+  variantId: string,
+): LineShopProduct | null {
+  const variant = product.variants?.find((entry) => entry.id === variantId);
+  if (!variant) {
+    return product.variantId === variantId ? product : null;
+  }
+  return {
+    ...product,
+    variantId: variant.id,
+    variantTitle: variant.title,
+    price: variant.price,
+    available: variant.available,
+  };
 }
 
 export function productMatchesCategory(

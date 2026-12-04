@@ -56,6 +56,7 @@ import {
   addLineShopItem,
   buildLineShopCartMessages,
   getLineShopCart,
+  resetLineShopCheckout,
   startLineShopCheckout,
   updateLineShopItem,
 } from '@/lib/line/shop-checkout';
@@ -206,7 +207,8 @@ export async function handleLinePostback(
     const variantId = params.get('variant') ?? '';
     try {
       const products = await listLineShopProducts('all', { limit: 100 });
-      const product = products.find((entry) => entry.variantId === variantId);
+      const product = products.find((entry) =>
+        entry.variantId === variantId || entry.variants?.some((variant) => variant.id === variantId));
       if (!product) {
         await replyLineMessage(replyToken, buildShopHomeMessages());
         return;
@@ -230,7 +232,7 @@ export async function handleLinePostback(
     try {
       const result = await addLineShopItem(lineUserId, variantId);
       if (!result.ok) {
-        await replyLineMessage(replyToken, buildShopHomeMessages());
+        await replyLineText(replyToken, result.error);
         return;
       }
       if (result.status === 'locked') {
@@ -254,6 +256,15 @@ export async function handleLinePostback(
     const result = await updateLineShopItem(lineUserId, variantId, operation);
     if (result.status === 'locked') {
       await replyLineText(replyToken, `訂單 ${result.draft.orderNumber} 已建立，請先回覆轉帳帳號末 5 碼。購物車沒有變更。`);
+      return;
+    }
+    await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));
+    return;
+  }
+  if (action === 'shop_cancel_checkout' || action === 'shop_clear') {
+    const result = await resetLineShopCheckout(lineUserId, { clearItems: action === 'shop_clear' });
+    if (result.status === 'locked') {
+      await replyLineText(replyToken, `訂單 ${result.draft.orderNumber} 已建立，請先回覆轉帳帳號末 5 碼。`);
       return;
     }
     await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));
