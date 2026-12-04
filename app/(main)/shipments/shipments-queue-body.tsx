@@ -83,6 +83,7 @@ const shipmentInclude = {
     select: {
       id: true,
       orderNumber: true,
+      total: true,
       orderedAt: true,
       source: true,
       externalOrderName: true,
@@ -247,6 +248,7 @@ function toQueueRow(
       ? {
           id: s.order.id,
           orderNumber: s.order.orderNumber,
+          total: Number(s.order.total),
           orderedAt: s.order.orderedAt.toISOString(),
           displayOrderNumber: displayOrderNumber(s.order),
           omsStatus: s.order.omsStatus,

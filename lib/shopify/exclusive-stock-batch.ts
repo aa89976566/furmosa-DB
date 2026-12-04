@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { runExclusiveInventorySync, type InventorySyncMode } from './salmon-inventory-sync.ts';
+import { InventoryReconciliationRequiredError, runExclusiveInventorySync, type InventorySyncMode } from './salmon-inventory-sync.ts';
 import type { StockTarget } from './salmon-stock-source.ts';
 
 // Verified HQ tiers and Shopify identities, 2026-11-17. Never auto-enrol a product by name or category.
@@ -21,14 +21,16 @@ export const EXCLUSIVE_STOCK_TARGETS: readonly StockTarget[] = [
 export async function runExclusiveStockBatch(db: PrismaClient, mode: InventorySyncMode,
   env: NodeJS.ProcessEnv = process.env, run = runExclusiveInventorySync) {
   const results: { sku: string; status: 'verified' | 'inspected' | 'blocked' }[] = [];
+  let reconciliationRequired = 0;
   for (const target of EXCLUSIVE_STOCK_TARGETS) {
     try {
       await run(db, mode, target, env);
       results.push({ sku: target.sku, status: mode === 'apply' ? 'verified' : 'inspected' });
-    } catch {
+    } catch (error) {
+      if (error instanceof InventoryReconciliationRequiredError) reconciliationRequired++;
       // Per-product audit contains a sanitized reason. Never print remote errors, tokens or order snapshots.
       results.push({ sku: target.sku, status: 'blocked' });
     }
   }
-  return { mode, results, blocked: results.filter(row => row.status === 'blocked').length };
+  return { mode, results, reconciliationRequired, blocked: results.filter(row => row.status === 'blocked').length };
 }

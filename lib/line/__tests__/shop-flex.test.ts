@@ -9,15 +9,36 @@ import {
 } from '../shop-flex';
 
 describe('LINE hybrid shopping Flex', () => {
-  it('starts with a desktop-safe Flex category picker and keeps mobile quick replies', () => {
+  it('shows a compact button menu with a single in-card shortcut for the cart', () => {
     const raw = JSON.stringify(buildShopHomeMessages());
-    assert.match(raw, /想幫毛孩找哪一種/);
+    assert.ok(raw.indexOf('聖誕禮盒', raw.indexOf('contents')) < raw.indexOf('本週優惠'));
     assert.match(raw, /"type":"flex"/);
-    assert.match(raw, /quickReply/);
-    assert.match(raw, /jd=shop_category&amp;category=treats|jd=shop_category&category=treats/);
+    const quickReplies = JSON.parse(raw)[0].quickReply.items.map((item: { action: { data: string } }) => item.action.data);
+    assert.ok(quickReplies.includes('jd=shop_cart'));
+    assert.ok(quickReplies.includes('jd=shop_category&category=snacks'));
+    assert.ok(quickReplies.includes('jd=shop_category&category=care'));
+    assert.ok(!quickReplies.includes('jd=shop_category&category=lifestyle'));
+    assert.doesNotMatch(raw, /"type":"image"|優惠選購|日常與送禮/);
+    assert.equal([...raw.matchAll(/#FFD54A/g)].length, 1);
+    assert.match(raw, /5 包 9 折/);
+    assert.match(raw, /百元以下/);
+    assert.equal([...JSON.stringify(JSON.parse(raw)[0].contents).matchAll(/jd=shop_cart/g)].length, 1);
+    assert.match(raw, /jd=shop_category&category=budget/);
+    assert.match(raw, /jd=shop_weekly/);
+    assert.match(raw, /jd=shop_category&category=snacks/);
+    assert.match(raw, /jd=shop_category&category=christmas/);
+    assert.match(raw, /jd=shop_support/);
+    assert.match(raw, /任選 5 包 9 折|團購專區/);
+    assert.doesNotMatch(raw, /按毛孩找|"label":"(?:狗狗|貓咪|小動物)"/);
     assert.match(raw, /jd=shop_cart/);
     assert.doesNotMatch(raw, /bark-sniff-shopping-hero-v1\.jpg/);
     assert.doesNotMatch(raw, /"type":"message"/);
+  });
+
+  it('uses the LINE Flex box height field for all shopping menu buttons', () => {
+    const raw = JSON.stringify(buildShopHomeMessages());
+    assert.doesNotMatch(raw, /"minHeight":/);
+    assert.equal([...raw.matchAll(/"height":"40px"/g)].length, 13);
   });
 
   it('keeps the legacy hero builder available for rollback', () => {
@@ -30,11 +51,12 @@ describe('LINE hybrid shopping Flex', () => {
     const messages = buildShopProductMessages('treats', [{
       id: '1', title: '牛肉凍乾', handle: 'beef-freeze-dried', productType: '寵物零食',
       tags: ['凍乾'], imageUrl: 'https://cdn.example.com/beef.jpg', variantId: '11',
-      variantTitle: '100g', price: 359, available: true,
+      variantTitle: '100g', price: 359, available: true, description: '牛肉凍乾，口感酥脆。',
     }]);
     const raw = JSON.stringify(messages);
     assert.match(raw, /carousel/);
     assert.match(raw, /beef\.jpg/);
+    assert.match(raw, /牛肉凍乾，口感酥脆。/);
     assert.match(raw, /NT\$359/);
     assert.match(raw, /看商品介紹/);
     assert.match(raw, /加入購物車/);
@@ -46,8 +68,29 @@ describe('LINE hybrid shopping Flex', () => {
     assert.match(raw, /"style":"primary"/);
     assert.match(raw, /"style":"secondary"/);
     assert.doesNotMatch(raw, /100g/);
-    assert.match(raw, /jd=shop_category&amp;category=treats|jd=shop_category&category=treats/);
+    assert.match(raw, /jd=shop_category&category=snacks/);
     assert.doesNotMatch(raw, /"type":"message"/);
+  });
+
+  it('shows one photo and description per featured product with in-chat detail and cart actions', () => {
+    const products = [
+      { id: '1', title: '三寶同行組合', handle: 'bundle-06-04-2026', imageUrl: 'https://cdn.example.com/bundle.jpg', description: '三種零食一次試。' },
+      { id: '2', title: '雞霸', handle: 'chicken-fillet', imageUrl: 'https://cdn.example.com/chicken.jpg', description: '雞胸肉製成的肉乾。' },
+    ].map(product => ({ ...product, productType: '零食', tags: [], variantId: product.id,
+      variantTitle: '單一規格', price: 359, available: true }));
+    const raw = JSON.stringify(buildShopProductMessages('weekly', products));
+    const cards = JSON.parse(raw)[0].contents.contents;
+    assert.equal(cards.length, 3);
+    for (const [index, product] of products.entries()) {
+      assert.equal(cards[index].hero.url, product.imageUrl);
+      assert.ok(cards[index].body.contents.some((component: { text?: string }) => component.text === product.description));
+      assert.deepEqual(cards[index].footer.contents.map((button: { action: { data: string } }) => button.action.data), [
+        `jd=shop_product&variant=${product.variantId}&category=weekly`,
+        `jd=shop_add&variant=${product.variantId}&category=weekly`,
+      ]);
+      assert.equal(cards[index].hero.action.type, 'postback');
+    }
+    assert.doesNotMatch(raw, /"type":"uri"/);
   });
 
   it('shows five products and a LINE-native more card', () => {
@@ -83,10 +126,10 @@ describe('LINE hybrid shopping Flex', () => {
       tags: ['零食'], imageUrl: 'https://cdn.example.com/jiba.jpg',
       variantId: '11', variantTitle: '45g', price: 299, available: true,
       description: '台灣雞胸肉製作，適合日常犒賞。',
-    }));
+    }, 'chicken'));
     assert.match(raw, /台灣雞胸肉製作/);
     assert.match(raw, /45g/);
-    assert.match(raw, /jd=shop_add/);
+    assert.match(raw, /jd=shop_add&variant=11&category=chicken/);
     assert.match(raw, /jd=shop_cart/);
     assert.match(raw, /商品介紹/);
     assert.match(raw, /查看購物車/);

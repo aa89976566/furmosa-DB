@@ -106,26 +106,26 @@ describe('垂直按鈕選單', () => {
 });
 
 describe('換罐計劃選單', () => {
-  const baseIds = [
+  const guestIds = [
     'jar_explain_intro',
     'jar_reg',
-    'jar_enter',
-    'jar_member',
-    'redeem_coupon',
+    'jar_stores',
     'jar_faq',
   ];
 
-  it('未開戶：固定六鍵，換罐介紹 highlight', () => {
+  it('未開戶：只顯示可用入口，換罐介紹 highlight', () => {
     const hub = buildJarHubItems(false);
     const ids = hub.items.map((i) => i.id);
-    assert.deepEqual(ids, baseIds);
+    assert.deepEqual(ids, guestIds);
     assert.equal(hub.primaryId, 'jar_explain_intro');
     assert.deepEqual(
       hub.items.map((i) => i.label),
-      ['什麼是換罐計劃？', '幫毛孩開戶', '輸入序號', '我的會員與紀錄', '點數換折價', '毛爸媽常問'],
+      ['什麼是換罐計劃？', '幫毛孩開戶', '查看合作店', '毛爸媽常問'],
     );
     assert.ok(!ids.includes('jar_explain'));
-    assert.ok(!ids.includes('jar_stores'));
+    assert.ok(!ids.includes('jar_enter'));
+    assert.ok(!ids.includes('jar_member'));
+    assert.ok(!ids.includes('redeem_coupon'));
   });
 
   it('已開戶：不再顯示開戶，直接保留會員與換罐功能', () => {
@@ -136,6 +136,7 @@ describe('換罐計劃選單', () => {
       'jar_enter',
       'jar_member',
       'redeem_coupon',
+      'jar_stores',
       'jar_faq',
     ]);
     assert.equal(hub.primaryId, 'jar_explain_intro');
@@ -161,6 +162,7 @@ describe('換罐計劃選單', () => {
         'jar_enter',
         'jar_member',
         'redeem_coupon',
+        'jar_stores',
         'jar_faq',
       ],
     );
@@ -190,16 +192,16 @@ describe('換罐計劃選單', () => {
     assert.equal(guest[0]?.type, 'flex');
     const flex = flexFrom(guest);
     assert.equal(flex.contents.type, 'bubble');
-    // 測試環境通常未設 LINE_LIFF_ID_REFILL → 六鍵；有設則七鍵含「線上預購換罐」
+    // 未開戶只保留說明、開戶、合作店與常見問題。
     const raw = JSON.stringify(flex.contents);
-    const hasRefillEnv = Boolean(process.env.LINE_LIFF_ID_REFILL?.trim());
     assert.equal(countButtons(flex), 0);
     assert.match(raw, /什麼是換罐計劃？/);
     assert.match(raw, /幫毛孩開戶/);
     assert.match(raw, /毛爸媽常問/);
-    assert.match(raw, /我的會員與紀錄/);
-    assert.match(raw, /點數換折價/);
-    assert.match(raw, /輸入序號/);
+    assert.match(raw, /查看合作店/);
+    assert.doesNotMatch(raw, /我的會員與紀錄/);
+    assert.doesNotMatch(raw, /點數換折價/);
+    assert.doesNotMatch(raw, /輸入序號/);
     assert.match(raw, /空罐先別丟/);
     assert.match(raw, /換罐計畫/);
     assert.match(raw, /從這裡開始/);
@@ -212,10 +214,8 @@ describe('換罐計劃選單', () => {
     assert.doesNotMatch(raw, /先別急著問客服/);
     assert.doesNotMatch(raw, /吃完別丟/);
     assert.match(raw, /"backgroundColor":"#2F6FBB"/);
-    if (hasRefillEnv) {
-      assert.match(raw, /線上預購換罐/);
-      assert.match(raw, /liff\.line\.me/);
-    }
+    assert.doesNotMatch(raw, /線上預購換罐/);
+    assert.doesNotMatch(raw, /liff\.line\.me/);
     assert.doesNotMatch(raw, /點下面按鈕/);
     assert.doesNotMatch(raw, /"type":"button"/);
     assert.match(raw, /"type":"message"/);

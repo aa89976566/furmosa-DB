@@ -35,15 +35,22 @@ test('LINE shop cart reply keeps shipping and fee together with postback actions
   const raw = JSON.stringify(buildLineShopCartMessages({
     items: [{
       productId: 'p', title: '雞霸', variantId: 'v', variantTitle: '單一規格',
-      price: 330, quantity: 1,
+      price: 330, quantity: 1, imageUrl: 'https://example.test/chicken.jpg',
     }],
   }));
-  assert.match(raw, /7-ELEVEN 取貨，運費 NT\$60/);
+  assert.match(raw, /7-ELEVEN 取貨運費/);
+  assert.match(raw, /NT\$60/);
+  assert.match(raw, /應付總額/);
+  assert.match(raw, /NT\$390/);
+  assert.match(raw, /chicken\.jpg/);
+  assert.match(raw, /jd=shop_cart_qty&variant=v&from=1&to=0&page=1/);
+  assert.match(raw, /jd=shop_cart_qty&variant=v&from=1&to=2&page=1/);
   assert.match(raw, /再買 NT\$869/);
   assert.match(raw, /"type":"flex"/);
-  assert.match(raw, /尚未下單/);
+  assert.match(raw, /確認金額，繼續結帳/);
   assert.match(raw, /jd=shop_checkout/);
-  assert.match(raw, /jd=shop_home/);
+  assert.match(raw, /jd=shop_browse/);
+  assert.match(raw, /jd=shop_support/);
   assert.doesNotMatch(raw, /"type":"message"/);
 });
 
@@ -54,7 +61,9 @@ test('LINE shop cart shows variant and total quantity on desktop', () => {
       price: 299, quantity: 2,
     }],
   }));
-  assert.match(raw, /雞霸｜45g × 2/);
+  assert.match(raw, /雞霸｜45g/);
+  assert.match(raw, /"text":"2"/);
+  assert.match(raw, /"width":"36px","height":"36px"/);
   assert.match(raw, /購物車 2 件｜小計 NT\$598/);
 });
 
@@ -75,4 +84,54 @@ test('LINE shop at threshold uses free home delivery', () => {
   assert.deepEqual(resolveLineShopShipping(LINE_SHOP_FREE_SHIPPING_THRESHOLD), {
     mode: 'home', fee: 0, label: '宅配免運',
   });
+});
+
+test('a reopened LINE cart shows the saved checkout step and a persistent button', () => {
+  const [message] = buildLineShopCartMessages({
+    items: [{
+      productId: 'p', title: '雞霸', variantId: 'v', variantTitle: '45g',
+      price: 299, quantity: 2,
+    }],
+    recipientName: '陳小安',
+    phone: '0900000000',
+  }, 'ASK_DESTINATION');
+  assert.equal(message.type, 'flex');
+  const raw = JSON.stringify(message.type === 'flex' && message.contents);
+  assert.match(raw, /繼續結帳/);
+  assert.match(raw, /選 7-ELEVEN 取貨門市/);
+  assert.match(raw, /應付總額/);
+  assert.match(raw, /NT\$658/);
+  assert.match(raw, /jd=shop_checkout/);
+  assert.doesNotMatch(raw, /陳小安|0900000000/);
+});
+
+test('LINE cart paginates item controls while keeping the full cart total', () => {
+  const items = Array.from({ length: 6 }, (_, index) => ({
+    productId: 'p', title: `商品 #${index + 1}`, variantId: String(index + 1), variantTitle: '單一規格',
+    price: 299, quantity: 1,
+  }));
+  const first = JSON.stringify(buildLineShopCartMessages({ items }));
+  const last = JSON.stringify(buildLineShopCartMessages({ items }, undefined, 2));
+  assert.doesNotMatch(first, /商品 #6/);
+  assert.match(first, /jd=shop_cart&page=2/);
+  assert.match(last, /商品 #6/);
+  assert.match(last, /NT\$1,794/);
+  assert.match(last, /已享宅配免運/);
+});
+
+test('a submitted LINE order only offers payment details and no quantity controls', () => {
+  const raw = JSON.stringify(buildLineShopCartMessages({
+    orderId: 'confirmed-order',
+    items: [{ productId: 'p', title: '雞霸', variantId: '1', variantTitle: '單一規格', price: 299, quantity: 1 }],
+  }, 'ASK_LAST5'));
+  assert.match(raw, /查看付款資訊/);
+  assert.doesNotMatch(raw, /shop_cart_qty/);
+});
+
+test('LINE cart avoids repeating a variant already present in its title', () => {
+  const raw = JSON.stringify(buildLineShopCartMessages({
+    items: [{ productId: 'p', title: '濕紙巾 80 抽單包', variantId: '1', variantTitle: '80 抽單包', price: 49, quantity: 1 }],
+  }));
+  assert.match(raw, /"text":"濕紙巾 80 抽單包"/);
+  assert.doesNotMatch(raw, /單包｜80/);
 });

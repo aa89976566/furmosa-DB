@@ -56,6 +56,7 @@ export type ShipmentQueueRow = {
   order: {
     id: string;
     orderNumber: string;
+    total: number;
     orderedAt: string;
     displayOrderNumber: string;
     omsStatus: OmsStatus | null;
@@ -293,6 +294,25 @@ function ShipmentOrderTime({ orderedAt }: { orderedAt?: string }) {
   );
 }
 
+const orderTotalFormatter = new Intl.NumberFormat('zh-TW', {
+  style: 'currency',
+  currency: 'TWD',
+  maximumFractionDigits: 2,
+});
+
+function ShipmentOrderTotal({ order }: { order: ShipmentQueueRow['order'] }) {
+  if (!order) return null;
+
+  return (
+    <p className="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-xs">
+      <span className="text-muted-foreground">訂單總額</span>
+      <span className="font-semibold tabular-nums text-foreground">
+        {orderTotalFormatter.format(order.total)}
+      </span>
+    </p>
+  );
+}
+
 function ShipmentQueueCard({
   view,
   variant,
@@ -362,6 +382,7 @@ function ShipmentQueueCard({
             ) : null}
           </div>
           <p className="mt-1 text-sm font-medium text-foreground">{partyLabel}</p>
+          <ShipmentOrderTotal order={shipment.order} />
           <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
             出貨單 {shortNumber}
           </p>
@@ -507,6 +528,7 @@ export function ShipmentQueueTable({
                       {orderLabel}
                     </span>
                     <p className="mt-1 text-sm font-medium text-foreground">{partyLabel}</p>
+                    <ShipmentOrderTotal order={shipment.order} />
                     <div className="mt-1 flex flex-wrap items-center gap-1">
                       <Badge variant="outline" className="h-4 px-1 text-[9px] font-normal">
                         {shipmentDisplayKindLabel[shipment.displayKind]}

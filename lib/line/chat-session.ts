@@ -1,3 +1,4 @@
+import type { LineShopListing } from '@/lib/line/shop-catalog';
 import { prisma } from '@/lib/prisma';
 
 export type RegisterResumeAfter = 'enter_code';
@@ -31,15 +32,19 @@ export type LineShopCartItem = {
   price: number;
   quantity: number;
   imageUrl?: string | null;
+  category?: LineShopListing;
 };
 
 export type LineShopDraft = {
   items: LineShopCartItem[];
   checkoutKey?: string;
+  checkoutHintStep?: string;
+  editingCheckoutField?: 'name' | 'phone' | 'destination';
   shippingMode?: 'home' | '711';
   recipientName?: string;
   phone?: string;
   addressOrStore?: string;
+  storeId?: string;
   orderId?: string;
   orderNumber?: string;
 };
