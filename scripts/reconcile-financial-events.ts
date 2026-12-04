@@ -3,6 +3,7 @@
  *
  * 用法：npx tsx scripts/reconcile-financial-events.ts
  * 嚴格模式：npx tsx scripts/reconcile-financial-events.ts --strict
+ * 需設定：FINANCIAL_LEDGER_CUTOVER_AT（含時區的 ISO 8601）
  *
  * 本工具永遠不套用 migration、不回填、不修正資料。
  */
@@ -12,6 +13,7 @@ import {
   type FinancialEventFact,
   type FinancialSourceFact,
 } from '../lib/finance/reconcile-financial-events';
+import { parseFinancialLedgerCutover } from '../lib/finance/financial-ledger-cutover';
 
 const prisma = new PrismaClient();
 
@@ -37,6 +39,8 @@ async function main() {
     return;
   }
 
+  const cutoverAt = parseFinancialLedgerCutover(process.env.FINANCIAL_LEDGER_CUTOVER_AT);
+
   const sourceRows = await prisma.$queryRaw<Array<{
     sourceKind: string;
     sourceId: string;
@@ -51,6 +55,7 @@ async function main() {
     FROM "Order"
     WHERE "source" = 'line'
       AND "paymentStatus" = 'paid'
+      AND "paid_at" >= ${cutoverAt}
 
     UNION ALL
 
@@ -63,6 +68,7 @@ async function main() {
     INNER JOIN "payment_orders" p
       ON p."refill_order_id" = r."id"
       AND p."status" = 'paid'
+      AND p."paid_at" >= ${cutoverAt}
     WHERE r."status" <> 'cancelled'
     GROUP BY r."id", r."merchant_id"
   `;
@@ -84,6 +90,7 @@ async function main() {
       "idempotency_key"::text AS "idempotencyKey"
     FROM "financial_events"
     WHERE "event_type" = 'payment_confirmed'
+      AND "occurred_at" >= ${cutoverAt}
   `;
 
   const report = reconcileFinancialEvents({
@@ -99,6 +106,7 @@ async function main() {
     readOnly: true,
     ledgerTablePresent,
     migrationRequired: false,
+    cutoverAt: cutoverAt.toISOString(),
     generatedAt: new Date().toISOString(),
     ...report,
   }, null, 2));
