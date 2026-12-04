@@ -190,33 +190,63 @@ export function shoppingNavigationRows(fromShopHome = false) {
   ];
 }
 
+const SHOP_HOME_INK = '#222019';
+const SHOP_HOME_YELLOW = '#FFD54A';
+function shopHomeButton(action: Record<string, unknown> & { label: string }, treatment: 'outline' | 'primary' | 'link' = 'outline') {
+  return {
+    type: 'box', layout: 'vertical', justifyContent: 'center',
+    backgroundColor: treatment === 'primary' ? SHOP_HOME_YELLOW : '#FFFFFF',
+    ...(treatment === 'outline' ? { borderWidth: '1px', borderColor: SITE_LINE } : {}),
+    cornerRadius: '8px', paddingAll: '8px', minHeight: '40px', action,
+    contents: [{ type: 'text', text: action.label, size: 'sm', weight: 'bold', align: 'center', color: SHOP_HOME_INK, wrap: true }],
+  };
+}
+
 export function buildShopHomeMessages(): LineReplyMessage[] {
+  const christmas = websiteButton('聖誕禮盒', `/products/${encodeURIComponent('汪喵大盜-大盜聖誕派對禮')}`).action;
   return [{
     type: 'flex',
     altText: '匠寵線上購物｜聖誕禮盒、優惠、日常選物',
     contents: {
       type: 'bubble', size: 'mega',
-      styles: { body: { backgroundColor: SITE_PAPER }, footer: { backgroundColor: SITE_PAPER } },
+      styles: { body: { backgroundColor: '#FFFFFF' }, footer: { backgroundColor: '#FFFFFF', separator: true, separatorColor: SITE_LINE } },
       body: {
-        type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '18px',
+        type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '14px',
         contents: [
-          websiteButton('聖誕禮盒', `/products/${encodeURIComponent('汪喵大盜-大盜聖誕派對禮')}`, 'primary'),
-          { type: 'text', text: '優惠選購', size: 'lg', weight: 'bold', color: SITE_BLUE },
-          shopButtonRow(shopPostbackButton('本週優惠', 'shop_weekly'), websiteButton('雞霸專區', '/products/chicken-fillet')),
-          shopButtonRow(collectionButton('任選 5 包 9 折', '零食任選-5-包-9-折'), categoryButton('budget', 'NT$100 以下')),
-          collectionButton('團購專區', '團購優惠'),
-          { type: 'separator', color: SITE_LINE },
-          { type: 'text', text: '日常與送禮', size: 'lg', weight: 'bold', color: SITE_BLUE },
-          shopButtonRow(collectionButton('寵物零食', '寵物零食與凍乾'), collectionButton('清潔與照顧', '寵物清潔與洗護')),
-          collectionButton('送禮與訂製', '特殊與客製商品'),
+          { type: 'text', text: '匠寵線上購物', size: 'lg', weight: 'bold', color: SHOP_HOME_INK },
+          shopHomeButton(christmas, 'primary'),
+          shopButtonRow(
+            shopHomeButton(shopPostbackButton('本週優惠', 'shop_weekly').action),
+            shopHomeButton(websiteButton('雞霸專區', '/products/chicken-fillet').action),
+          ),
+          shopButtonRow(
+            shopHomeButton(collectionButton('5 包 9 折', '零食任選-5-包-9-折').action),
+            shopHomeButton(categoryButton('budget', '百元以下').action),
+          ),
+          shopButtonRow(
+            shopHomeButton(collectionButton('團購專區', '團購優惠').action),
+            shopHomeButton(collectionButton('寵物零食', '寵物零食與凍乾').action),
+          ),
+          shopButtonRow(
+            shopHomeButton(collectionButton('清潔與照顧', '寵物清潔與洗護').action),
+            shopHomeButton(collectionButton('送禮與訂製', '特殊與客製商品').action),
+          ),
         ],
       },
       footer: {
-        type: 'box', layout: 'vertical', paddingAll: '18px', paddingTop: '0px',
-        contents: shoppingNavigationRows(true),
+        type: 'box', layout: 'vertical', paddingAll: '6px',
+        contents: [
+          shopButtonRow(
+            shopHomeButton(shopPostbackButton('購物車', 'shop_cart').action, 'link'),
+            shopHomeButton(shopPostbackButton('繼續逛街', 'shop_category&category=all').action, 'link'),
+          ),
+          shopButtonRow(
+            shopHomeButton(websiteButton('進入官網').action, 'link'),
+            shopHomeButton(shopPostbackButton('聯繫客服', 'shop_support').action, 'link'),
+          ),
+        ],
       },
     },
-    quickReply: { items: [cartQuickReply()] },
   }];
 }
 
