@@ -21,6 +21,7 @@ import {
   buildComicGroomingMessages,
   buildComicHomeMessages,
   buildComicRoamMessages,
+  buildComicJarMessages,
 } from '../comic-menu';
 
 function flexFrom(msgs: { type: string }[]) {
@@ -166,6 +167,18 @@ describe('換罐計劃選單', () => {
         'jar_faq',
       ],
     );
+  });
+
+  it('Rich Menu 換罐計劃依會員狀態顯示正確入口', () => {
+    const guestRaw = JSON.stringify(flexFrom(buildComicJarMessages(false)).contents);
+    assert.match(guestRaw, /幫毛孩開戶/);
+    assert.doesNotMatch(guestRaw, /我的會員與紀錄/);
+    assert.doesNotMatch(guestRaw, /輸入序號/);
+
+    const memberRaw = JSON.stringify(flexFrom(buildComicJarMessages(true)).contents);
+    assert.match(memberRaw, /我的會員與紀錄/);
+    assert.match(memberRaw, /輸入序號/);
+    assert.doesNotMatch(memberRaw, /幫毛孩開戶/);
   });
 
   it('有註冊 LIFF URL 時，幫毛孩開戶直接打開新版視窗', () => {
