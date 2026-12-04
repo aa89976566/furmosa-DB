@@ -208,27 +208,14 @@ export async function loadMerchantRefillDashboard(
   });
   if (!store) return { ...empty, storeName: storeAccess.storeName };
 
-  const customerStoreKeys = [store.id, store.slug, storeAccess.merchantCode];
-  const customerFallback: Prisma.JarCodeWhereInput = {
-    returnedMerchantId: null,
-    issuedMerchantId: null,
-    redeemedByCustomer: {
-      is: {
-        OR: [
-          { storeId: { in: customerStoreKeys } },
-          { signupStore: { in: customerStoreKeys } },
-          { storeName: { equals: store.name, mode: 'insensitive' } },
-        ],
-      },
-    },
-  };
+  // 店家可見性只採實際發出／回收店家。會員開戶或綁定店家不能推定
+  // 交易發生地，否則會把跨店領取的序號錯列到原開戶店。
   const where: Prisma.JarCodeWhereInput = {
     status: 'used',
     redeemedAt: { not: null },
     OR: [
       { returnedMerchantId: merchantId },
       { issuedMerchantId: merchantId },
-      customerFallback,
     ],
   };
   const now = new Date();
