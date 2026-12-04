@@ -212,6 +212,10 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
 
   if (order.omsStatus) {
     const sourceItems = sourceView?.items ?? [];
+    const currency = sourceView?.currency || 'TWD';
+    const orderTotal = sourceView?.total || String(order.total);
+    const displayAmount = (amount: string | null | undefined) =>
+      amount == null || amount === '' ? '待確認' : `${currency === 'TWD' ? 'NT$' : currency} ${amount}`;
     const sourceItemCount = sourceItems.length;
     const sourceQuantity = sourceItems.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
     const customerName = order.customer?.name || sourceView?.recipient || recipientName || '待補資料';
@@ -234,7 +238,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
             <p className="mt-2 text-sm text-muted-foreground">{formatDateTime(order.orderedAt)} · {order.paymentStatus === 'paid' ? '已付款' : '付款待確認'}</p>
           </div>
           <div className="sm:text-right">
-            <p className="text-2xl font-semibold tabular-nums">{formatCurrency(Number(sourceView?.total ?? order.total))}</p>
+            <p className="text-2xl font-semibold tabular-nums">{displayAmount(orderTotal)}</p>
             <p className={cn('mt-1 text-sm font-semibold', omsTask.tone === 'danger' ? 'text-[hsl(var(--coral))]' : 'text-muted-foreground')}>{omsTask.label}</p>
           </div>
         </section>
@@ -261,11 +265,20 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
                     <div className="min-w-0"><p className="font-semibold">{item.title}</p><p className="mt-1 text-xs text-muted-foreground">{item.variantTitle || '規格待確認'}</p></div>
                     <div className="flex shrink-0 flex-col items-end gap-2"><span className="text-lg font-semibold tabular-nums">× {item.quantity ?? '—'}</span>{!order.deletedAt && !order.archivedAt && order.status !== 'cancelled' && ['NEW', 'REVIEW', 'READY'].includes(order.omsStatus ?? '') && !order.shipments.some(s => s.status !== 'cancelled') ? <HqAdjustmentTrigger orderId={order.id} index={index} variant={item.title.includes('雞排加蠟')} /> : null}</div>
                   </div>
+                  <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
+                    <div className="flex gap-1"><dt className="text-muted-foreground">單價</dt><dd>{displayAmount(item.price)}</dd></div>
+                    <div className="flex gap-1"><dt className="text-muted-foreground">品項小計（折扣前）</dt><dd className="font-medium">{displayAmount(item.lineTotal)}</dd></div>
+                  </dl>
                   <details className="mt-2 text-xs text-muted-foreground"><summary className="w-fit cursor-pointer py-1">商品詳情</summary><p className="py-2">SKU：{item.sku || '待確認'}</p>                  {sourceName ? <div className="mt-3 inline-flex flex-wrap items-center gap-2 rounded-lg bg-primary/[0.08] px-3 py-2 text-sm text-primary"><Package className="h-4 w-4" aria-hidden="true" /><span className="text-xs opacity-70">貨源</span>{productSource ? <Link href={`/vendors/${productSource.vendorId}`} className="font-semibold underline underline-offset-4">{sourceName}</Link> : knownSource ? <a href={knownSource.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-4">{sourceName} ↗</a> : <span className="font-semibold">{sourceName}</span>}</div> : null}</details>
                   {item.giftCard ? <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950"><p className="font-semibold">贈禮小卡</p><p className="mt-1">收禮毛友：{item.giftCard.recipient || '待補'}</p><p className="mt-1 whitespace-pre-wrap break-words">{item.giftCard.message || '小卡內容待補'}</p></div> : null}
                 </li>;
               })}
               </ul>
+              <dl className="space-y-2 border-t bg-muted/30 px-4 py-4 text-sm tabular-nums">
+                <div className="flex justify-between gap-3"><dt className="text-muted-foreground">商品小計</dt><dd>{displayAmount(sourceView?.subtotal)}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-muted-foreground">運費</dt><dd>{displayAmount(sourceView?.shippingFee)}</dd></div>
+                <div className="flex justify-between gap-3 border-t pt-2 text-base font-semibold"><dt>訂單總額</dt><dd>{displayAmount(orderTotal)}</dd></div>
+              </dl>
               {order.shipments.some(s => s.status !== 'cancelled') ? <p className="border-t px-5 py-3 text-sm text-muted-foreground">已有出貨單，商品調整需先處理既有出貨單。</p> : null}
               {order.status === 'cancelled' ? <p className="border-t bg-muted/30 px-5 py-3 text-sm text-muted-foreground">已取消訂單不會進入揀貨與出貨清單。</p> : null}
             </section>
