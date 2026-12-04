@@ -4,7 +4,6 @@ import {
   buildLegacyShopHomeMessages,
   buildShopFallbackMessages,
   buildShopHomeMessages,
-  buildShopWeeklyMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
 } from '../shop-flex';
@@ -38,12 +37,6 @@ describe('LINE hybrid shopping Flex', () => {
     assert.equal([...raw.matchAll(/"height":"40px"/g)].length, 13);
   });
 
-  it('links the featured offers to the two homepage draft products', () => {
-    const raw = JSON.stringify(buildShopWeeklyMessages());
-    assert.match(raw, /https:\/\/furmosa.com\/products\/bundle-06-04-2026/);
-    assert.match(raw, /毛孩海陸三鮮凍乾組/);
-  });
-
   it('keeps the legacy hero builder available for rollback', () => {
     const raw = JSON.stringify(buildLegacyShopHomeMessages());
     assert.match(raw, /bark-sniff-shopping-hero-v1\.jpg/);
@@ -75,7 +68,7 @@ describe('LINE hybrid shopping Flex', () => {
     assert.doesNotMatch(raw, /"type":"message"/);
   });
 
-  it('shows one photo and description per featured product and preserves storefront checkout', () => {
+  it('shows one photo and description per featured product with in-chat detail and cart actions', () => {
     const products = [
       { id: '1', title: '三寶同行組合', handle: 'bundle-06-04-2026', imageUrl: 'https://cdn.example.com/bundle.jpg', description: '三種零食一次試。' },
       { id: '2', title: '雞霸', handle: 'chicken-fillet', imageUrl: 'https://cdn.example.com/chicken.jpg', description: '雞胸肉製成的肉乾。' },
@@ -87,9 +80,13 @@ describe('LINE hybrid shopping Flex', () => {
     for (const [index, product] of products.entries()) {
       assert.equal(cards[index].hero.url, product.imageUrl);
       assert.ok(cards[index].body.contents.some((component: { text?: string }) => component.text === product.description));
-      assert.equal(cards[index].footer.contents[0].action.uri, `https://furmosa.com/products/${product.handle}`);
+      assert.deepEqual(cards[index].footer.contents.map((button: { action: { data: string } }) => button.action.data), [
+        `jd=shop_product&variant=${product.variantId}&category=weekly`,
+        `jd=shop_add&variant=${product.variantId}&category=weekly`,
+      ]);
+      assert.equal(cards[index].hero.action.type, 'postback');
     }
-    assert.doesNotMatch(raw, /jd=shop_add/);
+    assert.doesNotMatch(raw, /"type":"uri"/);
   });
 
   it('shows five products and a LINE-native more card', () => {
@@ -125,10 +122,10 @@ describe('LINE hybrid shopping Flex', () => {
       tags: ['零食'], imageUrl: 'https://cdn.example.com/jiba.jpg',
       variantId: '11', variantTitle: '45g', price: 299, available: true,
       description: '台灣雞胸肉製作，適合日常犒賞。',
-    }));
+    }, 'chicken'));
     assert.match(raw, /台灣雞胸肉製作/);
     assert.match(raw, /45g/);
-    assert.match(raw, /jd=shop_add/);
+    assert.match(raw, /jd=shop_add&variant=11&category=chicken/);
     assert.match(raw, /jd=shop_cart/);
     assert.match(raw, /商品介紹/);
     assert.match(raw, /查看購物車/);

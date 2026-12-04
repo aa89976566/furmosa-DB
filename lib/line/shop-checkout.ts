@@ -21,7 +21,7 @@ import {
   upsertLineChatSession,
 } from '@/lib/line/chat-session';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
-import { listLineShopProducts } from '@/lib/line/shop-catalog';
+import { findLineShopProduct, type LineShopListing } from '@/lib/line/shop-catalog';
 import type { LineReplyMessage } from '@/lib/line/reply';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { nextSourceOrderNumber, SOURCE_ORDER_PREFIX } from '@/lib/orders/source-order-number';
@@ -206,14 +206,25 @@ export async function getLineShopCartMessages(lineUserId: string, onlyResumable 
   return buildLineShopCartMessages(current?.draft ?? { items: [] }, step);
 }
 
-export async function addLineShopItem(lineUserId: string, variantId: string) {
-  const products = await listLineShopProducts('all', { limit: 100 });
-  const product = products.find((entry) => entry.variantId === variantId);
+export async function addLineShopItem(
+  lineUserId: string,
+  variantId: string,
+  category: LineShopListing = 'all',
+) {
+  const product = await findLineShopProduct(variantId, category, true);
   if (!product) return { ok: false as const, error: '這項商品目前無法加入，請重新開啟商品列表。' };
+  const tier = await prisma.productPriceTier.findFirst({
+    where: { shopifyVariantId: variantId, status: 'active' },
+    select: { id: true },
+  });
+  if (!tier) return { ok: false as const, error: '這項商品目前還無法在 LINE 結帳。需要協助，可以點「聯繫客服」。' };
   const current = await currentShop(lineUserId);
   const draft: LineShopDraft = current?.draft ?? { items: [] };
   const existing = draft.items.find((item) => item.variantId === variantId);
-  if (existing) existing.quantity += 1;
+  if (existing) {
+    existing.quantity += 1;
+    existing.price = product.price;
+  }
   else draft.items.push({
     productId: product.id,
     title: product.title,

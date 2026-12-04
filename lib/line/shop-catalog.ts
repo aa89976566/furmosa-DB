@@ -182,31 +182,69 @@ export function clearLineShopCatalogCache() {
   catalogCache = null;
 }
 
-export async function listLineShopListing(category: LineShopListing): Promise<LineShopProduct[]> {
-  if (!isStoreListing(category)) return listLineShopProducts(category, { limit: 100 });
+type ShopifyAjaxProduct = {
+  id: number;
+  title: string;
+  handle: string;
+  type: string;
+  description: string;
+  tags: string[];
+  featured_image?: string | null;
+  variants: Array<{ id: number; title: string; price: number; available: boolean }>;
+};
 
-  const fetchListing = async (path: string) => {
-    const response = await fetch(SHOP_ORIGIN + path, {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!response.ok) throw new Error(`Shopify 商品讀取失敗 (${response.status})`);
-    return (await response.json()) as ShopifyProductsResponse & { product?: ShopifyProductJson };
-  };
+async function fetchStorefrontJson<T>(path: string): Promise<T> {
+  const response = await fetch(SHOP_ORIGIN + path, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(4500),
+  });
+  if (!response.ok) throw new Error(`Shopify 商品讀取失敗 (${response.status})`);
+  return (await response.json()) as T;
+}
+
+export async function listLineShopListing(
+  category: LineShopListing,
+  { forceRefresh = false } = {},
+): Promise<LineShopProduct[]> {
+  if (!isStoreListing(category)) return listLineShopProducts(category, { limit: 100, forceRefresh });
 
   if (Object.hasOwn(STORE_COLLECTIONS, category)) {
     const handle = STORE_COLLECTIONS[category as keyof typeof STORE_COLLECTIONS];
-    return normalizeShopifyProducts(await fetchListing(`/collections/${encodeURIComponent(handle)}/products.json?limit=100`));
+    const payload = await fetchStorefrontJson<ShopifyProductsResponse>(
+      `/collections/${encodeURIComponent(handle)}/products.json?limit=100`,
+    );
+    return normalizeShopifyProducts(payload)
+      .filter(product => product.available && productMatchesCategory(product, 'all'));
   }
 
   const handles = FEATURED_PRODUCTS[category as keyof typeof FEATURED_PRODUCTS];
   const featured = await Promise.allSettled(handles.map(async handle => {
-    const { product } = await fetchListing(`/products/${encodeURIComponent(handle)}.json`);
-    return product ? normalizeShopifyProducts({ products: [product] }) : [];
+    const product = await fetchStorefrontJson<ShopifyAjaxProduct>(`/products/${encodeURIComponent(handle)}.js`);
+    return normalizeShopifyProducts({ products: [{
+      id: product.id,
+      title: product.title,
+      handle: product.handle,
+      tags: product.tags,
+      product_type: product.type,
+      body_html: product.description,
+      image: product.featured_image ? { src: new URL(product.featured_image, SHOP_ORIGIN).href } : null,
+      variants: product.variants.filter(variant => variant.available)
+        .map(variant => ({ ...variant, price: variant.price / 100 })),
+    }] }).filter(item => productMatchesCategory(item, 'all'));
   }));
   const products = featured.flatMap(result => result.status === 'fulfilled' ? result.value : []);
   if (!products.length && featured.some(result => result.status === 'rejected')) {
     throw new Error('Shopify 主打商品暫時無法讀取');
   }
   return products;
+}
+
+export async function findLineShopProduct(
+  variantId: string,
+  category: LineShopListing = 'all',
+  forceRefresh = false,
+) {
+  if (!/^\d+$/.test(variantId)) return undefined;
+  const products = await listLineShopListing(category, { forceRefresh });
+  return products.find(product => product.variantId === variantId);
 }

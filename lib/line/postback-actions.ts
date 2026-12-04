@@ -59,12 +59,11 @@ import {
   pauseLineShopForNavigation,
   startLineShopCheckout,
 } from '@/lib/line/shop-checkout';
-import { listLineShopListing, listLineShopProducts, type LineShopListing } from '@/lib/line/shop-catalog';
+import { findLineShopProduct, listLineShopListing, type LineShopListing } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
   CATEGORY_LABELS,
   buildShopHomeMessages,
-  buildShopWeeklyMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
 } from '@/lib/line/shop-flex';
@@ -82,15 +81,11 @@ async function replyShopCategory(
     const products = await listLineShopListing(category);
     await replyLineMessage(
       replyToken,
-      category === 'weekly' && products.length === 0
-        ? buildShopWeeklyMessages()
-        : buildShopProductMessages(category, products, { page }),
+      buildShopProductMessages(category, products, { page }),
     );
   } catch (err) {
     console.error('[line/shop] catalog unavailable', err);
-    await replyLineMessage(replyToken, category === 'weekly'
-      ? buildShopWeeklyMessages()
-      : buildShopFallbackMessages(category));
+    await replyLineMessage(replyToken, buildShopFallbackMessages(category));
   }
 }
 
@@ -218,14 +213,14 @@ export async function handleLinePostback(
 
   if (action === 'shop_product') {
     const variantId = params.get('variant') ?? '';
+    const category = parseShopCategory(params.get('category')) ?? 'all';
     try {
-      const products = await listLineShopProducts('all', { limit: 100 });
-      const product = products.find((entry) => entry.variantId === variantId);
+      const product = await findLineShopProduct(variantId, category);
       if (!product) {
         await replyLineMessage(replyToken, buildShopHomeMessages());
         return;
       }
-      await replyLineMessage(replyToken, buildShopProductDetailMessages(product));
+      await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
     } catch (err) {
       console.error('[line/shop] product detail unavailable', err);
       await replyLineMessage(replyToken, buildShopHomeMessages());
@@ -240,10 +235,11 @@ export async function handleLinePostback(
 
   if (action === 'shop_add') {
     const variantId = params.get('variant') ?? '';
+    const category = parseShopCategory(params.get('category')) ?? 'all';
     try {
-      const result = await addLineShopItem(lineUserId, variantId);
+      const result = await addLineShopItem(lineUserId, variantId, category);
       if (!result.ok) {
-        await replyLineMessage(replyToken, buildShopHomeMessages());
+        await replyLineText(replyToken, result.error);
         return;
       }
       await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));
