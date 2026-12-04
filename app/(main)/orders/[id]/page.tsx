@@ -219,15 +219,15 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
       amount == null || amount === '' ? '待確認' : `${currency === 'TWD' ? 'NT$' : currency} ${amount}`;
     const originalPayment = snapshotView(order.shopifySnapshot);
     const paymentDisplay = shopifyPaymentDisplay({
-      financialStatus: originalPayment?.financialStatus ?? '',
+      financialStatus: sourceView?.financialStatus ?? '',
       hqPaymentStatus: order.paymentStatus,
-      shippingFee: originalPayment?.shippingFee ?? '',
+      shippingFee: sourceView?.shippingFee ?? '',
       active: !order.deletedAt && !order.archivedAt && order.status !== 'cancelled',
-      adjusted: Boolean(adjustmentAudit),
+      adjusted: Boolean(adjustmentAudit && effectiveSnapshot === order.shopifySnapshot),
       cod: order.paymentStatus === 'cod',
     });
     const paymentGuidance = {
-      'shipping-paid': [`運費 ${displayAmount(originalPayment?.shippingFee)} 已付清`, '運費已隨訂單付款，無須再收。'],
+      'shipping-paid': [`運費 ${displayAmount(sourceView?.shippingFee)} 已付清`, '運費已隨訂單付款，無須再收。'],
       free: ['結帳運費 NT$0', '訂單已付清，無須收運費。'],
       'paid-unknown-shipping': ['訂單已付清', '來源缺少運費明細。若有追加費用，請先核對 Shopify。'],
       pending: ['訂單付款待確認', '請先核對 Shopify 或 LINE 入帳，再確認待收金額。'],
@@ -239,10 +239,13 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
       paid: '已付款', pending: '付款待確認', partially_paid: '部分付款',
       authorized: '已授權，待請款', refunded: '已退款', partially_refunded: '部分退款', voided: '已作廢',
     } as Record<string, string>)[originalPayment?.financialStatus ?? ''] || '待核對';
-    const adminUrl = order.externalStore && /^[a-z0-9-]+\.myshopify\.com$/i.test(order.externalStore)
-      && order.externalOrderId && /^\d+$/.test(order.externalOrderId)
-      ? `https://${order.externalStore}/admin/orders/${order.externalOrderId}`
-      : null;
+    const canOpenPaymentReview = !order.deletedAt && !order.archivedAt && order.status !== 'cancelled'
+      && ['NEW', 'REVIEW', 'READY'].includes(order.omsStatus ?? '')
+      && !order.shipments.some(shipment => shipment.status !== 'cancelled')
+      && (paymentDisplay === 'pending' || paymentDisplay === 'review');
+    const hqConfirmedPayment = Boolean(adjustmentAudit && effectiveSnapshot !== order.shopifySnapshot
+      && sourceView?.financialStatus === 'paid' && originalPayment?.financialStatus !== 'paid'
+      && order.paymentStatus === 'paid');
     const sourceItemCount = sourceItems.length;
     const sourceQuantity = sourceItems.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
     const customerName = order.customer?.name || sourceView?.recipient || recipientName || '待補資料';
@@ -272,13 +275,13 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
 
         <section aria-label="付款與運費" className="mb-4 rounded-xl border bg-card p-4 sm:p-5">
           <h2 className="text-xl font-semibold">{paymentGuidance[0]}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{paymentGuidance[1]}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{hqConfirmedPayment ? 'HQ 已核對入帳，待收 NT$0。可繼續審核出貨。' : paymentGuidance[1]}</p>
+          {canOpenPaymentReview ? <Button asChild size="sm" className="mt-3 min-h-11"><a href="#oms-review">到 HQ 核對並登記收款</a></Button> : null}
           {paymentDisplay === 'pending' || paymentDisplay === 'review' ? (
             <details className="mt-3 text-sm">
               <summary className="w-fit cursor-pointer font-semibold">查看補款與對帳方式</summary>
               <p className="mt-2">確認有待收款後，請客人到匠寵官方 LINE（@furmosa）取得匯款資訊，匯款後回報訂單編號與末五碼。</p>
-              <p className="mt-2">LINE 已收款時，請先比對原訂單、銀行入帳與金額。確認全額付清後，可在 Shopify 原訂單登記已付款。</p>
-              {adminUrl ? <a href={adminUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block font-semibold underline">開啟 Shopify 原訂單</a> : null}
+              <p className="mt-2">LINE 已收款時，請比對訂單與銀行入帳。確認全額付清後，在本頁「處理訂單」點「確認已收款」。</p>
             </details>
           ) : null}
           <dl className="mt-3 grid gap-2 border-t pt-3 text-sm sm:grid-cols-2">
