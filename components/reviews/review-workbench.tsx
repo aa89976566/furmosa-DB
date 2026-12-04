@@ -10,7 +10,7 @@ import {
 import type { ReviewInboxItem, ReviewKind } from '@/lib/reviews/inbox';
 import { formatDateTime } from '@/lib/format';
 import styles from './review-workbench.module.css';
-import { OrderReviewActions } from './order-review-actions';
+import { OrderReviewActions, type SavedReviewPayment } from './order-review-actions';
 import { OrderDeletionForm } from '@/components/orders/order-deletion-form';
 
 type ReviewCounts = Record<ReviewKind, number>;
@@ -59,9 +59,13 @@ function QueueItem({ item, active, onSelect }: { item: ReviewInboxItem; active: 
   );
 }
 
-function DetailPanel({ item, onBack, canManagePayment }: { item: ReviewInboxItem; onBack: () => void; canManagePayment: boolean }) {
+function DetailPanel({ item, onBack, canManagePayment, savedPayment, onPaymentSaved }: { item: ReviewInboxItem; onBack: () => void; canManagePayment: boolean; savedPayment?: SavedReviewPayment; onPaymentSaved: (payment: SavedReviewPayment) => void }) {
   const lines = item.lines ?? [];
   const checks = item.preview?.checks ?? [];
+  const payment = item.preview?.paymentSummary;
+  const paymentTitle = savedPayment?.payment === 'paid' ? 'HQ 已確認全額收款，無須再收款'
+    : savedPayment?.payment === 'pending' ? '付款待確認，請先核對入帳' : payment?.title;
+  const hqStatus = savedPayment?.payment === 'paid' ? '已付款' : savedPayment?.payment === 'pending' ? '未付款' : payment?.hqStatus;
   const warnings = checks.filter((check) => check.tone !== 'success');
   return (
     <section className={styles.detail} aria-label={`審核內容：${item.title}`}>
@@ -90,6 +94,16 @@ function DetailPanel({ item, onBack, canManagePayment }: { item: ReviewInboxItem
       ) : null}
 
       <div className={styles.detailBody}>
+        {payment ? (
+          <section aria-label="付款與運費" className="mb-4 rounded-lg border bg-muted/25 p-3 sm:p-4">
+            <h3 className="font-semibold">{paymentTitle}</h3>
+            <dl className="mt-2 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+              <div><dt className="text-muted-foreground">運費</dt><dd className="font-semibold">{payment.shipping}</dd></div>
+              <div><dt className="text-muted-foreground">HQ 付款紀錄</dt><dd className="font-semibold">{hqStatus}</dd></div>
+              {payment.shopifyStatus ? <div><dt className="text-muted-foreground">Shopify 原始付款</dt><dd className="font-semibold">{payment.shopifyStatus}</dd></div> : null}
+            </dl>
+          </section>
+        ) : null}
         <section className={`${styles.section} ${styles.pickSection}`}>
           <div className={styles.sectionHeading}>
             <h3>商品</h3>
@@ -113,7 +127,7 @@ function DetailPanel({ item, onBack, canManagePayment }: { item: ReviewInboxItem
             <h3>配送資料</h3>
             <span>{item.preview?.shippingLabel || deliveryLabel(item.preview?.address)}</span>
           </div>
-          {item.preview?.paymentLabel && !item.quickReview ? <p className="mt-3 text-sm font-medium">付款：{item.preview.paymentLabel}</p> : null}
+          {item.preview?.paymentLabel && !payment && !item.quickReview ? <p className="mt-3 text-sm font-medium">付款：{item.preview.paymentLabel}</p> : null}
           <dl className={styles.deliveryFacts}>
             <div><dt>收件人</dt><dd>{item.preview?.customer || item.subtitle || '待確認'}</dd></div>
             {item.preview?.phone ? <div><dt>聯絡電話</dt><dd>{item.preview.phone}</dd></div> : null}
@@ -130,7 +144,7 @@ function DetailPanel({ item, onBack, canManagePayment }: { item: ReviewInboxItem
       ) : null}
 
       <footer className={styles.actionBar}>
-        {item.quickReview ? <OrderReviewActions key={`${item.id}-${item.quickReview.sourceHash}`} orderId={item.id} sourceHash={item.quickReview.sourceHash} payment={item.preview?.paymentStatus} canManagePayment={canManagePayment} reviewRevision={item.quickReview.reviewRevision} href={`${item.href}#oms-review`} /> : <>
+        {item.quickReview ? <OrderReviewActions key={`${item.id}-${item.quickReview.sourceHash}`} orderId={item.id} sourceHash={savedPayment?.sourceHash ?? item.quickReview.sourceHash} payment={savedPayment?.payment ?? item.preview?.paymentStatus} onPaymentSaved={onPaymentSaved} canManagePayment={canManagePayment} reviewRevision={savedPayment?.reviewRevision ?? item.quickReview.reviewRevision} href={`${item.href}#oms-review`} /> : <>
         {/* Review forms must load fresh after an adjustment, including native select state. */}
         <a href={item.href} className={styles.primaryAction}>
           {item.actionLabel}<ArrowRight aria-hidden />
@@ -143,6 +157,7 @@ function DetailPanel({ item, onBack, canManagePayment }: { item: ReviewInboxItem
 export function ReviewWorkbench({ items, counts, canManagePayment }: { items: ReviewInboxItem[]; counts: ReviewCounts; canManagePayment: boolean }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
+  const [savedPayments, setSavedPayments] = useState<Record<string, SavedReviewPayment>>({});
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     return items.filter((item) => {
@@ -178,7 +193,11 @@ export function ReviewWorkbench({ items, counts, canManagePayment }: { items: Re
               {filtered.map((item) => <QueueItem key={`${item.kind}-${item.id}`} item={item} active={selected.id === item.id && selected.kind === item.kind} onSelect={() => setSelectedKey(`${item.kind}-${item.id}`)} />)}
             </div>
           </aside>
-          <DetailPanel item={selected} onBack={() => setSelectedKey(null)} canManagePayment={canManagePayment} />
+          <DetailPanel item={selected} onBack={() => setSelectedKey(null)} canManagePayment={canManagePayment}
+            savedPayment={savedPayments[`${selected.id}-${selected.quickReview?.sourceHash}`]}
+            onPaymentSaved={(payment) => setSavedPayments((previous) => ({
+              ...previous, [`${selected.id}-${selected.quickReview?.sourceHash}`]: payment,
+            }))} />
         </div>
       ) : (
         <section className={styles.empty}>沒有符合條件的待審核項目。</section>
