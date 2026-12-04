@@ -228,8 +228,12 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
     try {
       if (parsed.kind === 'hub_jar') {
-        // 「線上預購換罐」已併進選單（有 LINE_LIFF_ID_REFILL 時），不再依賴背景 Push
-        await replyLineMessage(replyToken, buildComicJarMessages(), {
+        // Rich Menu 同樣依開戶狀態顯示，不能把既有會員誤當訪客。
+        const jarCustomer = await findCustomerByLineUserId(lineUserId).catch((err) => {
+          console.error('[line] findCustomerByLineUserId failed for rich menu jar', err);
+          return null;
+        });
+        await replyLineMessage(replyToken, buildComicJarMessages(Boolean(jarCustomer)), {
           lineUserId,
         });
       } else if (parsed.kind === 'comic_roam' || parsed.kind === 'hub_chaos') {
