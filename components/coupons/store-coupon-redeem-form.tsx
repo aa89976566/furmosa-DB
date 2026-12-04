@@ -289,13 +289,13 @@ export function StoreCouponRedeemForm({
               選擇後會記住，下次開啟自動帶入（僅此裝置）。
               {selectedStore ? (
                 <span className="block mt-1 text-foreground/80">
-                  此店會員兌換美容折價券面額：{selectedStore.groomingDiscountAmount} 元
+                  此店會員兌換換罐計畫店家折價券面額：{selectedStore.groomingDiscountAmount} 元
                 </span>
               ) : null}
             </p>
           ) : selectedStore ? (
             <p className="mt-1 text-[11px] text-muted-foreground">
-              此店美容折價券面額：{selectedStore.groomingDiscountAmount} 元
+              此店換罐計畫店家折價券面額：{selectedStore.groomingDiscountAmount} 元
             </p>
           ) : null}
         </div>

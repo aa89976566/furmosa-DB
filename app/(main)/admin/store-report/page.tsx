@@ -42,7 +42,7 @@ export default async function StoreReportPage(
       <PageHeader
         tone="supply"
         title="店家核銷報表"
-        description={`美容院折價券（${GROOMING_COUPON_DISCOUNT_LABEL}）· 依店家與期間統計核銷張數，計算應付店家結帳金額`}
+        description={`換罐計畫店家折價券（${GROOMING_COUPON_DISCOUNT_LABEL}）· 依店家與期間統計核銷張數，計算應付店家結帳金額`}
       />
 
       <div className="space-y-6 p-4 sm:p-6">

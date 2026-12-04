@@ -20,7 +20,7 @@ export type PartnerStoreView = {
   id: string;
   slug: string;
   name: string;
-  /** 10 點兌換美容折價券面額：豬窩 250、其他合作店 200 */
+  /** 舊資料的店家折價券面額；新換罐折價券一律由 refill coupon 規則產生 NT$200。 */
   groomingDiscountAmount: number;
 };
 
