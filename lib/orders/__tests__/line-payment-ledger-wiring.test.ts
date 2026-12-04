@@ -27,4 +27,5 @@ test('HQ LINE payment confirmation appends its immutable event inside the transa
   assert.match(action, /const paymentConfirmedAt = new Date\(\)/);
   assert.match(action, /planLineShopPaymentHandoff\(order, next, paymentConfirmedAt\)/);
   assert.match(action, /occurredAt: plan\.orderData\.paidAt/);
+  assert.match(action, /maxWait: 10_000, timeout: 30_000/);
 });

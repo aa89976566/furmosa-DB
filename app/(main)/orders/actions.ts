@@ -591,7 +591,7 @@ export async function updateOrderPaymentStatus(formData: FormData) {
         },
       });
     }
-  });
+  }, { maxWait: 10_000, timeout: 30_000 });
   await revalidateOrderPaths(orderId);
 }
 
