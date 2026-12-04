@@ -181,6 +181,12 @@ export async function resolveJarCodeSaleUnitPrice(
   };
 }
 
+export function shouldCreateJarExchangeSale(input: {
+  linkedRefillOrderId: string | null;
+}): boolean {
+  return input.linkedRefillOrderId == null;
+}
+
 /** 客人輸入序號返航 → 記一筆換罐銷售收入（source=jar_exchange） */
 export async function recordJarExchangeSaleOnRedeem(
   customerId: string,
@@ -194,6 +200,16 @@ export async function recordJarExchangeSaleOnRedeem(
     select: { id: true, code: true, productSku: true },
   });
   if (!jarCode) return null;
+
+  // 新版換罐預購已在付款快照中認列收入。領取後輸入新罐序號只加點，
+  // 不可再建立一張 `jar_exchange` 銷售單，否則同一瓶會重複入帳。
+  const linkedRefillOrder = await db.refillOrder.findFirst({
+    where: { newContainerSerial: code },
+    select: { id: true },
+  });
+  if (!shouldCreateJarExchangeSale({ linkedRefillOrderId: linkedRefillOrder?.id ?? null })) {
+    return null;
+  }
 
   const existing = await db.order.findFirst({
     where: { note: { contains: `換罐序號 ${code}` } },
