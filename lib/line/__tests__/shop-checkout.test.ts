@@ -62,7 +62,8 @@ test('LINE shop cart shows variant and total quantity on desktop', () => {
     }],
   }));
   assert.match(raw, /雞霸｜45g/);
-  assert.match(raw, /NT\$299 × 2/);
+  assert.match(raw, /"text":"2"/);
+  assert.match(raw, /"width":"36px","height":"36px"/);
   assert.match(raw, /購物車 2 件｜小計 NT\$598/);
 });
 
@@ -125,4 +126,12 @@ test('a submitted LINE order only offers payment details and no quantity control
   }, 'ASK_LAST5'));
   assert.match(raw, /查看付款資訊/);
   assert.doesNotMatch(raw, /shop_cart_qty/);
+});
+
+test('LINE cart avoids repeating a variant already present in its title', () => {
+  const raw = JSON.stringify(buildLineShopCartMessages({
+    items: [{ productId: 'p', title: '濕紙巾 80 抽單包', variantId: '1', variantTitle: '80 抽單包', price: 49, quantity: 1 }],
+  }));
+  assert.match(raw, /"text":"濕紙巾 80 抽單包"/);
+  assert.doesNotMatch(raw, /單包｜80/);
 });

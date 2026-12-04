@@ -4,6 +4,7 @@ import {
   checkoutConversationIntent,
   looksLikeCheckoutField,
   readCheckoutContact,
+  readCheckout711Details,
   readCheckoutName,
   readCheckoutPhone,
   readCheckoutStore,
@@ -47,4 +48,13 @@ test('區分疑似欄位輸入與一般聊天', () => {
   assert.equal(looksLikeCheckoutField('ASK_PHONE', '090000000'), true);
   assert.equal(looksLikeCheckoutField('ASK_PHONE', '可以先問嗎'), false);
   assert.equal(readCheckoutName('我想先跟你們聊一下'), null);
+});
+
+test('reads the four labeled pickup fields and preserves a leading zero in the store number', () => {
+  const form = '收件人：王小明\n手機：０９１２３４５６７８\n7-ELEVEN 門市名稱：示範\n7-ELEVEN 門市店號：001234';
+  assert.deepEqual(readCheckout711Details(form), {
+    recipientName: '王小明', phone: '0912345678', addressOrStore: '示範門市', storeId: '001234',
+  });
+  assert.equal(readCheckout711Details(form.replace('001234', '12345')), null);
+  assert.equal(readCheckout711Details(form.replace('０９１２３４５６７８', '0222222222')), null);
 });

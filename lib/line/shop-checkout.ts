@@ -6,11 +6,12 @@ import {
   normalizeCheckoutText,
   looksLikeCheckoutField,
   readCheckoutContact,
+  readCheckout711Details,
   readCheckoutName,
   readCheckoutPhone,
   readCheckoutStore,
 } from '@/lib/line/shop-checkout-input';
-import { requireJibaTransferAccount } from '@/lib/campaigns/jiba-two-piece/transfer-env';
+import { requireJibaTransferAccount, type JibaTransferAccount } from '@/lib/campaigns/jiba-two-piece/transfer-env';
 import {
   clearLineChatSession,
   getLineChatSession,
@@ -129,33 +130,36 @@ function cartAmount(label: string, amount: number, total = false) {
 }
 
 function cartItemRow(item: LineShopCartItem, page: number, editable: boolean) {
-  const title = item.variantTitle && item.variantTitle !== '單一規格' ? `${item.title}｜${item.variantTitle}` : item.title;
+  const variant = item.variantTitle?.trim();
+  const title = variant && variant !== '單一規格' && !item.title.normalize('NFKC').includes(variant.normalize('NFKC'))
+    ? `${item.title}｜${variant}` : item.title;
   const quantityButton = (label: string, quantity: number, displayText: string) => ({
-    type: 'button', style: 'secondary', height: 'sm',
+    type: 'box', layout: 'vertical', width: '36px', height: '36px', cornerRadius: '6px', justifyContent: 'center',
+    borderWidth: '1px', borderColor: CART_LINE,
     action: cartPostback(label, `jd=shop_cart_qty&variant=${encodeURIComponent(item.variantId)}&from=${item.quantity}&to=${quantity}&page=${page}`, displayText),
+    contents: [{ type: 'text', text: label, color: CART_INK, size: 'md', align: 'center' }],
   });
   const image = item.imageUrl?.startsWith('https://') ? [{
-    type: 'box', layout: 'vertical', width: '56px', height: '56px', cornerRadius: '8px',
+    type: 'box', layout: 'vertical', width: '48px', height: '48px', cornerRadius: '6px',
     contents: [{ type: 'image', url: item.imageUrl, size: 'full', aspectRatio: '1:1', aspectMode: 'cover' }],
   }] : [];
+  const quantity = {
+    type: 'box', layout: 'horizontal', spacing: 'xs', alignItems: 'center', contents: [
+      quantityButton('−', item.quantity - 1, item.quantity === 1 ? '移除商品' : '減少一件'),
+      { type: 'text', text: String(item.quantity), color: CART_INK, size: 'sm', align: 'center', flex: 0 },
+      quantityButton('＋', item.quantity + 1, '增加一件'),
+    ],
+  };
   return { type: 'box', layout: 'vertical', spacing: 'xs', contents: [
-    { type: 'box', layout: 'horizontal', spacing: 'md', contents: [
+    { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
       ...image,
       { type: 'box', layout: 'vertical', spacing: 'xs', contents: [
-        { type: 'text', text: title, weight: 'bold', color: CART_INK, size: 'md', wrap: true },
-        { type: 'text', text: `${money(item.price)} × ${item.quantity}`, color: CART_INK, size: 'sm' },
+        { type: 'text', text: title, weight: 'bold', color: CART_INK, size: 'sm', wrap: true, maxLines: 2 },
+        { type: 'box', layout: 'horizontal', spacing: 'sm', alignItems: 'center', contents: [
+          ...(editable ? [quantity] : [{ type: 'text', text: `數量 ${item.quantity}`, size: 'sm', color: CART_INK }]),
+          { type: 'text', text: money(item.price * item.quantity), color: CART_INK, size: 'md', weight: 'bold', align: 'end', flex: 0 },
+        ] },
       ] },
-    ] },
-    { type: 'box', layout: 'horizontal', spacing: 'md', alignItems: 'center',
-      justifyContent: editable ? 'space-between' : 'flex-end', contents: [
-      ...(editable ? [{
-        type: 'box', layout: 'horizontal', spacing: 'xs', alignItems: 'center', contents: [
-          quantityButton('−', item.quantity - 1, item.quantity === 1 ? '移除商品' : '減少一件'),
-          { type: 'text', text: String(item.quantity), color: CART_INK, size: 'sm', align: 'center', flex: 0 },
-          quantityButton('＋', item.quantity + 1, '增加一件'),
-        ],
-      }] : []),
-      { type: 'text', text: money(item.price * item.quantity), color: CART_INK, size: 'md', weight: 'bold', align: 'end', flex: 0 },
     ] },
     { type: 'separator', color: CART_LINE, margin: 'sm' },
   ] };
@@ -404,6 +408,22 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
   await promptCheckout(replyToken, step, draft, intro);
 }
 
+const lineTransferKeys = ['LINE_SHOP_TRANSFER_BANK_NAME', 'LINE_SHOP_TRANSFER_BANK_CODE', 'LINE_SHOP_TRANSFER_ACCOUNT'] as const;
+
+function requireLineShopTransferAccount() {
+  if (!lineTransferKeys.some(key => process.env[key] !== undefined)) return requireJibaTransferAccount();
+  return requireJibaTransferAccount({
+    JIBA_TRANSFER_BANK_NAME: process.env.LINE_SHOP_TRANSFER_BANK_NAME,
+    JIBA_TRANSFER_BANK_CODE: process.env.LINE_SHOP_TRANSFER_BANK_CODE,
+    JIBA_TRANSFER_ACCOUNT: process.env.LINE_SHOP_TRANSFER_ACCOUNT,
+    NODE_ENV: process.env.NODE_ENV,
+  });
+}
+
+function lineShopPaymentText(orderNumber: string, total: number, transfer: JibaTransferAccount) {
+  return `訂單 ${orderNumber}｜應付 ${money(total)}\n\n匯款資訊\n銀行：${transfer.bankName}（${transfer.bankCode}）\n帳號：${transfer.account}\n\n匯款後請回覆轉出帳號末 5 碼。我們確認入帳後會安排出貨。`;
+}
+
 async function promptCheckout(replyToken: string, step: CheckoutStep, draft: LineShopDraft, intro = '') {
   if (draft.editingCheckoutField) {
     const destination = draft.shippingMode === 'home' ? '完整的新宅配地址' : '新的 7-ELEVEN 門市名稱與 6 碼店號';
@@ -422,6 +442,14 @@ async function promptCheckout(replyToken: string, step: CheckoutStep, draft: Lin
   }
   switch (step) {
     case 'ASK_NAME':
+      if (draft.shippingMode === '711') {
+        return replyCheckout(replyToken,
+          `${intro}請複製填寫以下資料，可一次貼上。\n\n收件人：\n手機：\n7-ELEVEN 門市名稱：\n7-ELEVEN 門市店號：`, [
+            { type: 'action', action: { type: 'uri', label: '查詢 7-ELEVEN 門市', uri: SEVEN_ELEVEN_STORE_FINDER_URL } },
+            checkoutAction('暫停結帳'),
+            checkoutAction('人工客服'),
+          ]);
+      }
       return replyCheckout(replyToken, `${intro}請提供收件人姓名。也可以把姓名和手機一起貼上。`);
     case 'ASK_PHONE':
       return replyCheckout(replyToken, `${intro}請提供收件人手機，09 開頭的 10 位數。`);
@@ -446,11 +474,11 @@ async function promptCheckout(replyToken: string, step: CheckoutStep, draft: Lin
       );
     }
     case 'ASK_LAST5': {
-      const transfer = requireJibaTransferAccount();
-      const orderLine = `訂單 ${draft.orderNumber ?? ''}｜應付 ${money(computeLineShopCartSummary(draft.items).total)}`;
+      const transfer = requireLineShopTransferAccount();
+      const total = computeLineShopCartSummary(draft.items).total;
       return replyCheckout(replyToken, transfer
-        ? `${orderLine}\n銀行 ${transfer.bankName}（${transfer.bankCode}）\n帳號 ${transfer.account}\n轉帳後請回覆轉出帳號末 5 碼。`
-        : `${orderLine}\n目前無法讀取轉帳資料，請聯絡客服協助。`);
+        ? lineShopPaymentText(draft.orderNumber ?? '', total, transfer)
+        : `訂單 ${draft.orderNumber ?? ''}｜應付 ${money(total)}\n目前無法讀取轉帳資料，請在這裡聯繫客服。`);
     }
   }
 }
@@ -640,6 +668,16 @@ export async function handleLineShopMessage(
     await promptCheckout(replyToken, 'CONFIRM_ORDER', draft);
     return true;
   }
+  if (draft.shippingMode === '711' && (step === 'ASK_NAME' || step === 'ASK_PHONE' || step === 'ASK_DESTINATION')) {
+    const details = readCheckout711Details(text);
+    if (details) {
+      Object.assign(draft, details);
+      delete draft.checkoutHintStep;
+      await save(lineUserId, 'CONFIRM_ORDER', draft);
+      await promptCheckout(replyToken, 'CONFIRM_ORDER', draft);
+      return true;
+    }
+  }
   if (step === 'ASK_NAME' || step === 'ASK_PHONE') {
     const contact = readCheckoutContact(text);
     const name = contact?.name ?? readCheckoutName(text);
@@ -703,7 +741,7 @@ export async function handleLineShopMessage(
       await handleCheckoutMismatch(replyToken, lineUserId, step, draft, text);
       return true;
     }
-    const transfer = requireJibaTransferAccount();
+    const transfer = requireLineShopTransferAccount();
     if (!transfer) {
       await replyCheckout(replyToken, '目前無法取得轉帳資料，這次尚未完成下單。取貨資料已暫存，可以稍後再試，或在這裡請客服協助。', [
         checkoutAction('確認下單'),
@@ -716,9 +754,7 @@ export async function handleLineShopMessage(
       draft.orderId = order.id;
       draft.orderNumber = order.orderNumber;
       await save(lineUserId, 'ASK_LAST5', draft);
-      await replyLineText(replyToken,
-        `訂單 ${order.orderNumber} 已保留，應付 ${money(order.total)}。\n\n人工轉帳\n銀行：${transfer.bankName}（${transfer.bankCode}）\n帳號：${transfer.account}\n\n轉帳後請回覆帳號末 5 碼。款項仍會保持待核帳，確認入帳後才會進入出貨。`,
-      );
+      await replyCheckout(replyToken, lineShopPaymentText(order.orderNumber, order.total, transfer), [checkoutAction('人工客服')]);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (message.startsWith('SHOP_VARIANT_NOT_LINKED:')) {

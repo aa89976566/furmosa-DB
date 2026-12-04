@@ -42,6 +42,21 @@ export function readCheckoutStore(raw: string) {
   return match ? { name: match[1].trim(), id: match[2] } : null;
 }
 
+export function readCheckout711Details(raw: string) {
+  const lines = normalizeCheckoutText(raw).split(/\n+/).map(line => line.trim()).filter(Boolean);
+  if (lines.length !== 4) return null;
+  const nameLine = lines.find(line => /^收件人(?:姓名)?\s*:/.test(line));
+  const phoneLine = lines.find(line => /^(?:手機(?:號碼)?|收件人手機|電話)\s*:/.test(line));
+  const storeName = lines.map(line => /^(?:7(?:-ELEVEN|-11|11)\s*)?門市名稱\s*:\s*(.+)$/i.exec(line)?.[1]).find(Boolean);
+  const storeId = lines.map(line => /^(?:7(?:-ELEVEN|-11|11)\s*)?(?:門市)?店號\s*:\s*(\d{6})$/i.exec(line)?.[1]).find(Boolean);
+  const name = nameLine && readCheckoutName(nameLine);
+  const phone = phoneLine && readCheckoutPhone(phoneLine);
+  const store = storeName && storeId
+    ? readCheckoutStore(`${storeName.endsWith('門市') ? storeName : storeName + '門市'} ${storeId}`)
+    : null;
+  return name && phone && store ? { recipientName: name, phone, addressOrStore: store.name, storeId: store.id } : null;
+}
+
 export function looksLikeCheckoutField(step: string, text: string) {
   switch (step) {
     case 'ASK_NAME':
