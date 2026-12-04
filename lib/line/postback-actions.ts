@@ -55,6 +55,7 @@ import { prisma } from '@/lib/prisma';
 import {
   addLineShopItem,
   buildLineShopCartMessages,
+  changeLineShopCartQuantity,
   getLineShopCartMessages,
   pauseLineShopForNavigation,
   startLineShopCheckout,
@@ -228,8 +229,22 @@ export async function handleLinePostback(
     return;
   }
 
-  if (action === 'shop_cart') {
-    await replyLineMessage(replyToken, await getLineShopCartMessages(lineUserId));
+  if (action === 'shop_cart' || action === 'shop_cart_qty') {
+    const page = Number.parseInt(params.get('page') ?? '1', 10) || 1;
+    let notice: string | undefined;
+    if (action === 'shop_cart_qty') {
+      try {
+        notice = await changeLineShopCartQuantity(
+          lineUserId, params.get('variant') ?? '',
+          Number(params.get('from') ?? NaN), Number(params.get('to') ?? NaN),
+        );
+      } catch (error) {
+        console.error('[line/shop] quantity update failed', error);
+        notice = '剛剛無法更新數量，請稍後再試。';
+      }
+    }
+    const cart = await getLineShopCartMessages(lineUserId, false, page);
+    await replyLineMessage(replyToken, notice ? [{ type: 'text', text: notice }, ...cart] : cart);
     return;
   }
 

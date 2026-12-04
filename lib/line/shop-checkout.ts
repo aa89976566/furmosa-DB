@@ -112,9 +112,59 @@ function money(value: number) {
   return `NT$${Math.round(value).toLocaleString('zh-TW')}`;
 }
 
+const CART_INK = '#25231F';
+const CART_YELLOW = '#FFD84D';
+const CART_LINE = '#E5E1DA';
+const CART_PAGE_SIZE = 5;
+
+function cartPostback(label: string, data: string, displayText = label) {
+  return { type: 'postback' as const, label, data, displayText };
+}
+
+function cartAmount(label: string, amount: number, total = false) {
+  return { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
+    { type: 'text', text: label, color: CART_INK, size: total ? 'md' : 'sm', wrap: true, weight: total ? 'bold' : 'regular' },
+    { type: 'text', text: money(amount), color: CART_INK, size: total ? 'xl' : 'sm', align: 'end', flex: 0, weight: 'bold' },
+  ] };
+}
+
+function cartItemRow(item: LineShopCartItem, page: number, editable: boolean) {
+  const title = item.variantTitle && item.variantTitle !== '單一規格' ? `${item.title}｜${item.variantTitle}` : item.title;
+  const quantityButton = (label: string, quantity: number, displayText: string) => ({
+    type: 'button', style: 'secondary', height: 'sm',
+    action: cartPostback(label, `jd=shop_cart_qty&variant=${encodeURIComponent(item.variantId)}&from=${item.quantity}&to=${quantity}&page=${page}`, displayText),
+  });
+  const image = item.imageUrl?.startsWith('https://') ? [{
+    type: 'box', layout: 'vertical', width: '56px', height: '56px', cornerRadius: '8px',
+    contents: [{ type: 'image', url: item.imageUrl, size: 'full', aspectRatio: '1:1', aspectMode: 'cover' }],
+  }] : [];
+  return { type: 'box', layout: 'vertical', spacing: 'xs', contents: [
+    { type: 'box', layout: 'horizontal', spacing: 'md', contents: [
+      ...image,
+      { type: 'box', layout: 'vertical', spacing: 'xs', contents: [
+        { type: 'text', text: title, weight: 'bold', color: CART_INK, size: 'md', wrap: true },
+        { type: 'text', text: `${money(item.price)} × ${item.quantity}`, color: CART_INK, size: 'sm' },
+      ] },
+    ] },
+    { type: 'box', layout: 'horizontal', spacing: 'md', alignItems: 'center',
+      justifyContent: editable ? 'space-between' : 'flex-end', contents: [
+      ...(editable ? [{
+        type: 'box', layout: 'horizontal', spacing: 'xs', alignItems: 'center', contents: [
+          quantityButton('−', item.quantity - 1, item.quantity === 1 ? '移除商品' : '減少一件'),
+          { type: 'text', text: String(item.quantity), color: CART_INK, size: 'sm', align: 'center', flex: 0 },
+          quantityButton('＋', item.quantity + 1, '增加一件'),
+        ],
+      }] : []),
+      { type: 'text', text: money(item.price * item.quantity), color: CART_INK, size: 'md', weight: 'bold', align: 'end', flex: 0 },
+    ] },
+    { type: 'separator', color: CART_LINE, margin: 'sm' },
+  ] };
+}
+
 export function buildLineShopCartMessages(
   draft: LineShopDraft,
   checkoutStep?: CheckoutStep,
+  requestedPage = 1,
 ): LineReplyMessage[] {
   const summary = computeLineShopCartSummary(draft.items);
   if (draft.items.length === 0) return [{
@@ -122,58 +172,74 @@ export function buildLineShopCartMessages(
     altText: '購物車目前是空的｜回商品分類逛逛',
     contents: {
       type: 'bubble', size: 'kilo',
-      styles: { body: { backgroundColor: '#F8F6EF' }, footer: { backgroundColor: '#F8F6EF' } },
       body: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', contents: [
-        { type: 'text', text: '購物車目前是空的', size: 'lg', color: '#203E54', weight: 'bold', wrap: true },
-        { type: 'text', text: '先從商品分類挑一樣喜歡的。', size: 'sm', color: '#60717D', wrap: true },
+        { type: 'text', text: '購物車目前是空的', size: 'lg', color: CART_INK, weight: 'bold', wrap: true },
+        { type: 'text', text: '先從商品分類挑一樣喜歡的。', size: 'sm', color: CART_INK, wrap: true },
       ] },
       footer: { type: 'box', layout: 'vertical', paddingAll: '18px', paddingTop: '0px', contents: [{
-        type: 'button', style: 'primary', color: '#203E54', height: 'sm',
-        action: { type: 'postback', label: '開始逛商品', data: 'jd=shop_home', displayText: '開始逛商品' },
+        type: 'button', style: 'primary', color: CART_YELLOW, height: 'sm',
+        action: cartPostback('開始逛商品', 'jd=shop_home'),
       }] },
     },
   }];
-  const lines = draft.items.map((item) => {
-    const variant = item.variantTitle && item.variantTitle !== '單一規格' ? `｜${item.variantTitle}` : '';
-    return `${item.title}${variant} × ${item.quantity}　${money(item.price * item.quantity)}`;
-  });
-  const shippingLine = summary.shippingMode === 'home'
-    ? `目前寄送：宅配到府，運費 NT$0（已達免運）`
-    : `目前寄送：7-ELEVEN 取貨，運費 ${money(summary.shippingFee)}\n再買 ${money(summary.freeShippingGap)} → 改宅配到府、免運`;
+  const pageCount = Math.ceil(draft.items.length / CART_PAGE_SIZE);
+  const page = Math.min(pageCount, Math.max(1, requestedPage));
+  const visibleItems = draft.items.slice((page - 1) * CART_PAGE_SIZE, page * CART_PAGE_SIZE);
   const checkoutLabel = checkoutStep === 'ASK_LAST5' ? '查看付款資訊'
-    : checkoutStep ? '繼續結帳' : '結帳';
+    : checkoutStep ? '繼續結帳' : '確認金額，繼續結帳';
   const nextStep = checkoutStep === 'ASK_DESTINATION'
     ? summary.shippingMode === '711' ? '選 7-ELEVEN 取貨門市' : '填宅配地址'
     : checkoutStep ? checkoutStepLabel[checkoutStep] : undefined;
   const progress = checkoutStep === 'ASK_LAST5'
     ? `訂單 ${draft.orderNumber ?? ''} 已建立｜待回報轉帳末五碼`
-    : nextStep ? `上次停在：${nextStep}` : '尚未下單，金額以結帳確認為準。';
-  const checkoutButton = {
-    type: 'postback' as const, label: checkoutLabel, data: 'jd=shop_checkout', displayText: checkoutLabel,
-  };
+    : nextStep ? `上次停在：${nextStep}` : undefined;
+  const checkoutButton = cartPostback(checkoutLabel, 'jd=shop_checkout');
+  const browse = cartPostback('繼續逛街', 'jd=shop_browse');
+  const support = cartPostback('聯繫客服', 'jd=shop_support');
+  const freeShippingPercent = Math.min(100, Math.max(0, Math.round(summary.subtotal / LINE_SHOP_FREE_SHIPPING_THRESHOLD * 100)));
   return [{
     type: 'flex',
     altText: `購物車 ${draft.items.reduce((sum, item) => sum + item.quantity, 0)} 件｜小計 ${money(summary.subtotal)}`,
     contents: {
       type: 'bubble', size: 'mega',
-      styles: { body: { backgroundColor: '#F8F6EF' }, footer: { backgroundColor: '#F8F6EF' } },
-      body: { type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '18px', contents: [
-        { type: 'text', text: '購物車', size: 'xl', color: '#203E54', weight: 'bold' },
-        { type: 'text', text: lines.join('\n'), size: 'sm', color: '#203E54', wrap: true },
-        { type: 'separator', color: '#DEDBD5' },
-        { type: 'text', text: `商品小計 ${money(summary.subtotal)}`, size: 'lg', color: '#203E54', weight: 'bold', wrap: true },
-        { type: 'text', text: shippingLine, size: 'sm', color: '#60717D', wrap: true },
-        { type: 'text', text: `含運合計 ${money(summary.total)}`, size: 'md', weight: 'bold', color: '#203E54', wrap: true },
-        { type: 'text', text: progress, size: 'sm', color: '#60717D', wrap: true },
+      styles: { body: { backgroundColor: '#FFFFFF' }, footer: { backgroundColor: '#FFFFFF' } },
+      body: { type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '16px', contents: [
+        { type: 'text', text: '匠寵購物車', size: 'xl', color: CART_INK, weight: 'bold' },
+        ...visibleItems.map(item => cartItemRow(item, page, !draft.orderId && checkoutStep !== 'ASK_LAST5')),
+        ...(pageCount > 1 ? [{ type: 'box', layout: 'horizontal', alignItems: 'center', contents: [
+          ...(page > 1 ? [{ type: 'button', height: 'sm', action: cartPostback('上一頁', `jd=shop_cart&page=${page - 1}`) }] : []),
+          { type: 'text', text: `${page} / ${pageCount}`, color: CART_INK, size: 'sm', align: 'center' },
+          ...(page < pageCount ? [{ type: 'button', height: 'sm', action: cartPostback('下一頁', `jd=shop_cart&page=${page + 1}`) }] : []),
+        ] }] : []),
+        { type: 'box', layout: 'vertical', spacing: 'sm', backgroundColor: '#FFF6D8', cornerRadius: '8px', paddingAll: '10px', contents: [
+          { type: 'text', text: summary.freeShippingGap ? `再買 ${money(summary.freeShippingGap)} 即享宅配免運` : '已享宅配免運',
+            size: 'sm', color: CART_INK, weight: 'bold', wrap: true },
+          { type: 'box', layout: 'vertical', height: '6px', cornerRadius: '3px', backgroundColor: '#EDE4CB', contents:
+            freeShippingPercent > 0 ? [{
+              type: 'box', layout: 'vertical', width: `${freeShippingPercent}%`, height: '6px', backgroundColor: CART_YELLOW, contents: [],
+            }] : [] },
+        ] },
+        cartAmount('商品小計', summary.subtotal),
+        cartAmount(summary.shippingMode === 'home' ? '宅配運費' : '7-ELEVEN 取貨運費', summary.shippingFee),
+        { type: 'separator', color: CART_LINE },
+        cartAmount('應付總額', summary.total, true),
+        ...(progress ? [{ type: 'text', text: progress, size: 'sm', color: CART_INK, wrap: true }] : []),
       ] },
-      footer: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', paddingTop: '0px', contents: [
-        { type: 'button', style: 'primary', color: '#203E54', height: 'sm', action: checkoutButton },
-        ...shoppingNavigationRows(),
+      footer: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '16px', paddingTop: '0px', contents: [
+        { type: 'box', layout: 'vertical', height: '44px', cornerRadius: '8px', justifyContent: 'center',
+          backgroundColor: CART_YELLOW, action: checkoutButton, contents: [
+            { type: 'text', text: checkoutLabel, color: CART_INK, size: 'md', weight: 'bold', align: 'center', wrap: true },
+          ] },
+        { type: 'box', layout: 'horizontal', contents: [browse, support].map(action => ({
+          type: 'box', layout: 'vertical', paddingAll: '8px', action, contents: [
+            { type: 'text', text: action.label, color: CART_INK, size: 'sm', weight: 'bold', align: 'center' },
+          ],
+        })) },
       ] },
     },
     quickReply: { items: [
       { type: 'action', action: checkoutButton },
-      { type: 'action', action: { type: 'postback', label: '繼續逛街', data: 'jd=shop_browse', displayText: '繼續逛街' } },
+      { type: 'action', action: browse },
     ] },
   }];
 }
@@ -199,11 +265,11 @@ export async function pauseLineShopForNavigation(lineUserId: string) {
   }
 }
 
-export async function getLineShopCartMessages(lineUserId: string, onlyResumable = false) {
+export async function getLineShopCartMessages(lineUserId: string, onlyResumable = false, page = 1) {
   const current = await currentShop(lineUserId, true);
   const step = current ? resumableStep(current.session.step) : undefined;
   if (onlyResumable && (!step || !current?.draft.items.length)) return [];
-  return buildLineShopCartMessages(current?.draft ?? { items: [] }, step);
+  return buildLineShopCartMessages(current?.draft ?? { items: [] }, step, page);
 }
 
 export async function addLineShopItem(
@@ -224,6 +290,7 @@ export async function addLineShopItem(
   if (existing) {
     existing.quantity += 1;
     existing.price = product.price;
+    existing.category = category;
   }
   else draft.items.push({
     productId: product.id,
@@ -233,6 +300,7 @@ export async function addLineShopItem(
     price: product.price,
     quantity: 1,
     imageUrl: product.imageUrl,
+    category,
   });
   delete draft.checkoutHintStep;
   delete draft.editingCheckoutField;
@@ -246,6 +314,54 @@ export async function addLineShopItem(
   delete draft.checkoutKey;
   await save(lineUserId, 'CART', draft);
   return { ok: true as const, draft };
+}
+
+export async function changeLineShopCartQuantity(
+  lineUserId: string, variantId: string, from: number, to: number,
+): Promise<string | undefined> {
+  if (!/^\d+$/.test(variantId) || !Number.isSafeInteger(from) || from < 1 ||
+      !Number.isSafeInteger(to) || to < 0 || Math.abs(to - from) !== 1) {
+    return '這個數量按鈕已失效，請使用最新的購物車。';
+  }
+  const current = await currentShop(lineUserId, true);
+  if (!current) return '原本的購物車已過期，可以重新逛商品。';
+  const { session, draft } = current;
+  if (draft.orderId || resumableStep(session.step) === 'ASK_LAST5') return '訂單已送出，需要修改請聯繫客服。';
+  const item = draft.items.find(entry => entry.variantId === variantId);
+  if (!item || item.quantity !== from) return '購物車已更新，請使用最新的購物車。';
+
+  if (to > from) {
+    const product = await findLineShopProduct(variantId, item.category ?? 'all', true);
+    if (!product) return '這項商品目前無法再增加，請重新開啟商品列表。';
+    const tier = await prisma.productPriceTier.findFirst({
+      where: { shopifyVariantId: variantId, status: 'active' }, select: { id: true },
+    });
+    if (!tier) return '這項商品目前無法再增加，需要協助可以聯繫客服。';
+    item.price = product.price;
+  }
+  item.quantity = to;
+  if (to === 0) draft.items = draft.items.filter(entry => entry.variantId !== variantId);
+
+  const previous = resumableStep(session.step);
+  let step = previous ? `PAUSED_${previous}` : session.step;
+  if (draft.shippingMode) {
+    const { shippingMode } = computeLineShopCartSummary(draft.items);
+    if (shippingMode !== draft.shippingMode) {
+      draft.shippingMode = shippingMode;
+      delete draft.addressOrStore;
+      delete draft.storeId;
+      delete draft.editingCheckoutField;
+      if (previous === 'CONFIRM_ORDER' || previous === 'ASK_DESTINATION') step = 'PAUSED_ASK_DESTINATION';
+    }
+  }
+
+  const updated = await prisma.lineChatSession.updateMany({
+    where: { lineUserId, flow: 'shop', step: session.step, payload: session.payload, updatedAt: session.updatedAt },
+    data: draft.items.length
+      ? { step, payload: JSON.stringify(draft) }
+      : { step: 'CART', payload: JSON.stringify({ items: [] }) },
+  });
+  if (updated.count !== 1) return '購物車已更新，請使用最新的購物車。';
 }
 
 export async function startLineShopCheckout(replyToken: string, lineUserId: string) {
