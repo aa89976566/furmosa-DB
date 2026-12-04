@@ -7,6 +7,9 @@ import { activeOrderWhere } from '@/lib/order-list';
 import { restockStatusLabelForHq } from '@/lib/restock-request/constants';
 import { snapshotHash, string } from '@/lib/shopify/intake-policy';
 import { snapshotView } from '@/lib/shopify/snapshot-view';
+import { shopifyPaymentDisplay } from '@/lib/shopify/order-payment-display';
+import { shipmentPaymentSummary } from '@/lib/orders/shipment-payment-summary';
+import { paymentStatusLabel } from '@/lib/labels';
 import { currentReviewDraft } from '@/lib/orders/review-display';
 import { adjustedSnapshot } from '@/lib/orders/hq-adjustment';
 import type { Snapshot } from '@/lib/shopify/intake-policy';
@@ -35,6 +38,7 @@ export type ReviewInboxItem = {
     paymentLabel?: string;
     paymentStatus?: string;
     shippingLabel?: string;
+    paymentSummary?: { title: string; shipping: string; hqStatus: string; shopifyStatus?: string };
     customer?: string;
     amount?: string;
     phone?: string;
@@ -164,6 +168,41 @@ export function reviewSnapshotView(snapshot: unknown, adjustment: { id: string; 
   }
 }
 
+const shopifyFinancialLabels: Record<string, string> = {
+  paid: '已付款', pending: '付款待確認', authorized: '待請款', partially_paid: '部分付款',
+  refunded: '已退款', partially_refunded: '部分退款', voided: '已作廢',
+};
+
+export function reviewPaymentSummary(
+  order: { source: string; paymentStatus: string; status: string; shippingFeeType: string; shippingFee: number; total: number; shopifySnapshot: unknown },
+  view: ReturnType<typeof reviewSnapshotView>,
+) {
+  const hqStatus = paymentStatusLabel[order.paymentStatus] ?? '待核對';
+  if (order.source !== 'shopify') {
+    const summary = shipmentPaymentSummary({
+      ...order, shippingFee: String(order.shippingFee), total: String(order.total),
+    }, 'pending', false);
+    return { title: summary.title, shipping: summary.shipping, hqStatus };
+  }
+  const fee = view.source?.shippingFee ?? '';
+  const currency = view.source?.currency || 'TWD';
+  const shipping = /^\d+(?:\.\d+)?$/.test(fee)
+    ? `${currency === 'TWD' ? 'NT$' : `${currency} `}${Number(fee).toLocaleString('zh-TW', { maximumFractionDigits: 2 })}`
+    : '待核對';
+  const state = shopifyPaymentDisplay({
+    financialStatus: view.source?.financialStatus ?? '', hqPaymentStatus: order.paymentStatus,
+    shippingFee: fee, active: true, adjusted: view.conflict, cod: order.paymentStatus === 'cod',
+  });
+  const title = {
+    inactive: '訂單已取消', review: '先核對付款，暫停催款',
+    pending: '付款待確認，請先核對入帳', cod: '貨到付款，請核對代收金額',
+    free: '已付清，無須收運費', 'shipping-paid': '運費已付，無須補收',
+    'paid-unknown-shipping': '訂單已付清，運費明細待核對',
+  }[state];
+  const original = snapshotView(order.shopifySnapshot)?.financialStatus ?? '';
+  return { title, shipping, hqStatus, shopifyStatus: shopifyFinancialLabels[original] ?? '待核對' };
+}
+
 async function loadPendingOrders(): Promise<ReviewInboxItem[]> {
   const orders = await prisma.order.findMany({
     where: {
@@ -174,6 +213,11 @@ async function loadPendingOrders(): Promise<ReviewInboxItem[]> {
     select: {
       id: true,
       orderNumber: true,
+      status: true,
+      paymentStatus: true,
+      shippingFeeType: true,
+      shippingFee: true,
+      total: true,
       externalOrderName: true,
       shopifySnapshot: true,
       source: true,
@@ -204,7 +248,8 @@ async function loadPendingOrders(): Promise<ReviewInboxItem[]> {
   const decisionByOrder = new Map(decisions.map(audit => [audit.entityId, audit.metadataJson]));
   const adjustmentByOrder = new Map(adjustments.map(audit => [audit.entityId, audit]));
   return orders.map((order) => {
-    const { source, effective, adjusted, conflict } = reviewSnapshotView(order.shopifySnapshot, adjustmentByOrder.get(order.id) ?? null);
+    const view = reviewSnapshotView(order.shopifySnapshot, adjustmentByOrder.get(order.id) ?? null);
+    const { source, effective, adjusted, conflict } = view;
     const fulfillment = currentReviewDraft(effective, reviewByOrder.get(order.id)?.metadataJson);
     let rejectionReason: string | undefined;
     try {
@@ -243,6 +288,7 @@ async function loadPendingOrders(): Promise<ReviewInboxItem[]> {
           : undefined,
       preview: {
         adjusted,
+        paymentSummary: reviewPaymentSummary(order, view),
         paymentStatus: string((effective as Snapshot | null)?.order.financial_status),
         paymentLabel: ({ paid: '已付款', pending: '未付款', authorized: '待請款', partially_paid: '部分付款', refunded: '已退款', partially_refunded: '部分退款', voided: '已作廢' } as Record<string, string>)[string((effective as Snapshot | null)?.order.financial_status)] || '付款待確認',
         reference: order.externalOrderName?.trim() || source?.name.trim() || order.orderNumber,

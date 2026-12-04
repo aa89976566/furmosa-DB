@@ -7,8 +7,10 @@ import { HqAdjustmentForm } from '@/components/orders/hq-adjustment-form';
 import { loadReviewOrderEditor, reviewInboxDecision, reviewPaymentChoice } from '@/app/(main)/reviews/actions';
 import type { ReviewResult } from '@/lib/orders/review-service';
 
+export type SavedReviewPayment = { payment: string; sourceHash: string; reviewRevision: string };
+
 type Editor = Awaited<ReturnType<typeof loadReviewOrderEditor>>;
-export function OrderReviewActions({ orderId, sourceHash, reviewRevision, href, payment, canManagePayment }: { canManagePayment: boolean; payment?: string; orderId: string; sourceHash: string; reviewRevision: string; href: string }) {
+export function OrderReviewActions({ orderId, sourceHash, reviewRevision, href, payment, canManagePayment, onPaymentSaved }: { canManagePayment: boolean; payment?: string; orderId: string; sourceHash: string; reviewRevision: string; href: string; onPaymentSaved?: (payment: SavedReviewPayment) => void }) {
   const [confirmedPayment, setConfirmedPayment] = useState(payment);
   const [currentHash, setCurrentHash] = useState(sourceHash);
   const [currentRevision, setCurrentRevision] = useState(reviewRevision);
@@ -39,7 +41,7 @@ export function OrderReviewActions({ orderId, sourceHash, reviewRevision, href, 
       <div className="grid grid-cols-2 gap-2">{(['paid', 'pending'] as const).map(value => <Button key={value} type="button" variant={confirmedPayment === value ? 'default' : 'outline'} aria-pressed={confirmedPayment === value} className="min-h-11" onClick={async () => {
         if (!window.confirm(value === 'paid' ? '確認已收到此訂單全額款項？只記錄 HQ，不會向客人扣款或更新 Shopify。' : '確認將 HQ 訂單標示為未付款？')) return;
         setPaymentPending(true);
-        try { const next = await reviewPaymentChoice({ orderId, sourceHash: currentHash, payment: value }); setPaymentMessage(next.message); setResult(null); if (next.ok && next.sourceHash) { setConfirmedPayment(next.payment); setCurrentHash(next.sourceHash); setCurrentRevision(next.reviewRevision); } }
+        try { const next = await reviewPaymentChoice({ orderId, sourceHash: currentHash, payment: value }); setPaymentMessage(next.message); setResult(null); if (next.ok && next.sourceHash) { setConfirmedPayment(next.payment); setCurrentHash(next.sourceHash); setCurrentRevision(next.reviewRevision); onPaymentSaved?.(next); } }
           catch { setPaymentMessage('連線中斷，請重新整理確認付款狀態'); }
           finally { setPaymentPending(false); }
       }}>{value === 'paid' ? (paymentReady ? '已付清' : '確認已收款') : '未付款'}</Button>)}</div>
