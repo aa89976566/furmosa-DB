@@ -17,7 +17,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { JIBA_PAYMENT_REVIEW_LABEL } from '@/lib/campaigns/jiba-two-piece/payment';
-import { paymentStatusLabel } from '@/lib/labels';
+import { shipmentPaymentSummary } from '@/lib/orders/shipment-payment-summary';
 import { formatPlanContents } from '@/lib/plan-contents';
 import { productLabel } from '@/lib/product-label';
 import { resolveLogisticsFromShipment } from '@/lib/logistics-display';
@@ -110,6 +110,9 @@ export function ShipmentOrderPanel({
   }
 
   const paymentReviewHold = data.paymentReviewHold;
+  const payment = data.order
+    ? shipmentPaymentSummary(data.order, data.status, paymentReviewHold)
+    : null;
   const displayStatus = shipmentDisplayStatus(data.status, data.order?.status);
   const totalQty = data.items.reduce((sum, item) => sum + item.quantity, 0);
   const logistics = resolveLogisticsFromShipment({
@@ -193,6 +196,22 @@ export function ShipmentOrderPanel({
         </div>
       </div>
 
+      {payment && data.order ? (
+        <section aria-label="付款與運費" className={`rounded-lg border p-4 ${payment.tone === 'paid' ? 'border-success/30 bg-success/5' : 'bg-card'}`}>
+          <h3 className="text-lg font-semibold">{payment.title}</h3>
+          <p className="mt-1 text-sm text-muted-foreground">{payment.note}</p>
+          <dl className="mt-3 space-y-3 text-sm">
+            <PanelRow label="訂單總額" value={payment.total} />
+            <PanelRow label="運費" value={data.fulfillmentFeeLabel ?? payment.shipping} />
+          </dl>
+          {payment.tone === 'review' && (
+            <Button asChild size="sm" variant="outline" className="mt-3 min-h-11">
+              <Link href={`/orders/${data.order.id}`}>在 HQ 訂單核對款項</Link>
+            </Button>
+          )}
+        </section>
+      ) : null}
+
       {data.order?.note ? (
         <section className="rounded-lg border border-amber-200 bg-amber-50 p-4">
           <h3 className="flex items-center gap-2 text-sm font-semibold text-amber-950">
@@ -256,18 +275,6 @@ export function ShipmentOrderPanel({
                 </span>
               }
             />
-            {data.order ? (
-              <>
-                <PanelRow
-                  label="付款"
-                  value={paymentStatusLabel[data.order.paymentStatus] ?? data.order.paymentStatus}
-                />
-                <PanelRow
-                  label="運費"
-                  value={data.fulfillmentFeeLabel ?? data.order.shippingFeeType}
-                />
-              </>
-            ) : null}
           </dl>
         </section>
 
