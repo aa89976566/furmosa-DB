@@ -110,6 +110,19 @@ test('repeated paid status and later refund preserve the first paidAt', () => {
   );
 });
 
+test('historical paid order without paidAt is not silently backfilled', () => {
+  const later = new Date('2026-12-05T12:00:00.000Z');
+  assert.deepEqual(
+    planLineShopPaymentHandoff({
+      ...baseOrder,
+      paymentStatus: 'paid',
+      paidAt: null,
+      shipments: [{ status: 'pending' }],
+    }, 'paid', later).orderData,
+    { paymentStatus: 'paid', status: 'confirmed' },
+  );
+});
+
 test('a cancelled shipment may be replaced after payment', () => {
   const plan = planLineShopPaymentHandoff(
     { ...baseOrder, shipments: [{ status: 'cancelled' }] },

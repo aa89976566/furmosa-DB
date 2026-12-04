@@ -541,6 +541,7 @@ export async function updateOrderPaymentStatus(formData: FormData) {
   }
   await prisma.$transaction(async tx => {
     await guardLegacyOrderTx(tx, orderId);
+    await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
     const order = await tx.order.findUnique({
       where: { id: orderId },
       include: {
@@ -563,7 +564,7 @@ export async function updateOrderPaymentStatus(formData: FormData) {
     const paymentConfirmedAt = new Date();
     const plan = planLineShopPaymentHandoff(order, next, paymentConfirmedAt);
     await tx.order.update({ where: { id: orderId }, data: plan.orderData });
-    if (order.source === 'line' && next === 'paid') {
+    if (order.source === 'line' && plan.orderData.paidAt) {
       await appendFinancialEventTx(tx, {
         orderId: order.id,
         refillOrderId: null,
@@ -572,7 +573,7 @@ export async function updateOrderPaymentStatus(formData: FormData) {
         eventType: 'payment_confirmed',
         amountTwd: order.total,
         idempotencyKey: `line_shop:${order.id}:payment_confirmed`,
-        occurredAt: paymentConfirmedAt,
+        occurredAt: plan.orderData.paidAt,
         actorType: 'hq',
         actorId: null,
         metadata: { paymentMethod: 'manual_transfer' },

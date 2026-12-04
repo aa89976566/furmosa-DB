@@ -15,6 +15,9 @@ export function parseFinancialLedgerCutover(value: string | undefined): Date {
   }
 
   const [, yearRaw, monthRaw, dayRaw, hourRaw, minuteRaw, secondRaw, zone] = match;
+  if (zone === '-00:00') {
+    throw new Error('FINANCIAL_LEDGER_CUTOVER_AT 不可使用未知時區 -00:00');
+  }
   const year = Number(yearRaw);
   const month = Number(monthRaw);
   const day = Number(dayRaw);

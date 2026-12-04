@@ -25,6 +25,7 @@ test('rejects missing, blank, timezone-less and invalid cutover values', () => {
     '   ',
     '2026-12-04',
     '2026-12-04T16:30:00',
+    '2026-12-04T16:30:00-00:00',
     '2026-02-30T16:30:00Z',
     'not-a-date',
   ]) {
