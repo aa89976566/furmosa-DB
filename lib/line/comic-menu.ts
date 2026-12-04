@@ -41,9 +41,9 @@ export function buildComicGroomingMessages(): LineReplyMessage[] {
   return buildGroomingSoonMessages();
 }
 
-/** 換罐計劃主選單（五鍵；不依開戶狀態，熱路徑可零 DB） */
-export function buildComicJarMessages(_registered = false): LineReplyMessage[] {
-  return buildWorldHubMessages('jar');
+/** 換罐計劃主選單：依開戶狀態顯示可用操作。 */
+export function buildComicJarMessages(registered = false): LineReplyMessage[] {
+  return buildWorldHubMessages('jar', { registered });
 }
 
 /** 已開戶附加卡：Reply 後再 Push，不阻塞主選單 */
