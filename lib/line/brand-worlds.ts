@@ -129,24 +129,6 @@ export const BRAND_STORY = `匠寵 Furmosa。
 
 隨時歡迎進來坐坐喔。`;
 
-/** 預約美容：好玩的「還沒好」文案（禁止「建設中」） */
-export const GROOMING_SOON_LINES = [
-  '洗澡水還在放，再一下下喔。',
-  '美容師快到了，請毛孩再等等～',
-  '還在幫前一位吹毛，馬上就好。',
-  '毛巾還在轉，美容師也在準備中。',
-  '水花有點大——再等一下下就輪到你們。',
-  '剪刀還在磨，漂亮這件事急不得，謝謝耐心喔。',
-] as const;
-
-export function pickGroomingSoonLine(seed?: number): string {
-  const i =
-    typeof seed === 'number'
-      ? Math.abs(seed) % GROOMING_SOON_LINES.length
-      : Math.floor(Math.random() * GROOMING_SOON_LINES.length);
-  return GROOMING_SOON_LINES[i]!;
-}
-
 /**
  * 一起野放：三鍵
  * - 嗷嗚計劃 → 青蛙誰在怕（獨立專案；網址後補）

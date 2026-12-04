@@ -843,22 +843,21 @@ export function buildJarStartMessages(opts: {
     ];
   }
 
-  const items: MenuButtonItem[] = [
-    {
-      label: '到店換罐｜查看合作店',
-      action: { type: 'message', text: '查看合作店' },
-      style: 'primary',
-    },
-  ];
+  const items: MenuButtonItem[] = [];
   const refillUrl = opts.refillLiffUrl?.trim();
   if (refillUrl) {
     items.push({
       label: '線上預購換罐',
       action: { type: 'uri', uri: refillUrl },
-      style: 'secondary',
+      style: 'primary',
     });
   }
   items.push(
+    {
+      label: '到店換罐｜查看合作店',
+      action: { type: 'message', text: '查看合作店' },
+      style: refillUrl ? 'secondary' : 'primary',
+    },
     {
       label: '輸入序號',
       action: { type: 'message', text: '輸入序號' },
@@ -881,7 +880,7 @@ export function buildJarStartMessages(opts: {
       altText: '開始換罐',
       theme,
       title: '開始換罐',
-      subtitle: '帶完整空罐回合作店換購。已有店家確認的美容預約，也可線上預購。',
+      subtitle: '先線上預購，再到綁定合作店領取；續罐記得帶完整空罐。',
       dogFrame: true,
       items,
     }),

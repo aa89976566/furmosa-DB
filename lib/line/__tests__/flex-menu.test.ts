@@ -415,9 +415,11 @@ describe('換罐說明', () => {
     assert.equal(msgs.length, 1);
     const raw = JSON.stringify(msgs);
     assert.match(raw, /開始換罐/);
-    assert.match(raw, /帶完整空罐回合作店換購/);
-    assert.match(raw, /"style":"primary"[^}]*"type":"message","label":"到店換罐｜查看合作店","text":"查看合作店"/);
-    assert.match(raw, /"type":"uri","label":"線上預購換罐","uri":"https:\/\/liff\.line\.me\/example"/);
+    assert.match(raw, /先線上預購，再到綁定合作店領取/);
+    assert.match(raw, /"style":"primary"[^}]*"type":"uri","label":"線上預購換罐","uri":"https:\/\/liff\.line\.me\/example"/);
+    assert.match(raw, /"type":"message","label":"到店換罐｜查看合作店","text":"查看合作店"/);
+    assert.ok(raw.indexOf('線上預購換罐') < raw.indexOf('到店換罐｜查看合作店'));
+    assert.doesNotMatch(raw, /美容預約|預約美容/);
     assert.match(raw, /輸入序號/);
     assert.match(raw, /我的會員/);
     assert.doesNotMatch(raw, /幫毛孩開戶/);
