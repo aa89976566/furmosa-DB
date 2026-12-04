@@ -16,9 +16,34 @@ type Dashboard =
       petAgeYears: number | null;
       petBirthday: string | null;
       phone: string | null;
+      storeName: string | null;
       pointsBalance: number;
       jarsDeposited: number;
       rewardsRedeemed: number;
+      rewardProgress: {
+        current: number;
+        target: number;
+        remaining: number;
+        canRedeem: boolean;
+        label: string;
+      };
+      recentCodes: { code: string; redeemedAt: string | null }[];
+      recentPreorders: {
+        id: string;
+        orderType: string;
+        totalAmount: number;
+        status: string;
+        statusLabel: string;
+        createdAt: string;
+        flavourName: string | null;
+        storeName: string;
+      }[];
+      availableCoupons: {
+        couponCode: string;
+        discountAmount: number;
+        storeName: string;
+        expiresAt: string;
+      }[];
     };
 
 type Props = {
@@ -164,12 +189,21 @@ function ProfileBody({ idToken }: { idToken: string }) {
         {petBits.length > 0 && (
           <p className="mt-2 text-sm text-foreground">毛孩：{petBits.join(' · ')}</p>
         )}
+        <div className="mt-3 flex items-center justify-between border-t pt-3 text-sm">
+          <span className="text-muted-foreground">綁定合作店家</span>
+          <strong>{dashboard.storeName ?? '請由原店或 HQ 補登'}</strong>
+        </div>
       </section>
 
-      <section className="rounded-xl border bg-primary/5 p-4">
+      <section className="rounded-xl border-2 border-[#8cbaf2] bg-[#eef6ff] p-4 shadow-[4px_5px_0_#ffd84d]">
         <h2 className="text-sm font-medium text-muted-foreground">罐罐點數</h2>
-        <p className="mt-1 text-3xl font-bold tabular-nums text-primary">{dashboard.pointsBalance}</p>
-        <p className="mt-1 text-xs text-muted-foreground">點</p>
+        <div className="mt-1 flex items-end justify-between gap-3">
+          <p className="text-3xl font-bold tabular-nums text-primary">{dashboard.pointsBalance}<span className="ml-1 text-sm font-medium">點</span></p>
+          <p className="text-right text-xs font-medium text-[#315d91]">{dashboard.rewardProgress.label}</p>
+        </div>
+        <div className="mt-3 h-2 overflow-hidden rounded-full bg-white">
+          <div className="h-full rounded-full bg-[#ffd447]" style={{ width: `${Math.min(100, (dashboard.pointsBalance % 10 || (dashboard.pointsBalance >= 10 ? 10 : 0)) * 10)}%` }} />
+        </div>
       </section>
 
       <section className="grid grid-cols-2 gap-3">
@@ -180,6 +214,45 @@ function ProfileBody({ idToken }: { idToken: string }) {
       {eco && (
         <p className="rounded-xl border border-dashed bg-muted/20 p-3 text-sm text-muted-foreground">{eco}</p>
       )}
+
+      <section className="space-y-3 rounded-xl border bg-card p-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-semibold">換罐預購</h2>
+          <a href="/liff/refill" className="text-sm font-medium text-primary">線上預購</a>
+        </div>
+        {dashboard.recentPreorders.length > 0 ? (
+          <div className="divide-y">
+            {dashboard.recentPreorders.map((order) => (
+              <div key={order.id} className="py-3 first:pt-0 last:pb-0">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-medium">{order.flavourName ?? (order.orderType === 'exchange' ? '換罐預購' : '第一罐')}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{order.storeName} · {formatMemberDate(order.createdAt)}</p>
+                  </div>
+                  <div className="text-right"><p className="font-medium">NT${order.totalAmount}</p><p className="mt-1 text-xs text-primary">{order.statusLabel}</p></div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : <p className="text-sm text-muted-foreground">目前沒有預購紀錄。</p>}
+      </section>
+
+      <section className="space-y-3 rounded-xl border bg-card p-4">
+        <h2 className="font-semibold">我的店家折價券</h2>
+        {dashboard.availableCoupons.length > 0 ? dashboard.availableCoupons.map((coupon) => (
+          <div key={coupon.couponCode} className="rounded-lg bg-[#fff7d6] p-3 text-sm">
+            <div className="flex justify-between gap-3"><strong>NT${coupon.discountAmount}</strong><span>{coupon.couponCode}</span></div>
+            <p className="mt-1 text-xs text-muted-foreground">限 {coupon.storeName} · 到期 {formatMemberDate(coupon.expiresAt)}</p>
+          </div>
+        )) : <p className="text-sm text-muted-foreground">目前沒有可用折價券；集滿 10 點可兌換 NT$200。</p>}
+      </section>
+
+      <section className="space-y-3 rounded-xl border bg-card p-4">
+        <h2 className="font-semibold">最近輸入的序號</h2>
+        {dashboard.recentCodes.length > 0 ? (
+          <div className="space-y-2">{dashboard.recentCodes.map((item) => <div key={item.code} className="flex justify-between gap-3 text-sm"><code>{item.code}</code><span className="text-muted-foreground">{item.redeemedAt ? formatMemberDate(item.redeemedAt) : '已入帳'}</span></div>)}</div>
+        ) : <p className="text-sm text-muted-foreground">領到新罐後，把罐底 8 位序號傳到 LINE，就會出現在這裡。</p>}
+      </section>
 
       <p className="text-center text-xs text-muted-foreground">
         存罐：在聊天室直接傳 8 位空罐序號即可入帳。
@@ -194,6 +267,10 @@ function ProfileBody({ idToken }: { idToken: string }) {
       </button>
     </div>
   );
+}
+
+function formatMemberDate(value: string) {
+  return new Intl.DateTimeFormat('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
 }
 
 function StatCard({ label, value, suffix }: { label: string; value: number; suffix: string }) {

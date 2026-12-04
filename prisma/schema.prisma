@@ -398,11 +398,12 @@ model MemberPointsLedger {
 model RefillOrder {
   id                     String    @id @default(cuid())
   customerId             String    @map("customer_id")
-  appointmentId          String    @map("appointment_id")
+  appointmentId          String?   @map("appointment_id")
   merchantId             String    @map("merchant_id")
   petName                String?   @map("pet_name")
   productId              String?   @map("product_id")
   deliveredFlavourId     String?   @map("delivered_flavour_id")
+  requestedFlavourId     String?   @map("requested_flavour_id")
   deliveredQuantity      Int?      @map("delivered_quantity")
   /// first | exchange
   orderType              String    @map("order_type")
@@ -426,10 +427,11 @@ model RefillOrder {
   updatedAt              DateTime  @updatedAt @map("updated_at")
 
   customer       Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  appointment    Appointment      @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  appointment    Appointment?     @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
   merchant       Merchant         @relation(fields: [merchantId], references: [id], onDelete: Restrict)
   product          Product?         @relation(fields: [productId], references: [id], onDelete: SetNull)
-  deliveredFlavour RefillFlavour?   @relation(fields: [deliveredFlavourId], references: [id], onDelete: SetNull)
+  requestedFlavour RefillFlavour?   @relation("RequestedRefillFlavour", fields: [requestedFlavourId], references: [id], onDelete: SetNull)
+  deliveredFlavour RefillFlavour?   @relation("DeliveredRefillFlavour", fields: [deliveredFlavourId], references: [id], onDelete: SetNull)
   payments       PaymentOrder[]
   auditLogs      RefillAuditLog[]
   lockedJarCodes JarCode[]        @relation("JarCodeLockedByRefill")
@@ -438,6 +440,7 @@ model RefillOrder {
   @@index([merchantId, status])
   @@index([appointmentId])
   @@index([deliveredFlavourId])
+  @@index([requestedFlavourId])
   @@index([status, createdAt])
   @@map("refill_orders")
 }
@@ -2069,7 +2072,8 @@ model RefillFlavour {
 
   stocks    MerchantRefillStock[]
   stockTxns       RefillStockTxn[]
-  deliveredOrders RefillOrder[]
+  requestedOrders RefillOrder[] @relation("RequestedRefillFlavour")
+  deliveredOrders RefillOrder[] @relation("DeliveredRefillFlavour")
 
   @@index([isActive, sortOrder])
   @@map("refill_flavours")

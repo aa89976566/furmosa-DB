@@ -22,7 +22,7 @@ export const ledgerSourceLabel: Record<string, string> = {
   jar_code_redeem: '序號返航',
   manual_adjustment: '人工調整',
   reward_redemption: '獎勵兌換',
-  grooming_coupon_redemption: '美容折價券兌換',
+  grooming_coupon_redemption: '換罐店家折價券兌換',
   campaign_bonus: '活動贈點',
   refill_completed: '換罐交付完成',
 };

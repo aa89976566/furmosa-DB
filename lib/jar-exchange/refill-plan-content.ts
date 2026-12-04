@@ -73,7 +73,7 @@ export const REFILL_PLAN_FAQ: RefillPlanFaqItem[] = [
   {
     id: 'all-seven',
     question: '目前有哪些換罐口味？',
-    answer: '目前介紹三款：棒棒牛、棒棒雞、脆脆鴨。實際可預購品項以換罐頁為準。',
+    answer: '目前介紹三款：棒棒牛、菜菜雞、脆脆鴨。實際可預購品項以換罐頁為準。',
   },
 ];
 
@@ -86,10 +86,10 @@ export const REFILL_INTRO_COPY = {
   notes: [
     '首罐不計點；交回完整空罐、完成換罐後才入點',
     '點數與折價券限同一間店家使用',
-    '棒棒牛、脆脆鴨含鴨肉；棒棒雞不含鴨',
+    '三款都含鴨喉嚨；菜菜雞也有鴨喉嚨',
   ] as const,
   altText:
-    '換罐計畫｜第一罐 NT$129，不用帶空罐；吃完帶完整空罐回原店，棒棒牛、棒棒雞、脆脆鴨可依供應口味用 NT$99 續罐。完成到店換罐每罐累積 1 點，集滿 10 點兌換 NT$200 店家折價券（首罐不計點）。',
+    '換罐計畫｜第一罐 NT$129，不用帶空罐；吃完帶完整空罐回原店，棒棒牛、菜菜雞、脆脆鴨可依供應口味用 NT$99 續罐。完成到店換罐每罐累積 1 點，集滿 10 點兌換 NT$200 店家折價券（首罐不計點）。',
   ctaStart: '線上預購換罐',
   ctaFlavours: '看本期口味',
   ctaStores: '查看合作店',
@@ -103,9 +103,9 @@ export const REFILL_INTRO_PRODUCTS = [
     description: '鴨喉嚨包覆牛肉，外層裹蔬菜凍乾',
   },
   {
-    name: '棒棒雞',
+    name: '菜菜雞',
     size: '5條／罐',
-    description: '雞肉加蔬菜凍乾打成泥，低溫烘乾',
+    description: '鴨喉嚨搭配雞肉與蔬菜凍乾，低溫烘乾',
   },
   {
     name: '脆脆鴨',
@@ -116,13 +116,9 @@ export const REFILL_INTRO_PRODUCTS = [
 
 /** 舊版預設口味（seed／後備；正式顯示以 DB isActive 為準） */
 export const DEFAULT_REFILL_FLAVOURS = [
-  { code: 'veggie-25', name: '蔬果凍乾', weightGrams: 25, sortOrder: 1 },
-  { code: 'beef-20', name: '牛肉凍乾', weightGrams: 20, sortOrder: 2 },
-  { code: 'chicken-20', name: '雞肉凍乾', weightGrams: 20, sortOrder: 3 },
-  { code: 'crystal-fish-10', name: '水晶魚凍乾', weightGrams: 10, sortOrder: 4 },
-  { code: 'anchovy-15', name: '丁香魚凍乾', weightGrams: 15, sortOrder: 5 },
-  { code: 'duck-throat-15', name: '鴨喉嚨凍乾', weightGrams: 15, sortOrder: 6 },
-  { code: 'pig-ear-30', name: '豬耳朵條', weightGrams: 30, sortOrder: 7 },
+  { code: 'bang-bang-beef', name: '棒棒牛', weightGrams: 0, sortOrder: 1 },
+  { code: 'veggie-chicken', name: '菜菜雞', weightGrams: 0, sortOrder: 2 },
+  { code: 'crispy-duck', name: '脆脆鴨', weightGrams: 27, sortOrder: 3 },
 ] as const;
 
 export function formatFlavourLabel(name: string, weightGrams: number): string {
