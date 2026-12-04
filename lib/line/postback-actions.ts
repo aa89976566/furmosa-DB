@@ -63,12 +63,13 @@ import { listLineShopProducts, type LineShopCategory } from '@/lib/line/shop-cat
 import {
   buildShopFallbackMessages,
   buildShopHomeMessages,
+  buildShopWeeklyMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
 } from '@/lib/line/shop-flex';
 
 const LINE_SHOP_CATEGORIES = new Set<LineShopCategory>([
-  'treats', 'toys', 'gifts', 'lifestyle', 'all',
+  'treats', 'toys', 'gifts', 'lifestyle', 'budget', 'all',
 ]);
 
 function parseShopCategory(value: string | null): LineShopCategory | null {
@@ -192,6 +193,10 @@ export async function handleLinePostback(
     } else {
       await replyLineText(replyToken, '請直接在這裡留言，客服會在這個對話回覆你。要接著下單時，可從購物車繼續結帳。');
     }
+    return;
+  }
+  if (action === 'shop_weekly') {
+    await replyLineMessage(replyToken, buildShopWeeklyMessages());
     return;
   }
   if (action === 'shop_home') {

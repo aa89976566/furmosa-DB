@@ -1,4 +1,4 @@
-export type LineShopCategory = 'treats' | 'toys' | 'gifts' | 'lifestyle' | 'all';
+export type LineShopCategory = 'treats' | 'toys' | 'gifts' | 'lifestyle' | 'budget' | 'all';
 
 export type LineShopProduct = {
   id: string;
@@ -101,6 +101,7 @@ export function productMatchesCategory(
   const isLifestyle =
     /生活用品|清潔用品|洗澡用品|美容用品|外出用品|居家用品|清潔|洗澡|美容|梳|刷|碗|餐具|牽繩|胸背|外出|收納|居家/.test(haystack);
   if (category === 'all') return !isService;
+  if (category === 'budget') return !isService && product.price > 0 && product.price <= 100;
   if (category === 'gifts') return !isService && isGift;
   if (category === 'toys') return !isService && isToy;
   if (category === 'lifestyle') {
@@ -120,6 +121,7 @@ export function getCartUrl(product: Pick<LineShopProduct, 'variantId'>) {
 
 export function getCollectionUrl(category: LineShopCategory) {
   if (category === 'all') return `${SHOP_ORIGIN}/collections/all`;
+  if (category === 'budget') return `${SHOP_ORIGIN}/collections/all?filter.v.price.lte=100`;
   const query = {
     treats: '零食',
     toys: '玩具',

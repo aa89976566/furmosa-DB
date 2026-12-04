@@ -4,6 +4,7 @@ import {
   buildLegacyShopHomeMessages,
   buildShopFallbackMessages,
   buildShopHomeMessages,
+  buildShopWeeklyMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
 } from '../shop-flex';
@@ -11,13 +12,23 @@ import {
 describe('LINE hybrid shopping Flex', () => {
   it('starts with a desktop-safe Flex category picker and keeps mobile quick replies', () => {
     const raw = JSON.stringify(buildShopHomeMessages());
-    assert.match(raw, /想幫毛孩找哪一種/);
+    assert.ok(raw.indexOf('聖誕禮盒', raw.indexOf('contents')) < raw.indexOf('優惠選購'));
     assert.match(raw, /"type":"flex"/);
     assert.match(raw, /quickReply/);
-    assert.match(raw, /jd=shop_category&amp;category=treats|jd=shop_category&category=treats/);
+    assert.match(raw, /jd=shop_category&category=budget/);
+    assert.match(raw, /jd=shop_weekly/);
+    assert.match(raw, /jd=shop_support/);
+    assert.match(raw, /任選 5 包 9 折|團購專區/);
+    assert.doesNotMatch(raw, /按毛孩找|狗狗|貓咪|小動物/);
     assert.match(raw, /jd=shop_cart/);
     assert.doesNotMatch(raw, /bark-sniff-shopping-hero-v1\.jpg/);
     assert.doesNotMatch(raw, /"type":"message"/);
+  });
+
+  it('links the featured offers to the two homepage draft products', () => {
+    const raw = JSON.stringify(buildShopWeeklyMessages());
+    assert.match(raw, /https:\/\/furmosa.com\/products\/bundle-06-04-2026/);
+    assert.match(raw, /毛孩海陸三鮮凍乾組/);
   });
 
   it('keeps the legacy hero builder available for rollback', () => {
@@ -46,7 +57,7 @@ describe('LINE hybrid shopping Flex', () => {
     assert.match(raw, /"style":"primary"/);
     assert.match(raw, /"style":"secondary"/);
     assert.doesNotMatch(raw, /100g/);
-    assert.match(raw, /jd=shop_category&amp;category=treats|jd=shop_category&category=treats/);
+    assert.match(raw, /jd=shop_category&category=treats/);
     assert.doesNotMatch(raw, /"type":"message"/);
   });
 

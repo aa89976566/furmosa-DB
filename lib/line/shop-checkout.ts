@@ -1,3 +1,4 @@
+import { shoppingNavigationRows } from '@/lib/line/shop-flex';
 import { randomUUID } from 'node:crypto';
 import { SEVEN_ELEVEN_STORE_FINDER_URL } from '@/lib/campaigns/jiba-two-piece/store-search';
 import {
@@ -63,23 +64,6 @@ const checkoutAction = (label: string) => ({
   type: 'action' as const,
   action: { type: 'message' as const, label, text: label },
 });
-
-function shoppingNavigationRows() {
-  const postback = (label: string, action: string) => ({
-    type: 'postback', label, data: `jd=${action}`, displayText: label,
-  });
-  const button = (action: Record<string, string>) => ({ type: 'button', style: 'link', height: 'sm', action });
-  return [
-    { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
-      button(postback('購物車', 'shop_cart')),
-      button(postback('繼續逛街', 'shop_browse')),
-    ] },
-    { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
-      button({ type: 'uri', label: '進入官網', uri: 'https://furmosa.com' }),
-      button(postback('聯繫客服', 'shop_support')),
-    ] },
-  ];
-}
 
 async function replyCheckout(replyToken: string, text: string, items = [
   checkoutAction('暫停結帳'),
