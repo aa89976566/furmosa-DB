@@ -57,16 +57,19 @@ import {
   buildLineShopCartMessages,
   changeLineShopCartQuantity,
   getLineShopCartMessages,
+  isLineShopVariantCheckoutReady,
+  listCheckoutReadyLineShopProducts,
   pauseLineShopForNavigation,
   startLineShopCheckout,
 } from '@/lib/line/shop-checkout';
-import { findLineShopProduct, listLineShopListing, type LineShopListing } from '@/lib/line/shop-catalog';
+import { findLineShopProduct, type LineShopListing } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
   CATEGORY_LABELS,
   buildShopHomeMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
+  shopCategoryQuickReplies,
 } from '@/lib/line/shop-flex';
 
 function parseShopCategory(value: string | null): LineShopListing | null {
@@ -79,7 +82,7 @@ async function replyShopCategory(
   page = 1,
 ) {
   try {
-    const products = await listLineShopListing(category);
+    const products = await listCheckoutReadyLineShopProducts(category);
     await replyLineMessage(
       replyToken,
       buildShopProductMessages(category, products, { page }),
@@ -217,8 +220,8 @@ export async function handleLinePostback(
     const category = parseShopCategory(params.get('category')) ?? 'all';
     try {
       const product = await findLineShopProduct(variantId, category);
-      if (!product) {
-        await replyLineMessage(replyToken, buildShopHomeMessages());
+      if (!product || !await isLineShopVariantCheckoutReady(variantId)) {
+        await replyShopCategory(replyToken, category);
         return;
       }
       await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
@@ -254,7 +257,9 @@ export async function handleLinePostback(
     try {
       const result = await addLineShopItem(lineUserId, variantId, category);
       if (!result.ok) {
-        await replyLineText(replyToken, result.error);
+        await replyLineMessage(replyToken, [{
+          type: 'text', text: result.error, quickReply: { items: shopCategoryQuickReplies() },
+        }]);
         return;
       }
       await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));

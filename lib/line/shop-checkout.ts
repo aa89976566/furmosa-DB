@@ -1,4 +1,4 @@
-import { shoppingNavigationRows } from '@/lib/line/shop-flex';
+import { shopCategoryQuickReplies, shoppingNavigationRows } from '@/lib/line/shop-flex';
 import { randomUUID } from 'node:crypto';
 import { SEVEN_ELEVEN_STORE_FINDER_URL } from '@/lib/campaigns/jiba-two-piece/store-search';
 import {
@@ -21,7 +21,7 @@ import {
   upsertLineChatSession,
 } from '@/lib/line/chat-session';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
-import { findLineShopProduct, type LineShopListing } from '@/lib/line/shop-catalog';
+import { findLineShopProduct, listLineShopListing, type LineShopListing } from '@/lib/line/shop-catalog';
 import type { LineReplyMessage } from '@/lib/line/reply';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { nextSourceOrderNumber, SOURCE_ORDER_PREFIX } from '@/lib/orders/source-order-number';
@@ -240,6 +240,7 @@ export function buildLineShopCartMessages(
     quickReply: { items: [
       { type: 'action', action: checkoutButton },
       { type: 'action', action: browse },
+      ...shopCategoryQuickReplies(),
     ] },
   }];
 }
@@ -272,6 +273,29 @@ export async function getLineShopCartMessages(lineUserId: string, onlyResumable 
   return buildLineShopCartMessages(current?.draft ?? { items: [] }, step, page);
 }
 
+async function checkoutReadyVariantIds(variantIds: string[]) {
+  const tiers = await prisma.productPriceTier.findMany({
+    where: { shopifyVariantId: { in: variantIds }, status: 'active' },
+    select: { shopifyVariantId: true },
+  });
+  const counts = new Map<string, number>();
+  for (const { shopifyVariantId } of tiers) {
+    if (shopifyVariantId) counts.set(shopifyVariantId, (counts.get(shopifyVariantId) ?? 0) + 1);
+  }
+  return new Set([...counts].filter(([, count]) => count === 1).map(([id]) => id));
+}
+
+export async function listCheckoutReadyLineShopProducts(category: LineShopListing) {
+  const products = await listLineShopListing(category);
+  if (!products.length) return products;
+  const ready = await checkoutReadyVariantIds(products.map(product => product.variantId));
+  return products.filter(product => ready.has(product.variantId));
+}
+
+export async function isLineShopVariantCheckoutReady(variantId: string) {
+  return (await checkoutReadyVariantIds([variantId])).has(variantId);
+}
+
 export async function addLineShopItem(
   lineUserId: string,
   variantId: string,
@@ -279,11 +303,9 @@ export async function addLineShopItem(
 ) {
   const product = await findLineShopProduct(variantId, category, true);
   if (!product) return { ok: false as const, error: '這項商品目前無法加入，請重新開啟商品列表。' };
-  const tier = await prisma.productPriceTier.findFirst({
-    where: { shopifyVariantId: variantId, status: 'active' },
-    select: { id: true },
-  });
-  if (!tier) return { ok: false as const, error: '這項商品目前還無法在 LINE 結帳。需要協助，可以點「聯繫客服」。' };
+  if (!await isLineShopVariantCheckoutReady(variantId)) {
+    return { ok: false as const, error: '這張商品卡已更新。請從下方分類重新選購。' };
+  }
   const current = await currentShop(lineUserId);
   const draft: LineShopDraft = current?.draft ?? { items: [] };
   const existing = draft.items.find((item) => item.variantId === variantId);
@@ -333,10 +355,7 @@ export async function changeLineShopCartQuantity(
   if (to > from) {
     const product = await findLineShopProduct(variantId, item.category ?? 'all', true);
     if (!product) return '這項商品目前無法再增加，請重新開啟商品列表。';
-    const tier = await prisma.productPriceTier.findFirst({
-      where: { shopifyVariantId: variantId, status: 'active' }, select: { id: true },
-    });
-    if (!tier) return '這項商品目前無法再增加，需要協助可以聯繫客服。';
+    if (!await isLineShopVariantCheckoutReady(variantId)) return '這項商品目前無法再增加，需要協助可以聯繫客服。';
     item.price = product.price;
   }
   item.quantity = to;

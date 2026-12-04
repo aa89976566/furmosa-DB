@@ -64,13 +64,12 @@ import {
 } from '@/lib/line/reward-menu';
 import { prisma } from '@/lib/prisma';
 import { SESSION_BYPASS_KINDS } from '@/lib/line/session-leave';
-import { listLineShopProducts } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
   buildShopHomeMessages,
   buildShopProductMessages,
 } from '@/lib/line/shop-flex';
-import { getLineShopCartMessages, handleLineShopMessage } from '@/lib/line/shop-checkout';
+import { getLineShopCartMessages, handleLineShopMessage, listCheckoutReadyLineShopProducts } from '@/lib/line/shop-checkout';
 
 const RICH_MENU_HUB_KINDS = new Set([
   'hub_jar',
@@ -202,12 +201,12 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return;
   }
 
-  // 購物入口不需要會員或 HQ 查詢：先選分類，再由 Shopify 提供商品卡與結帳。
+  // 文字與按鈕共用同一組可在 LINE 結帳的商品。
   if (parsed.kind === 'shop_category') {
     const category = parsed.category;
     let products;
     try {
-      products = await listLineShopProducts(category, { limit: 8 });
+      products = await listCheckoutReadyLineShopProducts(category);
     } catch (err) {
       console.error('[line] Shopify catalog unavailable', err);
       await replyLineMessage(replyToken, buildShopFallbackMessages(category), {
