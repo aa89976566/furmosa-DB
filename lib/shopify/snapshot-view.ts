@@ -51,6 +51,8 @@ export function snapshotView(value: unknown) {
   return {
     name: text(order.name), currency: text(order.currency),
     total: text(order.total_price),
+    financialStatus: text(order.financial_status),
+    discount: text(order.total_discounts),
     subtotal: text(order.subtotal_price),
     shippingFee: text(object(object(order.total_shipping_price_set).shop_money).amount),
     recipient: shopifyRecipientName(value),
