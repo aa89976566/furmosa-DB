@@ -18,6 +18,7 @@ const posDetailSource = readFileSync(
   new URL('../../../app/pos/refill/[id]/page.tsx', import.meta.url),
   'utf8',
 );
+const refillServiceSource = readFileSync(new URL('../service.ts', import.meta.url), 'utf8');
 
 describe('LINE 換罐預購流程契約', () => {
   it('以會員綁定店家與換罐品項預購，不再要求美容預約', () => {
@@ -26,6 +27,10 @@ describe('LINE 換罐預購流程契約', () => {
     assert.match(clientSource, /selectedFlavourId/);
     assert.match(clientSource, /requestedFlavourId/);
     assert.match(clientSource, /綁定店家/);
+    assert.match(clientSource, /flavour\.fulfillmentNote/);
+    assert.match(clientSource, /三款皆為預訂製作/);
+    assert.match(clientSource, /依合作店供應/);
+    assert.match(refillServiceSource, /fulfillmentNote: productDetails\.get\(flavour\.name\)\?\.fulfillmentNote/);
   });
 
   it('建立訂單必須提交預購品項，而不是美容預約', () => {

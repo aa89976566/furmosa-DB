@@ -101,16 +101,19 @@ export const REFILL_INTRO_PRODUCTS = [
     name: '棒棒牛',
     size: '5條／罐',
     description: '鴨喉嚨包覆牛肉，外層裹蔬菜凍乾',
+    fulfillmentNote: '預訂後製作・依合作店供應',
   },
   {
     name: '菜菜雞',
     size: '5條／罐',
     description: '鴨喉嚨搭配雞肉與蔬菜凍乾，低溫烘乾',
+    fulfillmentNote: '預訂後製作・依合作店供應',
   },
   {
     name: '脆脆鴨',
     size: '27g／罐',
     description: '鴨喉 12g＋鴨肺 15g，低溫烘烤',
+    fulfillmentNote: '預訂後製作・依合作店供應',
   },
 ] as const;
 

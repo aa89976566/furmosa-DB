@@ -393,6 +393,7 @@ export async function getRefillEligibility(input: {
       imageUrl: flavour.imageUrl,
       size: productDetails.get(flavour.name)?.size ?? flavour.label,
       description: productDetails.get(flavour.name)?.description ?? '',
+      fulfillmentNote: productDetails.get(flavour.name)?.fulfillmentNote ?? '依合作店供應',
     }));
 
   return {
