@@ -28,6 +28,25 @@ type LineShopPaymentOrder = {
   shipments: Array<{ status: string }>;
 };
 
+export type LineShopFinancialEventPlan =
+  | { kind: 'payment_confirmed'; occurredAt: Date }
+  | { kind: 'reversal'; occurredAt: Date };
+
+export function planLineShopFinancialEvent(
+  order: Pick<LineShopPaymentOrder, 'source' | 'paymentStatus' | 'paidAt'>,
+  paymentStatus: string,
+  now: Date = new Date(),
+): LineShopFinancialEventPlan | null {
+  if (order.source !== 'line') return null;
+  if (order.paymentStatus === 'paid' && paymentStatus === 'refunded') {
+    return { kind: 'reversal', occurredAt: now };
+  }
+  if (order.paymentStatus !== 'paid' && paymentStatus === 'paid' && order.paidAt === null) {
+    return { kind: 'payment_confirmed', occurredAt: now };
+  }
+  return null;
+}
+
 export type LineShopShipmentPlan = {
   type: 'customer_order';
   status: 'pending';

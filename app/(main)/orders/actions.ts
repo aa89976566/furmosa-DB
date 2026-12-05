@@ -31,8 +31,8 @@ import { guardLegacyOrderTx } from '@/lib/shopify/legacy-gate';
 import { nextSourceOrderNumber, SOURCE_ORDER_PREFIX } from '@/lib/orders/source-order-number';
 import type { Prisma } from '@prisma/client';
 import { isOrderCancellationReasonCode, orderCancellationReasonLabel } from '@/lib/orders/cancellation-reasons';
-import { planLineShopPaymentHandoff } from '@/lib/orders/line-shop-handoff';
-import { appendFinancialEventTx } from '@/lib/finance/append-financial-event';
+import { planLineShopFinancialEvent, planLineShopPaymentHandoff } from '@/lib/orders/line-shop-handoff';
+import { appendFinancialEventTx, financialLedgerDualWriteEnabled } from '@/lib/finance/append-financial-event';
 
 const pad = (n: number, width = 3) => String(n).padStart(width, '0');
 
@@ -535,7 +535,7 @@ export async function updateOrderPaymentStatus(formData: FormData) {
   const orderId = String(formData.get('orderId') ?? '');
   const next = String(formData.get('paymentStatus') ?? '');
   if (!orderId) throw new Error('缺少訂單');
-  await assertLegacyOrderActionAllowed(orderId);
+  const actor = await assertLegacyOrderActionAllowed(orderId);
   if (!(VALID_PAYMENT_STATUSES as readonly string[]).includes(next)) {
     throw new Error('付款狀態錯誤');
   }
@@ -563,8 +563,9 @@ export async function updateOrderPaymentStatus(formData: FormData) {
     if (!order) throw new Error('訂單不存在');
     const paymentConfirmedAt = new Date();
     const plan = planLineShopPaymentHandoff(order, next, paymentConfirmedAt);
+    const financialPlan = planLineShopFinancialEvent(order, next, paymentConfirmedAt);
     await tx.order.update({ where: { id: orderId }, data: plan.orderData });
-    if (order.source === 'line' && plan.orderData.paidAt) {
+    if (financialPlan?.kind === 'payment_confirmed') {
       await appendFinancialEventTx(tx, {
         orderId: order.id,
         refillOrderId: null,
@@ -573,11 +574,32 @@ export async function updateOrderPaymentStatus(formData: FormData) {
         eventType: 'payment_confirmed',
         amountTwd: order.total,
         idempotencyKey: `line_shop:${order.id}:payment_confirmed`,
-        occurredAt: plan.orderData.paidAt,
+        occurredAt: financialPlan.occurredAt,
         actorType: 'hq',
-        actorId: null,
+        actorId: actor.userId,
         metadata: { paymentMethod: 'manual_transfer' },
       });
+    }
+    if (financialPlan?.kind === 'reversal' && financialLedgerDualWriteEnabled()) {
+      const originalPaymentEvent = await tx.financialEvent.findUnique({
+        where: { idempotencyKey: `line_shop:${order.id}:payment_confirmed` },
+      });
+      if (originalPaymentEvent) {
+        await appendFinancialEventTx(tx, {
+          orderId: order.id,
+          refillOrderId: null,
+          merchantId: order.merchantId,
+          sourceKind: 'line_shop',
+          eventType: 'reversal',
+          amountTwd: -originalPaymentEvent.amountTwd,
+          idempotencyKey: `line_shop:${order.id}:payment_refunded`,
+          occurredAt: financialPlan.occurredAt,
+          actorType: 'hq',
+          actorId: actor.userId,
+          metadata: { reason: 'payment_refunded' },
+          reversesEventId: originalPaymentEvent.id,
+        });
+      }
     }
     if (plan.shipment) {
       const shipmentNumber = await nextShipmentNumber(tx);
@@ -745,6 +767,7 @@ async function assertLegacyOrderActionAllowed(orderId: string) {
   if (!user) throw new Error('請先登入 HQ');
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { omsStatus: true } });
   if (order?.omsStatus) throw new Error('OMS 訂單正在收單與檢查階段，不可使用舊的修改或出貨操作');
+  return user;
 }
 
 export async function searchProductsForOrder(

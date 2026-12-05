@@ -1,6 +1,24 @@
 -- 好好寵物美容：HQ、POS 與 LINE 換罐使用同一份店家身分。
 -- POS 登入帳號與密碼由 HQ 的安全帳號工具建立，不在 migration 寫入憑證。
 
+DO $$
+DECLARE
+  conflicting_merchant RECORD;
+BEGIN
+  SELECT "id", "name"
+  INTO conflicting_merchant
+  FROM "Merchant"
+  WHERE "merchantId" = 'MER-0029';
+
+  IF FOUND AND (
+    conflicting_merchant."id" <> 'merchant_haohao'
+    OR conflicting_merchant."name" <> '好好寵物美容'
+  ) THEN
+    RAISE EXCEPTION 'MER-0029 已屬於其他店家，停止建立好好寵物美容';
+  END IF;
+END
+$$;
+
 INSERT INTO "Merchant" (
   "id",
   "merchantId",
@@ -25,12 +43,7 @@ VALUES (
   CURRENT_TIMESTAMP,
   CURRENT_TIMESTAMP
 )
-ON CONFLICT ("merchantId") DO UPDATE SET
-  "name" = EXCLUDED."name",
-  "type" = EXCLUDED."type",
-  "types" = EXCLUDED."types",
-  "status" = 'active',
-  "updatedAt" = CURRENT_TIMESTAMP;
+ON CONFLICT ("merchantId") DO NOTHING;
 
 INSERT INTO "merchant_settings" (
   "id",
@@ -78,6 +91,24 @@ WHERE "merchantId" = 'MER-0029'
       AND module."effective_until" IS NULL
   );
 
+DO $$
+DECLARE
+  conflicting_store RECORD;
+BEGIN
+  SELECT "id", "name"
+  INTO conflicting_store
+  FROM "stores"
+  WHERE "slug" = 'mer_0029';
+
+  IF FOUND AND (
+    conflicting_store."id" <> 'store_haohao'
+    OR conflicting_store."name" <> '好好寵物美容'
+  ) THEN
+    RAISE EXCEPTION 'mer_0029 已屬於其他店家，停止建立好好寵物美容';
+  END IF;
+END
+$$;
+
 INSERT INTO "stores" (
   "id",
   "name",
@@ -94,6 +125,4 @@ VALUES (
   CURRENT_TIMESTAMP,
   CURRENT_TIMESTAMP
 )
-ON CONFLICT ("slug") DO UPDATE SET
-  "name" = EXCLUDED."name",
-  "updated_at" = CURRENT_TIMESTAMP;
+ON CONFLICT ("slug") DO NOTHING;

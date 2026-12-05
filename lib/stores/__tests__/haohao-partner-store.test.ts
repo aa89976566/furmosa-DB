@@ -24,5 +24,9 @@ test('好好寵物美容在 HQ、POS 與 LINE 使用同一個正式店家識別'
   assert.match(migration, /"merchant_commercial_modules"/);
   assert.match(migration, /'jar_exchange'/);
   assert.match(migration, /"stores"/);
+  assert.match(migration, /RAISE EXCEPTION[^;]*MER-0029/s);
+  assert.match(migration, /RAISE EXCEPTION[^;]*mer_0029/s);
+  assert.doesNotMatch(migration, /ON CONFLICT \("merchantId"\) DO UPDATE/);
+  assert.doesNotMatch(migration, /ON CONFLICT \("slug"\) DO UPDATE/);
   assert.doesNotMatch(migration, /merchant_users|password_hash|encrypted_password/i);
 });

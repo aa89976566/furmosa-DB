@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  planLineShopFinancialEvent,
   planLineShopPaymentHandoff,
   readLineShopRecipientFromNote,
 } from '@/lib/orders/line-shop-handoff';
@@ -108,6 +109,20 @@ test('repeated paid status and later refund preserve the first paidAt', () => {
     planLineShopPaymentHandoff({ ...baseOrder, paymentStatus: 'paid', paidAt: firstPaidAt }, 'refunded', later).orderData,
     { paymentStatus: 'refunded' },
   );
+});
+
+test('paid to refunded plans one reversal of the original payment event', () => {
+  const refundedAt = new Date('2026-12-05T12:00:00.000Z');
+  assert.deepEqual(
+    planLineShopFinancialEvent({ ...baseOrder, paymentStatus: 'paid', paidAt: new Date('2026-12-04T16:30:00.000Z') }, 'refunded', refundedAt),
+    { kind: 'reversal', occurredAt: refundedAt },
+  );
+});
+
+test('first paid transition plans a payment event and repeated paid plans none', () => {
+  const paidAt = new Date('2026-12-05T12:00:00.000Z');
+  assert.deepEqual(planLineShopFinancialEvent(baseOrder, 'paid', paidAt), { kind: 'payment_confirmed', occurredAt: paidAt });
+  assert.equal(planLineShopFinancialEvent({ ...baseOrder, paymentStatus: 'paid', paidAt }, 'paid', paidAt), null);
 });
 
 test('historical paid order without paidAt is not silently backfilled', () => {

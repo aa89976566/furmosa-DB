@@ -13,6 +13,7 @@ export type AppendFinancialEventInput = {
   actorType: string;
   actorId: string | null;
   metadata: Prisma.InputJsonValue;
+  reversesEventId?: string | null;
 };
 
 type FinancialEventTx = Pick<Prisma.TransactionClient, 'financialEvent'>;
@@ -26,7 +27,7 @@ function isUniqueConstraintError(error: unknown): boolean {
 
 function comparableEvent(event: Pick<
   AppendFinancialEventInput,
-  'orderId' | 'refillOrderId' | 'merchantId' | 'sourceKind' | 'eventType' | 'amountTwd' | 'idempotencyKey'
+  'orderId' | 'refillOrderId' | 'merchantId' | 'sourceKind' | 'eventType' | 'amountTwd' | 'idempotencyKey' | 'reversesEventId'
 >) {
   return {
     orderId: event.orderId,
@@ -36,6 +37,7 @@ function comparableEvent(event: Pick<
     eventType: event.eventType,
     amountTwd: event.amountTwd,
     idempotencyKey: event.idempotencyKey,
+    reversesEventId: event.reversesEventId ?? null,
   };
 }
 

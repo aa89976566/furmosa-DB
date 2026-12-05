@@ -18,14 +18,16 @@ test('HQ LINE payment confirmation appends its immutable event inside the transa
     'Order row must be locked before reading paymentStatus and paidAt',
   );
   assert.match(action, /appendFinancialEventTx\(tx/);
-  assert.match(action, /order\.source === 'line'/);
-  assert.match(action, /plan\.orderData\.paidAt/);
   assert.match(action, /sourceKind: 'line_shop'/);
   assert.match(action, /eventType: 'payment_confirmed'/);
   assert.match(action, /idempotencyKey: `line_shop:\$\{order\.id\}:payment_confirmed`/);
   assert.match(action, /amountTwd: order\.total/);
   assert.match(action, /const paymentConfirmedAt = new Date\(\)/);
   assert.match(action, /planLineShopPaymentHandoff\(order, next, paymentConfirmedAt\)/);
-  assert.match(action, /occurredAt: plan\.orderData\.paidAt/);
+  assert.match(action, /occurredAt: financialPlan\.occurredAt/);
+  assert.match(action, /const actor = await assertLegacyOrderActionAllowed\(orderId\)/);
+  assert.match(action, /actorId: actor\.userId/);
+  assert.match(action, /eventType: 'reversal'/);
+  assert.match(action, /reversesEventId: originalPaymentEvent\.id/);
   assert.match(action, /maxWait: 10_000, timeout: 30_000/);
 });
