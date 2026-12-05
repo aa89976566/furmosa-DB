@@ -5,6 +5,7 @@ import {
   LINE_SHOP_FREE_SHIPPING_THRESHOLD,
   computeLineShopCartSummary,
   buildLineShopCartMessages,
+  lineShopPaymentText,
   resolveLineShopShipping,
   shopCartSubtotal,
 } from '@/lib/line/shop-checkout';
@@ -63,7 +64,7 @@ test('LINE shop cart shows variant and total quantity on desktop', () => {
   }));
   assert.match(raw, /雞霸｜45g/);
   assert.match(raw, /"text":"2"/);
-  assert.match(raw, /"width":"36px","height":"36px"/);
+  assert.match(raw, /"width":"32px","height":"36px"/);
   assert.match(raw, /購物車 2 件｜小計 NT\$598/);
 });
 
@@ -134,4 +135,14 @@ test('LINE cart avoids repeating a variant already present in its title', () => 
   }));
   assert.match(raw, /"text":"濕紙巾 80 抽單包"/);
   assert.doesNotMatch(raw, /單包｜80/);
+});
+
+test('LINE payment instructions show the order, amount and configured account', () => {
+  const text = lineShopPaymentText('LINE-TEST', 364, {
+    bankName: '測試銀行', bankCode: '000', account: '000000123456', accountLast5: '23456',
+  });
+  assert.match(text, /訂單 LINE-TEST｜應付 NT\$364/);
+  assert.match(text, /測試銀行（000）/);
+  assert.match(text, /帳號：000000123456/);
+  assert.match(text, /轉出帳號末 5 碼/);
 });
