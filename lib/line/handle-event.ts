@@ -11,11 +11,6 @@ import {
 } from '@/lib/line/jar-deposit-copy';
 import { buildRedeemPickerMessages } from '@/lib/line/flex-menu';
 import {
-  buildComicHomeMessages,
-  buildComicJarMessages,
-  buildComicRoamMessages,
-} from '@/lib/line/comic-menu';
-import {
   buildEventsCenterMessages,
   buildFrogProjectMessages,
   buildJarExplainTopicMessages,
@@ -33,6 +28,7 @@ import {
   buildRefillFlavoursListMessages,
 } from '@/lib/line/refill-intro-flex';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
+import { canonicalizeParsedKind } from '@/lib/line/canonical-intents';
 import {
   buildGuestWelcomeText,
   guestWelcomePromptMarks,
@@ -69,14 +65,6 @@ import {
   buildShopProductMessages,
 } from '@/lib/line/shop-flex';
 import { getLineShopCartMessages, handleLineShopMessage, listCheckoutReadyLineShopProducts } from '@/lib/line/shop-checkout';
-
-const RICH_MENU_HUB_KINDS = new Set([
-  'hub_jar',
-  'comic_roam',
-  'comic_home',
-  'hub_chaos',
-  'hub_wild',
-]);
 
 type LineMessageEvent = {
   type: 'message';
@@ -224,34 +212,33 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return;
   }
 
-  // Rich Menu 四格／世界捷徑：不經開箱／開戶 session，先清除舊流程再回選單。
-  if (RICH_MENU_HUB_KINDS.has(parsed.kind)) {
+  // 舊世界捷徑只保留為入口轉接，不再輸出舊 comic/world 卡片。
+  const canonicalHubIntent = canonicalizeParsedKind(parsed.kind);
+  if (canonicalHubIntent === 'refill_plan' || canonicalHubIntent === 'main_menu') {
     await clearLineChatSession(lineUserId).catch((err) => {
       console.error('[line] clear session on rich-menu failed', err);
     });
 
     try {
-      if (parsed.kind === 'hub_jar') {
-        const customer = await findCustomerByLineUserId(lineUserId).catch((err) => {
-          console.error('[line] find member on refill hub failed', err);
-          return null;
-        });
-        await replyLineMessage(replyToken, buildComicJarMessages(Boolean(customer)), {
+      const customer = await findCustomerByLineUserId(lineUserId).catch((err) => {
+        console.error('[line] find member on canonical hub failed', err);
+        return null;
+      });
+      if (canonicalHubIntent === 'refill_plan') {
+        await replyLineMessage(replyToken, await buildJarIntroMessages({ registered: Boolean(customer) }), {
           lineUserId,
         });
-      } else if (parsed.kind === 'comic_roam' || parsed.kind === 'hub_chaos') {
-        await replyLineMessage(replyToken, buildComicRoamMessages(), {
-          lineUserId,
-        });
-      } else if (parsed.kind === 'comic_home' || parsed.kind === 'hub_wild') {
-        await replyLineMessage(replyToken, buildComicHomeMessages(), {
-          lineUserId,
+      } else {
+        await replyMenuHub(replyToken, lineUserId, {
+          body: '選一個想處理的功能，我會接著帶你完成。',
+          registered: Boolean(customer),
+          alwaysReplyBody: true,
         });
       }
     } catch (err) {
-      console.error('[line] rich-menu hub reply failed', parsed.kind, err);
+      console.error('[line] canonical hub reply failed', parsed.kind, err);
       const safeText =
-        parsed.kind === 'hub_jar'
+        canonicalHubIntent === 'refill_plan'
           ? '換罐計劃在這裡～回「換罐計劃是什麼」或「開戶」也可以繼續喔。'
           : '選單剛卡一下，再點一次，或直接打字跟我說要什麼。';
       try {

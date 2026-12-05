@@ -6,20 +6,17 @@ const handleEventSource = readFileSync(new URL('../handle-event.ts', import.meta
 const postbackSource = readFileSync(new URL('../postback-actions.ts', import.meta.url), 'utf8');
 const registerSource = readFileSync(new URL('../register-from-chat.ts', import.meta.url), 'utf8');
 
-test('LINE refill entry resolves membership before building the hub', () => {
+test('LINE refill entry resolves membership before building the canonical refill intro', () => {
   const messageHub = handleEventSource.match(
-    /if \(parsed\.kind === 'hub_jar'\) \{([\s\S]*?)\n\s*\} else if/,
+    /if \(canonicalHubIntent === 'refill_plan'\) \{([\s\S]*?)\n\s*\} else \{/,
   );
-  assert.ok(messageHub, 'message refill hub branch is missing');
-  assert.match(messageHub[1], /findCustomerByLineUserId\(lineUserId\)/);
-  assert.match(messageHub[1], /buildComicJarMessages\(Boolean\(customer\)\)/);
+  assert.ok(messageHub, 'canonical refill branch is missing');
+  assert.match(handleEventSource, /findCustomerByLineUserId\(lineUserId\)/);
+  assert.match(messageHub[1], /buildJarIntroMessages\(\{ registered: Boolean\(customer\) \}\)/);
 
-  const postbackHub = postbackSource.match(
-    /if \(action === 'hub_jar'\) \{([\s\S]*?)\n\s*\}\n\s*if \(action === 'hub_chaos'\)/,
-  );
-  assert.ok(postbackHub, 'postback refill hub branch is missing');
-  assert.match(postbackHub[1], /findCustomerByLineUserId\(lineUserId\)/);
-  assert.match(postbackHub[1], /registered: Boolean\(customer\)/);
+  assert.match(postbackSource, /adaptLegacyLineEntry\(\{ type: 'postback', value: data \}\)/);
+  assert.match(postbackSource, /buildJarExplainTopicMessages\('intro', \{ registered: Boolean\(customer\) \}\)/);
+  assert.doesNotMatch(handleEventSource, /buildComicJarMessages|buildComicRoamMessages|buildComicHomeMessages/);
 });
 
 test('repeat registration routes an existing member forward instead of restarting the form', () => {

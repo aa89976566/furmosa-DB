@@ -31,15 +31,14 @@ import {
   buildEnterCodePromptMessages,
   buildEventsCenterMessages,
   buildFrogProjectMessages,
-  buildHomeHubMessages,
   buildJarExplainTopicMessages,
   buildMemberHubMessages,
   buildJarStartMessages,
   buildRegisterGateMessages,
-  buildWorldHubMessages,
 } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
+import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { handleRegisterPostback } from '@/lib/line/register-from-chat';
 import { clearLineChatSession, getLineChatSession } from '@/lib/line/chat-session';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
@@ -173,7 +172,11 @@ async function replyChaosItem(
     return;
   }
 
-  await replyLineMessage(replyToken, buildWorldHubMessages('chaos', { registered }));
+  await replyMenuHub(replyToken, lineUserId, {
+    body: '這個舊入口已更新，請從主選單選擇目前可使用的功能。',
+    registered,
+    alwaysReplyBody: true,
+  });
 }
 
 export async function handleLinePostback(
@@ -183,6 +186,31 @@ export async function handleLinePostback(
 ): Promise<void> {
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
+
+  const legacyEntry = adaptLegacyLineEntry({ type: 'postback', value: data });
+  if (legacyEntry) {
+    await clearLineChatSession(lineUserId).catch((err) => {
+      console.error('[line] clear session on legacy entry failed', err);
+    });
+    const customer = await findCustomerByLineUserId(lineUserId).catch((err) => {
+      console.error('[line] find member on legacy entry failed', err);
+      return null;
+    });
+    if (legacyEntry.intent === 'refill_plan') {
+      await replyLineMessage(
+        replyToken,
+        await buildJarExplainTopicMessages('intro', { registered: Boolean(customer) }),
+        { lineUserId },
+      );
+    } else {
+      await replyMenuHub(replyToken, lineUserId, {
+        body: '舊版選單已更新，請從這裡選擇要使用的功能。',
+        registered: Boolean(customer),
+        alwaysReplyBody: true,
+      });
+    }
+    return;
+  }
 
   if (action === 'shop_browse' || action === 'shop_support') {
     await pauseLineShopForNavigation(lineUserId);
@@ -278,32 +306,6 @@ export async function handleLinePostback(
 
   if (action === 'jiba_xfer') {
     await handleJibaUnboxPostback(replyToken, lineUserId, data, replyToken);
-    return;
-  }
-
-  // 換罐選單依開戶狀態顯示：未開戶者不應看到序號、點數與會員入口。
-  if (action === 'hub_jar') {
-    let customer: Awaited<ReturnType<typeof findCustomerByLineUserId>> = null;
-    try {
-      customer = await findCustomerByLineUserId(lineUserId);
-    } catch (err) {
-      console.error('[line] findCustomerByLineUserId failed for hub_jar', err);
-    }
-    await replyLineMessage(
-      replyToken,
-      buildWorldHubMessages('jar', { registered: Boolean(customer) }),
-      { lineUserId },
-    );
-    return;
-  }
-  if (action === 'hub_chaos') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('chaos'), {
-      lineUserId,
-    });
-    return;
-  }
-  if (action === 'hub_wild' || action === 'hub_home') {
-    await replyLineMessage(replyToken, buildHomeHubMessages(), { lineUserId });
     return;
   }
 
@@ -416,16 +418,6 @@ export async function handleLinePostback(
 
   if (action?.startsWith('chaos_')) {
     await replyChaosItem(replyToken, lineUserId, action, registered);
-    return;
-  }
-
-  // 舊鍵 → 導到正確世界（不混制度／活動）
-  if (action === 'activity' || action === 'unbox') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('chaos', { registered }));
-    return;
-  }
-  if (action === 'contact') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('wild', { registered }));
     return;
   }
 
