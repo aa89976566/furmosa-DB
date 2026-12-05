@@ -39,6 +39,7 @@ import {
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
+import { resolveLineMemberContext } from '@/lib/line/member-context';
 import { handleRegisterPostback } from '@/lib/line/register-from-chat';
 import { clearLineChatSession, getLineChatSession } from '@/lib/line/chat-session';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
@@ -192,20 +193,20 @@ export async function handleLinePostback(
     await clearLineChatSession(lineUserId).catch((err) => {
       console.error('[line] clear session on legacy entry failed', err);
     });
-    const customer = await findCustomerByLineUserId(lineUserId).catch((err) => {
+    const member = await resolveLineMemberContext(lineUserId).catch((err) => {
       console.error('[line] find member on legacy entry failed', err);
-      return null;
+      return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
     });
     if (legacyEntry.intent === 'refill_plan') {
       await replyLineMessage(
         replyToken,
-        await buildJarExplainTopicMessages('intro', { registered: Boolean(customer) }),
+        await buildJarExplainTopicMessages('intro', { registered: member.state !== 'guest' }),
         { lineUserId },
       );
     } else {
       await replyMenuHub(replyToken, lineUserId, {
         body: '舊版選單已更新，請從這裡選擇要使用的功能。',
-        registered: Boolean(customer),
+        registered: member.state !== 'guest',
         alwaysReplyBody: true,
       });
     }
@@ -309,12 +310,15 @@ export async function handleLinePostback(
     return;
   }
 
-  let customer: Awaited<ReturnType<typeof findCustomerByLineUserId>> = null;
+  let member: Awaited<ReturnType<typeof resolveLineMemberContext>> = {
+    state: 'guest', customer: null, storeId: null, storeName: null,
+  };
   try {
-    customer = await findCustomerByLineUserId(lineUserId);
+    member = await resolveLineMemberContext(lineUserId);
   } catch (err) {
     console.error('[line] findCustomerByLineUserId failed', err);
   }
+  const customer = member.customer;
   const registered = Boolean(customer);
 
   if (action === 'jar_explain' || action === 'jar_explain_intro') {
@@ -369,6 +373,15 @@ export async function handleLinePostback(
   }
 
   if (action === 'jar_start') {
+    if (member.state === 'member_missing_store') {
+      await replyLineTextWithMenu(
+        replyToken,
+        lineUserId,
+        '會員資料已找到，但合作店家尚未補齊。請聯絡原店或匠寵 HQ 協助補登後再預購。',
+        { registered: true },
+      );
+      return;
+    }
     await replyLineMessage(
       replyToken,
       buildJarStartMessages({

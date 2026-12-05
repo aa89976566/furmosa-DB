@@ -1,7 +1,7 @@
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { redeemRewardForCustomer } from '@/lib/jar-exchange/redeem-reward';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
-import { bindLineUserToCustomer, findCustomerByLineUserId } from '@/lib/line/bind-customer';
+import { bindLineUserToCustomer } from '@/lib/line/bind-customer';
 import { JAR_ENTER_BLOCKED_GUEST } from '@/lib/line/brand-worlds';
 import { clearLineChatSession } from '@/lib/line/chat-session';
 import {
@@ -29,6 +29,10 @@ import {
 } from '@/lib/line/refill-intro-flex';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { canonicalizeParsedKind } from '@/lib/line/canonical-intents';
+import {
+  resolveLineMemberContext,
+  type LineMemberCustomer,
+} from '@/lib/line/member-context';
 import {
   buildGuestWelcomeText,
   guestWelcomePromptMarks,
@@ -95,7 +99,7 @@ export type LineWebhookEvent =
   | LineFollowEvent
   | { type: string; replyToken?: string };
 
-type BoundCustomer = NonNullable<Awaited<ReturnType<typeof findCustomerByLineUserId>>>;
+type BoundCustomer = LineMemberCustomer;
 
 async function loadVaultSnapshot(customer: BoundCustomer) {
   const [stats, recent] = await Promise.all([
@@ -125,16 +129,16 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     if (!follow.source?.userId) return;
     const lineUserId = follow.source.userId;
     await replyTriggerOnce(lineUserId, 'welcome', async () => {
-      const [promptFlags, customer] = await Promise.all([
+      const [promptFlags, member] = await Promise.all([
         getOnboardingPromptFlags(lineUserId),
-        findCustomerByLineUserId(lineUserId).catch((err) => {
+        resolveLineMemberContext(lineUserId).catch((err) => {
           console.error('[line] find member on follow failed', err);
-          return null;
+          return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
         }),
       ]);
       await replyMenuHub(event.replyToken!, lineUserId, {
         body: buildGuestWelcomeText(promptFlags),
-        registered: Boolean(customer),
+        registered: member.state !== 'guest',
         promptFlags,
         bodyPromptMarks: guestWelcomePromptMarks(promptFlags),
         alwaysReplyBody: false,
@@ -220,18 +224,18 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     });
 
     try {
-      const customer = await findCustomerByLineUserId(lineUserId).catch((err) => {
+      const member = await resolveLineMemberContext(lineUserId).catch((err) => {
         console.error('[line] find member on canonical hub failed', err);
-        return null;
+        return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
       });
       if (canonicalHubIntent === 'refill_plan') {
-        await replyLineMessage(replyToken, await buildJarIntroMessages({ registered: Boolean(customer) }), {
+        await replyLineMessage(replyToken, await buildJarIntroMessages({ registered: member.state !== 'guest' }), {
           lineUserId,
         });
       } else {
         await replyMenuHub(replyToken, lineUserId, {
           body: '選一個想處理的功能，我會接著帶你完成。',
-          registered: Boolean(customer),
+          registered: member.state !== 'guest',
           alwaysReplyBody: true,
         });
       }
@@ -339,17 +343,17 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       }
 
       // 會員查詢與口味／設定讀取並行（讀取有 60s 快取、不再 seed）
-      const [customer] = await Promise.all([
-        findCustomerByLineUserId(lineUserId).catch((err) => {
+      const [member] = await Promise.all([
+        resolveLineMemberContext(lineUserId).catch((err) => {
           console.error('[line] findCustomerByLineUserId failed; treat as guest', err);
-          return null;
+          return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
         }),
         getRefillPlanSettings(),
         listActiveRefillFlavours(),
       ]);
       await replyLineMessage(
         replyToken,
-        await buildJarIntroMessages({ registered: Boolean(customer) }),
+        await buildJarIntroMessages({ registered: member.state !== 'guest' }),
         { lineUserId },
       );
       return;
@@ -360,14 +364,26 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   // DB 短暫異常時仍要能回功能訊息，不可整段掉進兜底句
-  let customer: BoundCustomer | null = null;
+  let member: Awaited<ReturnType<typeof resolveLineMemberContext>> = {
+    state: 'guest', customer: null, storeId: null, storeName: null,
+  };
   try {
-    customer = await findCustomerByLineUserId(lineUserId);
+    member = await resolveLineMemberContext(lineUserId);
   } catch (err) {
     console.error('[line] findCustomerByLineUserId failed; treat as guest', err);
   }
+  const customer = member.customer;
   const registered = Boolean(customer);
   if (parsed.kind === 'jar_start') {
+    if (member.state === 'member_missing_store') {
+      await replyLineTextWithMenu(
+        replyToken,
+        lineUserId,
+        '會員資料已找到，但合作店家尚未補齊。請聯絡原店或匠寵 HQ 協助補登後再預購。',
+        { registered: true },
+      );
+      return;
+    }
     await replyLineMessage(
       replyToken,
       buildJarStartMessages({

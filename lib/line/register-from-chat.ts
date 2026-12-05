@@ -2,6 +2,7 @@ import { createCustomerRecord } from '@/lib/customers/create-customer';
 import { resolvePetSpeciesLabel, type PetSpeciesCode } from '@/lib/customers/pet-fields';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
+import { resolveLineMemberContext } from '@/lib/line/member-context';
 import {
   clearLineChatSession,
   getLineChatSession,
@@ -125,8 +126,17 @@ export async function startRegisterFlow(
   lineUserId: string,
   opts?: { resumeAfter?: RegisterResumeAfter | null },
 ) {
-  const existing = await findCustomerByLineUserId(lineUserId);
+  const member = await resolveLineMemberContext(lineUserId);
+  const existing = member.customer;
   if (existing) {
+    if (member.state === 'member_missing_store') {
+      await replyMenuHub(replyToken, lineUserId, {
+        registered: true,
+        body: `已找到 ${existing.name} 的會員資料，但合作店家尚未補齊。請聯絡原店或匠寵 HQ 協助補登，不需要重新開戶。`,
+        alwaysReplyBody: true,
+      });
+      return;
+    }
     if (opts?.resumeAfter === 'enter_code') {
       await replyLineMessage(replyToken, [
         {
