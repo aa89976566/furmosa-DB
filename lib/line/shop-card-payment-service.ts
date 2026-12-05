@@ -4,7 +4,7 @@ import { AUTOMATION_JOB_TYPES } from '@/lib/automation/job-types';
 import { safelyAttemptAutomationJob } from '@/lib/automation/line-jobs';
 import { allowsExternalEffects } from '@/lib/external-effects';
 import { verifyLineShopCardPaymentNotice } from '@/lib/line/shop-card-payment';
-import { getEcpayConfig } from '@/lib/payments/ecpay/config';
+import { getEcpayConfig, isLineShopEcpaySandbox } from '@/lib/payments/ecpay/config';
 import { buildEcpayAioCheckout } from '@/lib/payments/ecpay/create';
 import { prisma } from '@/lib/prisma';
 
@@ -23,11 +23,12 @@ function paymentOrigin() {
 
 export function acceptsLineShopCardPayments() {
   if (process.env.LINE_SHOP_CARD_PAYMENTS_ENABLED !== 'true' ||
-      (process.env.LINE_SHOP_CARD_LINK_SECRET?.length ?? 0) < 32 || !paymentOrigin() ||
-      !allowsExternalEffects({
-        APP_ENV: process.env.APP_ENV,
-        EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE,
-      })) return false;
+      (process.env.LINE_SHOP_CARD_LINK_SECRET?.length ?? 0) < 32 || !paymentOrigin()) return false;
+  if (isLineShopEcpaySandbox()) return true;
+  if (!allowsExternalEffects({
+    APP_ENV: process.env.APP_ENV,
+    EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE,
+  })) return false;
   try {
     const { paymentUrl, returnUrl, orderResultUrl } = getEcpayConfig();
     const origin = paymentOrigin();

@@ -1,6 +1,6 @@
 import { allowsExternalEffects } from '@/lib/external-effects';
 import { generateCheckMacValue } from '@/lib/payments/ecpay/check-mac';
-import { getEcpayConfig } from '@/lib/payments/ecpay/config';
+import { getEcpayConfig, isLineShopEcpaySandbox } from '@/lib/payments/ecpay/config';
 
 export type EcpayCheckoutForm = {
   paymentUrl: string;
@@ -38,13 +38,12 @@ export function buildEcpayAioCheckout(input: {
   customField1?: string;
   channel?: 'line-shop';
 }): EcpayCheckoutForm {
-  // Fail-closed：讀取 merchant config／產生 CheckMac／form／付款 URL 之前先拒絕。
-  if (!isEcpayExternalEffectsAllowed()) {
+  const lineShop = input.channel === 'line-shop';
+  if (!isEcpayExternalEffectsAllowed() && !(lineShop && isLineShopEcpaySandbox())) {
     throw new Error(EXTERNAL_EFFECTS_DISABLED_ERROR);
   }
 
   const cfg = getEcpayConfig();
-  const lineShop = input.channel === 'line-shop';
   const callbackUrl = lineShop
     ? new URL('/api/payments/ecpay/line-shop/callback', cfg.orderResultUrl).href
     : cfg.orderResultUrl;

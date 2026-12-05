@@ -23,6 +23,12 @@ const TOUCHED_ENV_KEYS = [
   'ECPAY_RETURN_URL',
   'ECPAY_ORDER_RESULT_URL',
   'NEXT_PUBLIC_APP_URL',
+  'LINE_SHOP_ECPAY_SANDBOX',
+  'RAILWAY_PROJECT_NAME',
+  'RAILWAY_ENVIRONMENT_NAME',
+  'RAILWAY_PUBLIC_DOMAIN',
+  'DATABASE_URL',
+  'DIRECT_URL',
 ] as const;
 
 const originalEnv: Partial<Record<(typeof TOUCHED_ENV_KEYS)[number], string | undefined>> =
@@ -139,6 +145,61 @@ describe('ECPay checkout choke (buildEcpayAioCheckout)', () => {
     assert.equal(checkout.fields.ReturnURL, `${SYNTHETIC_APP_URL}/api/payments/ecpay/line-shop/callback`);
     assert.equal(checkout.fields.OrderResultURL, `${SYNTHETIC_APP_URL}/api/payments/ecpay/line-shop/return`);
     assert.equal(fetchCalls, 0);
+  });
+
+  it('staging sandbox is limited to LINE checkout and the isolated payment infrastructure', () => {
+    const publicDomain = 'furmosa-payment-test.up.railway.app';
+    const stageDb = 'postgresql://test@postgres.railway.internal/railway';
+    const stageEnv = {
+      APP_ENV: 'test',
+      EXTERNAL_EFFECTS_MODE: 'disabled',
+      LINE_SHOP_ECPAY_SANDBOX: 'true',
+      RAILWAY_PROJECT_NAME: 'furmosa-line-payment-staging',
+      RAILWAY_ENVIRONMENT_NAME: 'staging',
+      RAILWAY_PUBLIC_DOMAIN: publicDomain,
+      NEXT_PUBLIC_APP_URL: 'https://' + publicDomain,
+      DATABASE_URL: stageDb,
+      DIRECT_URL: stageDb,
+      ECPAY_MERCHANT_ID: '3002607',
+      ECPAY_PAYMENT_URL: 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5',
+      ECPAY_ORDER_RESULT_URL: undefined,
+      ECPAY_RETURN_URL: undefined,
+    } as const;
+    for (const [key, value] of Object.entries(stageEnv)) {
+      setEnv(key as keyof typeof stageEnv, value);
+    }
+    const input = {
+      merchantTradeNo: SYNTHETIC_TRADE_NO, amount: 99, itemName: SYNTHETIC_ITEM,
+    };
+    const checkout = buildEcpayAioCheckout({ ...input, channel: 'line-shop' });
+    assert.equal(checkout.paymentUrl, stageEnv.ECPAY_PAYMENT_URL);
+    assert.equal(checkout.fields.ChoosePayment, 'Credit');
+    assert.equal(checkout.fields.ReturnURL, stageEnv.NEXT_PUBLIC_APP_URL + '/api/payments/ecpay/line-shop/callback');
+    assert.throws(() => buildEcpayAioCheckout(input), /外部副作用已停用/);
+
+    const rejected: Partial<Record<keyof typeof stageEnv, string | undefined>> = {
+      LINE_SHOP_ECPAY_SANDBOX: undefined,
+      APP_ENV: 'preview',
+      EXTERNAL_EFFECTS_MODE: 'enabled',
+      RAILWAY_PROJECT_NAME: 'furmosa-hq',
+      RAILWAY_ENVIRONMENT_NAME: 'production',
+      RAILWAY_PUBLIC_DOMAIN: 'untrusted.example',
+      DATABASE_URL: 'postgresql://test@external.example/railway',
+      DIRECT_URL: 'postgresql://test@external.example/railway',
+      NEXT_PUBLIC_APP_URL: 'https://untrusted.example',
+      ECPAY_MERCHANT_ID: SYNTHETIC_MERCHANT_ID,
+      ECPAY_PAYMENT_URL: 'https://payment.ecpay.com.tw/Cashier/AioCheckOut/V5',
+      ECPAY_ORDER_RESULT_URL: 'https://untrusted.example/callback',
+      ECPAY_RETURN_URL: 'https://untrusted.example/return',
+    };
+    for (const [key, value] of Object.entries(rejected)) {
+      const field = key as keyof typeof stageEnv;
+      setEnv(field, value);
+      assert.throws(() => buildEcpayAioCheckout({ ...input, channel: 'line-shop' }), /外部副作用已停用/, field);
+      setEnv(field, stageEnv[field]);
+    }
+    assert.equal(fetchCalls, 0);
+    assertNoSecretLeak(consoleChunks);
   });
 
   it('production+enabled allows synthetic checkout form', () => {
