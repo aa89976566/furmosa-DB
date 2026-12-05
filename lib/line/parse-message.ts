@@ -1,5 +1,6 @@
 import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes';
 import { isJibaUnboxEntryIntent } from '@/lib/line/campaigns/jiba-unbox/intent';
+import { parseCanonicalLineIntent } from '@/lib/line/canonical-intents';
 
 export type ParsedLineText =
   | { kind: 'jar_code'; code: string }
@@ -88,6 +89,18 @@ function normalizeLineUserText(raw: string): string {
 export function parseLineUserText(raw: string): ParsedLineText {
   const text = normalizeLineUserText(raw);
   if (!text) return { kind: 'unknown', text: '' };
+
+  // 六個正式入口先共用 canonical registry；舊別名仍由下方相容規則處理，
+  // 避免舊 renderer 在轉接完成前改變既有交易分支。
+  const canonicalIntent = parseCanonicalLineIntent(text);
+  if (text === '線上購物' && canonicalIntent === 'shop') return { kind: 'shop_home' };
+  if ((text === '換罐計畫' || text === '換罐計劃') && canonicalIntent === 'refill_plan') {
+    return { kind: 'hub_jar' };
+  }
+  if (text === '會員中心' && canonicalIntent === 'member_center') return { kind: 'status' };
+  if (text === '輸入序號' && canonicalIntent === 'redeem_serial') return { kind: 'jar_enter' };
+  if (text === '點數折價券' && canonicalIntent === 'points_coupons') return { kind: 'savings' };
+  if (text === '申請合作' && canonicalIntent === 'partner_apply') return { kind: 'partner_apply' };
 
   const bind = text.match(BIND_RE);
   if (bind?.[1]) {
