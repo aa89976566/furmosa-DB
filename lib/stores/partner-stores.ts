@@ -12,6 +12,7 @@ export const FALLBACK_PARTNER_STORES = [
   { slug: 'mer_0018', name: '墨菲寵物美學' },
   { slug: 'mer_0014', name: '柒沐寵物美容' },
   { slug: 'pet99', name: '99寵物美容' },
+  { slug: 'mer_0029', name: '好好寵物美容' },
 ] as const;
 
 export type PartnerStoreSlug = (typeof FALLBACK_PARTNER_STORES)[number]['slug'];
