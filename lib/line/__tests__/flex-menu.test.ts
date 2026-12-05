@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { LINE_MENU_HINT_GUEST, LINE_MENU_HINT_REGISTERED } from '../line-copy';
 
 import { buildJarHubItems } from '../brand-worlds';
 import { buildMainMenuMessages, buildStorePickerMessages } from '../flex-menu';
@@ -72,6 +73,27 @@ describe('buildMainMenuMessages', () => {
     assert.match(raw, /"type":"button"/);
     assert.doesNotMatch(raw, /carousel/);
     assert.doesNotMatch(raw, /訂閱爆罐|領福利|產品導購|粉絲專頁/);
+  });
+});
+
+describe('canonical visible navigation', () => {
+  it('uses the same FURMOSA blue presenter and exposes no retired navigation copy', () => {
+    const serialized = JSON.stringify(buildMainMenuMessages({ registered: true }));
+
+    assert.match(serialized, /#2368B5/);
+    assert.match(serialized, /線上購物/);
+    assert.match(serialized, /換罐計畫/);
+    assert.match(serialized, /會員中心/);
+    assert.match(serialized, /輸入序號/);
+    assert.match(serialized, /點數折價券/);
+    assert.match(serialized, /申請合作/);
+    assert.doesNotMatch(serialized, /一起野放|回家|美容預約|四格/);
+  });
+
+  it('keeps onboarding hints on the six canonical functions only', () => {
+    const hints = `${LINE_MENU_HINT_REGISTERED}\n${LINE_MENU_HINT_GUEST}`;
+    assert.doesNotMatch(hints, /一起野放|回家|美容預約|四格/);
+    assert.match(hints, /線上購物|換罐計畫|會員中心|輸入序號|點數折價券/);
   });
 });
 

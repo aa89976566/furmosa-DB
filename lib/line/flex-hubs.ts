@@ -586,16 +586,16 @@ export function buildThreeWorldsMenuMessages(opts?: { body?: string }): LineRepl
     { type: 'text', text: intro },
     buildButtonMenuFlex({
       altText: '匠寵入口',
-      theme: WORLD_THEME.chaos,
+      theme: WORLD_THEME.jar,
       title: '匠寵',
       subtitle: '和下方圖文選單是同一組功能。',
       items: [
-        { label: '線上購物', action: { type: 'message', text: '線上購物' } },
-        { label: '換罐計畫', action: { type: 'message', text: '換罐計畫' } },
-        { label: '會員中心', action: { type: 'message', text: '會員中心' } },
-        { label: '輸入序號', action: { type: 'message', text: '輸入序號' } },
-        { label: '點數折價券', action: { type: 'message', text: '點數折價券' } },
-        { label: '申請合作', action: { type: 'message', text: '申請合作' } },
+        { label: '線上購物', action: { type: 'message', text: '線上購物' }, style: 'primary' },
+        { label: '換罐計畫', action: { type: 'message', text: '換罐計畫' }, style: 'primary' },
+        { label: '會員中心', action: { type: 'message', text: '會員中心' }, style: 'primary' },
+        { label: '輸入序號', action: { type: 'message', text: '輸入序號' }, style: 'primary' },
+        { label: '點數折價券', action: { type: 'message', text: '點數折價券' }, style: 'primary' },
+        { label: '申請合作', action: { type: 'message', text: '申請合作' }, style: 'primary' },
       ],
     }),
   ];
