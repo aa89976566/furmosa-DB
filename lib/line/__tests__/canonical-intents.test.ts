@@ -22,6 +22,9 @@ describe('canonical LINE intents', () => {
     assert.equal(parseCanonicalLineIntent('回家'), 'main_menu');
     assert.equal(canonicalizeParsedKind('comic_roam'), 'main_menu');
     assert.equal(canonicalizeParsedKind('comic_home'), 'main_menu');
+  assert.equal(canonicalizeParsedKind('events_center'), 'main_menu');
+  assert.equal(canonicalizeParsedKind('jiba_unbox'), 'main_menu');
+  assert.equal(canonicalizeParsedKind('unboxing'), 'main_menu');
   });
 
   it('does not accept parameters appended to legacy labels', () => {

@@ -35,6 +35,9 @@ const INTENT_BY_PARSED_KIND: Readonly<Record<string, CanonicalLineIntent>> = {
   hub_chaos: 'main_menu',
   comic_home: 'main_menu',
   hub_wild: 'main_menu',
+  events_center: 'main_menu',
+  jiba_unbox: 'main_menu',
+  unboxing: 'main_menu',
 };
 
 function normalizeExactLabel(raw: string): string {

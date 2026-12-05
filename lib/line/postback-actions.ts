@@ -12,7 +12,6 @@ import {
 } from '@/lib/line/brand-worlds';
 import {
   handleJibaUnboxPostback,
-  startJibaUnboxIntro,
 } from '@/lib/line/campaigns/jiba-unbox/flow';
 import {
   buildCouponListMessages,
@@ -29,8 +28,6 @@ import {
 } from '@/lib/line/flex-menu';
 import {
   buildEnterCodePromptMessages,
-  buildEventsCenterMessages,
-  buildFrogProjectMessages,
   buildJarExplainTopicMessages,
   buildMemberHubMessages,
   buildJarStartMessages,
@@ -41,7 +38,7 @@ import { LINE_BTN } from '@/lib/line/line-copy';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { resolveLineMemberContext } from '@/lib/line/member-context';
 import { handleRegisterPostback } from '@/lib/line/register-from-chat';
-import { clearLineChatSession, getLineChatSession } from '@/lib/line/chat-session';
+import { clearLineChatSession } from '@/lib/line/chat-session';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyLineTextWithMenu, replyMenuHub } from '@/lib/line/reply-menu';
 import { replyTriggerOnce } from '@/lib/line/trigger-throttle';
@@ -132,52 +129,6 @@ function resolveCustomerStore(
   const storeId = customer.storeId ?? customer.signupStore;
   const storeName = customer.storeName;
   return { storeId, storeName };
-}
-
-async function leaveJibaIfNeeded(lineUserId: string) {
-  try {
-    const chat = await getLineChatSession(lineUserId);
-    if (chat?.flow === 'jiba_unbox') {
-      await clearLineChatSession(lineUserId);
-    }
-  } catch (err) {
-    console.error('[line] clear jiba session failed', err);
-  }
-}
-
-async function replyChaosItem(
-  replyToken: string,
-  lineUserId: string,
-  itemId: string,
-  registered: boolean,
-) {
-  // 使用者主動點按鈕：一定要回，不可被 24h 節流靜默吃掉
-  // 開箱任務：完整雞霸開箱對話（封面圖＋選項＋狀態機）
-  if (itemId === 'chaos_unbox') {
-    await startJibaUnboxIntro(replyToken, lineUserId);
-    return;
-  }
-
-  // 離開開箱暫存，避免卡在狀態機裡
-  await leaveJibaIfNeeded(lineUserId);
-
-  // 嗷嗚計劃／舊青蛙鍵 → 青蛙誰在怕（獨立專案）
-  if (itemId === 'chaos_aowu' || itemId === 'chaos_frog') {
-    await replyLineMessage(replyToken, buildFrogProjectMessages({ registered }));
-    return;
-  }
-
-  // 活動中心 → 邀請丟想法
-  if (itemId === 'chaos_events') {
-    await replyLineMessage(replyToken, buildEventsCenterMessages({ registered }));
-    return;
-  }
-
-  await replyMenuHub(replyToken, lineUserId, {
-    body: '這個舊入口已更新，請從主選單選擇目前可使用的功能。',
-    registered,
-    alwaysReplyBody: true,
-  });
 }
 
 export async function handleLinePostback(
@@ -426,11 +377,6 @@ export async function handleLinePostback(
     }
     const snapshot = await loadVaultSnapshot(customer);
     await replyLineText(replyToken, formatHistoryStatusMessage(snapshot));
-    return;
-  }
-
-  if (action?.startsWith('chaos_')) {
-    await replyChaosItem(replyToken, lineUserId, action, registered);
     return;
   }
 

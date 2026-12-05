@@ -36,7 +36,9 @@ export function adaptLegacyLineEntry(
 
   const action = new URLSearchParams(entry.value).get('jd');
   if (!action) return null;
-  const parsedKind = LEGACY_POSTBACK_KIND[action];
+  const parsedKind = action.startsWith('chaos_')
+    ? 'hub_chaos'
+    : LEGACY_POSTBACK_KIND[action];
   if (!parsedKind) return null;
   const intent = canonicalizeParsedKind(parsedKind);
   return intent ? { intent, source: 'legacy_postback' } : null;

@@ -11,8 +11,6 @@ import {
 } from '@/lib/line/jar-deposit-copy';
 import { buildRedeemPickerMessages } from '@/lib/line/flex-menu';
 import {
-  buildEventsCenterMessages,
-  buildFrogProjectMessages,
   buildJarExplainTopicMessages,
   buildJarStartMessages,
   buildJarSuccessFlex,
@@ -47,7 +45,6 @@ import { handleRegisterFlowMessage, startRegisterFlow } from '@/lib/line/registe
 import {
   handleJibaUnboxMessage,
   isJibaUnboxSessionActive,
-  startJibaUnboxIntro,
 } from '@/lib/line/campaigns/jiba-unbox/flow';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyLineTextWithMenu, replyMenuHub } from '@/lib/line/reply-menu';
@@ -436,23 +433,6 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       ].join('\n'),
       { registered },
     );
-    return;
-  }
-
-  if (parsed.kind === 'events_center') {
-    // 主動入口：不節流
-    await replyLineMessage(replyToken, buildEventsCenterMessages({ registered }));
-    return;
-  }
-
-  if (parsed.kind === 'jiba_unbox') {
-    await startJibaUnboxIntro(replyToken, lineUserId);
-    return;
-  }
-
-  if (parsed.kind === 'unboxing') {
-    // 嗷嗚計劃／青蛙誰在怕 → 青蛙專案（與開箱 UGC 分流，不用 contains）
-    await replyLineMessage(replyToken, buildFrogProjectMessages({ registered }));
     return;
   }
 
