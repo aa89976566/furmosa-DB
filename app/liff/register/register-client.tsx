@@ -164,7 +164,7 @@ function ExistingMember({
         <a href={safeReturnPath} className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">繼續剛才的操作</a>
       ) : null}
       <a href="/liff/refill" className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">線上預購換罐</a>
-      <a href="/liff/profile" className="flex min-h-12 w-full items-center justify-center rounded-full border-2 border-[#91bdf3] bg-white px-5 text-base font-bold text-[#17345f]">我的會員與紀錄</a>
+      <a href="/liff/refill?view=profile" className="flex min-h-12 w-full items-center justify-center rounded-full border-2 border-[#91bdf3] bg-white px-5 text-base font-bold text-[#17345f]">我的會員與紀錄</a>
       <p className="text-center text-xs leading-5 text-zinc-500">需要更換合作店家時，由原店或 HQ 協助變更。</p>
     </section>
   );

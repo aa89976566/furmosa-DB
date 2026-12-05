@@ -21,7 +21,10 @@ import {
   type WorldTheme,
 } from '@/lib/line/card-theme';
 import { buildJarDialogueBubble } from '@/lib/line/jar-dialogue-shell';
-import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
+import {
+  getLiffUrlIfConfigured,
+  getMemberCenterLiffUrlIfConfigured,
+} from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
 import {
   rewardProgress,
@@ -638,7 +641,7 @@ export function buildWorldHubMessages(
     const hubCfg = buildJarHubItems(registered, {
       registerLiffUrl: getLiffUrlIfConfigured('register'),
       refillLiffUrl: getLiffUrlIfConfigured('refill'),
-      profileLiffUrl: getLiffUrlIfConfigured('profile'),
+      profileLiffUrl: getMemberCenterLiffUrlIfConfigured(),
     });
     const messages: LineReplyMessage[] = [];
     if (opts?.body) {
@@ -724,7 +727,10 @@ function appendRegisterReturnIntent(
   if (intent === 'enter_code') {
     url.searchParams.set('next', 'enter_code');
   } else {
-    url.searchParams.set('return', intent === 'profile' ? '/liff/profile' : '/liff/refill');
+    url.searchParams.set(
+      'return',
+      intent === 'profile' ? '/liff/refill?view=profile' : '/liff/refill',
+    );
   }
   return url.toString();
 }

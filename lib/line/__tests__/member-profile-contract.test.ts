@@ -6,6 +6,22 @@ const profileSource = readFileSync(
   new URL('../../../app/liff/profile/profile-client.tsx', import.meta.url),
   'utf8',
 );
+const refillPageSource = readFileSync(
+  new URL('../../../app/liff/refill/page.tsx', import.meta.url),
+  'utf8',
+);
+const profilePageSource = readFileSync(
+  new URL('../../../app/liff/profile/page.tsx', import.meta.url),
+  'utf8',
+);
+const registerSource = readFileSync(
+  new URL('../../../app/liff/register/register-client.tsx', import.meta.url),
+  'utf8',
+);
+const posAccountSource = readFileSync(
+  new URL('../../../app/pos/account/page.tsx', import.meta.url),
+  'utf8',
+);
 
 test('member centre shows the member identity and bound partner store', () => {
   assert.match(profileSource, /會員編號/);
@@ -19,6 +35,15 @@ test('member centre explains that points come from the new jar serial, not an em
 });
 
 test('an unregistered visitor gets one clear registration action that returns to the member centre', () => {
-  assert.match(profileSource, /href="\/liff\/register\?return=%2Fliff%2Fprofile"/);
+  assert.match(profileSource, /href="\/liff\/register\?return=%2Fliff%2Frefill%3Fview%3Dprofile"/);
   assert.match(profileSource, /完成會員註冊/);
+});
+
+test('member centre reuses the active refill LIFF instead of the retired profile LIFF', () => {
+  assert.match(refillPageSource, /view === 'profile'/);
+  assert.match(refillPageSource, /LiffProfileClient/);
+  assert.match(profilePageSource, /redirect\(`\/liff\/refill\?\$\{query\}`\)/);
+  assert.match(registerSource, /href="\/liff\/refill\?view=profile"/);
+  assert.match(posAccountSource, /getLiffUrlIfConfigured\('refill'\)/);
+  assert.match(posAccountSource, /view: 'profile', mode: 'merchant-bind'/);
 });

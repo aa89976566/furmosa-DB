@@ -169,7 +169,7 @@ function ProfileBody({ idToken }: { idToken: string }) {
           variant="info"
         />
         <a
-          href="/liff/register?return=%2Fliff%2Fprofile"
+          href="/liff/register?return=%2Fliff%2Frefill%3Fview%3Dprofile"
           className="flex min-h-[48px] w-full items-center justify-center rounded-xl bg-primary px-4 font-medium text-primary-foreground"
         >
           完成會員註冊

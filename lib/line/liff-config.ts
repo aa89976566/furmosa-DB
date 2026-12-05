@@ -52,6 +52,15 @@ export function getLiffUrlIfConfigured(page: LiffPage): string | null {
   return id ? `https://liff.line.me/${id}` : null;
 }
 
+/**
+ * 會員中心沿用換罐 LIFF，避免為同一個會員流程維護另一個容易失效的 LIFF App。
+ * view 參數會由 LINE 帶到既有換罐 endpoint，再由頁面切換成會員中心。
+ */
+export function getMemberCenterLiffUrlIfConfigured(): string | null {
+  const id = getLiffIdOptional('refill') ?? getLiffIdOptional('register');
+  return id ? `https://liff.line.me/${id}?view=profile` : null;
+}
+
 export function isLiffConfigured(): boolean {
   return Boolean(getLiffIdOptional('register'));
 }

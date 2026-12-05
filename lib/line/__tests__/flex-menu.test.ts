@@ -386,7 +386,7 @@ describe('開戶後返回原入口', () => {
       registerLiffUrl: 'https://liff.line.me/register-id',
       returnIntent: 'profile',
     }));
-    assert.match(raw, /return=%2Fliff%2Fprofile/);
+    assert.match(raw, /return=%2Fliff%2Frefill%3Fview%3Dprofile/);
   });
 });
 
