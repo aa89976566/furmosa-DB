@@ -23,6 +23,10 @@ import {
 import { buildJarDialogueBubble } from '@/lib/line/jar-dialogue-shell';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
+import {
+  rewardProgress,
+  type JarDepositSnapshot,
+} from '@/lib/line/jar-deposit-copy';
 import type { LineReplyMessage } from '@/lib/line/reply';
 
 /**
@@ -856,22 +860,22 @@ export function buildJarStartMessages(opts: {
     {
       label: '到店換罐｜查看合作店',
       action: { type: 'message', text: '查看合作店' },
-      style: refillUrl ? 'secondary' : 'primary',
+      style: 'primary',
     },
     {
       label: '輸入序號',
       action: { type: 'message', text: '輸入序號' },
-      style: 'secondary',
+      style: 'primary',
     },
     {
       label: '我的會員',
       action: { type: 'message', text: '我的會員' },
-      style: 'secondary',
+      style: 'primary',
     },
     {
       label: '看本期口味',
       action: { type: 'message', text: '看本期口味' },
-      style: 'link',
+      style: 'primary',
     },
   );
 
@@ -883,6 +887,62 @@ export function buildJarStartMessages(opts: {
       subtitle: '先線上預購，再到綁定合作店領取；續罐記得帶完整空罐。',
       dogFrame: true,
       items,
+    }),
+  ];
+}
+
+/**
+ * 會員中心只回這張卡，不再接舊版「野放／美容／回家」導覽。
+ * 主要下一步與換罐入口共用同一套藍色按鈕。
+ */
+export function buildMemberHubMessages(
+  snapshot: JarDepositSnapshot,
+  opts?: { refillLiffUrl?: string | null },
+): LineReplyMessage[] {
+  const { progressLine } = rewardProgress(snapshot.pointsBalance, snapshot);
+  const refillUrl = opts?.refillLiffUrl?.trim();
+  const identity = snapshot.petName
+    ? `${snapshot.customerName}・${snapshot.petName}`
+    : snapshot.customerName;
+  const store = snapshot.storeName?.trim() || '尚未顯示綁定合作店';
+  const coupon = typeof snapshot.availableCouponCount === 'number'
+    ? `可用折價券：${snapshot.availableCouponCount} 張`
+    : null;
+  const subtitle = [
+    identity,
+    `綁定店家：${store}`,
+    `目前點數：${snapshot.pointsBalance}`,
+    `累積換罐：${snapshot.jarsDeposited} 罐`,
+    coupon,
+    progressLine,
+  ].filter(Boolean).join('\n');
+
+  return [
+    buildButtonMenuFlex({
+      altText: '我的會員',
+      theme: WORLD_THEME.jar,
+      title: '我的會員',
+      subtitle,
+      dogFrame: true,
+      items: [
+        {
+          label: '線上預購換罐',
+          action: refillUrl
+            ? { type: 'uri', uri: refillUrl }
+            : { type: 'message', text: '線上預購換罐' },
+          style: 'primary',
+        },
+        {
+          label: '輸入序號',
+          action: { type: 'message', text: '輸入序號' },
+          style: 'primary',
+        },
+        {
+          label: '換罐紀錄',
+          action: { type: 'postback', data: 'jd=jar_history', displayText: '換罐紀錄' },
+          style: 'primary',
+        },
+      ],
     }),
   ];
 }

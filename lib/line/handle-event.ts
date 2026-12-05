@@ -7,7 +7,6 @@ import { clearLineChatSession } from '@/lib/line/chat-session';
 import {
   formatJarDepositSuccessMessage,
   formatQuickBalanceMessage,
-  formatVaultStatusMessage,
   rewardProgress,
 } from '@/lib/line/jar-deposit-copy';
 import { buildRedeemPickerMessages } from '@/lib/line/flex-menu';
@@ -22,6 +21,7 @@ import {
   buildJarExplainTopicMessages,
   buildJarStartMessages,
   buildJarSuccessFlex,
+  buildMemberHubMessages,
   buildRegisterGateMessages,
 } from '@/lib/line/flex-hubs';
 import {
@@ -466,9 +466,9 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);
-    await replyLineTextWithMenu(replyToken, lineUserId, formatVaultStatusMessage(snapshot), {
-      registered: true,
-    });
+    await replyLineMessage(replyToken, buildMemberHubMessages(snapshot, {
+      refillLiffUrl: getLiffUrlIfConfigured('refill'),
+    }));
     return;
   }
 

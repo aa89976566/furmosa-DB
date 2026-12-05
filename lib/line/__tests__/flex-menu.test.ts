@@ -13,6 +13,7 @@ import {
   buildEventsCenterMessages,
   buildJarExplainTopicMessages,
   buildJarStartMessages,
+  buildMemberHubMessages,
 } from '../flex-hubs';
 import { WORLD_THEME } from '../card-theme';
 import {
@@ -427,6 +428,34 @@ describe('換罐說明', () => {
     assert.doesNotMatch(raw, /幫毛孩開戶/);
     assert.doesNotMatch(raw, /立即開戶/);
     assert.doesNotMatch(raw, /先幫毛孩開好戶/);
+    assert.doesNotMatch(raw, /#1F5C45|"style":"secondary"|"style":"link"/);
+    assert.equal((raw.match(/"color":"#2368B5"/g) ?? []).length, 5);
+  });
+
+  it('我的會員使用同一套藍色按鈕並直接提供預購與輸入序號', () => {
+    const msgs = buildMemberHubMessages({
+      customerName: 'Test 99',
+      customerCode: 'furmosa-0099',
+      pointsBalance: 13,
+      jarsDeposited: 3,
+      petName: '毛孩',
+      storeName: '淡水妞妞',
+      availableCouponCount: 0,
+    }, {
+      refillLiffUrl: 'https://liff.line.me/refill',
+    });
+    assert.equal(msgs.length, 1);
+    const raw = JSON.stringify(msgs[0]);
+    assert.match(raw, /我的會員/);
+    assert.match(raw, /Test 99/);
+    assert.match(raw, /淡水妞妞/);
+    assert.match(raw, /目前點數：13/);
+    assert.match(raw, /線上預購換罐/);
+    assert.match(raw, /輸入序號/);
+    assert.match(raw, /換罐紀錄/);
+    assert.equal((raw.match(/"color":"#2368B5"/g) ?? []).length, 3);
+    assert.doesNotMatch(raw, /一起野放|回家|預約美容|美容預約|下面有四格|下面四格/);
+    assert.doesNotMatch(raw, /"style":"secondary"|"style":"link"/);
   });
 
   it('開始換罐：未開戶只引導開戶，不假裝已可輸入序號', () => {

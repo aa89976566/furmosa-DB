@@ -21,7 +21,6 @@ import {
 } from '@/lib/line/coupon-menu';
 import {
   formatHistoryStatusMessage,
-  formatVaultStatusMessage,
   rewardProgress,
 } from '@/lib/line/jar-deposit-copy';
 import {
@@ -34,6 +33,7 @@ import {
   buildFrogProjectMessages,
   buildHomeHubMessages,
   buildJarExplainTopicMessages,
+  buildMemberHubMessages,
   buildJarStartMessages,
   buildRegisterGateMessages,
   buildWorldHubMessages,
@@ -398,7 +398,9 @@ export async function handleLinePostback(
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);
-    await replyLineText(replyToken, formatVaultStatusMessage(snapshot));
+    await replyLineMessage(replyToken, buildMemberHubMessages(snapshot, {
+      refillLiffUrl: getLiffUrlIfConfigured('refill'),
+    }));
     return;
   }
 

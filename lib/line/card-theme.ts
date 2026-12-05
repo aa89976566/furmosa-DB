@@ -16,15 +16,15 @@ export type WorldTheme = {
 };
 
 export const WORLD_THEME: Record<WorldHubId, WorldTheme> = {
-  /** 換罐：玻璃綠，瓶子感 */
+  /** 換罐：與官網及既有換罐主按鈕一致的 FURMOSA 藍 */
   jar: {
-    accent: '#1F5C45',
-    soft: '#EEF6F1',
+    accent: '#2368B5',
+    soft: '#EDF4FC',
     card: '#FFFFFF',
-    ink: '#14241C',
-    muted: '#5A6B62',
-    hero: '#D9EDE3',
-    rule: '#C5DDD0',
+    ink: '#17345F',
+    muted: '#58708F',
+    hero: '#FFD34E',
+    rule: '#91BDF3',
   },
   /** 野放：暖橘墨，外面 comparably rebellious */
   chaos: {
