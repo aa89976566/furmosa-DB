@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const registerClientSource = readFileSync(
@@ -15,6 +15,8 @@ const routeSource = readFileSync(
   'utf8',
 );
 const liffCustomerSource = readFileSync(new URL('../liff-customer.ts', import.meta.url), 'utf8');
+const storeRouteUrl = new URL('../../../app/api/line/liff/store/route.ts', import.meta.url);
+const storeRouteSource = existsSync(storeRouteUrl) ? readFileSync(storeRouteUrl, 'utf8') : '';
 const sharedPetFieldsSource = readFileSync(
   new URL('../../../components/customers/pet-profile-fields-block.tsx', import.meta.url),
   'utf8',
@@ -73,6 +75,20 @@ test('existing members continue to the requested LIFF page without seeing regist
   assert.match(registerClientSource, /href=\{safeReturnPath\}/);
 });
 
+test('existing members missing a store can complete it once and return to refill', () => {
+  assert.match(registerClientSource, /dashboard\.registered && !dashboard\.hasStoreBinding/);
+  assert.match(registerClientSource, /<MissingStoreForm/);
+  assert.match(registerClientSource, /fetch\('\/api\/line\/liff\/store'/);
+  assert.match(registerClientSource, /補上合作店家/);
+  assert.match(registerClientSource, /window\.location\.href = safeReturnPath \?\? '\/liff\/refill'/);
+  assert.match(storeRouteSource, /completeMissingLineCustomerStore/);
+  assert.match(liffCustomerSource, /export async function completeMissingLineCustomerStore/);
+  assert.match(liffCustomerSource, /storeId: null/);
+  assert.match(liffCustomerSource, /signupStore: null/);
+  assert.match(liffCustomerSource, /updateMany/);
+  assert.doesNotMatch(storeRouteSource, /appointment|美容/);
+});
+
 test('first-time LIFF registration continues in chat with the registered main menu', () => {
   assert.match(routeSource, /if \(result\.isNew \|\| nextIntent === 'enter_code'\)/);
   assert.match(routeSource, /pushLineMessages\(/);
@@ -92,7 +108,7 @@ test('registration entered from serial redemption resumes with the serial prompt
 
 test('successful LINE registration keeps official-chat navigation separate from registration', () => {
   const closeButton = registerClientSource.match(
-    /<Button\s+[\s\S]*?type="button"[\s\S]*?onClick=\{returnToOfficialLineChat\}[\s\S]*?>\s*回到匠寵 LINE 對話\s*<\/Button>/,
+    /<Button\s+type="button"[^>]*onClick=\{returnToOfficialLineChat\}[^>]*>\s*回到匠寵 LINE 對話\s*<\/Button>/s,
   );
   assert.ok(closeButton, 'manual LINE close button is missing or can submit the form');
   assert.doesNotMatch(closeButton[0], /onSubmit|fetch|\/api\/line\/liff\/register/);

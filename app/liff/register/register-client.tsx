@@ -20,6 +20,7 @@ type MemberDashboard =
       name: string;
       petName: string | null;
       storeName: string | null;
+      hasStoreBinding: boolean;
       pointsBalance: number;
     };
 type Props = { liffId: string; stores: PartnerStoreOption[] };
@@ -73,8 +74,66 @@ function RegisterGate({ idToken, stores }: { idToken: string; stores: PartnerSto
 
   if (error) return <LiffStatus message={error} variant="error" />;
   if (!dashboard) return <LiffStatus message="正在確認會員資料…" variant="info" />;
+  if (dashboard.registered && !dashboard.hasStoreBinding) {
+    return <MissingStoreForm idToken={idToken} stores={stores} returnPath={returnPath} />;
+  }
   if (dashboard.registered) return <ExistingMember dashboard={dashboard} returnPath={returnPath} />;
   return <RegisterForm idToken={idToken} stores={stores} />;
+}
+
+function MissingStoreForm({
+  idToken,
+  stores,
+  returnPath,
+}: {
+  idToken: string;
+  stores: PartnerStoreOption[];
+  returnPath: string | null;
+}) {
+  const safeReturnPath = returnPath?.startsWith('/liff/') ? returnPath : null;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const form = new FormData(event.currentTarget);
+    try {
+      const res = await fetch('/api/line/liff/store', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken, signupStore: String(form.get('signupStore') ?? '') }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? '無法儲存合作店家');
+      window.location.href = safeReturnPath ?? '/liff/refill';
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '無法儲存合作店家');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={onSubmit} className="space-y-5 rounded-[28px] border-2 border-[#5b9bec] bg-white p-5 text-[#17345f] shadow-[6px_7px_0_#ffd84d]">
+      <div>
+        <p className="text-xs font-bold tracking-[0.12em] text-[#5a78a0]">會員資料補充</p>
+        <h2 className="mt-1 text-2xl font-bold">補上合作店家</h2>
+        <p className="mt-2 text-sm leading-6 text-[#52677e]">預購與點數會連到這間店的 POS。選好後會直接回到換罐預購，不必重新註冊。</p>
+      </div>
+      <Field label="換罐合作店家（必填）">
+        <select name="signupStore" required defaultValue="" className="h-12 w-full rounded-2xl border-2 border-[#91bdf3] bg-[#f8fbff] px-4 text-base text-[#17345f] focus:outline-none focus:ring-2 focus:ring-[#2368b5]">
+          <option value="" disabled>請選擇領取與換罐的店家</option>
+          {stores.map((store) => <option key={store.slug} value={store.slug}>{store.name}</option>)}
+        </select>
+      </Field>
+      {error ? <LiffStatus message={error} variant="error" /> : null}
+      <Button type="submit" disabled={busy} className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white shadow-[4px_5px_0_#ffd84d] hover:bg-[#1c5798]">
+        {busy ? '正在儲存…' : '儲存並繼續預購'}
+      </Button>
+      <p className="text-center text-xs leading-5 text-zinc-500">此入口只補上空白店家；已有綁定如需變更，仍由原店或 HQ 協助。</p>
+    </form>
+  );
 }
 
 function ExistingMember({

@@ -19,7 +19,7 @@ type OrderView = {
   id: string; status: string; orderType: string; totalAmount: number; petName: string | null;
   merchantName: string; requestedFlavour: { id: string; name: string; weightGrams: number } | null;
 };
-type Step = 'load' | 'register' | 'pick' | 'confirm' | 'resume' | 'paying' | 'success' | 'confirming' | 'view' | 'error';
+type Step = 'load' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'paying' | 'success' | 'confirming' | 'view' | 'error';
 
 export function LiffRefillClient(props: Props) {
   return (
@@ -50,6 +50,7 @@ function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string })
     });
     const data = await res.json();
     if (res.status === 404 && data.code === 'NOT_REGISTERED') { setStep('register'); return null; }
+    if (res.status === 409 && data.code === 'STORE_NOT_BOUND') { setStep('store'); return null; }
     if (!res.ok) throw new Error(data.error ?? REFILL_COPY.genericError);
     setElig(data as Eligibility);
     return data as Eligibility;
@@ -168,6 +169,9 @@ function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string })
 
   if (step === 'register') {
     return <div className="space-y-4"><p className="text-sm text-muted-foreground">先完成會員註冊並選擇合作店家，就能繼續換罐。</p><Button asChild className="min-h-12 w-full"><a href={`/liff/register?return=${encodeURIComponent('/liff/refill')}`}>先去註冊</a></Button></div>;
+  }
+  if (step === 'store') {
+    return <div className="space-y-4 rounded-[26px] border-2 border-[#87b7f4] bg-white p-5 text-[#173f78] shadow-[6px_6px_0_#ffd447]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">會員資料還差一步</p><h2 className="text-2xl font-black">補上合作店家</h2><p className="text-sm leading-6">預購換罐需要知道由哪間合作店領取，完成後會自動回到這裡，不必建立其他預約，也不用重新註冊。</p><Button asChild className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white"><a href={`/liff/register?return=${encodeURIComponent('/liff/refill')}`}>補上合作店家</a></Button></div>;
   }
   if (step === 'load' || step === 'paying') return <p className="text-sm text-muted-foreground">幫你準備中…</p>;
   if (step === 'confirming') return <LiffStatus message={error ?? REFILL_COPY.confirmingPayment} />;

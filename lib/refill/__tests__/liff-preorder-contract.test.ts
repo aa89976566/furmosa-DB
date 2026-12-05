@@ -33,6 +33,14 @@ describe('LINE 換罐預購流程契約', () => {
     assert.match(refillServiceSource, /fulfillmentNote: productDetails\.get\(flavour\.name\)\?\.fulfillmentNote/);
   });
 
+  it('已註冊但缺店家時導向補店流程，完成後回到預購', () => {
+    assert.match(clientSource, /data\.code === 'STORE_NOT_BOUND'/);
+    assert.match(clientSource, /setStep\('store'\)/);
+    assert.match(clientSource, /補上合作店家/);
+    assert.match(clientSource, /\/liff\/register\?return=/);
+    assert.doesNotMatch(clientSource, /請聯絡匠寵協助設定/);
+  });
+
   it('建立訂單必須提交預購品項，而不是美容預約', () => {
     assert.match(orderRouteSource, /requestedFlavourId/);
     assert.match(orderRouteSource, /requestedOrderType/);

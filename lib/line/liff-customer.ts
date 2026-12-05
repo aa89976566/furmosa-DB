@@ -8,7 +8,10 @@ import { verifyLineIdToken } from '@/lib/line/verify-id-token';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
 import { listCouponsForCustomer } from '@/lib/coupons/service';
 import { formatRefillOrderStatus, memberRewardProgress } from '@/lib/line/member-dashboard';
-import { resolvePartnerStoreLabel } from '@/lib/stores/partner-stores';
+import {
+  listPartnerStoresFromDb,
+  resolvePartnerStoreLabel,
+} from '@/lib/stores/partner-stores';
 
 export type LineRegisterInput = {
   idToken: string;
@@ -23,6 +26,48 @@ export async function authenticateLineIdToken(idToken: string) {
     lineUserId: payload.sub,
     lineDisplay: payload.name ?? null,
   };
+}
+
+/**
+ * 只補上既有 LINE 會員缺少的合作店家。
+ * 已有綁定時一律保留，避免顧客自行把會員與 POS 歸屬換到別店。
+ */
+export async function completeMissingLineCustomerStore(input: {
+  idToken: string;
+  signupStore: string;
+}) {
+  const { lineUserId } = await authenticateLineIdToken(input.idToken);
+  const customer = await findCustomerByLineUserId(lineUserId);
+  if (!customer) throw new Error('找不到會員資料，請先完成會員註冊');
+
+  if (customer.storeId || customer.signupStore) {
+    const currentStoreId = customer.storeId ?? customer.signupStore;
+    return {
+      updated: false as const,
+      storeName: customer.storeName ?? await resolvePartnerStoreLabel(currentStoreId),
+    };
+  }
+
+  const requested = input.signupStore.trim();
+  const store = (await listPartnerStoresFromDb()).find((item) => item.slug === requested);
+  if (!store) throw new Error('請選擇有效的換罐合作店家');
+
+  const result = await prisma.customer.updateMany({
+    where: {
+      id: customer.id,
+      storeId: null,
+      signupStore: null,
+    },
+    data: {
+      signupStore: store.slug,
+      storeId: store.slug,
+      storeName: store.name,
+    },
+  });
+  if (result.count !== 1) {
+    throw new Error('合作店家資料已被更新，請重新載入會員資料');
+  }
+  return { updated: true as const, storeName: store.name };
 }
 
 export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
@@ -162,6 +207,7 @@ export async function getLineMemberDashboard(idToken: string) {
     petBirthday: full.petBirthday?.toISOString().slice(0, 10) ?? null,
     phone: full.phone,
     storeName,
+    hasStoreBinding: Boolean(full.storeId ?? full.signupStore),
     pointsBalance: stats.pointsBalance,
     jarsDeposited: stats.codesRedeemed,
     rewardsRedeemed: stats.rewardsRedeemed,
