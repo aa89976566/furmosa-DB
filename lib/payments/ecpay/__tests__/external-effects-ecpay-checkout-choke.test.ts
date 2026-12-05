@@ -129,6 +129,18 @@ afterEach(() => {
 });
 
 describe('ECPay checkout choke (buildEcpayAioCheckout)', () => {
+  it('uses the credit form and separate callbacks for LINE shopping', () => {
+    setEnv('APP_ENV', 'production');
+    setEnv('EXTERNAL_EFFECTS_MODE', 'enabled');
+    const checkout = buildEcpayAioCheckout({
+      merchantTradeNo: SYNTHETIC_TRADE_NO, amount: 99, itemName: SYNTHETIC_ITEM, channel: 'line-shop',
+    });
+    assert.equal(checkout.fields.ChoosePayment, 'Credit');
+    assert.equal(checkout.fields.ReturnURL, `${SYNTHETIC_APP_URL}/api/payments/ecpay/line-shop/callback`);
+    assert.equal(checkout.fields.OrderResultURL, `${SYNTHETIC_APP_URL}/api/payments/ecpay/line-shop/return`);
+    assert.equal(fetchCalls, 0);
+  });
+
   it('production+enabled allows synthetic checkout form', () => {
     setEnv('APP_ENV', 'production');
     setEnv('EXTERNAL_EFFECTS_MODE', 'enabled');
