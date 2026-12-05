@@ -22,6 +22,10 @@ const posAccountSource = readFileSync(
   new URL('../../../app/pos/account/page.tsx', import.meta.url),
   'utf8',
 );
+const useLiffSource = readFileSync(
+  new URL('../../../components/liff/use-liff.ts', import.meta.url),
+  'utf8',
+);
 
 test('member centre shows the member identity and bound partner store', () => {
   assert.match(profileSource, /會員編號/);
@@ -46,4 +50,13 @@ test('member centre reuses the active refill LIFF instead of the retired profile
   assert.match(registerSource, /href="\/liff\/refill\?view=profile"/);
   assert.match(posAccountSource, /getLiffUrlIfConfigured\('refill'\)/);
   assert.match(posAccountSource, /view: 'profile', mode: 'merchant-bind'/);
+});
+
+test('shared LIFF preserves the requested member sub-view before external login redirects', () => {
+  const persistIndex = useLiffSource.indexOf('sessionStorage.setItem(reconnectKey, expectedPath)');
+  const initIndex = useLiffSource.indexOf('await liff.init');
+  assert.ok(persistIndex >= 0, 'expected reconnect path to be persisted');
+  assert.ok(initIndex >= 0, 'expected LIFF initialization');
+  assert.ok(persistIndex < initIndex, 'reconnect path must be saved before LIFF init can redirect');
+  assert.match(useLiffSource, /window\.location\.pathname \+ window\.location\.search/);
 });
