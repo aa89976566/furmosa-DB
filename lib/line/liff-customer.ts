@@ -20,6 +20,13 @@ export type LineRegisterInput = {
   signupStore?: string | null;
 } & ParsedPetFields;
 
+export class LineCustomerInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LineCustomerInputError';
+  }
+}
+
 export async function authenticateLineIdToken(idToken: string) {
   const payload = await verifyLineIdToken(idToken);
   return {
@@ -38,7 +45,7 @@ export async function completeMissingLineCustomerStore(input: {
 }) {
   const { lineUserId } = await authenticateLineIdToken(input.idToken);
   const customer = await findCustomerByLineUserId(lineUserId);
-  if (!customer) throw new Error('找不到會員資料，請先完成會員註冊');
+  if (!customer) throw new LineCustomerInputError('找不到會員資料，請先完成會員註冊');
 
   if (customer.storeId || customer.signupStore) {
     const currentStoreId = customer.storeId ?? customer.signupStore;
@@ -50,7 +57,7 @@ export async function completeMissingLineCustomerStore(input: {
 
   const requested = input.signupStore.trim();
   const store = (await listPartnerStoresFromDb()).find((item) => item.slug === requested);
-  if (!store) throw new Error('請選擇有效的換罐合作店家');
+  if (!store) throw new LineCustomerInputError('請選擇有效的換罐合作店家');
 
   const result = await prisma.customer.updateMany({
     where: {
@@ -65,7 +72,7 @@ export async function completeMissingLineCustomerStore(input: {
     },
   });
   if (result.count !== 1) {
-    throw new Error('合作店家資料已被更新，請重新載入會員資料');
+    throw new LineCustomerInputError('合作店家資料已被更新，請重新載入會員資料');
   }
   return { updated: true as const, storeName: store.name };
 }

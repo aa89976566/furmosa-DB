@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
-import { completeMissingLineCustomerStore } from '@/lib/line/liff-customer';
+import {
+  completeMissingLineCustomerStore,
+  LineCustomerInputError,
+} from '@/lib/line/liff-customer';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,9 +20,16 @@ export async function POST(req: Request) {
     const result = await completeMissingLineCustomerStore({ idToken, signupStore });
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {
+    if (error instanceof LineCustomerInputError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    if (error instanceof Error && /IdToken expired/i.test(error.message)) {
+      return NextResponse.json({ error: 'IdToken expired.' }, { status: 401 });
+    }
+    console.error('[line.liff.store] unexpected store binding failure', error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : '無法儲存合作店家' },
-      { status: 400 },
+      { error: '無法儲存合作店家，請稍後再試' },
+      { status: 500 },
     );
   }
 }

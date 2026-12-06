@@ -97,6 +97,19 @@ test('an expired LINE login offers one clear reconnect action instead of a raw E
   assert.match(registerClientSource, /window\.location\.replace\(reconnectPath\)/);
 });
 
+test('store binding keeps expected guidance but never reflects unexpected internal errors', () => {
+  assert.match(liffCustomerSource, /export class LineCustomerInputError extends Error/);
+  assert.match(storeRouteSource, /error instanceof LineCustomerInputError/);
+  assert.match(storeRouteSource, /\/IdToken expired\/i/);
+  assert.match(storeRouteSource, /\{ error: 'IdToken expired\.' \}, \{ status: 401 \}/);
+  assert.match(storeRouteSource, /unexpected store binding failure/);
+  assert.match(storeRouteSource, /無法儲存合作店家，請稍後再試/);
+  assert.doesNotMatch(
+    storeRouteSource,
+    /error instanceof Error \? error\.message : '無法儲存合作店家'/,
+  );
+});
+
 test('first-time LIFF registration continues in chat with the registered main menu', () => {
   assert.match(routeSource, /if \(result\.isNew \|\| nextIntent === 'enter_code'\)/);
   assert.match(routeSource, /pushLineMessages\(/);
