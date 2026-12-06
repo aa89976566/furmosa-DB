@@ -89,6 +89,14 @@ test('existing members missing a store can complete it once and return to refill
   assert.doesNotMatch(storeRouteSource, /appointment|美容/);
 });
 
+test('an expired LINE login offers one clear reconnect action instead of a raw English error', () => {
+  assert.match(registerClientSource, /IdToken expired/i);
+  assert.match(registerClientSource, /LINE 登入已過期，請重新連線後再儲存/);
+  assert.match(registerClientSource, /重新連線 LINE/);
+  assert.match(registerClientSource, /liff\.logout\(\)/);
+  assert.match(registerClientSource, /window\.location\.replace\(reconnectPath\)/);
+});
+
 test('first-time LIFF registration continues in chat with the registered main menu', () => {
   assert.match(routeSource, /if \(result\.isNew \|\| nextIntent === 'enter_code'\)/);
   assert.match(routeSource, /pushLineMessages\(/);

@@ -40,12 +40,20 @@ export function LiffRegisterClient({ liffId, stores }: Props) {
       variant="sunny"
       reconnectPath={reconnectPath}
     >
-      {({ idToken }) => <RegisterGate idToken={idToken} stores={stores} />}
+      {({ idToken }) => <RegisterGate idToken={idToken} stores={stores} reconnectPath={reconnectPath} />}
     </LiffShell>
   );
 }
 
-function RegisterGate({ idToken, stores }: { idToken: string; stores: PartnerStoreOption[] }) {
+function RegisterGate({
+  idToken,
+  stores,
+  reconnectPath,
+}: {
+  idToken: string;
+  stores: PartnerStoreOption[];
+  reconnectPath: string;
+}) {
   const searchParams = useSearchParams();
   const returnPath = searchParams.get('return');
   const [dashboard, setDashboard] = useState<MemberDashboard | null>(null);
@@ -75,7 +83,7 @@ function RegisterGate({ idToken, stores }: { idToken: string; stores: PartnerSto
   if (error) return <LiffStatus message={error} variant="error" />;
   if (!dashboard) return <LiffStatus message="正在確認會員資料…" variant="info" />;
   if (dashboard.registered && !dashboard.hasStoreBinding) {
-    return <MissingStoreForm idToken={idToken} stores={stores} returnPath={returnPath} />;
+    return <MissingStoreForm idToken={idToken} stores={stores} returnPath={returnPath} reconnectPath={reconnectPath} />;
   }
   if (dashboard.registered) return <ExistingMember dashboard={dashboard} returnPath={returnPath} />;
   return <RegisterForm idToken={idToken} stores={stores} />;
@@ -85,14 +93,26 @@ function MissingStoreForm({
   idToken,
   stores,
   returnPath,
+  reconnectPath,
 }: {
   idToken: string;
   stores: PartnerStoreOption[];
   returnPath: string | null;
+  reconnectPath: string;
 }) {
   const safeReturnPath = returnPath?.startsWith('/liff/') ? returnPath : null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loginExpired, setLoginExpired] = useState(false);
+
+  function reconnectLine() {
+    try {
+      if (liff.isLoggedIn()) liff.logout();
+    } catch {
+      // Continue to the canonical reconnect route even if LIFF logout is unavailable.
+    }
+    window.location.replace(reconnectPath);
+  }
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -109,7 +129,10 @@ function MissingStoreForm({
       if (!res.ok) throw new Error(data.error ?? '無法儲存合作店家');
       window.location.href = safeReturnPath ?? '/liff/refill';
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '無法儲存合作店家');
+      const message = reason instanceof Error ? reason.message : '無法儲存合作店家';
+      const expired = /IdToken expired/i.test(message);
+      setLoginExpired(expired);
+      setError(expired ? 'LINE 登入已過期，請重新連線後再儲存。' : message);
       setBusy(false);
     }
   }
@@ -128,7 +151,12 @@ function MissingStoreForm({
         </select>
       </Field>
       {error ? <LiffStatus message={error} variant="error" /> : null}
-      <Button type="submit" disabled={busy} className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white shadow-[4px_5px_0_#ffd84d] hover:bg-[#1c5798]">
+      {loginExpired ? (
+        <Button type="button" onClick={reconnectLine} className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white shadow-[4px_5px_0_#ffd84d] hover:bg-[#1c5798]">
+          重新連線 LINE
+        </Button>
+      ) : null}
+      <Button type="submit" disabled={busy || loginExpired} className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white shadow-[4px_5px_0_#ffd84d] hover:bg-[#1c5798]">
         {busy ? '正在儲存…' : '儲存並繼續預購'}
       </Button>
       <p className="text-center text-xs leading-5 text-zinc-500">此入口只補上空白店家；已有綁定如需變更，仍由原店或 HQ 協助。</p>
