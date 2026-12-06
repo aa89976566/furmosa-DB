@@ -33,6 +33,16 @@ test('member centre shows the member identity and bound partner store', () => {
   assert.match(profileSource, /綁定合作店家/);
 });
 
+test('an existing member without a store gets one clear completion action', () => {
+  assert.match(profileSource, /!dashboard\.storeName/);
+  assert.match(
+    profileSource,
+    /href="\/liff\/register\?return=%2Fliff%2Frefill%3Fview%3Dprofile"/,
+  );
+  assert.match(profileSource, /補上合作店家/);
+  assert.match(profileSource, /只補上目前空白的店家/);
+});
+
 test('member centre explains that points come from the new jar serial, not an empty jar', () => {
   assert.match(profileSource, /新罐罐底的 8 位序號/);
   assert.doesNotMatch(profileSource, /空罐序號/);

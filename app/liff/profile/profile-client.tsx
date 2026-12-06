@@ -202,6 +202,19 @@ function ProfileBody({ idToken }: { idToken: string }) {
           <span className="text-muted-foreground">綁定合作店家</span>
           <strong>{dashboard.storeName ?? '請由原店或 HQ 補登'}</strong>
         </div>
+        {!dashboard.storeName ? (
+          <div className="mt-3 space-y-2 border-t pt-3">
+            <p className="text-xs leading-5 text-muted-foreground">
+              只補上目前空白的店家；完成後，預購、點數與折價券會連到該店 POS。
+            </p>
+            <a
+              href="/liff/register?return=%2Fliff%2Frefill%3Fview%3Dprofile"
+              className="flex min-h-[48px] w-full items-center justify-center rounded-xl bg-primary px-4 font-medium text-primary-foreground"
+            >
+              補上合作店家
+            </a>
+          </div>
+        ) : null}
       </section>
 
       <section className="rounded-xl border-2 border-[#8cbaf2] bg-[#eef6ff] p-4 shadow-[4px_5px_0_#ffd84d]">
