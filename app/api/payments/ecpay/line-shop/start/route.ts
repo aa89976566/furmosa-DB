@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { findLineShopPaymentByLink, startLineShopCardPayment } from '@/lib/line/shop-card-payment-service';
+import { isLineShopEcpaySandbox } from '@/lib/payments/ecpay/config';
 
 export const runtime = 'nodejs';
 
@@ -9,6 +10,9 @@ function escape(value: string) {
 }
 
 function page(title: string, body: string, status = 200, nonce?: string) {
+  const paymentOrigin = nonce && isLineShopEcpaySandbox()
+    ? 'https://payment-stage.ecpay.com.tw'
+    : 'https://payment.ecpay.com.tw';
   return new Response(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>匠寵付款</title><style>body{font:1rem system-ui;max-width:30rem;margin:10vh auto;padding:1.5rem;color:#25231f}button{border:0;border-radius:.5rem;background:#ffd84d;color:inherit;padding:.9rem 1rem;font:inherit;font-weight:bold}</style><main><h1>${title}</h1>${body}</main></html>`, {
     status,
     headers: {
@@ -16,7 +20,7 @@ function page(title: string, body: string, status = 200, nonce?: string) {
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://payment.ecpay.com.tw${nonce ? `; script-src 'nonce-${nonce}'` : ''}`,
+      'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' ${paymentOrigin}${nonce ? `; script-src 'nonce-${nonce}'` : ''}`,
     },
   });
 }
