@@ -56,7 +56,7 @@ export function LiffProfileClient({ liffId, mode = 'profile', bindToken }: Props
   return (
     <LiffShell
       liffId={liffId}
-      title={mode === 'merchant-bind' ? '綁定店家 LINE 通知' : '會員資料與存罐紀錄'}
+      title={mode === 'merchant-bind' ? '綁定店家 LINE 通知' : '會員中心'}
     >
       {({ idToken }) =>
         mode === 'merchant-bind' ? (
@@ -163,10 +163,18 @@ function ProfileBody({ idToken }: { idToken: string }) {
 
   if (!dashboard?.registered) {
     return (
-      <LiffStatus
-        message="尚未註冊。請先點圖文選單「加入會員（註冊）」完成開戶，之後序號才會記對人。"
-        variant="info"
-      />
+      <div className="space-y-4">
+        <LiffStatus
+          message="還沒有找到會員資料。完成一次註冊後，會員中心就會直接顯示毛孩、合作店家、點數與預購紀錄。"
+          variant="info"
+        />
+        <a
+          href="/liff/register?return=%2Fliff%2Frefill%3Fview%3Dprofile"
+          className="flex min-h-[48px] w-full items-center justify-center rounded-xl bg-primary px-4 font-medium text-primary-foreground"
+        >
+          完成會員註冊
+        </a>
+      </div>
     );
   }
 
@@ -183,6 +191,7 @@ function ProfileBody({ idToken }: { idToken: string }) {
       <section className="rounded-xl border bg-card p-4 shadow-sm">
         <h2 className="text-sm font-medium text-muted-foreground">會員</h2>
         <p className="mt-1 text-lg font-semibold">{dashboard.name}</p>
+        <p className="mt-1 text-xs text-muted-foreground">會員編號 {dashboard.customerCode}</p>
         {dashboard.phone && (
           <p className="mt-1 text-sm text-muted-foreground">手機 {dashboard.phone}</p>
         )}
@@ -193,6 +202,19 @@ function ProfileBody({ idToken }: { idToken: string }) {
           <span className="text-muted-foreground">綁定合作店家</span>
           <strong>{dashboard.storeName ?? '請由原店或 HQ 補登'}</strong>
         </div>
+        {!dashboard.storeName ? (
+          <div className="mt-3 space-y-2 border-t pt-3">
+            <p className="text-xs leading-5 text-muted-foreground">
+              只補上目前空白的店家；完成後，預購、點數與折價券會連到該店 POS。
+            </p>
+            <a
+              href="/liff/register?return=%2Fliff%2Frefill%3Fview%3Dprofile"
+              className="flex min-h-[48px] w-full items-center justify-center rounded-xl bg-primary px-4 font-medium text-primary-foreground"
+            >
+              補上合作店家
+            </a>
+          </div>
+        ) : null}
       </section>
 
       <section className="rounded-xl border-2 border-[#8cbaf2] bg-[#eef6ff] p-4 shadow-[4px_5px_0_#ffd84d]">
@@ -255,7 +277,7 @@ function ProfileBody({ idToken }: { idToken: string }) {
       </section>
 
       <p className="text-center text-xs text-muted-foreground">
-        存罐：在聊天室直接傳 8 位空罐序號即可入帳。
+        領到新罐後，在聊天室傳送新罐罐底的 8 位序號，即可累積 1 點。
       </p>
 
       <button

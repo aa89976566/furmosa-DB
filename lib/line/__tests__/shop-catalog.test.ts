@@ -39,6 +39,19 @@ describe('LINE shop catalog', () => {
     assert.equal(products[0]?.variantId, '11');
     assert.equal(products[0]?.price, 359);
     assert.equal(products[0]?.imageUrl, 'https://cdn.example.com/beef.jpg');
+    assert.deepEqual(products[0]?.variants, [
+      { id: '10', title: '50g', price: 199, available: false },
+      { id: '11', title: '100g', price: 359, available: true },
+    ]);
+  });
+
+  it('can select every Shopify variant without duplicating product cards', async () => {
+    const { selectLineShopVariant } = await import('../shop-catalog');
+    const selected = selectLineShopVariant(products[0]!, '10');
+    assert.equal(selected?.variantId, '10');
+    assert.equal(selected?.variantTitle, '50g');
+    assert.equal(selected?.price, 199);
+    assert.equal(selected?.available, false);
   });
 
   it('resolves a featured product at its storefront price and rejects sold-out variants', async (t) => {

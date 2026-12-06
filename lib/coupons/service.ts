@@ -127,7 +127,7 @@ export async function redeemGroomingCouponForCustomer(
     customer.storeName ?? (storeId ? await resolvePartnerStoreLabel(storeId) : null);
 
   if (!storeId || !storeName) {
-    return { ok: false, error: '尚未綁定合作美容院，請聯絡客服' };
+    return { ok: false, error: '尚未綁定合作店家，請聯絡匠寵協助設定' };
   }
 
   const balance = await getPointsBalance(prisma, customerId);

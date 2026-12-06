@@ -22,7 +22,7 @@ export async function RewardCatalogAdmin() {
     <div className="space-y-4">
       <JarPanel>
         <div className="border-b border-border/60 p-4">
-          <h3 className="mb-3 text-sm font-medium">新增美容券獎勵</h3>
+          <h3 className="mb-3 text-sm font-medium">新增換罐計畫店家折價券獎勵</h3>
           <RewardCatalogForm merchants={merchants} />
         </div>
         <div className="overflow-x-auto">

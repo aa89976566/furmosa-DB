@@ -435,6 +435,7 @@ model RefillOrder {
   payments       PaymentOrder[]
   auditLogs      RefillAuditLog[]
   lockedJarCodes JarCode[]        @relation("JarCodeLockedByRefill")
+  financialEvents FinancialEvent[]
 
   @@index([customerId, status])
   @@index([merchantId, status])
@@ -641,6 +642,7 @@ model Merchant {
   refillOrders          RefillOrder[]
   jarCodesIssued        JarCode[]                  @relation("JarCodesIssuedAt")
   jarCodesReturned      JarCode[]                  @relation("JarCodesReturnedAt")
+  financialEvents       FinancialEvent[]
 }
 
 /// 店家營運設定（勿把 feature flags 繼續塞進 Merchant）
@@ -1532,6 +1534,7 @@ model Order {
   deletionReason            String?    @map("deletion_reason")
   status                    String     @default("draft") // draft / confirmed / packed / shipped / delivered / completed / cancelled
   paymentStatus             String     @default("unpaid") // unpaid / partial / paid / cod / refunded
+  paidAt                    DateTime?  @map("paid_at")
   shippingFeeType           String     @default("unpaid") // free 包郵 / prepaid 已付費 / unpaid 不包郵 / cod 運費貨到付款
   fulfillmentStatus         String     @default("pending") // pending / packed / shipped / delivered / returned
   customerId                String?
@@ -1564,9 +1567,11 @@ model Order {
   items             OrderItem[]
   merchantStockTxns MerchantStockTxn[]
   shipments         Shipment[]
+  financialEvents   FinancialEvent[]
 
   @@unique([externalStore, externalOrderId])
   @@index([source])
+  @@index([source, paymentStatus, paidAt])
   @@index([status])
   @@index([orderedAt])
   @@index([subscriptionId])
@@ -1578,6 +1583,38 @@ model Order {
   @@index([omsReviewedById])
   @@index([archivedAt])
   @@index([archivedById])
+}
+
+/// 跨 LINE 購物、換罐、寄賣與進貨的不可覆寫財務事件。
+/// 更正只能新增一筆 reversesEvent，不可修改或刪除既有事件。
+model FinancialEvent {
+  id               String    @id @default(cuid())
+  orderId          String?   @map("order_id")
+  refillOrderId    String?   @map("refill_order_id")
+  merchantId       String?   @map("merchant_id")
+  sourceKind       String    @map("source_kind")
+  eventType        String    @map("event_type")
+  amountTwd        Int       @map("amount_twd")
+  currency         String    @default("TWD")
+  idempotencyKey   String    @unique @map("idempotency_key")
+  occurredAt       DateTime  @map("occurred_at")
+  actorType        String    @map("actor_type")
+  actorId          String?   @map("actor_id")
+  metadata         Json
+  reversesEventId  String?   @unique @map("reverses_event_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  order         Order?           @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  refillOrder   RefillOrder?     @relation(fields: [refillOrderId], references: [id], onDelete: Restrict)
+  merchant      Merchant?        @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  reversesEvent FinancialEvent?  @relation("FinancialEventReversal", fields: [reversesEventId], references: [id], onDelete: Restrict)
+  reversedBy    FinancialEvent[] @relation("FinancialEventReversal")
+
+  @@index([orderId, occurredAt])
+  @@index([refillOrderId, occurredAt])
+  @@index([merchantId, occurredAt])
+  @@index([sourceKind, eventType, occurredAt])
+  @@map("financial_events")
 }
 
 model OrderItem {

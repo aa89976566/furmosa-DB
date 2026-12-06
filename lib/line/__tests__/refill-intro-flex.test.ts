@@ -21,16 +21,17 @@ describe('LINE refill introduction Flex', () => {
       '脆脆鴨',
       '5條／罐',
       '27g／罐',
-      '到店換罐，每罐累積 1 點',
+      '每瓶新罐輸入 8 位序號，累積 1 點',
       '集滿 10 點，兌換 NT$200 店家折價券',
-      '首罐不計點',
+      '第一罐與續罐',
+      '8 位序號',
       '同一間店家',
       '菜菜雞也有鴨喉嚨',
     ]) {
       assert.match(json, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     }
 
-    for (const forbidden of ['7 種', '7種', '每兩週', '棒棒雞', '輪替', '每瓶']) {
+    for (const forbidden of ['7 種', '7種', '每兩週', '棒棒雞', '輪替', '首罐不計點']) {
       assert.doesNotMatch(json, new RegExp(forbidden));
     }
 

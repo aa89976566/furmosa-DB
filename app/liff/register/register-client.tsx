@@ -20,6 +20,7 @@ type MemberDashboard =
       name: string;
       petName: string | null;
       storeName: string | null;
+      hasStoreBinding: boolean;
       pointsBalance: number;
     };
 type Props = { liffId: string; stores: PartnerStoreOption[] };
@@ -39,12 +40,20 @@ export function LiffRegisterClient({ liffId, stores }: Props) {
       variant="sunny"
       reconnectPath={reconnectPath}
     >
-      {({ idToken }) => <RegisterGate idToken={idToken} stores={stores} />}
+      {({ idToken }) => <RegisterGate idToken={idToken} stores={stores} reconnectPath={reconnectPath} />}
     </LiffShell>
   );
 }
 
-function RegisterGate({ idToken, stores }: { idToken: string; stores: PartnerStoreOption[] }) {
+function RegisterGate({
+  idToken,
+  stores,
+  reconnectPath,
+}: {
+  idToken: string;
+  stores: PartnerStoreOption[];
+  reconnectPath: string;
+}) {
   const searchParams = useSearchParams();
   const returnPath = searchParams.get('return');
   const [dashboard, setDashboard] = useState<MemberDashboard | null>(null);
@@ -73,8 +82,86 @@ function RegisterGate({ idToken, stores }: { idToken: string; stores: PartnerSto
 
   if (error) return <LiffStatus message={error} variant="error" />;
   if (!dashboard) return <LiffStatus message="正在確認會員資料…" variant="info" />;
+  if (dashboard.registered && !dashboard.hasStoreBinding) {
+    return <MissingStoreForm idToken={idToken} stores={stores} returnPath={returnPath} reconnectPath={reconnectPath} />;
+  }
   if (dashboard.registered) return <ExistingMember dashboard={dashboard} returnPath={returnPath} />;
   return <RegisterForm idToken={idToken} stores={stores} />;
+}
+
+function MissingStoreForm({
+  idToken,
+  stores,
+  returnPath,
+  reconnectPath,
+}: {
+  idToken: string;
+  stores: PartnerStoreOption[];
+  returnPath: string | null;
+  reconnectPath: string;
+}) {
+  const safeReturnPath = returnPath?.startsWith('/liff/') ? returnPath : null;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loginExpired, setLoginExpired] = useState(false);
+
+  function reconnectLine() {
+    try {
+      if (liff.isLoggedIn()) liff.logout();
+    } catch {
+      // Continue to the canonical reconnect route even if LIFF logout is unavailable.
+    }
+    window.location.replace(reconnectPath);
+  }
+
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const form = new FormData(event.currentTarget);
+    try {
+      const res = await fetch('/api/line/liff/store', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken, signupStore: String(form.get('signupStore') ?? '') }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? '無法儲存合作店家');
+      window.location.href = safeReturnPath ?? '/liff/refill';
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : '無法儲存合作店家';
+      const expired = /IdToken expired/i.test(message);
+      setLoginExpired(expired);
+      setError(expired ? 'LINE 登入已過期，請重新連線後再儲存。' : message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={onSubmit} className="space-y-5 rounded-[28px] border-2 border-[#5b9bec] bg-white p-5 text-[#17345f] shadow-[6px_7px_0_#ffd84d]">
+      <div>
+        <p className="text-xs font-bold tracking-[0.12em] text-[#5a78a0]">會員資料補充</p>
+        <h2 className="mt-1 text-2xl font-bold">補上合作店家</h2>
+        <p className="mt-2 text-sm leading-6 text-[#52677e]">預購與點數會連到這間店的 POS。選好後會直接回到換罐預購，不必重新註冊。</p>
+      </div>
+      <Field label="換罐合作店家（必填）">
+        <select name="signupStore" required defaultValue="" className="h-12 w-full rounded-2xl border-2 border-[#91bdf3] bg-[#f8fbff] px-4 text-base text-[#17345f] focus:outline-none focus:ring-2 focus:ring-[#2368b5]">
+          <option value="" disabled>請選擇領取與換罐的店家</option>
+          {stores.map((store) => <option key={store.slug} value={store.slug}>{store.name}</option>)}
+        </select>
+      </Field>
+      {error ? <LiffStatus message={error} variant="error" /> : null}
+      {loginExpired ? (
+        <Button type="button" onClick={reconnectLine} className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white shadow-[4px_5px_0_#ffd84d] hover:bg-[#1c5798]">
+          重新連線 LINE
+        </Button>
+      ) : null}
+      <Button type="submit" disabled={busy || loginExpired} className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white shadow-[4px_5px_0_#ffd84d] hover:bg-[#1c5798]">
+        {busy ? '正在儲存…' : '儲存並繼續預購'}
+      </Button>
+      <p className="text-center text-xs leading-5 text-zinc-500">此入口只補上空白店家；已有綁定如需變更，仍由原店或 HQ 協助。</p>
+    </form>
+  );
 }
 
 function ExistingMember({
@@ -84,7 +171,7 @@ function ExistingMember({
   dashboard: Extract<MemberDashboard, { registered: true }>;
   returnPath: string | null;
 }) {
-  const refillHref = returnPath?.startsWith('/liff/refill') ? returnPath : '/liff/refill';
+  const safeReturnPath = returnPath && returnPath.startsWith('/liff/') ? returnPath : null;
   return (
     <section className="space-y-4 rounded-[28px] border-2 border-[#5b9bec] bg-white p-5 text-[#17345f] shadow-[6px_7px_0_#ffd84d]">
       <div>
@@ -101,8 +188,11 @@ function ExistingMember({
         <div className="flex items-center justify-between py-3"><dt>換罐點數</dt><dd className="font-bold">{dashboard.pointsBalance} 點</dd></div>
       </dl>
       <p className="text-sm leading-6 text-[#52677e]">每完成 1 罐累積 1 點；集滿 10 點，可兌換 NT$200 店家折價券。</p>
-      <a href={refillHref} className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">線上預購換罐</a>
-      <a href="/liff/profile" className="flex min-h-12 w-full items-center justify-center rounded-full border-2 border-[#91bdf3] bg-white px-5 text-base font-bold text-[#17345f]">我的會員與紀錄</a>
+      {safeReturnPath ? (
+        <a href={safeReturnPath} className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">繼續剛才的操作</a>
+      ) : null}
+      <a href="/liff/refill" className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">線上預購換罐</a>
+      <a href="/liff/refill?view=profile" className="flex min-h-12 w-full items-center justify-center rounded-full border-2 border-[#91bdf3] bg-white px-5 text-base font-bold text-[#17345f]">我的會員與紀錄</a>
       <p className="text-center text-xs leading-5 text-zinc-500">需要更換合作店家時，由原店或 HQ 協助變更。</p>
     </section>
   );
@@ -111,6 +201,7 @@ function ExistingMember({
 function RegisterForm({ idToken, stores }: { idToken: string; stores: PartnerStoreOption[] }) {
   const searchParams = useSearchParams();
   const returnPath = searchParams.get('return');
+  const nextIntent = searchParams.get('next');
   const autoCloseTimerRef = useRef<number | null>(null);
   const autoCloseScheduledRef = useRef(false);
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -176,6 +267,7 @@ function RegisterForm({ idToken, stores }: { idToken: string; stores: PartnerSto
       petSpecies,
       petSpeciesOther: String(fd.get('petSpeciesOther') ?? '').trim() || null,
       petName: String(fd.get('petName') ?? '').trim() || null,
+      next: nextIntent === 'enter_code' ? 'enter_code' : undefined,
     };
 
     try {
@@ -284,8 +376,8 @@ function RegisterForm({ idToken, stores }: { idToken: string; stores: PartnerSto
       <section className="overflow-hidden rounded-[28px] border-2 border-[#5b9bec] bg-white shadow-[6px_7px_0_#ffd84d]">
         <div className="relative mx-auto h-44 w-full bg-[#fffaf0]">
           <Image
-            src="/line/grooming/member-register-bath-dog.png"
-            alt="洗完澡披著黃色毛巾的藍色狗狗插畫"
+            src="/line/refill/intro-products.png"
+            alt="匠寵換罐計畫的棒棒牛、菜菜雞與脆脆鴨真實罐裝"
             fill
             priority
             sizes="(max-width: 448px) 100vw, 416px"

@@ -24,10 +24,10 @@ export const LINE_BTN = {
 } as const;
 
 export const LINE_MENU_HINT_REGISTERED =
-  '換罐計劃可以存罐；一起野放看看有什麼新鮮事；回家能逛官網跟 IG 喔。';
+  '可以直接線上購物、查看換罐計畫、進會員中心、輸入序號或查看點數折價券。';
 
 export const LINE_MENU_HINT_GUEST =
-  '第一次來的話，先點「換罐計劃」→「開戶」，幫毛孩開好戶再玩會更順喔。';
+  '第一次使用換罐計畫時，系統會自動確認會員狀態；只有尚未註冊才會引導開戶。';
 
 export {
   SIGNUP_STORES as LINE_SIGNUP_STORES,
@@ -55,7 +55,7 @@ export const LINE_CONTACT_INFO =
 
 /** @deprecated */
 export const LINE_ACTIVITY_INFO =
-  '首罐不計點；交回完整空罐並完成到店換罐後，每罐累積 1 點。滿 10 點可在同一間店兌換 NT$200 折價券。';
+  '第一罐與續罐領取後，輸入新罐罐底 8 位序號可累積 1 點。滿 10 點可在同一間店兌換 NT$200 折價券。';
 
 /** @deprecated */
 export const LINE_UNBOXING_INFO = `【嗷嗚計劃】

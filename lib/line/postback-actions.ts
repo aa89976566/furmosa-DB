@@ -12,7 +12,6 @@ import {
 } from '@/lib/line/brand-worlds';
 import {
   handleJibaUnboxPostback,
-  startJibaUnboxIntro,
 } from '@/lib/line/campaigns/jiba-unbox/flow';
 import {
   buildCouponListMessages,
@@ -21,7 +20,6 @@ import {
 } from '@/lib/line/coupon-menu';
 import {
   formatHistoryStatusMessage,
-  formatVaultStatusMessage,
   rewardProgress,
 } from '@/lib/line/jar-deposit-copy';
 import {
@@ -30,18 +28,17 @@ import {
 } from '@/lib/line/flex-menu';
 import {
   buildEnterCodePromptMessages,
-  buildEventsCenterMessages,
-  buildFrogProjectMessages,
-  buildHomeHubMessages,
   buildJarExplainTopicMessages,
+  buildMemberHubMessages,
   buildJarStartMessages,
   buildRegisterGateMessages,
-  buildWorldHubMessages,
 } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
+import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
+import { resolveLineMemberContext } from '@/lib/line/member-context';
 import { handleRegisterPostback } from '@/lib/line/register-from-chat';
-import { clearLineChatSession, getLineChatSession } from '@/lib/line/chat-session';
+import { clearLineChatSession } from '@/lib/line/chat-session';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyLineTextWithMenu, replyMenuHub } from '@/lib/line/reply-menu';
 import { replyTriggerOnce } from '@/lib/line/trigger-throttle';
@@ -134,48 +131,6 @@ function resolveCustomerStore(
   return { storeId, storeName };
 }
 
-async function leaveJibaIfNeeded(lineUserId: string) {
-  try {
-    const chat = await getLineChatSession(lineUserId);
-    if (chat?.flow === 'jiba_unbox') {
-      await clearLineChatSession(lineUserId);
-    }
-  } catch (err) {
-    console.error('[line] clear jiba session failed', err);
-  }
-}
-
-async function replyChaosItem(
-  replyToken: string,
-  lineUserId: string,
-  itemId: string,
-  registered: boolean,
-) {
-  // 使用者主動點按鈕：一定要回，不可被 24h 節流靜默吃掉
-  // 開箱任務：完整雞霸開箱對話（封面圖＋選項＋狀態機）
-  if (itemId === 'chaos_unbox') {
-    await startJibaUnboxIntro(replyToken, lineUserId);
-    return;
-  }
-
-  // 離開開箱暫存，避免卡在狀態機裡
-  await leaveJibaIfNeeded(lineUserId);
-
-  // 嗷嗚計劃／舊青蛙鍵 → 青蛙誰在怕（獨立專案）
-  if (itemId === 'chaos_aowu' || itemId === 'chaos_frog') {
-    await replyLineMessage(replyToken, buildFrogProjectMessages({ registered }));
-    return;
-  }
-
-  // 活動中心 → 邀請丟想法
-  if (itemId === 'chaos_events') {
-    await replyLineMessage(replyToken, buildEventsCenterMessages({ registered }));
-    return;
-  }
-
-  await replyLineMessage(replyToken, buildWorldHubMessages('chaos', { registered }));
-}
-
 export async function handleLinePostback(
   replyToken: string,
   lineUserId: string,
@@ -183,6 +138,31 @@ export async function handleLinePostback(
 ): Promise<void> {
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
+
+  const legacyEntry = adaptLegacyLineEntry({ type: 'postback', value: data });
+  if (legacyEntry) {
+    await clearLineChatSession(lineUserId).catch((err) => {
+      console.error('[line] clear session on legacy entry failed', err);
+    });
+    const member = await resolveLineMemberContext(lineUserId).catch((err) => {
+      console.error('[line] find member on legacy entry failed', err);
+      return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
+    });
+    if (legacyEntry.intent === 'refill_plan') {
+      await replyLineMessage(
+        replyToken,
+        await buildJarExplainTopicMessages('intro', { registered: member.state !== 'guest' }),
+        { lineUserId },
+      );
+    } else {
+      await replyMenuHub(replyToken, lineUserId, {
+        body: '舊版選單已更新，請從這裡選擇要使用的功能。',
+        registered: member.state !== 'guest',
+        alwaysReplyBody: true,
+      });
+    }
+    return;
+  }
 
   if (action === 'shop_browse' || action === 'shop_support') {
     await pauseLineShopForNavigation(lineUserId);
@@ -281,38 +261,15 @@ export async function handleLinePostback(
     return;
   }
 
-  // 換罐選單依開戶狀態顯示：未開戶者不應看到序號、點數與會員入口。
-  if (action === 'hub_jar') {
-    let jarCustomer: Awaited<ReturnType<typeof findCustomerByLineUserId>> = null;
-    try {
-      jarCustomer = await findCustomerByLineUserId(lineUserId);
-    } catch (err) {
-      console.error('[line] findCustomerByLineUserId failed for hub_jar', err);
-    }
-    await replyLineMessage(
-      replyToken,
-      buildWorldHubMessages('jar', { registered: Boolean(jarCustomer) }),
-      { lineUserId },
-    );
-    return;
-  }
-  if (action === 'hub_chaos') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('chaos'), {
-      lineUserId,
-    });
-    return;
-  }
-  if (action === 'hub_wild' || action === 'hub_home') {
-    await replyLineMessage(replyToken, buildHomeHubMessages(), { lineUserId });
-    return;
-  }
-
-  let customer: Awaited<ReturnType<typeof findCustomerByLineUserId>> = null;
+  let member: Awaited<ReturnType<typeof resolveLineMemberContext>> = {
+    state: 'guest', customer: null, storeId: null, storeName: null,
+  };
   try {
-    customer = await findCustomerByLineUserId(lineUserId);
+    member = await resolveLineMemberContext(lineUserId);
   } catch (err) {
     console.error('[line] findCustomerByLineUserId failed', err);
   }
+  const customer = member.customer;
   const registered = Boolean(customer);
 
   if (action === 'jar_explain' || action === 'jar_explain_intro') {
@@ -367,6 +324,15 @@ export async function handleLinePostback(
   }
 
   if (action === 'jar_start') {
+    if (member.state === 'member_missing_store') {
+      await replyLineTextWithMenu(
+        replyToken,
+        lineUserId,
+        '會員資料已找到，但合作店家尚未補齊。請聯絡原店或匠寵 HQ 協助補登後再預購。',
+        { registered: true },
+      );
+      return;
+    }
     await replyLineMessage(
       replyToken,
       buildJarStartMessages({
@@ -381,7 +347,9 @@ export async function handleLinePostback(
 
   if (action === 'jar_enter') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST));
+      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST, {
+        returnIntent: 'enter_code',
+      }));
       return;
     }
     await replyLineMessage(replyToken, buildEnterCodePromptMessages());
@@ -390,11 +358,15 @@ export async function handleLinePostback(
 
   if (action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST));
+      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST, {
+        returnIntent: 'profile',
+      }));
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);
-    await replyLineText(replyToken, formatVaultStatusMessage(snapshot));
+    await replyLineMessage(replyToken, buildMemberHubMessages(snapshot, {
+      refillLiffUrl: getLiffUrlIfConfigured('refill'),
+    }));
     return;
   }
 
@@ -405,21 +377,6 @@ export async function handleLinePostback(
     }
     const snapshot = await loadVaultSnapshot(customer);
     await replyLineText(replyToken, formatHistoryStatusMessage(snapshot));
-    return;
-  }
-
-  if (action?.startsWith('chaos_')) {
-    await replyChaosItem(replyToken, lineUserId, action, registered);
-    return;
-  }
-
-  // 舊鍵 → 導到正確世界（不混制度／活動）
-  if (action === 'activity' || action === 'unbox') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('chaos', { registered }));
-    return;
-  }
-  if (action === 'contact') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('wild', { registered }));
     return;
   }
 
@@ -521,7 +478,7 @@ export async function handleLinePostback(
 
   await replyTriggerOnce(lineUserId, 'menu_fallback', async () => {
     await replyMenuHub(replyToken, lineUserId, {
-      body: '下面四格：一起野放／預約美容／換罐計劃／回家。',
+      body: '從下方選單可以進入線上購物、換罐計畫、會員點數或申請合作。',
       registered,
       alwaysReplyBody: false,
     });

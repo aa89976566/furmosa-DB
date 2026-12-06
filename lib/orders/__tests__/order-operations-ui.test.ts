@@ -53,7 +53,7 @@ test('所有訂單列表在單號前顯示台灣時間', () => {
   assert.match(listSource, /ISSUE_CATEGORY/);
   assert.match(listSource, /className=\{`\$\{styles\.issueTag\}/);
   assert.match(listSource, /<time className=\{styles\.orderDate\} dateTime=\{order\.orderedAt\.toISOString\(\)\}/);
-  assert.match(listSource, /timeZone: 'Asia\/Taipei'/);
+  assert.match(listSource, /formatTaipeiOrderTime\(order\.orderedAt\)/);
   assert.ok(listSource.indexOf('<time ') < listSource.indexOf('<div className={styles.identity}>'));
   assert.match(resourceListStyles, /"date identity summary money cta"/);
   assert.match(ordersPageSource, /<OrderListTable orders=\{orders\} \/>/);

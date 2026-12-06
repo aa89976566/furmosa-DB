@@ -25,8 +25,7 @@ function pbBtn(label: string, data: string, style: FlexButton['style'] = 'second
 }
 
 /**
- * 聊天內備援主選單＝三世界入口。
- * 底部 Rich Menu 才是主航；此處避免再塞舊「會員中心」式按鈕。
+ * 聊天內備援主選單與底部 Rich Menu 保持一致。
  */
 export function buildMainMenuBubble(
   body: string,
@@ -54,9 +53,9 @@ export function buildMainMenuMessages(opts?: {
   const registered = opts?.registered ?? false;
   const showRegisterHint = opts?.showRegisterHint ?? !registered;
   const defaultBody = registered
-    ? '下面有四格：野放、美容、換罐、回家。想去哪裡點哪裡就好～'
+    ? '可以直接購物、換罐、查點數，或問問匠寵。'
     : showRegisterHint
-      ? '第一次來的話，先點「換罐計劃」幫毛孩開戶，之後會更順喔。'
+      ? '第一次使用換罐計畫，系統會在需要時引導你開戶。'
       : '點下面按鈕就可以繼續囉。';
   return buildThreeWorldsMenuMessages({ body: opts?.body ?? defaultBody });
 }
@@ -77,7 +76,7 @@ export async function buildStorePickerMessages(): Promise<LineReplyMessage[]> {
   return [
     {
       type: 'flex',
-      altText: '選擇美容合作店',
+      altText: '選擇合作店家',
       contents: buildJarDialogueBubble({
         spacing: 'md',
         bodyContents: [
