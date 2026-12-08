@@ -165,12 +165,12 @@ test('merchant service pages expose usable controls without creating business re
   await expect(page.getByRole('heading', { name: '店內商品', exact: true })).toBeVisible();
   for (const [path, heading] of [
     ['/pos/stock', '庫存'], ['/pos/refill', '換罐計畫'],
-    ['/pos/coupons', '美容券核銷'], ['/pos/settle', '對帳'],
+    ['/pos/coupons', '換罐計畫店家折價券核銷'], ['/pos/settle', '對帳'],
   ]) {
     await test.step(path, async () => {
       await page.goto(path);
       if (path === '/pos/coupons') {
-        await expect(page.getByRole('heading', { name: '尚未開通美容券核銷', exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { name: '尚未開通換罐計畫店家折價券核銷', exact: true })).toBeVisible();
         // Bind only this synthetic CI merchant; never bypass store resolution.
         await db.store.create({ data: {
           slug: merchantCode.trim().toLowerCase().replace(/-/g, '_'),
