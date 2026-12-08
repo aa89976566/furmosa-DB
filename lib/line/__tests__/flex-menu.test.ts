@@ -17,6 +17,7 @@ import {
   buildMemberHubMessages,
 } from '../flex-hubs';
 import { WORLD_THEME } from '../card-theme';
+import { getLiffUrlIfConfigured } from '../liff-config';
 import {
   buildComicHomeMessages,
   buildComicJarMessages,
@@ -205,6 +206,18 @@ describe('換罐計劃選單', () => {
     );
   });
 
+  it('Rich Menu 換罐計劃依會員狀態顯示正確入口', () => {
+    const guestRaw = JSON.stringify(flexFrom(buildComicJarMessages(false)).contents);
+    assert.match(guestRaw, /幫毛孩開戶/);
+    assert.doesNotMatch(guestRaw, /我的會員與紀錄/);
+    assert.doesNotMatch(guestRaw, /輸入序號/);
+
+    const memberRaw = JSON.stringify(flexFrom(buildComicJarMessages(true)).contents);
+    assert.match(memberRaw, /我的會員與紀錄/);
+    assert.match(memberRaw, /輸入序號/);
+    assert.doesNotMatch(memberRaw, /幫毛孩開戶/);
+  });
+
   it('有註冊 LIFF URL 時，幫毛孩開戶直接打開新版視窗', () => {
     const hub = buildJarHubItems(false, {
       registerLiffUrl: 'https://liff.line.me/2009953429-register',
@@ -252,7 +265,9 @@ describe('換罐計劃選單', () => {
     assert.doesNotMatch(raw, /吃完別丟/);
     assert.match(raw, /"backgroundColor":"#2F6FBB"/);
     assert.doesNotMatch(raw, /線上預購換罐/);
-    assert.doesNotMatch(raw, /liff\.line\.me/);
+    const registerUrl = getLiffUrlIfConfigured('register');
+    const guestUris = [...raw.matchAll(/"uri":"([^"]+)"/g)].map((match) => match[1]);
+    assert.deepEqual(guestUris, registerUrl ? [registerUrl] : []);
     assert.doesNotMatch(raw, /點下面按鈕/);
     assert.doesNotMatch(raw, /"type":"button"/);
     assert.match(raw, /"type":"message"/);
@@ -360,7 +375,7 @@ describe('未開戶擋序號', () => {
     const flex = flexFrom(msgs);
     const raw = JSON.stringify(flex);
     assert.match(raw, /立刻開戶|先幫毛孩開戶|開戶/);
-    if (process.env.LINE_LIFF_ID_REGISTER?.trim()) {
+    if (getLiffUrlIfConfigured('register')) {
       assert.match(raw, /https:\/\/liff\.line\.me\//);
       assert.doesNotMatch(raw, /next=enter/);
     } else {

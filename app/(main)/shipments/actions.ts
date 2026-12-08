@@ -776,7 +776,7 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
         }
       : null,
     internalNotes: shipment.notes?.trim() || null,
-    fulfillmentFeeLabel: fee.fulfillmentFeeLabel,
+    fulfillmentFeeLabel: fee.isJiba ? fee.fulfillmentFeeLabel : null,
     paymentReviewHold: fee.paymentReviewHold,
     items: shipment.items.map((item) => ({
       id: item.id,
