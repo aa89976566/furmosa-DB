@@ -58,7 +58,7 @@ export const REFILL_PLAN_FAQ: RefillPlanFaqItem[] = [
   {
     id: 'how-points',
     question: '如何集點？',
-    answer: '首罐不計點；交回完整空罐並完成到店換罐後，每罐累積 1 點。',
+    answer: '第一罐與續罐都有新罐序號；領取後輸入罐底 8 位序號，每瓶新罐累積 1 點。',
   },
   {
     id: 'ten-points',
@@ -81,15 +81,15 @@ export const REFILL_INTRO_COPY = {
   flexTitle: '換罐計畫',
   flavourSectionTitle: '目前可預購的換罐品項',
   priceHeadline: '第一罐 NT$129；帶完整空罐續罐 NT$99',
-  pointsHeadline: '到店換罐，每罐累積 1 點',
+  pointsHeadline: '每瓶新罐輸入 8 位序號，累積 1 點',
   pointsReward: '集滿 10 點，兌換 NT$200 店家折價券',
   notes: [
-    '首罐不計點；交回完整空罐、完成換罐後才入點',
+    '第一罐與續罐都要輸入罐底 8 位序號，每瓶新罐累積 1 點',
     '點數與折價券限同一間店家使用',
     '三款都含鴨喉嚨；菜菜雞也有鴨喉嚨',
   ] as const,
   altText:
-    '換罐計畫｜第一罐 NT$129，不用帶空罐；吃完帶完整空罐回原店，棒棒牛、菜菜雞、脆脆鴨可依供應口味用 NT$99 續罐。完成到店換罐每罐累積 1 點，集滿 10 點兌換 NT$200 店家折價券（首罐不計點）。',
+    '換罐計畫｜第一罐 NT$129，不用帶空罐；吃完帶完整空罐回原店，棒棒牛、菜菜雞、脆脆鴨可依供應口味用 NT$99 續罐。第一罐與續罐領取後輸入罐底 8 位序號，每瓶新罐累積 1 點；集滿 10 點兌換 NT$200 店家折價券。',
   ctaStart: '線上預購換罐',
   ctaFlavours: '看本期口味',
   ctaStores: '查看合作店',
@@ -101,16 +101,19 @@ export const REFILL_INTRO_PRODUCTS = [
     name: '棒棒牛',
     size: '5條／罐',
     description: '鴨喉嚨包覆牛肉，外層裹蔬菜凍乾',
+    fulfillmentNote: '預訂後製作・依合作店供應',
   },
   {
     name: '菜菜雞',
     size: '5條／罐',
     description: '鴨喉嚨搭配雞肉與蔬菜凍乾，低溫烘乾',
+    fulfillmentNote: '預訂後製作・依合作店供應',
   },
   {
     name: '脆脆鴨',
     size: '27g／罐',
     description: '鴨喉 12g＋鴨肺 15g，低溫烘烤',
+    fulfillmentNote: '預訂後製作・依合作店供應',
   },
 ] as const;
 

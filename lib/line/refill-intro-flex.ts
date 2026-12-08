@@ -82,6 +82,7 @@ function productRow(product: (typeof REFILL_INTRO_PRODUCTS)[number], index: numb
         ],
       },
       text(product.description, { size: 'xs', color: INTRO_THEME.muted }),
+      text(product.fulfillmentNote, { size: 'xxs', color: INTRO_THEME.muted }),
       ...(index < REFILL_INTRO_PRODUCTS.length - 1 ? [separator('md')] : []),
     ],
   };

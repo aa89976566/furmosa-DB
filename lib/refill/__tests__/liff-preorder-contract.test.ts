@@ -18,6 +18,7 @@ const posDetailSource = readFileSync(
   new URL('../../../app/pos/refill/[id]/page.tsx', import.meta.url),
   'utf8',
 );
+const refillServiceSource = readFileSync(new URL('../service.ts', import.meta.url), 'utf8');
 
 describe('LINE 換罐預購流程契約', () => {
   it('以會員綁定店家與換罐品項預購，不再要求美容預約', () => {
@@ -26,6 +27,18 @@ describe('LINE 換罐預購流程契約', () => {
     assert.match(clientSource, /selectedFlavourId/);
     assert.match(clientSource, /requestedFlavourId/);
     assert.match(clientSource, /綁定店家/);
+    assert.match(clientSource, /flavour\.fulfillmentNote/);
+    assert.match(clientSource, /三款皆為預訂製作/);
+    assert.match(clientSource, /依合作店供應/);
+    assert.match(refillServiceSource, /fulfillmentNote: productDetails\.get\(flavour\.name\)\?\.fulfillmentNote/);
+  });
+
+  it('已註冊但缺店家時導向補店流程，完成後回到預購', () => {
+    assert.match(clientSource, /data\.code === 'STORE_NOT_BOUND'/);
+    assert.match(clientSource, /setStep\('store'\)/);
+    assert.match(clientSource, /補上合作店家/);
+    assert.match(clientSource, /\/liff\/register\?return=/);
+    assert.doesNotMatch(clientSource, /請聯絡匠寵協助設定/);
   });
 
   it('建立訂單必須提交預購品項，而不是美容預約', () => {
@@ -56,5 +69,19 @@ describe('LINE 換罐預購流程契約', () => {
   it('POS 在交付前就能看見客人預購的品項', () => {
     assert.match(posDetailSource, /預購品項/);
     assert.match(posDetailSource, /requestedItem/);
+  });
+
+  it('返回預購頁會接回既有未付款訂單，而不是讓客人誤付另一個品項', () => {
+    assert.match(clientSource, /type Step = .*'resume'/);
+    assert.match(clientSource, /current\.openOrders\?\.\[0\]/);
+    assert.match(clientSource, /setStep\('resume'\)/);
+    assert.match(clientSource, /繼續線上付款/);
+    assert.match(clientSource, /取消這筆並重新選擇/);
+    assert.match(clientSource, /\/cancel/);
+  });
+
+  it('付款失敗的舊訂單也會回到可安全重試或取消的入口', () => {
+    assert.match(refillServiceSource, /'payment_failed'/);
+    assert.match(clientSource, /payment_failed/);
   });
 });

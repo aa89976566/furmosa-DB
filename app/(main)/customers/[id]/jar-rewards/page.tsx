@@ -74,7 +74,7 @@ export default async function CustomerJarRewardsPage(
               <TableBody>
                 {redemptions.map((r) => (
                   <TableRow key={r.id}>
-                    <TableCell className="font-medium">美容折價券 NT${r.discountAmount}</TableCell>
+                    <TableCell className="font-medium">換罐計畫店家折價券 NT${r.discountAmount}</TableCell>
                     <TableCell className="font-mono text-xs">{r.couponCode}</TableCell>
                     <TableCell className="text-right tabular-nums">−{r.pointsUsed}</TableCell>
                     <TableCell>

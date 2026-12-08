@@ -12,6 +12,7 @@ export const FALLBACK_PARTNER_STORES = [
   { slug: 'mer_0018', name: '墨菲寵物美學' },
   { slug: 'mer_0014', name: '柒沐寵物美容' },
   { slug: 'pet99', name: '99寵物美容' },
+  { slug: 'mer_0029', name: '好好寵物美容' },
 ] as const;
 
 export type PartnerStoreSlug = (typeof FALLBACK_PARTNER_STORES)[number]['slug'];
@@ -20,7 +21,7 @@ export type PartnerStoreView = {
   id: string;
   slug: string;
   name: string;
-  /** 10 點兌換美容折價券面額：豬窩 250、其他合作店 200 */
+  /** 舊資料的店家折價券面額；新換罐折價券一律由 refill coupon 規則產生 NT$200。 */
   groomingDiscountAmount: number;
 };
 

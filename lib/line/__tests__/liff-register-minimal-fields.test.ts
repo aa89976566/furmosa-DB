@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const registerClientSource = readFileSync(
@@ -15,6 +15,8 @@ const routeSource = readFileSync(
   'utf8',
 );
 const liffCustomerSource = readFileSync(new URL('../liff-customer.ts', import.meta.url), 'utf8');
+const storeRouteUrl = new URL('../../../app/api/line/liff/store/route.ts', import.meta.url);
+const storeRouteSource = existsSync(storeRouteUrl) ? readFileSync(storeRouteUrl, 'utf8') : '';
 const sharedPetFieldsSource = readFileSync(
   new URL('../../../components/customers/pet-profile-fields-block.tsx', import.meta.url),
   'utf8',
@@ -51,6 +53,8 @@ test('LINE registration persists a valid partner store for new members', () => {
 });
 
 test('successful LINE registration returns directly to its originating chat and keeps non-chat navigation inside LINE', () => {
+  assert.match(registerClientSource, /const nextIntent = searchParams\.get\('next'\)/);
+  assert.match(registerClientSource, /next: nextIntent === 'enter_code' \? 'enter_code' : undefined/);
   assert.match(registerClientSource, /returnPath && returnPath\.startsWith\('\/liff\/'\)/);
   assert.match(registerClientSource, /window\.location\.href = returnPath;\s*return;/);
   assert.match(registerClientSource, /liff\.isInClient\(\)/);
@@ -65,8 +69,49 @@ test('successful LINE registration returns directly to its originating chat and 
   assert.match(registerClientSource, /window\.clearTimeout\(autoCloseTimerRef\.current\)/);
 });
 
+test('existing members continue to the requested LIFF page without seeing registration again', () => {
+  assert.match(registerClientSource, /<ExistingMember dashboard=\{dashboard\} returnPath=\{returnPath\} \/>/);
+  assert.match(registerClientSource, /returnPath && returnPath\.startsWith\('\/liff\/'\)/);
+  assert.match(registerClientSource, /href=\{safeReturnPath\}/);
+});
+
+test('existing members missing a store can complete it once and return to refill', () => {
+  assert.match(registerClientSource, /dashboard\.registered && !dashboard\.hasStoreBinding/);
+  assert.match(registerClientSource, /<MissingStoreForm/);
+  assert.match(registerClientSource, /fetch\('\/api\/line\/liff\/store'/);
+  assert.match(registerClientSource, /補上合作店家/);
+  assert.match(registerClientSource, /window\.location\.href = safeReturnPath \?\? '\/liff\/refill'/);
+  assert.match(storeRouteSource, /completeMissingLineCustomerStore/);
+  assert.match(liffCustomerSource, /export async function completeMissingLineCustomerStore/);
+  assert.match(liffCustomerSource, /storeId: null/);
+  assert.match(liffCustomerSource, /signupStore: null/);
+  assert.match(liffCustomerSource, /updateMany/);
+  assert.doesNotMatch(storeRouteSource, /appointment|美容/);
+});
+
+test('an expired LINE login offers one clear reconnect action instead of a raw English error', () => {
+  assert.match(registerClientSource, /IdToken expired/i);
+  assert.match(registerClientSource, /LINE 登入已過期，請重新連線後再儲存/);
+  assert.match(registerClientSource, /重新連線 LINE/);
+  assert.match(registerClientSource, /liff\.logout\(\)/);
+  assert.match(registerClientSource, /window\.location\.replace\(reconnectPath\)/);
+});
+
+test('store binding keeps expected guidance but never reflects unexpected internal errors', () => {
+  assert.match(liffCustomerSource, /export class LineCustomerInputError extends Error/);
+  assert.match(storeRouteSource, /error instanceof LineCustomerInputError/);
+  assert.match(storeRouteSource, /\/IdToken expired\/i/);
+  assert.match(storeRouteSource, /\{ error: 'IdToken expired\.' \}, \{ status: 401 \}/);
+  assert.match(storeRouteSource, /unexpected store binding failure/);
+  assert.match(storeRouteSource, /無法儲存合作店家，請稍後再試/);
+  assert.doesNotMatch(
+    storeRouteSource,
+    /error instanceof Error \? error\.message : '無法儲存合作店家'/,
+  );
+});
+
 test('first-time LIFF registration continues in chat with the registered main menu', () => {
-  assert.match(routeSource, /if \(result\.isNew\)/);
+  assert.match(routeSource, /if \(result\.isNew \|\| nextIntent === 'enter_code'\)/);
   assert.match(routeSource, /pushLineMessages\(/);
   assert.match(routeSource, /result\.lineUserId/);
   assert.match(routeSource, /buildMainMenuMessages\(\{/);
@@ -75,9 +120,16 @@ test('first-time LIFF registration continues in chat with the registered main me
   assert.match(routeSource, /runAfterReply\(/);
 });
 
+test('registration entered from serial redemption resumes with the serial prompt', () => {
+  assert.match(routeSource, /next\?: string/);
+  assert.match(routeSource, /const nextIntent = body\.next === 'enter_code' \? 'enter_code' : null/);
+  assert.match(routeSource, /nextIntent === 'enter_code'/);
+  assert.match(routeSource, /buildEnterCodePromptMessages\(\)/);
+});
+
 test('successful LINE registration keeps official-chat navigation separate from registration', () => {
   const closeButton = registerClientSource.match(
-    /<Button\s+[\s\S]*?type="button"[\s\S]*?onClick=\{returnToOfficialLineChat\}[\s\S]*?>\s*回到匠寵 LINE 對話\s*<\/Button>/,
+    /<Button\s+type="button"[^>]*onClick=\{returnToOfficialLineChat\}[^>]*>\s*回到匠寵 LINE 對話\s*<\/Button>/s,
   );
   assert.ok(closeButton, 'manual LINE close button is missing or can submit the form');
   assert.doesNotMatch(closeButton[0], /onSubmit|fetch|\/api\/line\/liff\/register/);
@@ -114,6 +166,8 @@ test('LINE registration uses the branded single-column form and a single success
   assert.match(registerClientSource, /正在帶您回到 LINE…/);
   assert.doesNotMatch(registerClientSource, />已完成</);
   assert.doesNotMatch(registerClientSource, /status\.type === 'ok' \? '已完成'/);
+  assert.match(registerClientSource, /\/line\/refill\/intro-products\.png/);
+  assert.doesNotMatch(registerClientSource, /member-register-bath-dog|\/洗完澡|預約美容/);
 });
 
 test('optional pet name remains mounted in an accessible mobile disclosure without species questions', () => {
@@ -143,6 +197,11 @@ test('existing LINE customer updates preserve retired profile fields', () => {
   for (const field of retiredFields) {
     assert.equal(updateData.includes(field), false, `existing update still writes ${field}`);
   }
+  assert.equal(
+    updateData.includes('signupStore'),
+    false,
+    'repeat registration must not silently move an existing member to another store',
+  );
 
   for (const field of ['name', 'phone', 'lineUserId', 'lineDisplay', 'petSpecies', 'petSpeciesOther', 'petName']) {
     assert.match(updateData, new RegExp(`\\b${field}\\b`), `existing update lost ${field}`);

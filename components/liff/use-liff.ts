@@ -23,17 +23,25 @@ export function useLiff(liffId: string, reconnectPath?: string) {
 
     (async () => {
       try {
+        const reconnectUrl = new URL(
+          reconnectPath ?? window.location.pathname + window.location.search,
+          window.location.origin,
+        ).toString();
+        const reconnectKey = 'furmosa:liff-reconnect-path';
+        const expectedPath = new URL(reconnectUrl).pathname + new URL(reconnectUrl).search;
+
+        // `withLoginOnExternalBrowser` may redirect from inside `liff.init()`.
+        // Persist the intended sub-view before initialization so a shared LIFF
+        // endpoint can return to member centre / merchant binding instead of
+        // falling back to the default refill screen after OAuth.
+        const currentUrl = new URL(window.location.href);
+        if (!currentUrl.searchParams.has('code') && expectedPath.startsWith('/liff/')) {
+          window.sessionStorage.setItem(reconnectKey, expectedPath);
+        }
+
         const liff = (await liffModulePromise).default;
         await liff.init({ liffId, withLoginOnExternalBrowser: true });
         if (cancelled) return;
-
-        const reconnectUrl = new URL(
-          reconnectPath ?? window.location.pathname,
-          window.location.origin,
-        ).toString();
-
-        const reconnectKey = 'furmosa:liff-reconnect-path';
-        const expectedPath = new URL(reconnectUrl).pathname + new URL(reconnectUrl).search;
         const savedPath = window.sessionStorage.getItem(reconnectKey);
 
         if (!liff.isLoggedIn()) {

@@ -24,6 +24,15 @@ export const BLOCKED_REAL_STORE_MERCHANT_IDS = [
   'MER-0016',
   'MER-0017',
   'MER-0010',
+  'MER-0029',
+] as const;
+
+const APPROVED_FIVE_MERCHANT_IDS = [
+  'MER-0019',
+  'MER-0020',
+  'MER-0016',
+  'MER-0017',
+  'MER-0010',
 ] as const;
 
 export const PREVIEW_READONLY_MESSAGE = '預覽模式不會儲存變更';
@@ -122,7 +131,9 @@ export function denyMerchantWrite(
   env: IdentityWriteEnv = process.env,
 ): { ok: false; error: string; reason: IdentityWriteDeniedReason } | null {
   if (env.VERCEL_ENV === 'production' && isApprovedFiveWriteTarget(env)) {
-    if (isBlockedRealStoreMerchantId(merchantId)) return null;
+    if (APPROVED_FIVE_MERCHANT_IDS.includes(
+      merchantId.trim().toUpperCase() as (typeof APPROVED_FIVE_MERCHANT_IDS)[number],
+    )) return null;
     return { ok: false, error: LIMITED_TARGET_MESSAGE, reason: 'limited_target' };
   }
   if (isBlockedRealStoreMerchantId(merchantId)) {

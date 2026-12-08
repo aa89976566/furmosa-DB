@@ -155,10 +155,15 @@ export async function completeRefillDelivery(input: {
   flavourId: string;
   quantity: number;
   emptyJarConfirmed: boolean;
+  newSerialRaw: string;
 }) {
   const quantity = Math.trunc(input.quantity);
+  const newSerial = normalizeJarCode(input.newSerialRaw);
   if (!input.flavourId || quantity < 1 || quantity > 20) {
     throw new RefillError('請選擇實際交付品項與正確數量。', 'INVALID_DELIVERY', 400);
+  }
+  if (!isValidJarCodeFormat(newSerial)) {
+    throw new RefillError('新罐序號須為 8 位數字。', 'INVALID_SERIAL', 400);
   }
 
   const storeAccess = await resolveCouponStoreForMerchant(input.merchantId);
@@ -181,7 +186,8 @@ export async function completeRefillDelivery(input: {
     if (order.status === 'completed') {
       if (
         order.deliveredFlavourId === input.flavourId &&
-        order.deliveredQuantity === quantity
+        order.deliveredQuantity === quantity &&
+        order.newContainerSerial === newSerial
       ) {
         return { outcome: 'ALREADY_COMPLETED', orderId: order.id };
       }
@@ -203,6 +209,31 @@ export async function completeRefillDelivery(input: {
     const isFirstPath = !needsEmptyJar;
     if (needsEmptyJar && !input.emptyJarConfirmed) {
       throw new RefillError('續罐需先確認已收到實體空罐。', 'NEED_EMPTY_JAR', 409);
+    }
+    if (order.oldContainerSerial && normalizeJarCode(order.oldContainerSerial) === newSerial) {
+      throw new RefillError('新罐序號不可與舊罐相同。', 'INVALID_SERIAL', 400);
+    }
+
+    await lockJarCodesForCompletion(tx, [newSerial]);
+    const newJar = await tx.jarCode.findUnique({ where: { code: newSerial } });
+    if (!newJar) throw new RefillError('找不到新罐序號。', 'SERIAL_NOT_FOUND', 404);
+    if (newJar.status !== 'unused' || newJar.redeemedByCustomerId != null) {
+      throw new RefillError('這個新罐序號已經使用或發出。', 'SERIAL_USED', 409);
+    }
+
+    const issuedAt = new Date();
+    const issued = await tx.jarCode.updateMany({
+      where: { id: newJar.id, status: 'unused', redeemedByCustomerId: null },
+      data: {
+        status: 'issued',
+        redeemedByCustomerId: order.customerId,
+        issuedAt,
+        issuedMerchantId: input.merchantId,
+        lockedByRefillOrderId: null,
+      },
+    });
+    if (issued.count !== 1) {
+      throw new RefillError('這個新罐序號已經使用或發出。', 'SERIAL_USED', 409);
     }
 
     const lockedStocks = await tx.$queryRaw<Array<{ id: string }>>`
@@ -264,6 +295,7 @@ export async function completeRefillDelivery(input: {
         oldContainerReturnedAt: !isFirstPath ? now : order.oldContainerReturnedAt,
         deliveredFlavourId: stock.flavourId,
         deliveredQuantity: quantity,
+        newContainerSerial: newSerial,
       },
     });
     if (completed.count !== 1) {
@@ -276,6 +308,7 @@ export async function completeRefillDelivery(input: {
       actorType: 'merchant',
       actorId: input.actorId,
       merchantId: input.merchantId,
+      serial: newSerial,
       detail: {
         flavourId: stock.flavourId,
         flavourName: stock.flavour.name,
