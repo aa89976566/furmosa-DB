@@ -3,7 +3,7 @@ import type { OnboardingPromptFlags } from '@/lib/line/prompt-throttle';
 
 export const LINE_WELCOME_TEXT = `歡迎來到匠寵 🐾
 
-可以直接從下方選單逛商品、看換罐計畫、查會員點數，或問問匠寵。
+可以直接從下方選單逛商品、看換罐計畫、進會員中心、輸入序號或查看點數折價券。
 
 第一次使用換罐計畫，先進「換罐計畫」幫毛孩開戶。`;
 
@@ -41,11 +41,11 @@ export const LINE_HELP_TEXT = `【匠寵怎麼玩】
 
 • 線上購物 → 逛匠寵零食、玩具與生活選物
 • ${LINE_BTN.hubJar} → 首罐、續罐、口味、開戶與序號
-• 會員點數 → 查目前點數與存罐紀錄
+• 會員中心 → 查毛孩、綁定店家與預購狀態
+• 輸入序號 → 登錄新罐 8 位序號並累積點數
+• 點數折價券 → 查點數、紀錄與可用折價券
 • 申請合作 → 留下店家資料，由真人接續
-• 問問匠寵 → 回到功能說明
-• ${LINE_BTN.hubChaos} → 活動、開箱任務與一起野放
-• 存罐 → 直接傳罐底 8 位序號（要先開戶）`;
+• 存罐 → 也可以直接傳罐底 8 位序號（要先開戶）`;
 
 export function lineBindRequiredText() {
   return `序號收到了，可是還不知道是哪位毛孩的罐 🤔\n先點「${LINE_BTN.register}」開個戶。`;

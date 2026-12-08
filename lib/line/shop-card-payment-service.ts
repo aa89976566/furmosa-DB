@@ -3,6 +3,7 @@ import type { LineShopPayment, Prisma } from '@prisma/client';
 import { AUTOMATION_JOB_TYPES } from '@/lib/automation/job-types';
 import { safelyAttemptAutomationJob } from '@/lib/automation/line-jobs';
 import { allowsExternalEffects } from '@/lib/external-effects';
+import { appendFinancialEventTx } from '@/lib/finance/append-financial-event';
 import { verifyLineShopCardPaymentNotice } from '@/lib/line/shop-card-payment';
 import { getEcpayConfig } from '@/lib/payments/ecpay/config';
 import { buildEcpayAioCheckout } from '@/lib/payments/ecpay/create';
@@ -124,9 +125,22 @@ export async function recordLineShopCardPayment(params: Record<string, string>) 
       where: { id: order.id, externalStore: 'line-chat', paymentStatus: 'unpaid',
         archivedAt: null, deletedAt: null, status: { not: 'cancelled' }, total: payment.amount,
       },
-      data: { paymentStatus: 'paid', ...(order.shippingFee > 0 ? { shippingFeeType: 'prepaid' } : {}) },
+      data: { paymentStatus: 'paid', paidAt: now, ...(order.shippingFee > 0 ? { shippingFeeType: 'prepaid' } : {}) },
     });
     if (updated.count !== 1) throw new Error('LINE_SHOP_PAYMENT_ORDER_CONFLICT');
+    await appendFinancialEventTx(tx, {
+      orderId: order.id,
+      refillOrderId: null,
+      merchantId: order.merchantId,
+      sourceKind: 'line_shop',
+      eventType: 'payment_confirmed',
+      amountTwd: payment.amount,
+      idempotencyKey: `line_shop:${order.id}:payment_confirmed`,
+      occurredAt: now,
+      actorType: 'ecpay',
+      actorId: null,
+      metadata: { paymentId: payment.id, merchantTradeNo: tradeNo, providerTradeNo: params.TradeNo },
+    });
     const job = await tx.automationJob.create({
       data: {
         jobKey: `line:shop-paid:${order.id}`, type: AUTOMATION_JOB_TYPES.lineShopPaidLine,

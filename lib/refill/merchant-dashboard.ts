@@ -57,6 +57,10 @@ export type MerchantRefillOrderDetail = {
   paidAt: string | null;
   completedAt: string | null;
   createdAt: string;
+  requestedItem: {
+    name: string;
+    weightGrams: number;
+  } | null;
   deliveredItem: {
     name: string;
     weightGrams: number;
@@ -83,6 +87,7 @@ export async function loadMerchantRefillOrderDetail(
       deliveredQuantity: true,
       customer: { select: { name: true } },
       appointment: { select: { petName: true } },
+      requestedFlavour: { select: { name: true, weightGrams: true } },
       deliveredFlavour: { select: { name: true, weightGrams: true } },
       payments: {
         where: { status: 'paid' },
@@ -98,13 +103,14 @@ export async function loadMerchantRefillOrderDetail(
     id: order.id,
     status: order.status,
     customerName: order.customer.name,
-    petName: order.petName ?? order.appointment.petName,
+    petName: order.petName ?? order.appointment?.petName ?? null,
     orderType: order.orderType,
     deliveryMode: order.deliveryMode,
     totalAmount: order.totalAmount,
     paidAt: (order.paidAt ?? order.payments[0]?.paidAt)?.toISOString() ?? null,
     completedAt: order.completedAt?.toISOString() ?? null,
     createdAt: order.createdAt.toISOString(),
+    requestedItem: order.requestedFlavour,
     deliveredItem:
       order.deliveredFlavour && order.deliveredQuantity
         ? {
@@ -202,27 +208,14 @@ export async function loadMerchantRefillDashboard(
   });
   if (!store) return { ...empty, storeName: storeAccess.storeName };
 
-  const customerStoreKeys = [store.id, store.slug, storeAccess.merchantCode];
-  const customerFallback: Prisma.JarCodeWhereInput = {
-    returnedMerchantId: null,
-    issuedMerchantId: null,
-    redeemedByCustomer: {
-      is: {
-        OR: [
-          { storeId: { in: customerStoreKeys } },
-          { signupStore: { in: customerStoreKeys } },
-          { storeName: { equals: store.name, mode: 'insensitive' } },
-        ],
-      },
-    },
-  };
+  // 店家可見性只採實際發出／回收店家。會員開戶或綁定店家不能推定
+  // 交易發生地，否則會把跨店領取的序號錯列到原開戶店。
   const where: Prisma.JarCodeWhereInput = {
     status: 'used',
     redeemedAt: { not: null },
     OR: [
       { returnedMerchantId: merchantId },
       { issuedMerchantId: merchantId },
-      customerFallback,
     ],
   };
   const now = new Date();

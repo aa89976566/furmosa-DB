@@ -24,7 +24,14 @@ import {
   upsertLineChatSession,
 } from '@/lib/line/chat-session';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
-import { findLineShopProduct, listLineShopListing, type LineShopListing } from '@/lib/line/shop-catalog';
+import {
+  findLineShopProduct,
+  listLineShopListing,
+  listLineShopProducts,
+  selectLineShopVariant,
+  type LineShopListing,
+  type LineShopProduct,
+} from '@/lib/line/shop-catalog';
 import type { LineReplyMessage } from '@/lib/line/reply';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { nextSourceOrderNumber, SOURCE_ORDER_PREFIX } from '@/lib/orders/source-order-number';
@@ -108,6 +115,45 @@ export function computeLineShopCartSummary(items: LineShopCartItem[]) {
     shippingLabel: shipping.label,
     freeShippingGap: Math.max(0, LINE_SHOP_FREE_SHIPPING_THRESHOLD - subtotal),
     total: subtotal + shipping.fee,
+  };
+}
+
+function resetDraftAfterCatalogChange(draft: LineShopDraft, items: LineShopCartItem[]): LineShopDraft {
+  const next: LineShopDraft = { ...draft, items };
+  delete next.checkoutHintStep;
+  delete next.editingCheckoutField;
+  delete next.shippingMode;
+  delete next.recipientName;
+  delete next.phone;
+  delete next.addressOrStore;
+  delete next.storeId;
+  delete next.orderId;
+  delete next.orderNumber;
+  delete next.checkoutKey;
+  return next;
+}
+
+export function revalidateLineShopDraft(draft: LineShopDraft, products: LineShopProduct[]) {
+  const unavailableTitles: string[] = [];
+  let changed = false;
+  const items = draft.items.map((item) => {
+    const product = products.find((entry) =>
+      entry.variantId === item.variantId || entry.variants?.some((variant) => variant.id === item.variantId));
+    const selected = product ? selectLineShopVariant(product, item.variantId) : null;
+    if (!selected?.available) {
+      unavailableTitles.push(`${item.title}${item.variantTitle && item.variantTitle !== '單一規格' ? `｜${item.variantTitle}` : ''}`);
+      return item;
+    }
+    if (selected.price === item.price && selected.variantTitle === item.variantTitle) return item;
+    changed = true;
+    return { ...item, price: selected.price, variantTitle: selected.variantTitle };
+  });
+  if (unavailableTitles.length > 0) return { status: 'unavailable' as const, draft, unavailableTitles };
+  if (!changed) return { status: 'valid' as const, draft, unavailableTitles };
+  return {
+    status: 'changed' as const,
+    draft: resetDraftAfterCatalogChange(draft, items),
+    unavailableTitles,
   };
 }
 
@@ -389,11 +435,29 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
     await replyLineMessage(replyToken, buildLineShopCartMessages({ items: [] }), { lineUserId });
     return;
   }
-  const summary = computeLineShopCartSummary(current.draft.items);
+  let catalog: LineShopProduct[];
+  try {
+    catalog = await listLineShopProducts('all', { limit: 100, forceRefresh: true });
+  } catch (error) {
+    console.error('[line/shop] checkout catalog refresh failed', error);
+    await replyLineText(replyToken, '目前無法確認最新商品資料，訂單尚未建立。請稍後再試。');
+    return;
+  }
+  const validation = revalidateLineShopDraft(current.draft, catalog);
+  if (validation.status === 'unavailable') {
+    await replyLineText(replyToken, `以下商品目前無法購買：${validation.unavailableTitles.join('、')}。請回購物車移除或改選其他規格。`);
+    return;
+  }
+  if (validation.status === 'changed') {
+    await save(lineUserId, 'CART', validation.draft);
+    await replyLineMessage(replyToken, buildLineShopCartMessages(validation.draft), { lineUserId });
+    return;
+  }
+  const summary = computeLineShopCartSummary(validation.draft.items);
   const draft: LineShopDraft = {
-    ...current.draft,
+    ...validation.draft,
     shippingMode: summary.shippingMode,
-    checkoutKey: current.draft.checkoutKey ?? randomUUID(),
+    checkoutKey: validation.draft.checkoutKey ?? randomUUID(),
   };
   const step = resumableStep(current.session.step) ?? 'ASK_NAME';
   delete draft.checkoutHintStep;

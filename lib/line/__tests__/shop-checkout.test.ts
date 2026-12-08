@@ -6,6 +6,7 @@ import {
   computeLineShopCartSummary,
   buildLineShopCartMessages,
   lineShopPaymentText,
+  revalidateLineShopDraft,
   resolveLineShopShipping,
   shopCartSubtotal,
 } from '@/lib/line/shop-checkout';
@@ -85,6 +86,27 @@ test('LINE shop at threshold uses free home delivery', () => {
   assert.deepEqual(resolveLineShopShipping(LINE_SHOP_FREE_SHIPPING_THRESHOLD), {
     mode: 'home', fee: 0, label: '宅配免運',
   });
+});
+
+test('checkout revalidates variant availability and current Shopify price', () => {
+  const draft = {
+    items: [{ productId: 'p', title: '雞霸', variantId: 'v1', variantTitle: '45g', price: 299, quantity: 2 }],
+  };
+  const changed = revalidateLineShopDraft(draft, [{
+    id: 'p', title: '雞霸', handle: 'jiba', productType: '零食', tags: [], imageUrl: null,
+    variantId: 'v1', variantTitle: '45g', price: 330, available: true,
+    variants: [{ id: 'v1', title: '45g', price: 330, available: true }],
+  }]);
+  assert.equal(changed.status, 'changed');
+  assert.equal(changed.draft.items[0]?.price, 330);
+
+  const unavailable = revalidateLineShopDraft(draft, [{
+    id: 'p', title: '雞霸', handle: 'jiba', productType: '零食', tags: [], imageUrl: null,
+    variantId: 'v1', variantTitle: '45g', price: 299, available: false,
+    variants: [{ id: 'v1', title: '45g', price: 299, available: false }],
+  }]);
+  assert.equal(unavailable.status, 'unavailable');
+  assert.deepEqual(unavailable.unavailableTitles, ['雞霸｜45g']);
 });
 
 test('a reopened LINE cart shows the saved checkout step and a persistent button', () => {

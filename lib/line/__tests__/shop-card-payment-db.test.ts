@@ -117,6 +117,8 @@ test('LINE card callback records one payment and one notification in the HQ data
   assert.equal(recordedOrder.total, 364);
   const recordedPayment = await prisma.lineShopPayment.findUniqueOrThrow({ where: { orderId } });
   assert.equal(recordedPayment.status, 'paid');
+  assert.ok(recordedOrder.paidAt);
+  assert.deepEqual(recordedOrder.paidAt, recordedPayment.paidAt);
   assert.equal(recordedPayment.providerTradeNo, providerTradeNo);
 
   const jobs = await prisma.automationJob.findMany({ where: { entityId: orderId } });

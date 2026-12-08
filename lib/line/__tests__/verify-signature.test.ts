@@ -41,10 +41,11 @@ describe('verifyLineSignature', () => {
     );
   });
 
-  it('handle-event no longer uses fuzzy includes 開箱', () => {
+  it('retired 開箱 text no longer enters a direct campaign renderer', () => {
     const src = readFileSync(new URL('../handle-event.ts', import.meta.url), 'utf8');
     assert.doesNotMatch(src, /includes\(\s*['"]開箱['"]\s*\)/);
-    assert.match(src, /parsed\.kind === 'jiba_unbox'/);
+    assert.match(src, /canonicalizeParsedKind\(parsed\.kind\)/);
+    assert.doesNotMatch(src, /parsed\.kind === 'jiba_unbox'/);
   });
 
   it('jar redemption trace includes the LINE event and ledger reference', () => {

@@ -45,10 +45,10 @@ describe('parseLineUserText', () => {
     assert.equal(parseLineUserText('野放中').kind, 'hub_wild');
   });
 
-  it('recognizes four-panel comic rich menu labels', () => {
+  it('routes legacy rich-menu labels into current features', () => {
     assert.equal(parseLineUserText('一起野放').kind, 'comic_roam');
-    assert.equal(parseLineUserText('預約美容').kind, 'comic_grooming');
-    assert.equal(parseLineUserText('漂亮一下').kind, 'comic_grooming');
+    assert.equal(parseLineUserText('預約美容').kind, 'shop_home');
+    assert.equal(parseLineUserText('漂亮一下').kind, 'shop_home');
     assert.equal(parseLineUserText('回家').kind, 'comic_home');
   });
 
@@ -102,6 +102,9 @@ describe('parseLineUserText', () => {
   it('recognizes balance and help', () => {
     assert.equal(parseLineUserText('點數').kind, 'balance');
     assert.equal(parseLineUserText('會員點數').kind, 'balance');
+    assert.equal(parseLineUserText('會員中心').kind, 'status');
+    assert.equal(parseLineUserText('點數折價券').kind, 'savings');
+    assert.equal(parseLineUserText('輸入序號').kind, 'jar_enter');
     assert.equal(parseLineUserText('說明').kind, 'help');
     assert.equal(parseLineUserText('問問匠寵').kind, 'help');
     assert.equal(parseLineUserText('申請合作').kind, 'partner_apply');
@@ -163,6 +166,15 @@ describe('jar deposit copy', () => {
   it('tracks reward progress to 10', () => {
     assert.equal(rewardProgress(3).needMore, 7);
     assert.equal(rewardProgress(10).needMore, 0);
+    assert.match(rewardProgress(3).progressLine, /NT\$200 店家折價券/);
+    assert.match(rewardProgress(10).progressLine, /NT\$200 店家折價券/);
+    assert.doesNotMatch(rewardProgress(3).progressLine, /美容/);
+    const legacySpecialStore = rewardProgress(3, {
+      storeId: 'zhuwo_zhonghe',
+      storeName: '豬窩 中和店',
+    }).progressLine;
+    assert.match(legacySpecialStore, /200 元/);
+    assert.doesNotMatch(legacySpecialStore, /250 元/);
   });
 
   it('escalates eco notes by jar count', () => {

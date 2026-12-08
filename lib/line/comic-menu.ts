@@ -2,30 +2,23 @@
  * 四格漫畫 Rich Menu。
  *
  * ┌────────────┬────────────┐
- * │ 一起野放    │ 預約美容    │
- * │ 今天發生…  │ 漂亮一下    │
- * ├────────────┼────────────┤
- * │ 換罐計劃    │ 回家        │
- * │ 空罐別忘記  │ 還有很多故事│
- * └────────────┴────────────┘
+ * 舊圖文選單相容層。正式六入口由 rich-menu-config 與備援首頁共同定義。
  */
 
 import { WORLD_THEME } from '@/lib/line/card-theme';
 import {
   buildButtonMenuFlex,
-  buildGroomingSoonMessages,
   buildHomeHubMessages,
   buildWorldHubMessages,
 } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import type { LineReplyMessage } from '@/lib/line/reply';
 
-export type ComicMenuKind = 'roam' | 'grooming' | 'jar' | 'home';
+export type ComicMenuKind = 'roam' | 'jar' | 'home';
 
 export function parseComicMenuText(text: string): ComicMenuKind | null {
   const t = text.trim();
   if (/^(?:一起野放|野放一下)$/.test(t)) return 'roam';
-  if (/^(?:預約美容|漂亮一下)$/.test(t)) return 'grooming';
   if (/^(?:換罐計畫|換罐計劃)$/.test(t)) return 'jar';
   if (/^(?:回家|還有很多故事)$/.test(t)) return 'home';
   return null;
@@ -36,12 +29,7 @@ export function buildComicRoamMessages(_registered = false): LineReplyMessage[] 
   return buildWorldHubMessages('chaos');
 }
 
-/** 預約美容 → 封面＋短文（很快就能約） */
-export function buildComicGroomingMessages(): LineReplyMessage[] {
-  return buildGroomingSoonMessages();
-}
-
-/** 換罐計劃主選單：依開戶狀態顯示可用操作。 */
+/** 換罐計劃主選單：已開戶會員不再看到重複開戶入口。 */
 export function buildComicJarMessages(registered = false): LineReplyMessage[] {
   return buildWorldHubMessages('jar', { registered });
 }

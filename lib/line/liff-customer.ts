@@ -6,6 +6,12 @@ import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { resolvePetSpeciesLabel } from '@/lib/customers/pet-fields';
 import { verifyLineIdToken } from '@/lib/line/verify-id-token';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
+import { listCouponsForCustomer } from '@/lib/coupons/service';
+import { formatRefillOrderStatus, memberRewardProgress } from '@/lib/line/member-dashboard';
+import {
+  listPartnerStoresFromDb,
+  resolvePartnerStoreLabel,
+} from '@/lib/stores/partner-stores';
 
 export type LineRegisterInput = {
   idToken: string;
@@ -14,12 +20,61 @@ export type LineRegisterInput = {
   signupStore?: string | null;
 } & ParsedPetFields;
 
+export class LineCustomerInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LineCustomerInputError';
+  }
+}
+
 export async function authenticateLineIdToken(idToken: string) {
   const payload = await verifyLineIdToken(idToken);
   return {
     lineUserId: payload.sub,
     lineDisplay: payload.name ?? null,
   };
+}
+
+/**
+ * 只補上既有 LINE 會員缺少的合作店家。
+ * 已有綁定時一律保留，避免顧客自行把會員與 POS 歸屬換到別店。
+ */
+export async function completeMissingLineCustomerStore(input: {
+  idToken: string;
+  signupStore: string;
+}) {
+  const { lineUserId } = await authenticateLineIdToken(input.idToken);
+  const customer = await findCustomerByLineUserId(lineUserId);
+  if (!customer) throw new LineCustomerInputError('找不到會員資料，請先完成會員註冊');
+
+  if (customer.storeId || customer.signupStore) {
+    const currentStoreId = customer.storeId ?? customer.signupStore;
+    return {
+      updated: false as const,
+      storeName: customer.storeName ?? await resolvePartnerStoreLabel(currentStoreId),
+    };
+  }
+
+  const requested = input.signupStore.trim();
+  const store = (await listPartnerStoresFromDb()).find((item) => item.slug === requested);
+  if (!store) throw new LineCustomerInputError('請選擇有效的換罐合作店家');
+
+  const result = await prisma.customer.updateMany({
+    where: {
+      id: customer.id,
+      storeId: null,
+      signupStore: null,
+    },
+    data: {
+      signupStore: store.slug,
+      storeId: store.slug,
+      storeName: store.name,
+    },
+  });
+  if (result.count !== 1) {
+    throw new LineCustomerInputError('合作店家資料已被更新，請重新載入會員資料');
+  }
+  return { updated: true as const, storeName: store.name };
 }
 
 export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
@@ -101,7 +156,7 @@ export async function getLineMemberDashboard(idToken: string) {
     return { registered: false as const };
   }
 
-  const [full, stats] = await Promise.all([
+  const [full, stats, recentCodes, recentPreorders, coupons] = await Promise.all([
     prisma.customer.findUnique({
       where: { id: customer.id },
       select: {
@@ -113,13 +168,41 @@ export async function getLineMemberDashboard(idToken: string) {
         petAgeYears: true,
         petBirthday: true,
         phone: true,
+        storeId: true,
         storeName: true,
+        signupStore: true,
       },
     }),
     getJarExchangeStatsForCustomer(customer.id),
+    prisma.jarCode.findMany({
+      where: { redeemedByCustomerId: customer.id, status: 'used' },
+      orderBy: { redeemedAt: 'desc' },
+      take: 5,
+      select: { code: true, redeemedAt: true },
+    }),
+    prisma.refillOrder.findMany({
+      where: { customerId: customer.id },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      select: {
+        id: true,
+        orderType: true,
+        totalAmount: true,
+        status: true,
+        createdAt: true,
+        requestedFlavour: { select: { name: true } },
+        merchant: { select: { name: true } },
+      },
+    }),
+    listCouponsForCustomer(customer.id),
   ]);
 
   if (!full) return { registered: false as const };
+
+  const storeId = full.storeId ?? full.signupStore;
+  const storeName =
+    full.storeName ?? (storeId ? await resolvePartnerStoreLabel(storeId) : null);
+  const rewardProgress = memberRewardProgress(stats.pointsBalance);
 
   return {
     registered: true as const,
@@ -130,9 +213,31 @@ export async function getLineMemberDashboard(idToken: string) {
     petAgeYears: full.petAgeYears,
     petBirthday: full.petBirthday?.toISOString().slice(0, 10) ?? null,
     phone: full.phone,
-    storeName: full.storeName,
+    storeName,
+    hasStoreBinding: Boolean(full.storeId ?? full.signupStore),
     pointsBalance: stats.pointsBalance,
     jarsDeposited: stats.codesRedeemed,
     rewardsRedeemed: stats.rewardsRedeemed,
+    rewardProgress,
+    recentCodes: recentCodes.map((row) => ({
+      code: row.code,
+      redeemedAt: row.redeemedAt?.toISOString() ?? null,
+    })),
+    recentPreorders: recentPreorders.map((order) => ({
+      id: order.id,
+      orderType: order.orderType,
+      totalAmount: order.totalAmount,
+      status: order.status,
+      statusLabel: formatRefillOrderStatus(order.status),
+      createdAt: order.createdAt.toISOString(),
+      flavourName: order.requestedFlavour?.name ?? null,
+      storeName: order.merchant.name,
+    })),
+    availableCoupons: coupons.available.map((coupon) => ({
+      couponCode: coupon.couponCode,
+      discountAmount: coupon.discountAmount,
+      storeName: coupon.storeName,
+      expiresAt: coupon.expiresAt.toISOString(),
+    })),
   };
 }
