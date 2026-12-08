@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { pushLineText } from '@/lib/line/push';
+import { pushSandboxPaymentReceipt } from '@/lib/line/shop-payment-sandbox-notify';
+import { isLineShopEcpaySandbox } from '@/lib/payments/ecpay/config';
 import { prisma } from '@/lib/prisma';
 import {
   notifyRefillCompleted,
@@ -64,7 +66,12 @@ async function deliver(type: string, payload: Prisma.JsonValue) {
         typeof data.amount !== 'number' || !Number.isSafeInteger(data.amount) || data.amount < 1) {
       throw new Error('LINE 購物付款通知資料不完整');
     }
-    const result = await pushLineText(data.lineUserId, `訂單 ${data.orderNumber} 已收到 NT$${data.amount.toLocaleString('zh-TW')}，我們會接續處理。`);
+    const text = `訂單 ${data.orderNumber} 已收到 NT$${data.amount.toLocaleString('zh-TW')}，我們會接續處理。`;
+    if (isLineShopEcpaySandbox()) {
+      await pushSandboxPaymentReceipt(data.orderNumber, text);
+      return;
+    }
+    const result = await pushLineText(data.lineUserId, text);
     if (!result.ok) throw new Error(result.error);
     return;
   }
