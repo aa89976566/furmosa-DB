@@ -14,13 +14,14 @@ describe('LINE rich menu config', () => {
       [
         { type: 'message', text: '線上購物' },
         { type: 'message', text: '換罐計畫' },
-        { type: 'message', text: '會員點數' },
+        { type: 'message', text: '會員中心' },
+        { type: 'message', text: '輸入序號' },
+        { type: 'message', text: '點數折價券' },
         { type: 'message', text: '申請合作' },
-        { type: 'message', text: '問問匠寵' },
-        { type: 'message', text: '一起野放' },
       ],
     );
     assert.doesNotMatch(JSON.stringify(LINE_RICH_MENU_BODY), /美容/);
+    assert.doesNotMatch(JSON.stringify(LINE_RICH_MENU_BODY), /問問匠寵|一起野放/);
   });
 
   it('keeps every tap area inside the LINE canvas without overlaps', () => {

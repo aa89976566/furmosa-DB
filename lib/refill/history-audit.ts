@@ -20,7 +20,7 @@ export type RefillHistoryAnomalyType = (typeof REFILL_HISTORY_ANOMALY_TYPES)[num
 
 export type RefillHistoryOrder = {
   id: string;
-  appointmentId: string;
+  appointmentId: string | null;
   merchantId: string;
   orderType: string;
   deliveryMode: string;

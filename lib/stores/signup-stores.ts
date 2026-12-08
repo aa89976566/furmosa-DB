@@ -21,6 +21,7 @@ export const SIGNUP_STORE_IDS = [
   'niuniu',
   'manlisa',
   'pet99',
+  'mer_0029',
 ] as const;
 
 /** LINE postback 驗證用；查 DB stores 表 */

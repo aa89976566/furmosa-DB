@@ -1,6 +1,4 @@
-import { getLiffId, isLiffConfigured } from '@/lib/line/liff-config';
-import { LiffProfileClient } from './profile-client';
-
+import { redirect } from 'next/navigation';
 export const dynamic = 'force-dynamic';
 
 export default async function LiffProfilePage({
@@ -8,20 +6,9 @@ export default async function LiffProfilePage({
 }: {
   searchParams: Promise<{ mode?: string; bindToken?: string }>;
 }) {
-  if (!isLiffConfigured()) {
-    return (
-      <div className="mx-auto max-w-md p-6 text-sm text-muted-foreground">
-        LIFF 尚未設定（profile）。請設定 LINE_LIFF_ID_PROFILE 後重新部署。
-      </div>
-    );
-  }
-
   const params = await searchParams;
-  return (
-    <LiffProfileClient
-      liffId={getLiffId('profile')}
-      mode={params.mode === 'merchant-bind' ? 'merchant-bind' : 'profile'}
-      bindToken={params.bindToken}
-    />
-  );
+  const query = new URLSearchParams({ view: 'profile' });
+  if (params.mode === 'merchant-bind') query.set('mode', 'merchant-bind');
+  if (params.bindToken) query.set('bindToken', params.bindToken);
+  redirect(`/liff/refill?${query}`);
 }

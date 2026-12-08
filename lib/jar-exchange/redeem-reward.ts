@@ -63,7 +63,7 @@ export async function redeemRewardForCustomer(
   }
 
   // 舊獎勵目錄曾直接產生一組 RewardRedemption 券碼，但 POS 正式核銷只認
-  // GroomingCoupon。美容券一律走同一服務，才能正確套用會員綁定店家、
+  // GroomingCoupon。店家折價券一律走同一服務，才能正確套用會員綁定店家、
   // NT$200／特約店面額、30 天效期與 POS 防重複核銷。
   if (isGroomingCouponReward(reward)) {
     const result = await redeemGroomingCouponForCustomer(customerId);
@@ -128,7 +128,7 @@ export async function redeemRewardForCustomer(
           amount: reward.internalCost,
           costCategory: 'jar_return_program',
           paymentStatus: 'accrued',
-          note: `美容券成本 · ${reward.rewardName}`,
+          note: `換罐計畫店家折價券成本 · ${reward.rewardName}`,
         },
       });
 

@@ -58,6 +58,7 @@ describe('ecpay callback duplicate payment guard', () => {
     hashKey: process.env.ECPAY_HASH_KEY,
     hashIV: process.env.ECPAY_HASH_IV,
     appUrl: process.env.NEXT_PUBLIC_APP_URL,
+    ledgerDualWrite: process.env.FINANCIAL_LEDGER_DUAL_WRITE,
   };
 
   afterEach(() => {
@@ -78,6 +79,8 @@ describe('ecpay callback duplicate payment guard', () => {
     else process.env.ECPAY_HASH_IV = oldEnv.hashIV;
     if (oldEnv.appUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
     else process.env.NEXT_PUBLIC_APP_URL = oldEnv.appUrl;
+    if (oldEnv.ledgerDualWrite === undefined) delete process.env.FINANCIAL_LEDGER_DUAL_WRITE;
+    else process.env.FINANCIAL_LEDGER_DUAL_WRITE = oldEnv.ledgerDualWrite;
   });
 
   it('records a later successful charge as requiring refund without advancing the order', async () => {
@@ -163,6 +166,7 @@ describe('ecpay callback duplicate payment guard', () => {
     process.env.ECPAY_HASH_KEY = hashKey;
     process.env.ECPAY_HASH_IV = hashIV;
     process.env.NEXT_PUBLIC_APP_URL = 'https://app.example.test';
+    process.env.FINANCIAL_LEDGER_DUAL_WRITE = '1';
 
     const transactionSteps: string[] = [];
     const notificationJobs: Array<Record<string, unknown>> = [];
@@ -208,6 +212,31 @@ describe('ecpay callback duplicate payment guard', () => {
             return {};
           },
         },
+        financialEvent: {
+          create: async ({ data }: { data: Record<string, unknown> }) => {
+            transactionSteps.push('ledger');
+            assert.deepEqual(data, {
+              orderId: null,
+              refillOrderId: 'refill-paid',
+              merchantId: 'merchant-paid',
+              sourceKind: 'refill',
+              eventType: 'payment_confirmed',
+              amountTwd: 129,
+              idempotencyKey: 'refill:payment-paid:payment_confirmed',
+              occurredAt: data.occurredAt,
+              actorType: 'ecpay',
+              actorId: null,
+              metadata: {
+                paymentOrderId: 'payment-paid',
+                purpose: 'refill',
+                merchantTradeNo: 'RF-PAID-1',
+                providerTradeNo: 'ECPAY-PAID-1',
+              },
+            });
+            return { id: 'financial-event-paid' };
+          },
+          findUnique: async () => null,
+        },
         automationJob: {
           upsert: async ({ create }: { create: Record<string, unknown> }) => {
             transactionSteps.push('notification');
@@ -237,7 +266,7 @@ describe('ecpay callback duplicate payment guard', () => {
     });
 
     assert.deepEqual(result, { ack: '1|OK', updated: true });
-    assert.deepEqual(transactionSteps, ['payment', 'refill', 'audit', 'notification']);
+    assert.deepEqual(transactionSteps, ['payment', 'refill', 'ledger', 'audit', 'notification']);
     assert.equal(notificationJobs.length, 1);
     assert.deepEqual(notificationJobs[0], {
       jobKey: 'line:refill-paid:refill-paid',

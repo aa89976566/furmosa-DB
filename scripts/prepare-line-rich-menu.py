@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SRC = ROOT / "public/line/rich-menu-shop-refill-source.png"
+DEFAULT_SRC = ROOT / "public/line/rich-menu-shop-refill-source-v2.png"
 OUT_JPG = ROOT / "public/line/rich-menu-shop-refill.jpg"
 OUT_PNG = ROOT / "public/line/rich-menu-shop-refill.png"
 OUT_META = ROOT / "public/line/rich-menu-shop-refill.meta.json"

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { LINE_MENU_HINT_GUEST, LINE_MENU_HINT_REGISTERED } from '../line-copy';
 
 import { buildJarHubItems } from '../brand-worlds';
 import { buildMainMenuMessages, buildStorePickerMessages } from '../flex-menu';
@@ -9,20 +10,18 @@ import {
   buildJarExplainMessages,
   buildButtonMenuFlex,
   buildHomeHubMessages,
-  buildGroomingSoonMessages,
   buildFrogProjectMessages,
   buildEventsCenterMessages,
   buildJarExplainTopicMessages,
   buildJarStartMessages,
-  GROOMING_SOON_COPY,
+  buildMemberHubMessages,
 } from '../flex-hubs';
 import { WORLD_THEME } from '../card-theme';
 import { getLiffUrlIfConfigured } from '../liff-config';
 import {
-  buildComicGroomingMessages,
   buildComicHomeMessages,
-  buildComicRoamMessages,
   buildComicJarMessages,
+  buildComicRoamMessages,
 } from '../comic-menu';
 
 function flexFrom(msgs: { type: string }[]) {
@@ -57,19 +56,45 @@ function countButtons(flex: ReturnType<typeof flexFrom>): number {
 }
 
 describe('buildMainMenuMessages', () => {
-  it('備援選單是垂直按鈕，不是 carousel', () => {
+  it('備援選單與正式圖文選單使用同一組入口', () => {
     const msgs = buildMainMenuMessages({ body: '測試內文', registered: false });
     const flex = flexFrom(msgs);
     assert.ok(flex);
     assert.equal(flex.contents.type, 'bubble');
-    assert.equal(countButtons(flex), 3);
+    assert.equal(countButtons(flex), 6);
     const raw = JSON.stringify(flex.contents);
-    assert.match(raw, /換罐計劃/);
-    assert.match(raw, /一起野放/);
-    assert.match(raw, /回家/);
+    assert.match(raw, /線上購物/);
+    assert.match(raw, /換罐計畫/);
+    assert.match(raw, /會員中心/);
+    assert.match(raw, /輸入序號/);
+    assert.match(raw, /點數折價券/);
+    assert.match(raw, /申請合作/);
+    assert.doesNotMatch(raw, /問問匠寵|一起野放/);
+    assert.doesNotMatch(raw, /預約美容|漂亮一下/);
     assert.match(raw, /"type":"button"/);
     assert.doesNotMatch(raw, /carousel/);
     assert.doesNotMatch(raw, /訂閱爆罐|領福利|產品導購|粉絲專頁/);
+  });
+});
+
+describe('canonical visible navigation', () => {
+  it('uses the same FURMOSA blue presenter and exposes no retired navigation copy', () => {
+    const serialized = JSON.stringify(buildMainMenuMessages({ registered: true }));
+
+    assert.match(serialized, /#2368B5/);
+    assert.match(serialized, /線上購物/);
+    assert.match(serialized, /換罐計畫/);
+    assert.match(serialized, /會員中心/);
+    assert.match(serialized, /輸入序號/);
+    assert.match(serialized, /點數折價券/);
+    assert.match(serialized, /申請合作/);
+    assert.doesNotMatch(serialized, /一起野放|回家|美容預約|四格/);
+  });
+
+  it('keeps onboarding hints on the six canonical functions only', () => {
+    const hints = `${LINE_MENU_HINT_REGISTERED}\n${LINE_MENU_HINT_GUEST}`;
+    assert.doesNotMatch(hints, /一起野放|回家|美容預約|四格/);
+    assert.match(hints, /線上購物|換罐計畫|會員中心|輸入序號|點數折價券/);
   });
 });
 
@@ -82,6 +107,8 @@ describe('開戶合作店按鈕', () => {
     const raw = JSON.stringify(msgs[0]);
     assert.match(raw, /"type":"postback"/);
     assert.match(raw, /jd=store&c=/);
+    assert.match(raw, /選擇合作店家/);
+    assert.doesNotMatch(raw, /美容合作店/);
     assert.doesNotMatch(raw, /"displayText"/);
   });
 });
@@ -148,6 +175,15 @@ describe('換罐計劃選單', () => {
     assert.equal(hub.items.find((i) => i.id === 'jar_faq')!.label, '毛爸媽常問');
   });
 
+  it('圖文選單入口會依會員狀態隱藏重複開戶', () => {
+    const guestRaw = JSON.stringify(buildComicJarMessages(false));
+    const memberRaw = JSON.stringify(buildComicJarMessages(true));
+
+    assert.match(guestRaw, /幫毛孩開戶/);
+    assert.doesNotMatch(memberRaw, /幫毛孩開戶/);
+    assert.match(memberRaw, /我的會員與紀錄/);
+  });
+
   it('有 LIFF URL 時第三鍵為線上預購換罐', () => {
     const hub = buildJarHubItems(true, {
       refillLiffUrl: 'https://liff.line.me/2009953429-1hqRSGV8',
@@ -189,6 +225,15 @@ describe('換罐計劃選單', () => {
     const register = hub.items.find((item) => item.id === 'jar_reg');
     assert.equal(register?.uri, 'https://liff.line.me/2009953429-register');
     assert.equal(register?.message, undefined);
+  });
+
+  it('已開戶且有會員 LIFF URL 時，會員入口直接打開完整會員頁', () => {
+    const hub = buildJarHubItems(true, {
+      profileLiffUrl: 'https://liff.line.me/2009953429-profile',
+    });
+    const member = hub.items.find((item) => item.id === 'jar_member');
+    assert.equal(member?.uri, 'https://liff.line.me/2009953429-profile');
+    assert.equal(member?.message, undefined);
   });
 
   it('只回選單卡；換罐介紹為 primary highlight', () => {
@@ -324,28 +369,6 @@ describe('回家', () => {
   });
 });
 
-describe('預約美容 coming soon', () => {
-  it('封面圖＋吹毛文案，不是建設中', () => {
-    const msgs = buildGroomingSoonMessages();
-    const img = msgs.find((m) => m.type === 'image') as {
-      type: 'image';
-      originalContentUrl: string;
-    };
-    const text = msgs.find((m) => m.type === 'text') as { type: 'text'; text: string };
-    assert.ok(img?.originalContentUrl.includes('/line/grooming/soon-cover.jpg'));
-    assert.equal(text.text, GROOMING_SOON_COPY);
-    assert.match(text.text, /吹毛/);
-    assert.doesNotMatch(JSON.stringify(msgs), /建設中|敬請期待|carousel|先去換罐/);
-  });
-
-  it('漫畫入口回封面＋文案', () => {
-    const msgs = buildComicGroomingMessages();
-    const raw = JSON.stringify(msgs);
-    assert.doesNotMatch(raw, /建設中/);
-    assert.match(raw, /吹毛|soon-cover/);
-  });
-});
-
 describe('未開戶擋序號', () => {
   it('垂直按鈕＋立刻開戶', () => {
     const msgs = buildRegisterGateMessages();
@@ -361,6 +384,24 @@ describe('未開戶擋序號', () => {
     assert.equal(flex.contents.type, 'bubble');
     assert.ok(countButtons(flex) >= 1);
     assert.doesNotMatch(raw, /carousel/);
+  });
+});
+
+describe('開戶後返回原入口', () => {
+  it('輸入序號入口會把開戶完成後的下一步帶回序號流程', () => {
+    const raw = JSON.stringify(buildRegisterGateMessages('請先開戶', {
+      registerLiffUrl: 'https://liff.line.me/register-id',
+      returnIntent: 'enter_code',
+    }));
+    assert.match(raw, /next=enter_code/);
+  });
+
+  it('會員中心入口會把開戶完成後的下一步帶到會員頁', () => {
+    const raw = JSON.stringify(buildRegisterGateMessages('請先開戶', {
+      registerLiffUrl: 'https://liff.line.me/register-id',
+      returnIntent: 'profile',
+    }));
+    assert.match(raw, /return=%2Fliff%2Frefill%3Fview%3Dprofile/);
   });
 });
 
@@ -388,20 +429,21 @@ describe('換罐說明', () => {
     assert.equal(msgs[0]?.type, 'flex');
     const raw = JSON.stringify(msgs[0]);
     assert.match(raw, /棒棒牛/);
-    assert.match(raw, /棒棒雞/);
+    assert.match(raw, /菜菜雞/);
     assert.match(raw, /脆脆鴨/);
     assert.match(raw, /5條／罐/);
     assert.match(raw, /27g／罐/);
-    assert.match(raw, /到店換罐，每罐累積 1 點/);
+    assert.match(raw, /每瓶新罐輸入 8 位序號，累積 1 點/);
     assert.match(raw, /集滿 10 點，兌換 NT\$200 店家折價券/);
-    assert.match(raw, /首罐不計點/);
+    assert.match(raw, /第一罐與續罐.*8 位序號.*1 點/);
+    assert.doesNotMatch(raw, /首罐不計點/);
     assert.match(raw, /線上預購換罐/);
     assert.match(raw, /"text":"開始換罐"/);
     assert.match(raw, /"type":"image"/);
     assert.match(raw, /"hero"/);
     assert.match(raw, /https:\/\/hq\.furmosa\.com\/line\/refill\/intro-products\.png/);
     assert.doesNotMatch(raw, /dialogue-bg-nose-v3\.jpg/);
-    assert.doesNotMatch(raw, /7 種|每兩週|菜菜雞/);
+    assert.doesNotMatch(raw, /7 種|每兩週|棒棒雞/);
   });
 
   it('開始換罐：已開戶回下一步卡，不含開戶文案', () => {
@@ -413,14 +455,44 @@ describe('換罐說明', () => {
     assert.equal(msgs.length, 1);
     const raw = JSON.stringify(msgs);
     assert.match(raw, /開始換罐/);
-    assert.match(raw, /帶完整空罐回合作店換購/);
-    assert.match(raw, /"style":"primary"[^}]*"type":"message","label":"到店換罐｜查看合作店","text":"查看合作店"/);
-    assert.match(raw, /"type":"uri","label":"線上預購換罐","uri":"https:\/\/liff\.line\.me\/example"/);
+    assert.match(raw, /先線上預購，再到綁定合作店領取/);
+    assert.match(raw, /"style":"primary"[^}]*"type":"uri","label":"線上預購換罐","uri":"https:\/\/liff\.line\.me\/example"/);
+    assert.match(raw, /"type":"message","label":"到店換罐｜查看合作店","text":"查看合作店"/);
+    assert.ok(raw.indexOf('線上預購換罐') < raw.indexOf('到店換罐｜查看合作店'));
+    assert.doesNotMatch(raw, /美容預約|預約美容/);
     assert.match(raw, /輸入序號/);
     assert.match(raw, /我的會員/);
     assert.doesNotMatch(raw, /幫毛孩開戶/);
     assert.doesNotMatch(raw, /立即開戶/);
     assert.doesNotMatch(raw, /先幫毛孩開好戶/);
+    assert.doesNotMatch(raw, /#1F5C45|"style":"secondary"|"style":"link"/);
+    assert.equal((raw.match(/"color":"#2368B5"/g) ?? []).length, 5);
+  });
+
+  it('我的會員使用同一套藍色按鈕並直接提供預購與輸入序號', () => {
+    const msgs = buildMemberHubMessages({
+      customerName: 'Test 99',
+      customerCode: 'furmosa-0099',
+      pointsBalance: 13,
+      jarsDeposited: 3,
+      petName: '毛孩',
+      storeName: '淡水妞妞',
+      availableCouponCount: 0,
+    }, {
+      refillLiffUrl: 'https://liff.line.me/refill',
+    });
+    assert.equal(msgs.length, 1);
+    const raw = JSON.stringify(msgs[0]);
+    assert.match(raw, /我的會員/);
+    assert.match(raw, /Test 99/);
+    assert.match(raw, /淡水妞妞/);
+    assert.match(raw, /目前點數：13/);
+    assert.match(raw, /線上預購換罐/);
+    assert.match(raw, /輸入序號/);
+    assert.match(raw, /換罐紀錄/);
+    assert.equal((raw.match(/"color":"#2368B5"/g) ?? []).length, 3);
+    assert.doesNotMatch(raw, /一起野放|回家|預約美容|美容預約|下面有四格|下面四格/);
+    assert.doesNotMatch(raw, /"style":"secondary"|"style":"link"/);
   });
 
   it('開始換罐：未開戶只引導開戶，不假裝已可輸入序號', () => {
@@ -443,7 +515,7 @@ describe('換罐說明', () => {
       registerLiffUrl: 'https://liff.line.me/2009953429-register',
     });
     const raw = JSON.stringify(msgs);
-    assert.match(raw, /https:\/\/liff\.line\.me\/2009953429-register/);
+    assert.match(raw, /https:\/\/liff\.line\.me\/2009953429-register\?return=%2Fliff%2Frefill/);
     assert.doesNotMatch(raw, /jar_reg&next=enter/);
   });
 
@@ -457,11 +529,12 @@ describe('換罐說明', () => {
     assert.match(raw, /"position":"absolute"/);
     assert.match(raw, /換罐循環故事/);
     assert.match(raw, /線上預購第一罐/);
-    assert.match(raw, /棒棒牛、棒棒雞、脆脆鴨/);
+    assert.match(raw, /棒棒牛、菜菜雞、脆脆鴨/);
     assert.match(raw, /NT\$129/);
     assert.match(raw, /NT\$99/);
     assert.match(raw, /到店完成換罐/);
-    assert.match(raw, /首罐不計點/);
+    assert.match(raw, /第一罐與續罐|每瓶新罐/);
+    assert.doesNotMatch(raw, /首罐不計點/);
     assert.match(raw, /滿 10 點/);
     assert.match(raw, /NT\$200/);
     assert.match(raw, /同一間店/);

@@ -1,8 +1,9 @@
 /** 毛孩罐庫／換罐紀錄文案 */
 
 import {
+  GROOMING_COUPON_DISCOUNT,
   GROOMING_COUPON_POINTS,
-  getGroomingCouponDiscountForStore,
+  getRefillStoreCouponDiscount,
 } from '@/lib/coupons/constants';
 
 export type JarDepositSnapshot = {
@@ -14,7 +15,7 @@ export type JarDepositSnapshot = {
   code?: string;
   recentCodes?: string[];
   petName?: string | null;
-  /** 可兌換：點數是否夠換美容折價 */
+  /** 可兌換：點數是否夠換合作店家折價券 */
   canRedeemGrooming?: boolean;
   availableCouponCount?: number;
   /** 綁定門市（系統偵測折價面額用） */
@@ -25,7 +26,7 @@ export type JarDepositSnapshot = {
 function storeDiscountLine(s: Pick<JarDepositSnapshot, 'storeId' | 'storeName'>): string | null {
   const storeId = s.storeId?.trim();
   if (!storeId) return null;
-  const amount = getGroomingCouponDiscountForStore(storeId, s.storeName);
+  const amount = getRefillStoreCouponDiscount(storeId, s.storeName);
   const store = s.storeName?.trim() || '你綁定的合作門市';
   return `「${store}」可折 ${amount} 元`;
 }
@@ -46,11 +47,11 @@ export function rewardProgress(
   const progressLine =
     needMore === 0 && pointsBalance > 0
       ? discount
-        ? `已滿 ${milestone} 點，可換美容折價——${discount}。`
-        : `已滿 ${milestone} 點，可換美容折價。`
+        ? `已滿 ${milestone} 點，可兌換店家折價券——${discount}。`
+        : `已滿 ${milestone} 點，可兌換 NT$${GROOMING_COUPON_DISCOUNT} 店家折價券。`
       : discount
-        ? `離下一張美容折價還差 ${needMore} 點（${towardNext}/${milestone}）· ${discount}`
-        : `離下一張美容折價還差 ${needMore} 點（${towardNext}/${milestone}）`;
+        ? `離下一張店家折價券還差 ${needMore} 點（${towardNext}/${milestone}）· ${discount}`
+        : `離下一張 NT$${GROOMING_COUPON_DISCOUNT} 店家折價券還差 ${needMore} 點（${towardNext}/${milestone}）`;
   return { towardNext, needMore, milestone, progressLine };
 }
 
@@ -66,7 +67,7 @@ export function ecoNoteForJarCount(totalJars: number): string | null {
 export function formatJarDepositSuccessMessage(s: JarDepositSnapshot): string {
   const { progressLine } = rewardProgress(s.pointsBalance, s);
   const lines = [
-    '罐進去了 ✨',
+    '序號登錄成功 ✨',
     s.code ? `序號 ${s.code} → +${s.pointsEarnedThisTime ?? 0}` : null,
     `罐庫點數：${s.pointsBalance}`,
     `累積已換：${s.jarsDeposited} 罐`,
@@ -88,8 +89,8 @@ export function formatVaultStatusMessage(s: JarDepositSnapshot): string {
   const redeemable =
     s.canRedeemGrooming || (needMore === 0 && s.pointsBalance > 0)
       ? discount
-        ? `可兌換：美容折價（滿 10 點）· ${discount}`
-        : '可兌換：美容折價（滿 10 點）'
+        ? `可兌換：店家折價券（滿 10 點）· ${discount}`
+        : `可兌換：NT$${GROOMING_COUPON_DISCOUNT} 店家折價券（滿 10 點）`
       : `可兌換：還差 ${needMore} 點`;
   const couponLine =
     typeof s.availableCouponCount === 'number'
