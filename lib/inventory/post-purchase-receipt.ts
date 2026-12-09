@@ -136,6 +136,9 @@ export async function postPurchaseReceiptInTransaction(
       if (!Number.isSafeInteger(item.rawAmountCents) || (input.sourceOrderId ? item.rawAmountCents < 0 : item.rawAmountCents <= 0)) throw new Error('品項金額必須大於 0');
       const product = products.find((row) => row.id === item.productId)!;
       const unit = product.unit;
+      if (item.expectedUnit != null && item.expectedUnit !== unit) {
+        throw new Error(`${product.name} 的商品單位與採購單不一致，請先確認庫存規格`);
+      }
       const balances = await tx.inventoryBalance.findMany({ where: { productId: item.productId } });
       if (balances.some((balance) => balance.quantity !== 0 && balance.unit !== unit)) {
         throw new Error(`${product.name} 的現有庫存單位尚未確認為 ${unit}，請先完成盤點`);

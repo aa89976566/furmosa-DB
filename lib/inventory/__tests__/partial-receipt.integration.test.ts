@@ -118,6 +118,45 @@ test('PostgreSQL 分批收貨、重送、併發、舊單相容與原子回復', 
     ]);
     const raceOrder = await db.purchaseOrder.findUniqueOrThrow({where:{id:racing.id},include:{receipts:true}});
     assert.ok(raceOrder.status !== 'cancelled' || raceOrder.receipts.length === 0,'作廢與收貨不得同時成功');
+    const frog = await db.product.create({data:{
+      productId:`${stamp}-frog`,sku:`${stamp}-frog`,name:'CI frog',price:1,unit:'隻',
+    }});
+    const mixed = await createPurchaseOrder(db,{
+      vendorId:null,warehouseId:wh.id,supplierDocumentNumber:null,remindFromDate:new Date(),
+      shippingCostCents:0,packagingCostCents:0,processingCostCents:0,taxAmountCents:0,
+      discountAmountCents:0,note:null,createdById:user.id,attachments:[],
+      items:[
+        {productId:product.id,quantityGrams:100,rawAmountCents:18000},
+        {productId:frog.id,quantityGrams:20,rawAmountCents:140000},
+      ],
+    });
+    const [weighed, counted] = await db.purchaseOrderItem.findMany({
+      where:{purchaseOrderId:mixed.id},orderBy:{lineNumber:'asc'},
+    });
+    assert.deepEqual([weighed.unit,counted.unit],['g','隻']);
+    await db.product.update({where:{id:frog.id},data:{unit:'g'}});
+    await assert.rejects(receivePurchaseOrder(db,mixed.id,user.id,{
+      key:randomUUID(),lines:[{lineId:counted.id,quantityGrams:10}],
+    }),/單位與採購單不一致/);
+    await db.product.update({where:{id:frog.id},data:{unit:'隻'}});
+    const mixedReceipt = await receivePurchaseOrder(db,mixed.id,user.id,{
+      key:randomUUID(),lines:[{lineId:weighed.id,quantityGrams:100},{lineId:counted.id,quantityGrams:10}],
+    });
+    assert.equal(Number(mixedReceipt.receipt.totalAmount),880);
+    await receivePurchaseOrder(db,mixed.id,user.id,{
+      key:randomUUID(),lines:[{lineId:counted.id,quantityGrams:10}],
+    });
+    const countBalance = await db.inventoryBalance.findUniqueOrThrow({
+      where:{productId_warehouseId:{productId:frog.id,warehouseId:wh.id}},
+    });
+    assert.deepEqual([countBalance.quantity,countBalance.unit],[20,'隻']);
+    assert.equal((await db.product.findUniqueOrThrow({where:{id:frog.id}})).averageCostPerGram,null);
+    const countLines = await db.purchaseReceiptItem.findMany({
+      where:{productId:frog.id},include:{inventoryTransaction:true},
+    });
+    assert.equal(countLines.length,2);
+    assert.ok(countLines.every(line=>line.inventoryTransaction.unit==='隻' && Number(line.newAverageCostPerGram)===70));
+    assert.equal((await db.purchaseOrder.findUniqueOrThrow({where:{id:mixed.id}})).status,'received');
   } finally {
     // CI destroys the entire ephemeral PostgreSQL service after this job.
     // Keep immutable ledger records and their referenced fixtures intact until then.

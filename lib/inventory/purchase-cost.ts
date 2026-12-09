@@ -1,6 +1,7 @@
 export type PurchaseCostLine = {
   productId: string;
   quantityGrams: number;
+  expectedUnit?: string;
   rawAmountCents: number;
   openingAverageCostPerGram?: number | null;
   sourceLineId?: string;
