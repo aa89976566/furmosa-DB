@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { createPendingPurchaseOrder } from '../actions';
-import { bulkUnit } from '@/lib/inventory/bulk';
+import { isPurchaseOrderUnit } from '@/lib/inventory/purchase-orders';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +24,7 @@ export default async function NewPurchaseOrderPage(props: { searchParams: Promis
     prisma.product.findMany({ where: { status: { not: 'inactive' }, productCategory: 'STANDARD' }, orderBy: { name: 'asc' }, select: { id: true, name: true, sku: true, unit: true, vendorId: true } }),
   ]);
   const { error } = query;
-  const suggestedProduct = products.find(product => product.id === query.productId && bulkUnit(product.unit) === 'g');
+  const suggestedProduct = products.find(product => product.id === query.productId && product.unit === 'g');
   const amount = Number(query.quantityGrams);
   const suggestedGrams = suggestedProduct && Number.isSafeInteger(amount) && amount > 0 && amount <= 2147483647 ? amount : undefined;
   return <>
@@ -41,8 +41,8 @@ export default async function NewPurchaseOrderPage(props: { searchParams: Promis
       <Card className="overflow-hidden">
         <div className="border-b p-5"><h2 className="text-lg font-semibold">預計到貨商品</h2><p className="mt-1 text-sm text-muted-foreground">這裡只記錄訂購內容；確認實收前不會更新庫存。</p></div>
         <div className="divide-y">{Array.from({ length: 8 }, (_, index) => <div key={index} className="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-[minmax(240px,1fr)_180px_180px]">
-          <label className="min-w-0 text-sm">商品<select defaultValue={index === 0 ? suggestedProduct?.id ?? '' : ''} name="productId" className="mt-1 min-h-11 min-w-0 w-full rounded-md border bg-background px-3"><option value="">選擇商品</option>{products.map(p => <option key={p.id} value={p.id}>{p.name} · {p.sku}</option>)}</select></label>
-          <label className="text-sm">訂購重量（g）<Input className="mt-1 min-h-11 min-w-0 text-base" name="quantityGrams" defaultValue={index === 0 ? suggestedGrams : undefined} type="number" min="1" step="1" /></label>
+          <label className="min-w-0 text-sm">商品<select defaultValue={index === 0 ? suggestedProduct?.id ?? '' : ''} name="productId" className="mt-1 min-h-11 min-w-0 w-full rounded-md border bg-background px-3"><option value="">選擇商品</option>{products.filter(p => isPurchaseOrderUnit(p.unit)).map(p => <option key={p.id} value={p.id}>{p.name} · {p.sku}（{p.unit}）</option>)}</select></label>
+          <label className="text-sm">訂購數量（依商品單位）<Input className="mt-1 min-h-11 min-w-0 text-base" name="quantityGrams" defaultValue={index === 0 ? suggestedGrams : undefined} type="number" min="1" step="1" /></label>
           <label className="text-sm">商品金額（NT$）<Input className="mt-1 min-h-11 min-w-0 text-base" name="rawAmount" type="number" min="0.01" step="0.01" /></label>
         </div>)}</div>
       </Card>
