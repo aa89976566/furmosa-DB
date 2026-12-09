@@ -892,6 +892,86 @@ export function buildMemberHubMessages(
   ];
 }
 
+/**
+ * 點數與折價券使用獨立卡片，不再重複整張會員中心。
+ * 兌換仍沿用既有二次確認流程，避免誤觸直接扣點。
+ */
+export function buildPointsCouponsMessages(
+  snapshot: JarDepositSnapshot,
+): LineReplyMessage[] {
+  const { progressLine, milestone } = rewardProgress(snapshot.pointsBalance, snapshot);
+  const store = snapshot.storeName?.trim() || '尚未綁定合作店家';
+  const couponCount = snapshot.availableCouponCount ?? 0;
+  const canRedeem = snapshot.canRedeemGrooming === true || snapshot.pointsBalance >= milestone;
+  const items: MenuButtonItem[] = [];
+
+  if (canRedeem) {
+    items.push({
+      label: '兌換 NT$200 折價券',
+      action: { type: 'postback', data: 'jd=cp_groom', displayText: '兌換 NT$200 折價券' },
+      style: 'primary',
+    });
+  }
+  items.push(
+    {
+      label: '我的折價券',
+      action: { type: 'postback', data: 'jd=cp_list', displayText: '我的折價券' },
+      style: 'primary',
+    },
+    {
+      label: '換罐紀錄',
+      action: { type: 'postback', data: 'jd=jar_history', displayText: '換罐紀錄' },
+      style: 'primary',
+    },
+  );
+
+  return [
+    buildButtonMenuFlex({
+      altText: '點數折價券',
+      theme: WORLD_THEME.jar,
+      title: '點數折價券',
+      subtitle: [
+        `目前點數：${snapshot.pointsBalance}`,
+        `累積換罐：${snapshot.jarsDeposited} 罐`,
+        `可用折價券：${couponCount} 張`,
+        `綁定店家：${store}`,
+        `${milestone} 點可兌換 NT$200 店家折價券`,
+        progressLine,
+      ].join('\n'),
+      dogFrame: true,
+      items,
+    }),
+  ];
+}
+
+/** 合作申請只顯示合作說明，不再附加整份主選單或會員入口。 */
+export function buildPartnerApplyMessages(): LineReplyMessage[] {
+  return [
+    buildButtonMenuFlex({
+      altText: '申請合作',
+      theme: WORLD_THEME.jar,
+      title: '申請合作',
+      subtitle: [
+        '直接在對話框留下資料，匠寵會由真人接續確認。',
+        '',
+        '1. 店家名稱與所在區域',
+        '2. 聯絡人與電話',
+        '3. 想合作的方式（進貨／寄賣／換罐計畫）',
+        '',
+        '送出資料不會自動建立店家，也不會更動既有會員綁定。',
+      ].join('\n'),
+      dogFrame: true,
+      items: [
+        {
+          label: '聯繫匠寵',
+          action: { type: 'postback', data: 'jd=partner_support', displayText: '聯繫匠寵' },
+          style: 'primary',
+        },
+      ],
+    }),
+  ];
+}
+
 /** 存罐成功慶祝卡 */
 export function buildJarSuccessFlex(opts: {
   code: string;

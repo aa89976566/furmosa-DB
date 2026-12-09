@@ -173,6 +173,13 @@ export async function handleLinePostback(
     }
     return;
   }
+  if (action === 'partner_support') {
+    await replyLineText(
+      replyToken,
+      '請直接在這裡留下店家名稱、所在區域、聯絡人、電話，以及想合作的方式。匠寵會由真人在這個對話接續確認。',
+    );
+    return;
+  }
   if (action === 'shop_weekly') {
     await replyShopCategory(replyToken, 'weekly');
     return;

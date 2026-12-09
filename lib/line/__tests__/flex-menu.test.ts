@@ -14,6 +14,8 @@ import {
   buildJarExplainTopicMessages,
   buildJarStartMessages,
   buildMemberHubMessages,
+  buildPointsCouponsMessages,
+  buildPartnerApplyMessages,
 } from '../flex-hubs';
 import { WORLD_THEME } from '../card-theme';
 import { getLiffUrlIfConfigured } from '../liff-config';
@@ -443,6 +445,44 @@ describe('換罐說明', () => {
     assert.equal((raw.match(/"color":"#2368B5"/g) ?? []).length, 3);
     assert.doesNotMatch(raw, /一起野放|回家|預約美容|美容預約|下面有四格|下面四格/);
     assert.doesNotMatch(raw, /"style":"secondary"|"style":"link"/);
+  });
+
+  it('點數折價券使用獨立卡片，不重複整張會員中心', () => {
+    const msgs = buildPointsCouponsMessages({
+      customerName: 'Test 99',
+      customerCode: 'furmosa-0099',
+      pointsBalance: 13,
+      jarsDeposited: 3,
+      petName: '毛孩',
+      storeId: 'mer_0029',
+      storeName: '好好寵物美容',
+      canRedeemGrooming: true,
+      availableCouponCount: 0,
+    });
+    assert.equal(msgs.length, 1);
+    const raw = JSON.stringify(msgs[0]);
+    assert.match(raw, /點數折價券/);
+    assert.match(raw, /目前點數：13/);
+    assert.match(raw, /10 點/);
+    assert.match(raw, /NT\$200/);
+    assert.match(raw, /好好寵物美容/);
+    assert.match(raw, /兌換 NT\$200 折價券/);
+    assert.match(raw, /換罐紀錄/);
+    assert.doesNotMatch(raw, /線上預購換罐|我的會員|一起野放|回家|預約美容|美容預約/);
+  });
+
+  it('申請合作使用獨立說明卡，不接會員或舊版導覽', () => {
+    const msgs = buildPartnerApplyMessages();
+    assert.equal(msgs.length, 1);
+    const raw = JSON.stringify(msgs[0]);
+    assert.match(raw, /申請合作/);
+    assert.match(raw, /店家名稱與所在區域/);
+    assert.match(raw, /聯絡人與電話/);
+    assert.match(raw, /進貨／寄賣／換罐計畫/);
+    assert.match(raw, /直接在對話框留下資料/);
+    assert.match(raw, /jd=partner_support/);
+    assert.doesNotMatch(raw, /jd=shop_support/);
+    assert.doesNotMatch(raw, /會員中心|輸入序號|一起野放|回家|預約美容|美容預約/);
   });
 
   it('開始換罐：未開戶只引導開戶，不假裝已可輸入序號', () => {
