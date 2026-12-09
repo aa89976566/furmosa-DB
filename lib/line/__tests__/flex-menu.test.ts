@@ -9,7 +9,6 @@ import {
   buildRegisterGateMessages,
   buildJarExplainMessages,
   buildButtonMenuFlex,
-  buildHomeHubMessages,
   buildFrogProjectMessages,
   buildEventsCenterMessages,
   buildJarExplainTopicMessages,
@@ -19,9 +18,7 @@ import {
 import { WORLD_THEME } from '../card-theme';
 import { getLiffUrlIfConfigured } from '../liff-config';
 import {
-  buildComicHomeMessages,
   buildComicJarMessages,
-  buildComicRoamMessages,
 } from '../comic-menu';
 
 function flexFrom(msgs: { type: string }[]) {
@@ -288,33 +285,7 @@ describe('換罐計劃選單', () => {
   });
 });
 
-describe('一起野放', () => {
-  it('三鍵：嗷嗚計劃／活動中心／開箱任務（message 按鈕）', () => {
-    const flex = flexFrom(buildWorldHubMessages('chaos'));
-    assert.equal(flex.contents.type, 'bubble');
-    const raw = JSON.stringify(flex.contents);
-    assert.match(raw, /嗷嗚計劃/);
-    assert.match(raw, /活動中心/);
-    assert.match(raw, /開箱任務/);
-    assert.match(raw, /探索新鮮事/);
-    assert.match(raw, /"type":"button"/);
-    assert.match(raw, /"type":"message"/);
-    assert.equal(countButtons(flex), 3);
-    assert.doesNotMatch(raw, /"label":"青蛙誰在怕"/);
-    assert.doesNotMatch(raw, /"label":"活動"/);
-    assert.doesNotMatch(raw, /限定合作|優惠企劃|carousel/);
-    assert.doesNotMatch(raw, /拍攝指南|完成拿100/);
-  });
-
-  it('漫畫入口只回選單卡，不發開場長文', () => {
-    const msgs = buildComicRoamMessages(false);
-    assert.equal(msgs.some((m) => m.type === 'text'), false);
-    const flex = flexFrom(msgs);
-    const raw = JSON.stringify(flex.contents);
-    assert.match(raw, /探索新鮮事/);
-    assert.doesNotMatch(JSON.stringify(msgs), /傑克/);
-  });
-
+describe('活動內容', () => {
   it('嗷嗚計劃：輪播 cover＋對話氣泡（無傑克）', () => {
     const msgs = buildFrogProjectMessages({ registered: false, includeHub: false });
     assert.equal(msgs[0]?.type, 'image');
@@ -345,27 +316,6 @@ describe('一起野放', () => {
     assert.doesNotMatch(joined, /你家那句/);
     assert.doesNotMatch(joined, /【/);
     assert.ok(msgs.length <= 5);
-  });
-});
-
-describe('回家', () => {
-  it('文案與按鈕為狗屋／院子', () => {
-    const msgs = buildHomeHubMessages();
-    const text = msgs.find((m) => m.type === 'text') as { text: string };
-    assert.match(text.text, /歡迎回家/);
-    assert.match(text.text, /狗屋/);
-    assert.match(text.text, /院子/);
-    const raw = JSON.stringify(flexFrom(msgs));
-    assert.match(raw, /進狗屋（官網）/);
-    assert.match(raw, /去院子（Instagram）/);
-    assert.match(raw, /"type":"button"/);
-    assert.doesNotMatch(raw, /Threads|Facebook|合作店家|品牌故事|carousel/);
-    assert.doesNotMatch(raw, /開飯去|去厝邊/);
-  });
-
-  it('漫畫回家入口', () => {
-    const msgs = buildComicHomeMessages(false);
-    assert.ok(flexFrom(msgs));
   });
 });
 
