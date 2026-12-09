@@ -15,6 +15,8 @@ import {
   buildJarStartMessages,
   buildJarSuccessFlex,
   buildMemberHubMessages,
+  buildPartnerApplyMessages,
+  buildPointsCouponsMessages,
   buildRegisterGateMessages,
 } from '@/lib/line/flex-hubs';
 import {
@@ -419,20 +421,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   if (parsed.kind === 'partner_apply') {
-    await replyLineTextWithMenu(
-      replyToken,
-      lineUserId,
-      [
-        '想跟匠寵合作，歡迎直接在這裡告訴我們：',
-        '',
-        '1. 店家名稱與所在區域',
-        '2. 聯絡人與電話',
-        '3. 想合作的方式（進貨／寄賣／換罐計畫）',
-        '',
-        '我們會由真人接續確認，不會自動建立店家或改動任何資料。',
-      ].join('\n'),
-      { registered },
-    );
+    await replyLineMessage(replyToken, buildPartnerApplyMessages());
     return;
   }
 
@@ -449,9 +438,14 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);
-    await replyLineMessage(replyToken, buildMemberHubMessages(snapshot, {
-      refillLiffUrl: getLiffUrlIfConfigured('refill'),
-    }));
+    await replyLineMessage(
+      replyToken,
+      parsed.kind === 'savings'
+        ? buildPointsCouponsMessages(snapshot)
+        : buildMemberHubMessages(snapshot, {
+            refillLiffUrl: getLiffUrlIfConfigured('refill'),
+          }),
+    );
     return;
   }
 
