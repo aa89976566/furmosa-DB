@@ -620,13 +620,27 @@ export function buildWorldHubMessages(
 
 /** 未開戶擋序號：垂直按鈕 */
 export function buildRegisterGateMessages(
-  text: string = JAR_ENTER_BLOCKED_GUEST,
+  text?: string,
   opts?: {
     registerLiffUrl?: string | null;
     returnIntent?: 'enter_code' | 'profile' | 'refill';
+    reason?: 'enter_code' | 'profile' | 'savings';
+    mode?: 'register' | 'complete_store';
   },
 ): LineReplyMessage[] {
   const theme = WORLD_THEME.jar;
+  const mode = opts?.mode ?? 'register';
+  const reason = opts?.reason ?? 'enter_code';
+  const title = mode === 'complete_store' ? '補上合作店家' : '先幫毛孩開戶';
+  const subtitle = text ?? (
+    mode === 'complete_store'
+      ? '會員資料已找到，只要選擇合作店家，就能接著使用預購、點數與折價券。'
+      : reason === 'profile'
+        ? '完成會員註冊後，就能查看會員資料、毛孩資料、綁定店家、預購與換罐紀錄。'
+        : reason === 'savings'
+          ? '完成會員註冊後，就能查看換罐點數與店家折價券。'
+          : JAR_ENTER_BLOCKED_GUEST
+  );
   const registerLiffUrl =
     opts && 'registerLiffUrl' in opts
       ? opts.registerLiffUrl?.trim() || null
@@ -636,14 +650,14 @@ export function buildRegisterGateMessages(
     : registerLiffUrl;
   return [
     buildButtonMenuFlex({
-      altText: '先幫毛孩開戶',
+      altText: title,
       theme,
-      title: '先幫毛孩開戶',
-      subtitle: text.replace(/\n/g, ' '),
+      title,
+      subtitle: subtitle.replace(/\n/g, ' '),
       dogFrame: true,
       items: [
         {
-          label: LINE_BTN.registerNow,
+          label: mode === 'complete_store' ? '補上合作店家' : LINE_BTN.registerNow,
           action: returnUrl
             ? { type: 'uri', uri: returnUrl }
             : {

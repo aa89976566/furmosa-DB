@@ -16,7 +16,7 @@ import {
   buildRegisterConfirmMessages,
   buildStorePickerMessages,
 } from '@/lib/line/flex-menu';
-import { buildEnterCodePromptMessages, buildJarStartMessages, buildWorldHubMessages } from '@/lib/line/flex-hubs';
+import { buildEnterCodePromptMessages, buildJarStartMessages, buildRegisterGateMessages, buildWorldHubMessages } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import {
   LINE_BTN,
@@ -130,11 +130,11 @@ export async function startRegisterFlow(
   const existing = member.customer;
   if (existing) {
     if (member.state === 'member_missing_store') {
-      await replyMenuHub(replyToken, lineUserId, {
-        registered: true,
-        body: `已找到 ${existing.name} 的會員資料，但合作店家尚未補齊。請聯絡原店或匠寵 HQ 協助補登，不需要重新開戶。`,
-        alwaysReplyBody: true,
-      });
+      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+        mode: 'complete_store',
+        registerLiffUrl: getLiffUrlIfConfigured('register'),
+        returnIntent: opts?.resumeAfter === 'enter_code' ? 'enter_code' : 'refill',
+      }));
       return;
     }
     if (opts?.resumeAfter === 'enter_code') {
