@@ -25,12 +25,9 @@ test('fallback main menu is one canonical Flex card with embedded guidance', () 
   }
 });
 
-test('guest and registered fallback menus use the same six visible entries', () => {
-  const guest = JSON.stringify(buildThreeWorldsMenuMessages({ body: '第一次使用會自動確認會員。' }));
-  const member = JSON.stringify(buildThreeWorldsMenuMessages({ body: '歡迎回來。' }));
-
-  for (const label of CANONICAL_LABELS) {
-    assert.match(guest, new RegExp(label));
-    assert.match(member, new RegExp(label));
+test('fallback menu copy changes do not alter its six visible entries', () => {
+  for (const body of ['第一次使用會自動確認會員。', '歡迎回來。']) {
+    const raw = JSON.stringify(buildThreeWorldsMenuMessages({ body }));
+    for (const label of CANONICAL_LABELS) assert.match(raw, new RegExp(label));
   }
 });

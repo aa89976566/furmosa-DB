@@ -32,6 +32,12 @@ test('legacy aliases are retained only as sanitized canonical redirects', () => 
     }),
     { intent: 'main_menu', source: 'legacy_postback' },
   );
+  for (const value of ['一起野放', '野放一下', '回家', '還有很多故事']) {
+    assert.deepEqual(
+      adaptLegacyLineEntry({ type: 'text', value }),
+      { intent: 'main_menu', source: 'legacy_text' },
+    );
+  }
 });
 
 test('retired roam, home, and grooming navigation cannot be rendered', () => {
