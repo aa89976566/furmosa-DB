@@ -586,12 +586,11 @@ function buildJarNavigationMenu(opts: {
 export function buildThreeWorldsMenuMessages(opts?: { body?: string }): LineReplyMessage[] {
   const intro = opts?.body ?? '想做什麼，從這裡開始。';
   return [
-    { type: 'text', text: intro },
     buildButtonMenuFlex({
       altText: '匠寵入口',
       theme: WORLD_THEME.jar,
       title: '匠寵',
-      subtitle: '和下方圖文選單是同一組功能。',
+      subtitle: intro,
       items: [
         { label: '線上購物', action: { type: 'message', text: '線上購物' }, style: 'primary' },
         { label: '換罐計畫', action: { type: 'message', text: '換罐計畫' }, style: 'primary' },
