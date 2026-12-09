@@ -102,7 +102,7 @@ export async function postPurchaseReceiptInTransaction(
     const localReceiptNumber = generated?.receiptNumber ?? `PUR-${localDate}-${localSuffix}`;
     const products = await tx.product.findMany({
       where: { id: { in: input.items.map((item) => item.productId) }, status: { not: 'inactive' } },
-      select: { id: true, name: true, unit: true, averageCostPerGram: true },
+      select: { id: true, name: true, unit: true, averageCostPerGram: true, cost: true },
     });
     if (products.length !== input.items.length) throw new Error('部分商品不存在或已停用');
     const incompatible = products.find(product => product.unit !== 'g' && !(input.allowCountedUnits && product.unit === '隻'));
@@ -155,7 +155,9 @@ export async function postPurchaseReceiptInTransaction(
       }) : null;
       const storedAverage = unit === 'g' ? product.averageCostPerGram : lastCountReceipt?.newAverageCostPerGram;
       const previousAverage = storedAverage == null
-        ? previousStockGrams > 0 ? item.openingAverageCostPerGram : 0
+        ? previousStockGrams > 0
+          ? item.openingAverageCostPerGram
+          : unit === '隻' && previousStockGrams < 0 ? product.cost : 0
         : Number(storedAverage);
       if (previousAverage == null) {
         throw new Error(`${product.name} 已有舊庫存，請填寫首次建檔平均成本/${unit}`);

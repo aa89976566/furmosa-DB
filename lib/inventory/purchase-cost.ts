@@ -59,7 +59,7 @@ export function receiptAverageCost(input: {
   landedAmountCents: number;
 }): { resultingStockGrams: number; averageCostPerGram: number } {
   const resultingStockGrams = input.previousStockGrams + input.receivedGrams;
-  if (resultingStockGrams < 0) throw new Error(`入庫後仍為 ${resultingStockGrams}g`);
+  if (resultingStockGrams < 0) throw new Error(`入庫後庫存仍為 ${resultingStockGrams}`);
   const averageCostPerGram = input.previousStockGrams < 0
     ? resultingStockGrams === 0
       ? 0

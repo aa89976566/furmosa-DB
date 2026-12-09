@@ -119,7 +119,10 @@ test('PostgreSQL 分批收貨、重送、併發、舊單相容與原子回復', 
     const raceOrder = await db.purchaseOrder.findUniqueOrThrow({where:{id:racing.id},include:{receipts:true}});
     assert.ok(raceOrder.status !== 'cancelled' || raceOrder.receipts.length === 0,'作廢與收貨不得同時成功');
     const frog = await db.product.create({data:{
-      productId:`${stamp}-frog`,sku:`${stamp}-frog`,name:'CI frog',price:1,unit:'隻',
+      productId:`${stamp}-frog`,sku:`${stamp}-frog`,name:'CI frog',price:1,unit:'隻',cost:70,
+    }});
+    await db.inventoryBalance.create({data:{
+      productId:frog.id,warehouseId:wh.id,quantity:-5,unit:'隻',
     }});
     const mixed = await createPurchaseOrder(db,{
       vendorId:null,warehouseId:wh.id,supplierDocumentNumber:null,remindFromDate:new Date(),
@@ -149,7 +152,7 @@ test('PostgreSQL 分批收貨、重送、併發、舊單相容與原子回復', 
     const countBalance = await db.inventoryBalance.findUniqueOrThrow({
       where:{productId_warehouseId:{productId:frog.id,warehouseId:wh.id}},
     });
-    assert.deepEqual([countBalance.quantity,countBalance.unit],[20,'隻']);
+    assert.deepEqual([countBalance.quantity,countBalance.unit],[15,'隻']);
     assert.equal((await db.product.findUniqueOrThrow({where:{id:frog.id}})).averageCostPerGram,null);
     const countLines = await db.purchaseReceiptItem.findMany({
       where:{productId:frog.id},include:{inventoryTransaction:true},
