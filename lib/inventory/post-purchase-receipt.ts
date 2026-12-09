@@ -164,7 +164,7 @@ export async function postPurchaseReceiptInTransaction(
       }
       let costing;
       try {
-        costing = receiptAverageCost({ previousStockGrams, previousAverageCostPerGram: previousAverage, receivedGrams: item.quantityGrams, landedAmountCents });
+        costing = receiptAverageCost({ previousStockGrams, previousAverageCostPerGram: previousAverage, receivedGrams: item.quantityGrams, landedAmountCents }, unit);
       } catch (error) {
         const detail = error instanceof Error ? error.message : '成本異常';
         throw new Error(`${product.name} 目前 ${previousStockGrams} ${unit}，本次 ${item.quantityGrams} ${unit}，${detail}，請先完成盤點`);
