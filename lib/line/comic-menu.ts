@@ -8,7 +8,6 @@
 import { WORLD_THEME } from '@/lib/line/card-theme';
 import {
   buildButtonMenuFlex,
-  buildHomeHubMessages,
   buildWorldHubMessages,
 } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
@@ -23,12 +22,6 @@ export function parseComicMenuText(text: string): ComicMenuKind | null {
   if (/^(?:回家|還有很多故事)$/.test(t)) return 'home';
   return null;
 }
-
-/** 一起野放 → 只回選單卡（副標：探索新鮮事） */
-export function buildComicRoamMessages(_registered = false): LineReplyMessage[] {
-  return buildWorldHubMessages('chaos');
-}
-
 /** 換罐計劃主選單：已開戶會員不再看到重複開戶入口。 */
 export function buildComicJarMessages(registered = false): LineReplyMessage[] {
   return buildWorldHubMessages('jar', { registered });
@@ -54,9 +47,4 @@ export function buildJarLiffCtaMessages(): LineReplyMessage[] {
       ],
     }),
   ];
-}
-
-/** 回家 → furmosa.com + IG，像回家不是點首頁 */
-export function buildComicHomeMessages(_registered = false): LineReplyMessage[] {
-  return buildHomeHubMessages();
 }

@@ -3,16 +3,10 @@ import { join } from 'node:path';
 import { FURMOSA_BRAND_LINKS } from '@/lib/line/brand-links';
 import {
   CHAOS_DIALOGUE,
-  CHAOS_ITEMS,
   JAR_ENTER_BLOCKED_GUEST,
   JAR_ENTER_HINT_REGISTERED,
   JAR_FLOW_STORY,
-  WILD_INTRO,
-  WORLD_HUB_LABELS,
-  WORLD_HUB_TAGLINE,
-  buildHomeItems,
   buildJarHubItems,
-  type WorldHubId,
   type WorldMenuItem,
 } from '@/lib/line/brand-worlds';
 import {
@@ -586,12 +580,11 @@ function buildJarNavigationMenu(opts: {
 export function buildThreeWorldsMenuMessages(opts?: { body?: string }): LineReplyMessage[] {
   const intro = opts?.body ?? '想做什麼，從這裡開始。';
   return [
-    { type: 'text', text: intro },
     buildButtonMenuFlex({
       altText: '匠寵入口',
       theme: WORLD_THEME.jar,
       title: '匠寵',
-      subtitle: '和下方圖文選單是同一組功能。',
+      subtitle: intro,
       items: [
         { label: '線上購物', action: { type: 'message', text: '線上購物' }, style: 'primary' },
         { label: '換罐計畫', action: { type: 'message', text: '換罐計畫' }, style: 'primary' },
@@ -604,79 +597,25 @@ export function buildThreeWorldsMenuMessages(opts?: { body?: string }): LineRepl
   ];
 }
 
-/** 回家：官網＋IG */
-export function buildHomeHubMessages(opts?: { body?: string }): LineReplyMessage[] {
-  const links = FURMOSA_BRAND_LINKS;
-  const theme = WORLD_THEME.wild;
-  const items = buildHomeItems().map((item) => {
-    if (item.id === 'wild_web') return { ...item, uri: links.website() };
-    if (item.id === 'wild_ig') return { ...item, uri: links.instagram() };
-    return item;
-  });
-  return [
-    {
-      type: 'text',
-      text: opts?.body ?? WILD_INTRO,
-    },
-    menuFromItems({
-      altText: WORLD_HUB_LABELS.wild,
-      theme,
-      title: WORLD_HUB_LABELS.wild,
-      subtitle: WORLD_HUB_TAGLINE.wild,
-      items,
-      primaryId: 'wild_web',
-    }),
-  ];
-}
-
 export function buildWorldHubMessages(
-  hub: WorldHubId,
+  hub: 'jar',
   opts?: { registered?: boolean; body?: string },
 ): LineReplyMessage[] {
   const registered = opts?.registered ?? false;
   const theme = WORLD_THEME[hub];
 
-  if (hub === 'jar') {
-    // 與一起野放相同：只回選單卡；LIFF 就緒時第三鍵「線上預購換罐」
-    const hubCfg = buildJarHubItems(registered, {
-      registerLiffUrl: getLiffUrlIfConfigured('register'),
-      refillLiffUrl: getLiffUrlIfConfigured('refill'),
-      profileLiffUrl: getMemberCenterLiffUrlIfConfigured(),
-    });
-    const messages: LineReplyMessage[] = [];
-    if (opts?.body) {
-      messages.push({ type: 'text', text: opts.body });
-    }
-    messages.push(
-      buildJarNavigationMenu({
-        items: hubCfg.items,
-        primaryId: hubCfg.primaryId || undefined,
-      }),
-    );
-    return messages;
-  }
-
-  if (hub === 'chaos') {
-    // 一起野放：只回按鈕卡，不另發開場長文
-    const messages: LineReplyMessage[] = [];
-    if (opts?.body) {
-      messages.push({ type: 'text', text: opts.body });
-    }
-    messages.push(
-      menuFromItems({
-        altText: WORLD_HUB_LABELS.chaos,
-        theme,
-        title: WORLD_HUB_LABELS.chaos,
-        subtitle: WORLD_HUB_TAGLINE.chaos,
-        items: CHAOS_ITEMS,
-      }),
-    );
-    return messages;
-  }
-
-  return buildHomeHubMessages({
-    body: opts?.body ?? WILD_INTRO,
+  const hubCfg = buildJarHubItems(registered, {
+    registerLiffUrl: getLiffUrlIfConfigured('register'),
+    refillLiffUrl: getLiffUrlIfConfigured('refill'),
+    profileLiffUrl: getMemberCenterLiffUrlIfConfigured(),
   });
+  const messages: LineReplyMessage[] = [];
+  if (opts?.body) messages.push({ type: 'text', text: opts.body });
+  messages.push(buildJarNavigationMenu({
+    items: hubCfg.items,
+    primaryId: hubCfg.primaryId || undefined,
+  }));
+  return messages;
 }
 
 /** 未開戶擋序號：垂直按鈕 */
