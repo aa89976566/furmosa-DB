@@ -3,7 +3,8 @@ import { redeemRewardForCustomer } from '@/lib/jar-exchange/redeem-reward';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { bindLineUserToCustomer } from '@/lib/line/bind-customer';
 import { JAR_ENTER_BLOCKED_GUEST } from '@/lib/line/brand-worlds';
-import { clearLineChatSession } from '@/lib/line/chat-session';
+import { clearLineChatSession, getLineChatSession } from '@/lib/line/chat-session';
+import { buildJarLiffCtaMessages } from '@/lib/line/comic-menu';
 import {
   formatJarDepositSuccessMessage,
   formatQuickBalanceMessage,
@@ -67,7 +68,7 @@ import {
   buildShopHomeMessages,
   buildShopProductMessages,
 } from '@/lib/line/shop-flex';
-import { getLineShopCartMessages, handleLineShopMessage, listCheckoutReadyLineShopProducts } from '@/lib/line/shop-checkout';
+import { getLineShopCartMessages, handleLineShopMessage, listCheckoutReadyLineShopProducts, pauseLineShopForNavigation } from '@/lib/line/shop-checkout';
 
 type LineMessageEvent = {
   type: 'message';
@@ -218,11 +219,20 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   // 舊世界捷徑只保留為入口轉接，不再輸出舊 comic/world 卡片。
   const canonicalHubIntent = canonicalizeParsedKind(parsed.kind);
   if (canonicalHubIntent === 'refill_plan' || canonicalHubIntent === 'main_menu') {
-    await clearLineChatSession(lineUserId).catch((err) => {
-      console.error('[line] clear session on rich-menu failed', err);
-    });
-
     try {
+      const session = await getLineChatSession(lineUserId);
+      if (session?.flow === 'shop') {
+        await pauseLineShopForNavigation(lineUserId);
+      } else {
+        await clearLineChatSession(lineUserId);
+      }
+      if (canonicalHubIntent === 'refill_plan') {
+        const messages = buildJarLiffCtaMessages();
+        if (messages.length) {
+          await replyLineMessage(replyToken, messages, { lineUserId });
+          return;
+        }
+      }
       const member = await resolveLineMemberContext(lineUserId).catch((err) => {
         console.error('[line] find member on canonical hub failed', err);
         return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
