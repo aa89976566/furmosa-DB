@@ -26,13 +26,29 @@ function unavailable() {
 }
 
 export async function GET(request: Request) {
-  const token = new URL(request.url).searchParams.get('token') ?? '';
+  const params = new URL(request.url).searchParams;
+  const token = params.get('token') ?? '';
   const payment = await findLineShopPaymentByLink(token);
   if (!payment || !['ready', 'card_open'].includes(payment.status) || payment.expiresAt <= new Date() ||
       payment.order.paymentStatus !== 'unpaid') return unavailable();
+  const nonce = params.get('go') === '1' ? randomBytes(18).toString('base64') : undefined;
   return page('匠寵訂單付款', `<p>應付 NT$${payment.amount.toLocaleString('zh-TW')}</p>
-    <form method="post" action="/api/payments/ecpay/line-shop/start"><input type="hidden" name="token" value="${escape(token)}">
-    <button>前往綠界付款</button></form>`);
+    <form id="open-checkout" method="post" action="/api/payments/ecpay/line-shop/start">
+    <input type="hidden" name="token" value="${escape(token)}"><button>前往綠界付款</button></form>
+    ${nonce ? `<script nonce="${nonce}">
+      (() => {
+        const form = document.getElementById('open-checkout');
+        let started = false;
+        const open = () => {
+          if (started || document.prerendering || document.visibilityState !== 'visible') return;
+          started = true;
+          form.requestSubmit();
+        };
+        document.addEventListener('visibilitychange', open);
+        document.addEventListener('prerenderingchange', open);
+        open();
+      })();
+    </script>` : ''}`, 200, nonce);
 }
 
 export async function POST(request: Request) {

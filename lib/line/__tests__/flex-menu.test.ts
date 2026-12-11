@@ -62,8 +62,8 @@ describe('buildMainMenuMessages', () => {
     assert.equal(flex.contents.type, 'bubble');
     assert.equal(countButtons(flex), 6);
     const raw = JSON.stringify(flex.contents);
-    assert.match(raw, /線上購物/);
-    assert.match(raw, /換罐計畫/);
+    assert.match(raw, /買零食/);
+    assert.match(raw, /換罐／買第一罐/);
     assert.match(raw, /會員中心/);
     assert.match(raw, /輸入序號/);
     assert.match(raw, /點數折價券/);
@@ -81,8 +81,8 @@ describe('canonical visible navigation', () => {
     const serialized = JSON.stringify(buildMainMenuMessages({ registered: true }));
 
     assert.match(serialized, /#2368B5/);
-    assert.match(serialized, /線上購物/);
-    assert.match(serialized, /換罐計畫/);
+    assert.match(serialized, /買零食/);
+    assert.match(serialized, /換罐／買第一罐/);
     assert.match(serialized, /會員中心/);
     assert.match(serialized, /輸入序號/);
     assert.match(serialized, /點數折價券/);
@@ -183,12 +183,12 @@ describe('換罐計劃選單', () => {
     assert.match(memberRaw, /我的會員與紀錄/);
   });
 
-  it('有 LIFF URL 時第三鍵為線上預購換罐', () => {
+  it('有 LIFF URL 時提供換罐與首罐入口', () => {
     const hub = buildJarHubItems(true, {
       refillLiffUrl: 'https://liff.line.me/2009953429-1hqRSGV8',
     });
     assert.equal(hub.items[1]?.id, 'jar_refill_pay');
-    assert.equal(hub.items[1]?.label, '線上預購換罐');
+    assert.equal(hub.items[1]?.label, '換罐／買第一罐');
     assert.equal(hub.items[1]?.uri, 'https://liff.line.me/2009953429-1hqRSGV8');
     assert.equal(hub.primaryId, 'jar_explain_intro');
     assert.deepEqual(

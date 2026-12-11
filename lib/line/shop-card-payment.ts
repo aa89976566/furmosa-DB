@@ -26,9 +26,13 @@ export function buildLineShopCardPaymentMessage(input: {
   orderNumber: string;
   total: number;
   paymentUrl: string;
-  paymentId?: string;
+  items: string[];
+  delivery: string;
+  resumed?: boolean;
 }): LineReplyMessage {
   const total = `NT$${input.total.toLocaleString('zh-TW')}`;
+  const actionLabel = input.resumed ? '繼續前往綠界付款' : '前往綠界付款';
+  const visibleItems = input.items.slice(0, 10);
   return {
     type: 'flex',
     altText: `訂單 ${input.orderNumber}｜應付 ${total}`,
@@ -36,19 +40,17 @@ export function buildLineShopCardPaymentMessage(input: {
       type: 'bubble',
       size: 'mega',
       body: { type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '16px', contents: [
-        { type: 'text', text: '訂單已建立', weight: 'bold', size: 'lg', color: '#25231F' },
-        { type: 'text', text: `訂單 ${input.orderNumber}`, size: 'sm', color: '#25231F', wrap: true },
-        { type: 'text', text: `應付 ${total}`, weight: 'bold', size: 'xl', color: '#25231F', wrap: true },
+        { type: 'text', text: input.resumed ? '接續原訂單' : '確認訂單', weight: 'bold', size: 'lg', color: '#25231F' },
+        { type: 'text', text: `品項｜${visibleItems.join('、')}${input.items.length > visibleItems.length ? ` 等 ${input.items.length} 項` : ''}`, size: 'sm', color: '#25231F', wrap: true },
+        { type: 'text', text: `取貨方式｜${input.delivery}`, size: 'sm', color: '#25231F', wrap: true },
+        { type: 'text', text: `應付總額 ${total}`, weight: 'bold', size: 'xl', color: '#25231F', wrap: true },
       ] },
       footer: { type: 'box', layout: 'vertical', paddingAll: '16px', paddingTop: '0px', spacing: 'sm', contents: [
         { type: 'box', layout: 'vertical', height: '44px', cornerRadius: '8px',
           justifyContent: 'center', backgroundColor: '#FFD84D',
-          action: { type: 'uri', label: '信用卡付款', uri: input.paymentUrl },
-          contents: [{ type: 'text', text: '信用卡付款', align: 'center', weight: 'bold', color: '#25231F' }],
+          action: { type: 'uri', label: actionLabel, uri: input.paymentUrl },
+          contents: [{ type: 'text', text: actionLabel, align: 'center', weight: 'bold', color: '#25231F' }],
         },
-        ...(input.paymentId ? [{ type: 'button', style: 'link', height: 'sm', action: {
-          type: 'postback', label: '銀行轉帳', data: `jd=shop_pay_transfer&id=${encodeURIComponent(input.paymentId)}`, displayText: '銀行轉帳',
-        } }] : []),
       ] },
     },
   };

@@ -64,6 +64,7 @@ export function lineShopPaymentUrl(payment: LineShopPayment) {
   if (!signature || !origin) return;
   const url = new URL('/api/payments/ecpay/line-shop/start', origin);
   url.searchParams.set('token', `${payment.id}.${signature}`);
+  url.searchParams.set('go', '1');
   return url.href;
 }
 

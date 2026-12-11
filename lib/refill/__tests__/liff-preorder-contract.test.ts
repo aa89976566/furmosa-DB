@@ -56,7 +56,8 @@ describe('LINE 換罐預購流程契約', () => {
   });
 
   it('付款與集點說明清楚分開：綠界付款，輸入新罐 8 位序號才加點', () => {
-    assert.match(clientSource, /綠界安全付款頁/);
+    assert.match(clientSource, /前往綠界付款/);
+    assert.match(clientSource, /pay\.amount !== activeOrder\.totalAmount/);
     assert.match(clientSource, /輸入新罐的 8 位序號/);
     assert.doesNotMatch(clientSource, /完成到店換罐累積 1 點/);
   });
@@ -75,7 +76,9 @@ describe('LINE 換罐預購流程契約', () => {
     assert.match(clientSource, /type Step = .*'resume'/);
     assert.match(clientSource, /current\.openOrders\?\.\[0\]/);
     assert.match(clientSource, /setStep\('resume'\)/);
-    assert.match(clientSource, /繼續線上付款/);
+    assert.match(clientSource, /繼續前往綠界付款/);
+    assert.match(clientSource, /goToPayment\(order\)/);
+    assert.match(clientSource, /if \(!activeOrder\)/);
     assert.match(clientSource, /取消這筆並重新選擇/);
     assert.match(clientSource, /\/cancel/);
   });

@@ -33,14 +33,14 @@ export function buildJarLiffCtaMessages(): LineReplyMessage[] {
   if (!url) return [];
   return [
     buildButtonMenuFlex({
-      altText: '線上預購換罐',
+      altText: '換罐／買第一罐',
       theme: WORLD_THEME.jar,
-      title: '線上預購換罐',
-      subtitle: '預約確認後，在這裡付換罐款、預購下一罐零食。',
+      title: '換罐／買第一罐',
+      subtitle: '選好口味，再到合作店取貨。',
       dogFrame: true,
       items: [
         {
-          label: '線上預購換罐',
+          label: '換罐／買第一罐',
           action: { type: 'uri', uri: url },
           style: 'primary',
         },
