@@ -1,6 +1,7 @@
 export type PurchaseCostLine = {
   productId: string;
   quantityGrams: number;
+  expectedUnit?: string;
   rawAmountCents: number;
   openingAverageCostPerGram?: number | null;
   sourceLineId?: string;
@@ -56,9 +57,9 @@ export function receiptAverageCost(input: {
   previousAverageCostPerGram: number;
   receivedGrams: number;
   landedAmountCents: number;
-}): { resultingStockGrams: number; averageCostPerGram: number } {
+}, unit = 'g'): { resultingStockGrams: number; averageCostPerGram: number } {
   const resultingStockGrams = input.previousStockGrams + input.receivedGrams;
-  if (resultingStockGrams < 0) throw new Error(`入庫後仍為 ${resultingStockGrams}g`);
+  if (resultingStockGrams < 0) throw new Error(`入庫後仍為 ${resultingStockGrams}${unit}`);
   const averageCostPerGram = input.previousStockGrams < 0
     ? resultingStockGrams === 0
       ? 0

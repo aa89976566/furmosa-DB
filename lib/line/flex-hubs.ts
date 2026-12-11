@@ -3,16 +3,10 @@ import { join } from 'node:path';
 import { FURMOSA_BRAND_LINKS } from '@/lib/line/brand-links';
 import {
   CHAOS_DIALOGUE,
-  CHAOS_ITEMS,
   JAR_ENTER_BLOCKED_GUEST,
   JAR_ENTER_HINT_REGISTERED,
   JAR_FLOW_STORY,
-  WILD_INTRO,
-  WORLD_HUB_LABELS,
-  WORLD_HUB_TAGLINE,
-  buildHomeItems,
   buildJarHubItems,
-  type WorldHubId,
   type WorldMenuItem,
 } from '@/lib/line/brand-worlds';
 import {
@@ -586,12 +580,11 @@ function buildJarNavigationMenu(opts: {
 export function buildThreeWorldsMenuMessages(opts?: { body?: string }): LineReplyMessage[] {
   const intro = opts?.body ?? '想做什麼，從這裡開始。';
   return [
-    { type: 'text', text: intro },
     buildButtonMenuFlex({
       altText: '匠寵入口',
       theme: WORLD_THEME.jar,
       title: '匠寵',
-      subtitle: '和下方圖文選單是同一組功能。',
+      subtitle: intro,
       items: [
         { label: '線上購物', action: { type: 'message', text: '線上購物' }, style: 'primary' },
         { label: '換罐計畫', action: { type: 'message', text: '換罐計畫' }, style: 'primary' },
@@ -604,79 +597,25 @@ export function buildThreeWorldsMenuMessages(opts?: { body?: string }): LineRepl
   ];
 }
 
-/** 回家：官網＋IG */
-export function buildHomeHubMessages(opts?: { body?: string }): LineReplyMessage[] {
-  const links = FURMOSA_BRAND_LINKS;
-  const theme = WORLD_THEME.wild;
-  const items = buildHomeItems().map((item) => {
-    if (item.id === 'wild_web') return { ...item, uri: links.website() };
-    if (item.id === 'wild_ig') return { ...item, uri: links.instagram() };
-    return item;
-  });
-  return [
-    {
-      type: 'text',
-      text: opts?.body ?? WILD_INTRO,
-    },
-    menuFromItems({
-      altText: WORLD_HUB_LABELS.wild,
-      theme,
-      title: WORLD_HUB_LABELS.wild,
-      subtitle: WORLD_HUB_TAGLINE.wild,
-      items,
-      primaryId: 'wild_web',
-    }),
-  ];
-}
-
 export function buildWorldHubMessages(
-  hub: WorldHubId,
+  hub: 'jar',
   opts?: { registered?: boolean; body?: string },
 ): LineReplyMessage[] {
   const registered = opts?.registered ?? false;
   const theme = WORLD_THEME[hub];
 
-  if (hub === 'jar') {
-    // 與一起野放相同：只回選單卡；LIFF 就緒時第三鍵「線上預購換罐」
-    const hubCfg = buildJarHubItems(registered, {
-      registerLiffUrl: getLiffUrlIfConfigured('register'),
-      refillLiffUrl: getLiffUrlIfConfigured('refill'),
-      profileLiffUrl: getMemberCenterLiffUrlIfConfigured(),
-    });
-    const messages: LineReplyMessage[] = [];
-    if (opts?.body) {
-      messages.push({ type: 'text', text: opts.body });
-    }
-    messages.push(
-      buildJarNavigationMenu({
-        items: hubCfg.items,
-        primaryId: hubCfg.primaryId || undefined,
-      }),
-    );
-    return messages;
-  }
-
-  if (hub === 'chaos') {
-    // 一起野放：只回按鈕卡，不另發開場長文
-    const messages: LineReplyMessage[] = [];
-    if (opts?.body) {
-      messages.push({ type: 'text', text: opts.body });
-    }
-    messages.push(
-      menuFromItems({
-        altText: WORLD_HUB_LABELS.chaos,
-        theme,
-        title: WORLD_HUB_LABELS.chaos,
-        subtitle: WORLD_HUB_TAGLINE.chaos,
-        items: CHAOS_ITEMS,
-      }),
-    );
-    return messages;
-  }
-
-  return buildHomeHubMessages({
-    body: opts?.body ?? WILD_INTRO,
+  const hubCfg = buildJarHubItems(registered, {
+    registerLiffUrl: getLiffUrlIfConfigured('register'),
+    refillLiffUrl: getLiffUrlIfConfigured('refill'),
+    profileLiffUrl: getMemberCenterLiffUrlIfConfigured(),
   });
+  const messages: LineReplyMessage[] = [];
+  if (opts?.body) messages.push({ type: 'text', text: opts.body });
+  messages.push(buildJarNavigationMenu({
+    items: hubCfg.items,
+    primaryId: hubCfg.primaryId || undefined,
+  }));
+  return messages;
 }
 
 /** 未開戶擋序號：垂直按鈕 */
@@ -946,6 +885,86 @@ export function buildMemberHubMessages(
         {
           label: '換罐紀錄',
           action: { type: 'postback', data: 'jd=jar_history', displayText: '換罐紀錄' },
+          style: 'primary',
+        },
+      ],
+    }),
+  ];
+}
+
+/**
+ * 點數與折價券使用獨立卡片，不再重複整張會員中心。
+ * 兌換仍沿用既有二次確認流程，避免誤觸直接扣點。
+ */
+export function buildPointsCouponsMessages(
+  snapshot: JarDepositSnapshot,
+): LineReplyMessage[] {
+  const { progressLine, milestone } = rewardProgress(snapshot.pointsBalance, snapshot);
+  const store = snapshot.storeName?.trim() || '尚未綁定合作店家';
+  const couponCount = snapshot.availableCouponCount ?? 0;
+  const canRedeem = snapshot.canRedeemGrooming === true || snapshot.pointsBalance >= milestone;
+  const items: MenuButtonItem[] = [];
+
+  if (canRedeem) {
+    items.push({
+      label: '兌換 NT$200 折價券',
+      action: { type: 'postback', data: 'jd=cp_groom', displayText: '兌換 NT$200 折價券' },
+      style: 'primary',
+    });
+  }
+  items.push(
+    {
+      label: '我的折價券',
+      action: { type: 'postback', data: 'jd=cp_list', displayText: '我的折價券' },
+      style: 'primary',
+    },
+    {
+      label: '換罐紀錄',
+      action: { type: 'postback', data: 'jd=jar_history', displayText: '換罐紀錄' },
+      style: 'primary',
+    },
+  );
+
+  return [
+    buildButtonMenuFlex({
+      altText: '點數折價券',
+      theme: WORLD_THEME.jar,
+      title: '點數折價券',
+      subtitle: [
+        `目前點數：${snapshot.pointsBalance}`,
+        `累積換罐：${snapshot.jarsDeposited} 罐`,
+        `可用折價券：${couponCount} 張`,
+        `綁定店家：${store}`,
+        `${milestone} 點可兌換 NT$200 店家折價券`,
+        progressLine,
+      ].join('\n'),
+      dogFrame: true,
+      items,
+    }),
+  ];
+}
+
+/** 合作申請只顯示合作說明，不再附加整份主選單或會員入口。 */
+export function buildPartnerApplyMessages(): LineReplyMessage[] {
+  return [
+    buildButtonMenuFlex({
+      altText: '申請合作',
+      theme: WORLD_THEME.jar,
+      title: '申請合作',
+      subtitle: [
+        '直接在對話框留下資料，匠寵會由真人接續確認。',
+        '',
+        '1. 店家名稱與所在區域',
+        '2. 聯絡人與電話',
+        '3. 想合作的方式（進貨／寄賣／換罐計畫）',
+        '',
+        '送出資料不會自動建立店家，也不會更動既有會員綁定。',
+      ].join('\n'),
+      dogFrame: true,
+      items: [
+        {
+          label: '聯繫匠寵',
+          action: { type: 'postback', data: 'jd=partner_support', displayText: '聯繫匠寵' },
           style: 'primary',
         },
       ],

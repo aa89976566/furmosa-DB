@@ -21,7 +21,7 @@ export default async function PurchaseReceiptsPage(props: { searchParams: Promis
     orderBy: missing ? [{ createdAt: 'asc' }, { id: 'asc' }] : [{ receiptDate: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
     skip: missing ? (page - 1) * pageSize : undefined,
     take: missing ? pageSize + 1 : 200,
-  }), prisma.purchaseOrder.findMany({ where: { status: 'pending_receipt' }, include: { vendor: { select: { name: true } }, _count: { select: { items: true, attachments: true } }, receipt: { select: { id: true, purchaseOrderId: true, items: { select: { productId: true, quantityGrams: true, sourceOrderItemId: true } } } }, receipts: { select: { id: true, purchaseOrderId: true, items: { select: { productId: true, quantityGrams: true, sourceOrderItemId: true } } } }, items: { select: { id: true, productId: true, productName: true, quantityGrams: true }, orderBy: { lineNumber: 'asc' } } }, orderBy: [{ remindFromDate: 'asc' }, { createdAt: 'desc' }], take: 200 })]);
+  }), prisma.purchaseOrder.findMany({ where: { status: 'pending_receipt' }, include: { vendor: { select: { name: true } }, _count: { select: { items: true, attachments: true } }, receipt: { select: { id: true, purchaseOrderId: true, items: { select: { productId: true, quantityGrams: true, sourceOrderItemId: true } } } }, receipts: { select: { id: true, purchaseOrderId: true, items: { select: { productId: true, quantityGrams: true, sourceOrderItemId: true } } } }, items: { select: { id: true, productId: true, productName: true, quantityGrams: true, unit: true }, orderBy: { lineNumber: 'asc' } } }, orderBy: [{ remindFromDate: 'asc' }, { createdAt: 'desc' }], take: 200 })]);
   const hasNextPage = missing && receiptRows.length > pageSize;
   const receipts = missing ? receiptRows.slice(0, pageSize) : receiptRows;
   return <>
@@ -29,8 +29,13 @@ export default async function PurchaseReceiptsPage(props: { searchParams: Promis
     <div className="p-4 md:p-6"><nav aria-label="進貨狀態" className="mb-4 flex flex-wrap gap-1 rounded-xl bg-muted p-1 w-fit"><Link href="/inventory/purchases" className={`rounded-lg px-4 py-2 text-sm font-medium ${!pending && !missing ? 'bg-card shadow-sm' : ''}`}>已入庫</Link><Link href="/inventory/purchases?view=pending" className={`rounded-lg px-4 py-2 text-sm font-medium ${pending ? 'bg-card shadow-sm' : ''}`}>待收貨</Link><Link href="/inventory/purchases?view=missing" aria-current={missing ? 'page' : undefined} className={`rounded-lg px-4 py-2 text-sm font-medium ${missing ? 'bg-card shadow-sm' : ''}`}>待補資料</Link></nav>{missing ? <p className="mb-4 text-sm text-muted-foreground">廠商或實際進貨日期未填的入庫單，依建立時間由舊到新排列。補填不會再次增加庫存。</p> : null}<Card className="divide-y overflow-hidden">
       {pending ? (orders.length ? orders.map(order => {
         const batchReceipts = [...(order.receipt ? [order.receipt] : []), ...order.receipts];
-        const ordered = order.items.reduce((sum,item) => sum+item.quantityGrams,0);
-        const received = order.items.reduce((sum,item) => sum+purchaseLineReceived(order.id,item,batchReceipts),0);
+        const progressByUnit = new Map<string, { ordered: number; received: number }>();
+        for (const item of order.items) {
+          const progress = progressByUnit.get(item.unit) ?? { ordered: 0, received: 0 };
+          progress.ordered += item.quantityGrams;
+          progress.received += purchaseLineReceived(order.id, item, batchReceipts);
+          progressByUnit.set(item.unit, progress);
+        }
         const isYizhaoOrder = order.note?.includes('億兆食品網路官方商店') && order.items.length === 1 && order.items[0]?.quantityGrams === 1000;
         const productNames = isYizhaoOrder ? '烘烤豬耳朵切條 1000g' : order.items.map(item => item.productName).join('、');
         const merchantFromNote = order.note?.match(/實際供應商：([^；\n]+)/)?.[1]?.trim();
@@ -38,7 +43,8 @@ export default async function PurchaseReceiptsPage(props: { searchParams: Promis
         return <div key={order.id} className="grid gap-3 p-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
           <div className="min-w-0">
             <h2 className="break-words text-base font-semibold">{productNames || '尚無商品名稱'}</h2>
-            <p className="mt-1 text-sm text-muted-foreground">{merchant} · {order._count.items} 項 · 訂購 {ordered.toLocaleString()} g · 已收 {received.toLocaleString()} g · 待收 {Math.max(0,ordered-received).toLocaleString()} g</p>
+            <p className="mt-1 text-sm text-muted-foreground">{merchant} · {order._count.items} 項</p>
+            {[...progressByUnit].map(([unit, { ordered, received }]) => <p key={unit} className="mt-1 text-sm text-muted-foreground">訂購 {ordered.toLocaleString()} {unit} · 已收 {received.toLocaleString()} {unit} · 待收 {Math.max(0, ordered - received).toLocaleString()} {unit}</p>)}
             <p className="mt-1 text-xs text-muted-foreground">{order.orderNumber} · {formatTaipeiCalendarDate(order.remindFromDate)} 起提醒 · {order._count.attachments} 份單據</p>
           </div>
           <div className="flex items-center justify-between gap-3 md:flex-col md:items-end">
