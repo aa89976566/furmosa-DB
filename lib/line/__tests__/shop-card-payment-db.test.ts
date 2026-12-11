@@ -48,7 +48,25 @@ test('LINE card callback records one payment and one notification in the HQ data
   Object.assign(process.env, settings);
 
   const sent: unknown[] = [];
+  let tradeStatus = '0';
+  let queried = 0;
   t.mock.method(globalThis, 'fetch', async (input: unknown, init?: RequestInit) => {
+    if (input === 'https://payment.ecpay.com.tw/Cashier/QueryTradeInfo/V5') {
+      queried += 1;
+      assert.equal(init?.method, 'POST');
+      const request = new URLSearchParams(String(init?.body));
+      assert.equal(request.get('MerchantID'), merchantId);
+      assert.ok(request.get('CheckMacValue'));
+      const values = {
+        MerchantID: merchantId,
+        MerchantTradeNo: request.get('MerchantTradeNo')!,
+        TradeAmt: '364',
+        TradeStatus: tradeStatus,
+      };
+      return new Response(new URLSearchParams({
+        ...values, CheckMacValue: generateCheckMacValue(values, hashKey, hashIV),
+      }));
+    }
     assert.equal(input, 'https://api.line.me/v2/bot/message/push');
     assert.equal(init?.method, 'POST');
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer synthetic-ci-line-token');
@@ -62,6 +80,7 @@ test('LINE card callback records one payment and one notification in the HQ data
     try {
       if (orderId) {
         await prisma.automationJob.deleteMany({ where: { entityId: orderId } });
+        await prisma.lineShopPaymentAttempt.deleteMany({ where: { payment: { orderId } } });
         await prisma.lineShopPayment.deleteMany({ where: { orderId } });
         await prisma.order.delete({ where: { id: orderId } });
       }
@@ -83,13 +102,43 @@ test('LINE card callback records one payment and one notification in the HQ data
   assert.ok(link);
   const token = new URL(link).searchParams.get('token');
   assert.ok(token);
-  const checkout = await startLineShopCardPayment(token);
-  assert.equal(checkout?.fields.TotalAmount, '364');
+  const starts = await Promise.all([startLineShopCardPayment(token), startLineShopCardPayment(token)]);
+  assert.equal(starts.filter(result => result?.kind === 'pending').length, 1);
+  const checkout = starts.find(result => result?.kind === 'checkout');
+  assert.equal(checkout?.form.fields.TotalAmount, '364');
+  assert.equal(checkout?.form.fields.MerchantTradeNo, payment.merchantTradeNo);
+  assert.equal(queried, 0);
+
+  const age = new Date(Date.now() - 11 * 60 * 1000);
+  await prisma.lineShopPaymentAttempt.update({
+    where: { merchantTradeNo: payment.merchantTradeNo }, data: { createdAt: age },
+  });
+  assert.equal((await startLineShopCardPayment(token))?.kind, 'pending');
+  assert.equal(queried, 1);
+  assert.equal((await startLineShopCardPayment(token))?.kind, 'pending');
+  assert.equal(queried, 1);
+  assert.equal(await prisma.lineShopPaymentAttempt.count({ where: { paymentId: payment.id } }), 1);
+
+  tradeStatus = '10200095';
+  await prisma.lineShopPaymentAttempt.update({
+    where: { merchantTradeNo: payment.merchantTradeNo }, data: { checkedAt: age },
+  });
+  const resumed = await startLineShopCardPayment(token);
+  assert.equal(resumed?.kind, 'checkout');
+  if (resumed?.kind !== 'checkout') throw new Error('Expected to resume the existing order');
+  const retryTradeNo = resumed.form.fields.MerchantTradeNo;
+  assert.notEqual(retryTradeNo, payment.merchantTradeNo);
+  assert.equal(resumed.form.fields.TotalAmount, '364');
+  assert.equal(queried, 2);
+  assert.equal(await prisma.lineShopPayment.count({ where: { orderId } }), 1);
+  assert.equal((await prisma.lineShopPaymentAttempt.findUniqueOrThrow({
+    where: { merchantTradeNo: payment.merchantTradeNo },
+  })).status, 'closed_unpaid');
 
   const providerTradeNo = 'ci-' + randomUUID();
   function notice(overrides: Record<string, string> = {}) {
     const fields = {
-      MerchantID: merchantId, MerchantTradeNo: payment.merchantTradeNo, TradeNo: providerTradeNo,
+      MerchantID: merchantId, MerchantTradeNo: retryTradeNo, TradeNo: providerTradeNo,
       TradeAmt: '364', RtnCode: '1', SimulatePaid: '0', ...overrides,
     };
     return { ...fields, CheckMacValue: generateCheckMacValue(fields, hashKey, hashIV) };
@@ -120,6 +169,10 @@ test('LINE card callback records one payment and one notification in the HQ data
   assert.ok(recordedOrder.paidAt);
   assert.deepEqual(recordedOrder.paidAt, recordedPayment.paidAt);
   assert.equal(recordedPayment.providerTradeNo, providerTradeNo);
+  assert.equal((await prisma.lineShopPaymentAttempt.findUniqueOrThrow({
+    where: { merchantTradeNo: retryTradeNo },
+  })).status, 'paid');
+  assert.equal((await startLineShopCardPayment(token))?.kind, 'paid');
 
   const jobs = await prisma.automationJob.findMany({ where: { entityId: orderId } });
   assert.equal(jobs.length, 1);

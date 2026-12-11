@@ -29,8 +29,11 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const token = params.get('token') ?? '';
   const payment = await findLineShopPaymentByLink(token);
-  if (!payment || !['ready', 'card_open'].includes(payment.status) || payment.expiresAt <= new Date() ||
-      payment.order.paymentStatus !== 'unpaid') return unavailable();
+  if (!payment || payment.expiresAt <= new Date()) return unavailable();
+  if (payment.status === 'paid' && payment.order.paymentStatus === 'paid') {
+    return page('這筆訂單已付款', '<p>請回到匠寵 LINE 查看付款通知。</p>');
+  }
+  if (!['ready', 'card_open'].includes(payment.status) || payment.order.paymentStatus !== 'unpaid') return unavailable();
   const nonce = params.get('go') === '1' ? randomBytes(18).toString('base64') : undefined;
   return page('匠寵訂單付款', `<p>應付 NT$${payment.amount.toLocaleString('zh-TW')}</p>
     <form id="open-checkout" method="post" action="/api/payments/ecpay/line-shop/start">
@@ -57,9 +60,15 @@ export async function POST(request: Request) {
   if (typeof token !== 'string') return unavailable();
   const checkout = await startLineShopCardPayment(token);
   if (!checkout) return unavailable();
-  const fields = Object.entries(checkout.fields).map(([name, value]) =>
+  if (checkout.kind === 'paid') return page('這筆訂單已付款', '<p>請回到匠寵 LINE 查看付款通知。</p>');
+  if (checkout.kind === 'pending') {
+    return page('確認上一筆付款中', `<p>已保留原訂單。若你已完成刷卡，請等候 LINE 通知。若尚未刷卡，可稍後再查詢。</p>
+      <form method="post" action="/api/payments/ecpay/line-shop/start">
+      <input type="hidden" name="token" value="${escape(token)}"><button>查詢並接續付款</button></form>`);
+  }
+  const fields = Object.entries(checkout.form.fields).map(([name, value]) =>
     `<input type="hidden" name="${escape(name)}" value="${escape(value)}">`).join('');
   const nonce = randomBytes(18).toString('base64');
-  return page('前往綠界付款', `<form id="payment" action="${escape(checkout.paymentUrl)}" method="post">${fields}
+  return page('前往綠界付款', `<form id="payment" action="${escape(checkout.form.paymentUrl)}" method="post">${fields}
     <button>繼續付款</button></form><script nonce="${nonce}">document.getElementById('payment').submit()</script>`, 200, nonce);
 }
