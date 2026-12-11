@@ -58,6 +58,7 @@ import {
   listCheckoutReadyLineShopProducts,
   pauseLineShopForNavigation,
   startLineShopCheckout,
+  selectLineShopBankTransfer,
 } from '@/lib/line/shop-checkout';
 import { findLineShopProduct, type LineShopListing } from '@/lib/line/shop-catalog';
 import {
@@ -254,6 +255,10 @@ export async function handleLinePostback(
       console.error('[line/shop] add item failed', err);
       await replyLineMessage(replyToken, buildShopFallbackMessages('all'));
     }
+    return;
+  }
+  if (action === 'shop_pay_transfer') {
+    await selectLineShopBankTransfer(replyToken, lineUserId, params.get('id') ?? '');
     return;
   }
   if (action === 'shop_checkout') {

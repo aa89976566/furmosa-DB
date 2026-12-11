@@ -1,4 +1,5 @@
 export const AUTOMATION_JOB_TYPES = {
+  lineShopPaidLine: 'line.shop_paid',
   refillPaidLine: 'line.refill_paid',
   refillCompletedLine: 'line.refill_completed',
 } as const;
