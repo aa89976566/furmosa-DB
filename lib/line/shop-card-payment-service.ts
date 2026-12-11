@@ -7,9 +7,15 @@ import { appendFinancialEventTx } from '@/lib/finance/append-financial-event';
 import { verifyLineShopCardPaymentNotice } from '@/lib/line/shop-card-payment';
 import { getEcpayConfig } from '@/lib/payments/ecpay/config';
 import { buildEcpayAioCheckout } from '@/lib/payments/ecpay/create';
+import { isLineShopTradeClosedUnpaid } from '@/lib/payments/ecpay/query-line-shop-trade';
 import { prisma } from '@/lib/prisma';
 
 const CARD_PAYMENT_LIFETIME = 30 * 60 * 1000;
+const TRADE_STATUS_CHECK_INTERVAL = 10 * 60 * 1000;
+
+function newMerchantTradeNo() {
+  return 'LS' + randomBytes(9).toString('hex').toUpperCase();
+}
 
 function paymentOrigin() {
   const app = process.env.NEXT_PUBLIC_APP_URL?.trim();
@@ -46,7 +52,7 @@ export async function registerLineShopPayment(
   await db.lineShopPayment.create({ data: {
     orderId: order.id,
     lineUserId,
-    merchantTradeNo: 'LS' + randomBytes(9).toString('hex').toUpperCase(),
+    merchantTradeNo: newMerchantTradeNo(),
     amount: order.total,
     expiresAt: new Date(Date.now() + CARD_PAYMENT_LIFETIME),
   } });
@@ -64,6 +70,7 @@ export function lineShopPaymentUrl(payment: LineShopPayment) {
   if (!signature || !origin) return;
   const url = new URL('/api/payments/ecpay/line-shop/start', origin);
   url.searchParams.set('token', `${payment.id}.${signature}`);
+  url.searchParams.set('go', '1');
   return url.href;
 }
 
@@ -79,28 +86,73 @@ export async function findLineShopPaymentByLink(token: string) {
 
 export async function startLineShopCardPayment(token: string) {
   const payment = await findLineShopPaymentByLink(token);
-  if (!payment || !['ready', 'card_open'].includes(payment.status) || payment.expiresAt <= new Date() ||
+  if (!payment || payment.expiresAt <= new Date()) return null;
+  if (payment.status === 'paid' && payment.order.paymentStatus === 'paid') return { kind: 'paid' as const };
+  if (!['ready', 'card_open'].includes(payment.status) ||
       payment.order.paymentStatus !== 'unpaid' || payment.order.deletedAt || payment.order.archivedAt ||
       payment.order.status === 'cancelled' || payment.order.total !== payment.amount) return null;
 
-  const form = buildEcpayAioCheckout({
-    channel: 'line-shop', merchantTradeNo: payment.merchantTradeNo, amount: payment.amount,
-    tradeDesc: 'FurmosaLINE', itemName: `匠寵 LINE 訂單 ${payment.order.orderNumber}`,
+  let closedAttemptId: string | undefined;
+  if (payment.status === 'card_open') {
+    const previous = await prisma.lineShopPaymentAttempt.findFirst({
+      where: { paymentId: payment.id, status: 'opened' },
+      orderBy: { createdAt: 'desc' },
+    }) ?? await prisma.lineShopPaymentAttempt.upsert({
+      // Older checkout links only stored their trade number on the payment.
+      where: { merchantTradeNo: payment.merchantTradeNo },
+      create: { paymentId: payment.id, merchantTradeNo: payment.merchantTradeNo, createdAt: payment.updatedAt },
+      update: {},
+    });
+    const now = new Date();
+    const before = new Date(now.getTime() - TRADE_STATUS_CHECK_INTERVAL);
+    const claimed = await prisma.lineShopPaymentAttempt.updateMany({
+      where: {
+        id: previous.id, status: 'opened', createdAt: { lte: before },
+        OR: [{ checkedAt: null }, { checkedAt: { lte: before } }],
+        payment: { status: 'card_open', expiresAt: { gt: now } },
+      },
+      data: { checkedAt: now },
+    });
+    if (claimed.count !== 1 || !await isLineShopTradeClosedUnpaid(previous.merchantTradeNo, payment.amount)) {
+      return { kind: 'pending' as const };
+    }
+    closedAttemptId = previous.id;
+  }
+
+  const form = await prisma.$transaction(async tx => {
+    const claimed = await tx.lineShopPayment.updateMany({
+      where: {
+        id: payment.id, status: payment.status, expiresAt: { gt: new Date() },
+        order: { paymentStatus: 'unpaid', status: { not: 'cancelled' }, deletedAt: null, archivedAt: null, total: payment.amount },
+      },
+      data: { status: 'card_open' },
+    });
+    if (claimed.count !== 1) return null;
+    if (closedAttemptId) {
+      const closed = await tx.lineShopPaymentAttempt.updateMany({
+        where: { id: closedAttemptId, paymentId: payment.id, status: 'opened' },
+        data: { status: 'closed_unpaid' },
+      });
+      if (closed.count !== 1) return null;
+    }
+    const merchantTradeNo = closedAttemptId ? newMerchantTradeNo() : payment.merchantTradeNo;
+    await tx.lineShopPaymentAttempt.create({ data: { paymentId: payment.id, merchantTradeNo } });
+    return buildEcpayAioCheckout({
+      channel: 'line-shop', merchantTradeNo, amount: payment.amount,
+      tradeDesc: 'FurmosaLINE', itemName: `匠寵 LINE 訂單 ${payment.order.orderNumber}`,
+    });
   });
-  const result = await prisma.lineShopPayment.updateMany({
-    where: { id: payment.id, status: { in: ['ready', 'card_open'] }, expiresAt: { gt: new Date() },
-      order: { paymentStatus: 'unpaid', status: { not: 'cancelled' }, deletedAt: null, archivedAt: null, total: payment.amount },
-    },
-    data: { status: 'card_open' },
-  });
-  return result.count === 1 ? form : null;
+  return form ? { kind: 'checkout' as const, form } : { kind: 'pending' as const };
 }
 
 export async function recordLineShopCardPayment(params: Record<string, string>) {
   const cfg = getEcpayConfig();
   const tradeNo = params.MerchantTradeNo ?? '';
   if (!/^LS[A-F0-9]{18}$/.test(tradeNo)) return '0|UnknownTrade';
-  const payment = await prisma.lineShopPayment.findUnique({ where: { merchantTradeNo: tradeNo } });
+  const attempt = await prisma.lineShopPaymentAttempt.findUnique({
+    where: { merchantTradeNo: tradeNo }, include: { payment: true },
+  });
+  const payment = attempt?.payment ?? await prisma.lineShopPayment.findUnique({ where: { merchantTradeNo: tradeNo } });
   if (!payment) return '0|UnknownTrade';
   const verified = verifyLineShopCardPaymentNotice(params, {
     merchantId: cfg.merchantId, merchantTradeNo: tradeNo, amount: payment.amount,
@@ -119,6 +171,9 @@ export async function recordLineShopCardPayment(params: Record<string, string>) 
       const current = await tx.lineShopPayment.findUnique({ where: { id: payment.id } });
       if (current?.status === 'paid' && current.providerTradeNo === params.TradeNo) return { ack: '1|OK' };
       return { ack: '0|PaymentConflict' };
+    }
+    if (attempt) {
+      await tx.lineShopPaymentAttempt.update({ where: { id: attempt.id }, data: { status: 'paid' } });
     }
     const order = await tx.order.findUniqueOrThrow({ where: { id: payment.orderId } });
     const updated = await tx.order.updateMany({

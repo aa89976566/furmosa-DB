@@ -38,16 +38,19 @@ test('simulated, failed and unidentified transactions do not mark a LINE order a
   assert.equal(verifyLineShopCardPaymentNotice(paymentNotice({ TradeNo: '' }), expected), 'missing_trade_number');
 });
 
-test('LINE confirmation card shows the payable total and both payment choices', () => {
+test('LINE confirmation shows what will be collected and one payment action', () => {
   const raw = JSON.stringify(buildLineShopCardPaymentMessage({
     orderNumber: 'LINE-DEMO-1',
     total: 364,
     paymentUrl: 'https://example.test/line/payment',
-    paymentId: 'payment123',
+    items: ['棒棒牛 ×2', '雞霸 ×1'],
+    delivery: '7-ELEVEN 取貨 名湖門市',
   }));
   assert.match(raw, /LINE-DEMO-1/);
   assert.match(raw, /NT\$364/);
-  assert.match(raw, /信用卡付款/);
-  assert.doesNotMatch(raw, /Apple Pay/);
-  assert.match(raw, /銀行轉帳/);
+  assert.match(raw, /棒棒牛 ×2、雞霸 ×1/);
+  assert.match(raw, /7-ELEVEN 取貨 名湖門市/);
+  assert.match(raw, /前往綠界付款/);
+  assert.equal((raw.match(/"type":"uri"/g) ?? []).length, 1);
+  assert.doesNotMatch(raw, /銀行轉帳|Apple Pay/);
 });
