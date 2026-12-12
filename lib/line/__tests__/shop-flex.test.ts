@@ -139,3 +139,11 @@ describe('LINE hybrid shopping Flex', () => {
     assert.doesNotMatch(raw, /"hero"/);
   });
 });
+
+it('keeps a direct gift link when the catalog fails or no variant qualifies', () => {
+  for (const messages of [buildShopFallbackMessages('christmas'), buildShopProductMessages('christmas', [])]) {
+    assert.ok(JSON.stringify(messages).includes('https://furmosa.com/products/furmosa-christmas-pet-party-set'));
+  }
+  assert.match(JSON.stringify(buildShopFallbackMessages('christmas')), /jd=shop_category&category=christmas/);
+  assert.doesNotMatch(JSON.stringify(buildShopFallbackMessages('chicken')), /furmosa-christmas/);
+});

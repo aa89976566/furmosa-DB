@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   findLineShopProduct,
+  listLineShopListing,
   getCartUrl,
   getProductUrl,
   normalizeShopifyProducts,
@@ -120,5 +121,44 @@ describe('LINE shop catalog', () => {
   it('builds Shopify product and cart URLs', () => {
     assert.equal(getProductUrl(products[0]!), 'https://furmosa.com/products/beef-freeze-dried');
     assert.equal(getCartUrl(products[0]!), 'https://furmosa.com/cart/11:1');
+  });
+});
+
+describe('Christmas LINE listing', () => {
+  const gift = {
+    id: 16021756707193, handle: 'furmosa-christmas-pet-party-set', title: '毛孩聖誕派對禮',
+    variants: [
+      { id: 65427300516217, title: '汪の聖誕派對禮（紅）', price: 45000, available: true },
+      { id: 65427300548985, title: '喵の聖誕派對禮（綠）', price: 45000, available: true },
+      { id: 3, title: '售完', price: 45000, available: false },
+    ],
+  };
+
+  it('offers both available variants separately and refreshes the green selection', async t => {
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      assert.equal(url, 'https://furmosa.com/products/furmosa-christmas-pet-party-set.js');
+      return Response.json(gift);
+    });
+    const cards = await listLineShopListing('christmas');
+    assert.deepEqual(cards.map(p => [p.variantId, p.title, p.price]), [
+      ['65427300516217', '汪の聖誕派對禮（紅）', 450],
+      ['65427300548985', '喵の聖誕派對禮（綠）', 450],
+    ]);
+    assert.equal((await findLineShopProduct('65427300548985', 'christmas', true))?.title, cards[1]?.title);
+    assert.equal(await findLineShopProduct('3', 'christmas'), undefined);
+  });
+
+  it('recovers a renamed handle by ID and rejects a replacement product', async t => {
+    let wrong = false;
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url.includes('/search/suggest.json')) {
+        return Response.json({ resources: { results: { products: [{ id: gift.id, handle: 'renamed' }] } } });
+      }
+      if (url.endsWith('/renamed.js') && !wrong) return Response.json({ ...gift, handle: 'renamed' });
+      return Response.json({ ...gift, id: 10 });
+    });
+    assert.equal((await listLineShopListing('christmas'))[0]?.handle, 'renamed');
+    wrong = true;
+    await assert.rejects(listLineShopListing('christmas'), /主打商品/);
   });
 });
