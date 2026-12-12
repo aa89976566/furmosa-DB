@@ -349,11 +349,54 @@ describe('開戶後返回原入口', () => {
   });
 
   it('會員中心入口會把開戶完成後的下一步帶到會員頁', () => {
-    const raw = JSON.stringify(buildRegisterGateMessages('請先開戶', {
+    const raw = JSON.stringify(buildRegisterGateMessages(undefined, {
       registerLiffUrl: 'https://liff.line.me/register-id',
       returnIntent: 'profile',
+      reason: 'profile',
     }));
     assert.match(raw, /return=%2Fliff%2Frefill%3Fview%3Dprofile/);
+    assert.match(raw, /會員資料/);
+    assert.doesNotMatch(raw, /罐底序號才能/);
+  });
+
+  it('點數折價券入口使用點數情境，不誤用序號提示', () => {
+    const raw = JSON.stringify(buildRegisterGateMessages(undefined, {
+      registerLiffUrl: 'https://liff.line.me/register-id',
+      returnIntent: 'profile',
+      reason: 'savings',
+    }));
+    assert.match(raw, /點數|折價券/);
+    assert.doesNotMatch(raw, /罐底序號才能/);
+  });
+});
+
+describe('訪客／缺店家／完整會員入口矩陣', () => {
+  it('缺店家會員取得自助補登按鈕，完成後返回原功能', () => {
+    const raw = JSON.stringify(buildRegisterGateMessages(undefined, {
+      mode: 'complete_store',
+      registerLiffUrl: 'https://liff.line.me/register-id',
+      returnIntent: 'refill',
+    }));
+    assert.match(raw, /補上合作店家/);
+    assert.match(raw, /return=%2Fliff%2Frefill/);
+    assert.doesNotMatch(raw, /聯絡原店|聯絡.*HQ|立刻開戶/);
+  });
+
+  it('完整會員維持會員中心，不再顯示註冊或補店家', () => {
+    const raw = JSON.stringify(buildMemberHubMessages({
+      customerName: 'Test 99',
+      customerCode: 'furmosa-0099',
+      pointsBalance: 13,
+      jarsDeposited: 3,
+      petName: '毛孩',
+      storeName: '好好寵物美容',
+      availableCouponCount: 0,
+    }, {
+      refillLiffUrl: 'https://liff.line.me/refill',
+    }));
+    assert.match(raw, /好好寵物美容/);
+    assert.match(raw, /線上預購換罐/);
+    assert.doesNotMatch(raw, /立刻開戶|補上合作店家/);
   });
 });
 
