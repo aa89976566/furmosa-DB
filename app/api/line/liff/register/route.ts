@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { registerOrUpdateLineCustomer } from '@/lib/line/liff-customer';
+import { LineCustomerInputError, registerOrUpdateLineCustomer } from '@/lib/line/liff-customer';
 import { runAfterReply } from '@/lib/line/defer';
 import { buildMainMenuMessages } from '@/lib/line/flex-menu';
 import { buildEnterCodePromptMessages } from '@/lib/line/flex-hubs';
@@ -91,7 +91,10 @@ export async function POST(req: Request) {
     );
     return response;
   } catch (e) {
-    const message = e instanceof Error ? e.message : '註冊失敗';
+    if (e instanceof Error && /IdToken expired/i.test(e.message)) {
+      return NextResponse.json({ error: 'IdToken expired.' }, { status: 401 });
+    }
+    const message = e instanceof LineCustomerInputError ? e.message : '無法完成會員登記，請重新登入或聯絡客服。';
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }

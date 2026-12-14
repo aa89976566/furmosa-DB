@@ -1,3 +1,4 @@
+import { currentOwnerWhere } from '@/lib/line/current-owner';
 import { prisma } from '@/lib/prisma';
 import { createCustomerRecord } from '@/lib/customers/create-customer';
 import { validatePetFieldsConsistency, type ParsedPetFields } from '@/lib/customers/pet-fields';
@@ -59,21 +60,17 @@ export async function completeMissingLineCustomerStore(input: {
   const store = (await listPartnerStoresFromDb()).find((item) => item.slug === requested);
   if (!store) throw new LineCustomerInputError('請選擇有效的換罐合作店家');
 
-  const result = await prisma.customer.updateMany({
-    where: {
-      id: customer.id,
-      storeId: null,
-      signupStore: null,
-    },
-    data: {
-      signupStore: store.slug,
-      storeId: store.slug,
-      storeName: store.name,
-    },
-  });
-  if (result.count !== 1) {
-    throw new LineCustomerInputError('合作店家資料已被更新，請重新載入會員資料');
-  }
+  await prisma.$transaction(async (tx) => {
+    const owner = await currentOwnerWhere(tx, customer.id, lineUserId);
+    if (!owner) throw new LineCustomerInputError('會員關聯已變更，請重新登入');
+    const result = await tx.customer.updateMany({
+      where: { ...owner, storeId: null, signupStore: null },
+      data: { signupStore: store.slug, storeId: store.slug, storeName: store.name },
+    });
+    if (result.count !== 1) {
+      throw new LineCustomerInputError('合作店家資料已被更新，請重新載入會員資料');
+    }
+  }, { isolationLevel: 'Serializable' });
   return { updated: true as const, storeName: store.name };
 }
 
@@ -91,7 +88,7 @@ export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
   validatePetFieldsConsistency(pet);
 
   const name = input.name.trim();
-  if (!name) throw new Error('請填寫您的稱呼');
+  if (!name) throw new LineCustomerInputError('請填寫您的稱呼');
 
   const phone = (input.phone ?? '').trim() || null;
 
@@ -99,24 +96,22 @@ export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
 
   if (existing) {
     await prisma.$transaction(async (tx) => {
-      await tx.customer.updateMany({
-        where: { lineUserId, id: { not: existing.id } },
-        data: { lineUserId: null, lineDisplay: null },
-      });
-      await tx.customer.update({
-        where: { id: existing.id },
+      const owner = await currentOwnerWhere(tx, existing.id, lineUserId);
+      if (!owner) throw new LineCustomerInputError('會員關聯已變更，請重新登入');
+      const changed = await tx.customer.updateMany({
+        where: owner,
         data: {
           name,
-          phone,
-          lineUserId,
+          phone: phone ?? undefined,
           lineDisplay: lineDisplay ?? existing.lineDisplay,
-          petSpecies: pet.petSpecies,
-          petSpeciesOther: pet.petSpecies === 'other' ? pet.petSpeciesOther : null,
-          petName: pet.petName,
+          petSpecies: pet.petSpecies ?? undefined,
+          petSpeciesOther: pet.petSpecies == null ? undefined : pet.petSpecies === 'other' ? pet.petSpeciesOther : null,
+          petName: pet.petName ?? undefined,
         },
       });
+      if (changed.count !== 1) throw new LineCustomerInputError('會員關聯已變更，請重新登入');
       await ensureJarExchangeService(tx, existing.id);
-    });
+    }, { isolationLevel: 'Serializable' });
 
     return {
       customerId: existing.id,

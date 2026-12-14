@@ -188,7 +188,7 @@ test('LINE registration route accepts legacy extras without reading their values
 
 test('existing LINE customer updates preserve retired profile fields', () => {
   const updateMatch = liffCustomerSource.match(
-    /await tx\.customer\.update\(\{[\s\S]*?data:\s*\{([\s\S]*?)\n\s*\},\n\s*\}\);/,
+    /const changed = await tx\.customer\.updateMany\(\{[\s\S]*?data:\s*\{([\s\S]*?)\n\s*\},\n\s*\}\);/,
   );
   assert.ok(updateMatch, 'could not locate existing customer update data');
   const updateData = updateMatch[1];
@@ -203,7 +203,10 @@ test('existing LINE customer updates preserve retired profile fields', () => {
     'repeat registration must not silently move an existing member to another store',
   );
 
-  for (const field of ['name', 'phone', 'lineUserId', 'lineDisplay', 'petSpecies', 'petSpeciesOther', 'petName']) {
+  assert.doesNotMatch(updateData, /lineUserId/);
+  assert.match(updateMatch[0], /where: owner/);
+  assert.doesNotMatch(liffCustomerSource, /lineUserId: null/);
+  for (const field of ['name', 'phone', 'lineDisplay', 'petSpecies', 'petSpeciesOther', 'petName']) {
     assert.match(updateData, new RegExp(`\\b${field}\\b`), `existing update lost ${field}`);
   }
 });

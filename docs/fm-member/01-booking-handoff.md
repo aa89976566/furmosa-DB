@@ -21,3 +21,10 @@ Node 24 隔離執行 booking-owner、customer-match、booking、member-chat-bind
 1. 優先查 lib/line/liff-customer.ts 的既有會員寫入。現有查後更新仍可能在並行換綁時清除其他人的 LINE 並復原舊綁定。改為交易內重查唯一持有人及有條件更新，補身分過期與合法重試。公開錯誤不得顯示內部訊息。
 2. 核對 lib/line/register-from-chat.ts、lib/customers/create-customer.ts 與 HQ app/(main)/customers/actions.ts 表單直寫欄位。保留一般資料修改，不可因缺值清空原綁定。
 3. 核對換罐 lib/refill/auth-customer.ts 與會員卡的舊 session、訪客預約及已綁電話格式，驗證拒絕時不建立錯誤會員、不讀取點數或其他人資料。不可自動合併。
+
+## 12/14 接續｜LIFF 既有會員寫入
+
+已完成上述第一項的既有會員資料與補店家寫入。兩條路徑在 Serializable 交易中重查唯一持有人，條件更新核對主鍵與 LINE，禁止改綁或清除別人帳號。註冊錯誤改為安全訊息，保留登入逾期提示。原有可選資料在未填時保留。
+
+Node 24 隔離執行七份會員、預約及聊天測試共 42 過，含 current-owner 及 liff-register-minimal-fields。另以模擬依賴直接呼叫兩個入口，測試登入逾期、六次持有人衝突、兩次條件更新落空、三次合法呼叫。沒有正式讀寫或通知。未測真實 DB 並行、完整 CI、新會員並行建檔、舊 session 撤銷及會員卡查詢競態。合法重試需另測換罐服務本身冪等。
+下次會員工作先接 HQ 編輯與聊天開戶，檢查 app/(main)/customers/actions.ts 直接接受 LINE 欄位及缺值清空。跨線另讀 feat/fm-member-weekly-plan 分支 W1 最新交接；不要重建已完成項。
