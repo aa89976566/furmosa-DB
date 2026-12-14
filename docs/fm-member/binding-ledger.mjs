@@ -112,5 +112,12 @@ function open(shop, seed, prior, receipts, history, complete) {
       .map(b=>({...b,status:'active'}));
     return reviewOwner({session, bindings, order, evidence});
   }
-  return {apply, close, checkOrder, audit:()=>structuredClone(history)};
+  // Server-only check. Explicit null denotes an unlinked, known HQ record.
+  function matches(expected) {
+    const row=members.get(expected?.member);
+    return !closed && !!row && expected.shop===shop &&
+      expected.customer===row.customer && expected.generation===row.generation &&
+      expected.subject===row.subject;
+  }
+  return {apply, close, checkOrder, matches, audit:()=>structuredClone(history)};
 }
