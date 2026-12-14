@@ -4,7 +4,7 @@ import { weeklyFlex } from './weekly-native';
 
 type Run = ReturnType<typeof simulateWeeklyCart>;
 type Side = 'regular' | 'weekly';
-type Mode = Side | 'both';
+type Mode = Side | 'both' | 'empty';
 type Snapshot = {verified:boolean; ownerKey:string; revision:string};
 type Pair = Record<Side,Run> & {
   ownerKey:string;
@@ -44,7 +44,7 @@ function dispatch({ownerKey,regular,weekly,current}:Session,seen:Map<string,stri
   function snapshot() {
     const state=current();
     if (!active() || state?.verified!==true || state.ownerKey!==ownerKey ||
-        !valid(state.revision) || !['regular','weekly','both'].includes(state.mode)) return null;
+        !valid(state.revision) || !['regular','weekly','both','empty'].includes(state.mode)) return null;
     return {mode:state.mode,version:JSON.stringify([state.mode,state.revision])};
   }
   function issue(side:Side,data:string,version:string) {
@@ -61,6 +61,17 @@ function dispatch({ownerKey,regular,weekly,current}:Session,seen:Map<string,stri
       body:box([{...line(title,'lg'),weight:'bold'},line('兩台購物車分開保留，商品不會自動合併。')]),
       footer:box([button(verb+'一般購物車',issue('regular',data,version)),
         button(verb+'優惠購物車',issue('weekly',data,version),true),button('繼續逛街','jd=shop_browse')])}};
+  }
+  // Only use this BEFORE invoking a cart. A fresh event may re-read the
+  // selected cart, never replay an add, edit, confirmation or checkout.
+  function priceUnavailable(side:Side,version:string) {
+    const {box,line,button}=weeklyFlex;
+    const altText='目前無法確認商品價格，購物車未變更。';
+    return {type:'flex' as const,altText,contents:{type:'bubble',
+      body:box([line(altText)]),footer:box([
+        button('重新查看購物車',issue(side,view,version),true),
+        button('繼續逛街','jd=shop_browse'),
+      ])}};
   }
   return async (input:{type:'text'|'postback';value:string},ctx:Context)=>{
     const {eventId}=ctx;
@@ -93,17 +104,43 @@ function dispatch({ownerKey,regular,weekly,current}:Session,seen:Map<string,stri
         screen++;
         return menu(data,version);
       }
-      command={side:mode,data,revision:version};
+      // Only a valid explicit add may start a new cart. Weekly adds already
+      // have their own route above. Never revive the last selection.
+      command={side:mode==='empty'?'regular':mode,data,revision:version};
     }
     controls.clear();
     const ticket=++screen;
-    const check=await ctx.reload();
-    if (ticket!==screen || version!==snapshot()?.version || !Number.isSafeInteger(check.now)) return stale();
     const {side,data}=command;
+    if (mode==='empty' && data===view) return weeklyCartFlex({kind:'empty'});
+    let check:Awaited<ReturnType<Context['reload']>> | null;
+    try {
+      check=await ctx.reload();
+    } catch {
+      check=null;
+    }
+    if (ticket!==screen || version!==snapshot()?.version) return stale();
+    if (!check || !Number.isSafeInteger(check.now) || check.now<0) {
+      return priceUnavailable(side,version);
+    }
     const run=side==='regular'?regular:weekly;
-    const result=run({ownerKey,eventId,data},check);
-    const next=snapshot();
+    let result:ReturnType<Run>, next:ReturnType<typeof snapshot>;
+    try {
+      result=run({ownerKey,eventId,data},check);
+      next=snapshot();
+    } catch {
+      // The write may have committed. Keep the receipt; never reissue the command.
+      const {box,line,button}=weeklyFlex;
+      const altText='暫時無法確認購物車狀態，請先查看購物車，勿重複操作。';
+      return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
+        footer:box([button('查看購物車',view,true),button('聯繫客服','jd=shop_support')])}};
+    }
     if (!next) return stale();
+    if (result.kind==='removed' && next.mode==='empty') {
+      const {box,line,button}=weeklyFlex;
+      const altText='已移除商品，購物車目前沒有商品。';
+      return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
+        footer:box([button('本週優惠','jd=shop_weekly',true),button('繼續逛街','jd=shop_browse')])}};
+    }
     // The trusted adapter updates the mode synchronously with an accepted add.
     // Never suggest retrying an already committed add on an inconsistent readback.
     if (next.mode!=='both' && next.mode!==side && result.kind==='cart') {

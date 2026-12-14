@@ -26,7 +26,7 @@ function setup() {
   const sale = 'jd=weekly_add&rev='+snapshot[2]!.revision+'&product=5&variant=51';
   assert.equal(regular({ownerKey,eventId:'seed1',data:add},check).kind,'cart');
   assert.equal(weekly({ownerKey,eventId:'seed2',data:sale},check).kind,'cart');
-  const auth = {ownerKey,verified:true,revision:'private-pair-1',mode:'both' as 'both'|'regular'|'weekly'};
+  const auth = {ownerKey,verified:true,revision:'private-pair-1',mode:'both' as 'both'|'regular'|'weekly'|'empty'};
   const startSession=createCartSessions();
   const login=()=>startSession({ownerKey,regular,weekly,current:()=>auth});
   const switchCart = login();
@@ -299,3 +299,210 @@ it('keeps a verified open card lookup separate from both carts',async()=>{
   assert.doesNotMatch(pending,/NT\$|查看一般購物車/);
   assert.match(await send(key(pending,'查看新購物車')),/查看優惠購物車/);
 });
+
+async function emptyPair(){
+  const f=setup();
+  const {auth,ctx,regular,weekly,open,send}=f;
+  const previous=await open(normal);
+  await send(key(previous,'移除'));
+  auth.mode='weekly';auth.revision='private-only-sale';
+  const last=await send(view);
+  type Run=typeof regular;
+  const calls:string[]=[];
+  function adapter(side:'regular'|'weekly',run:Run):Run {
+    return (event,prices)=>{
+      calls.push(side);
+      const result=run(event,prices);
+      if(result.kind==='removed'){
+        auth.mode='empty';auth.revision='private-empty';
+      } else if(result.kind==='cart' && auth.mode==='empty'){
+        auth.mode=side;auth.revision='private-rebuilt';
+      }
+      return result;
+    };
+  }
+  // Process the last removal through the same session that issued its key.
+  await send(key(last,'移除'));
+  auth.mode='empty';auth.revision='private-empty';
+  ctx.switchCart=createCartSessions()({ownerKey,current:()=>auth,
+    regular:adapter('regular',regular),weekly:adapter('weekly',weekly)});
+  return {...f,previous,last,calls};
+}
+it('shows verified empty carts without a price lookup or checkout',async()=>{
+  const {send,ctx,calls}=await emptyPair();
+  let reads=0;
+  ctx.reload=async()=>{reads++;throw Error('private-prices')};
+  for(const data of [view,'購物車','jd=shop_checkout','jd=weekly_qty&v=1&variant=51&from=1&to=2']){
+    const card=await send(data);
+    assert.match(card,/購物車目前沒有商品/);
+    assert.match(card,/本週優惠/);assert.match(card,/繼續逛街/);
+    assert.doesNotMatch(card,/NT\$|結帳|付款|切換購物車|重新確認/);
+  }
+  assert.equal(reads,0);assert.deepEqual(calls,[]);
+});
+for(const side of ['regular','weekly'] as const) {
+  it('rebuilds '+side+' only on an explicit add, ignores old edits and duplicate delivery',async()=>{
+    const {send,auth,calls,previous,last,sale}=await emptyPair();
+    for(const card of [previous,last]){
+      for(const label of ['＋','移除','核對結帳商品']) assert.match(await send(key(card,label)),/重新確認/);
+    }
+    assert.deepEqual(calls,[]);
+    const data=side==='regular'?add:sale;
+    const cart=await send(data,'rebuild');
+    assert.match(cart,side==='regular'?/一般購物車｜確認商品與數量/:/優惠購物車｜確認商品與數量/);
+    assert.equal(auth.mode,side);
+    assert.match(await send(data,'rebuild'),/已處理/);
+    assert.deepEqual(calls,[side]);
+    const removed=await send(key(cart,'移除'),'last-remove');
+    assert.match(removed,/已移除/);assert.match(removed,/購物車目前沒有商品/);
+    assert.doesNotMatch(removed,/切換購物車|結帳/);
+    assert.match(await send(key(cart,'移除'),'last-remove'),/已處理/);
+    assert.match(await send(key(cart,'＋')),/重新確認/);
+    assert.equal(auth.mode,'empty');
+    assert.match(await send(view),/購物車目前沒有商品/);
+    assert.deepEqual(calls,[side,side]);
+  });
+}
+it('does not treat absent ownership or unknown modes as empty carts',async()=>{
+  const {send,auth}=await emptyPair();
+  auth.verified=false;
+  assert.doesNotMatch(await send(view),/目前沒有商品/);
+  auth.verified=true;
+  Object.assign(auth,{mode:'unknown'});
+  assert.match(await send(view),/重新確認/);
+});
+it('still gives precedence to original pending payments when neither cart has items',async()=>{
+  const {ctx,send,calls}=await emptyPair();
+  ctx.pending=async()=>{throw Error('private-error')};
+  assert.match(await send('繼續結帳'),/暫時無法查詢訂單/);
+  assert.match(await send(view),/購物車目前沒有商品/);
+  assert.deepEqual(calls,[]);
+});
+it('does not replay a failed first add after prices recover',async()=>{
+  const {ctx,send,calls}=await emptyPair();
+  const reload=ctx.reload;
+  ctx.reload=async()=>{throw Error('private-price')};
+  const failure=await send(add,'failed-add');
+  assert.match(failure,/無法確認商品價格/);
+  assert.match(failure,/未變更/);
+  assert.doesNotMatch(failure,/jd=shop_add|jd=weekly_add|NT\$/);
+  ctx.reload=reload;
+  assert.match(await send(add,'failed-add'),/已處理/);
+  assert.match(await send(key(failure,'重新查看購物車')),/購物車目前沒有商品/);
+  assert.deepEqual(calls,[]);
+  assert.match(await send(add,'fresh-add'),/商品小計 NT\$80"/);
+});
+for(const action of ['＋','移除','核對結帳商品']) {
+  it('price failure offers only a read, without retrying '+action,async()=>{
+    const {send,open,ctx}=setup();
+    const original=key(await open(normal),action);
+    const reload=ctx.reload;
+    ctx.reload=async()=>{throw Error('private-price')};
+    const failed=await send(original,'failed');
+    assert.match(failed,/無法確認商品價格/);
+    const retry=key(failed,'重新查看購物車');
+    ctx.reload=reload;
+    const card=await send(retry,'refresh');
+    assert.match(card,/一般購物車｜確認商品與數量/);
+    assert.match(card,/商品小計 NT\$80"/);
+    assert.match(await send(retry,'refresh'),/已處理/);
+    assert.match(await send(retry),/重新確認/);
+    assert.match(await send(original),/重新確認/);
+    assert.match(await open(offers),/商品小計 NT\$112.50/);
+  });
+}
+it('a price failure retry cannot cross versions or logins',async()=>{
+  for(const change of ['version','login']){
+    const {send,ctx,auth,open,login}=setup();
+    const plus=key(await open(normal),'＋');
+    let calls=0;
+    ctx.reload=async()=>{calls++;throw Error('private-price')};
+    const retry=key(await send(plus),'重新查看購物車');
+    if(change==='version') auth.revision='private-new';
+    else ctx.switchCart=login();
+    assert.match(await send(retry),/重新確認/);
+    assert.equal(calls,1);
+  }
+});
+it('no retry for a lookup that loses its verified owner during failure',async()=>{
+  const {send,ctx,auth,open}=setup();
+  const plus=key(await open(normal),'＋');
+  ctx.reload=async()=>{auth.verified=false;throw Error('private-price')};
+  const reply=await send(plus);
+  assert.doesNotMatch(reply,/重新查看購物車|NT\$|weekly_switch/);
+  assert.match(reply,/重新確認/);
+});
+
+it('loses a first-add retry when the empty pair has been replaced',async()=>{
+  const {send,ctx,auth,calls,sale}=await emptyPair();
+  const reload=ctx.reload;
+  ctx.reload=async()=>{throw Error('private')};
+  const retry=key(await send(sale),'重新查看購物車');
+  ctx.reload=reload;
+  auth.revision='private-empty-new';
+  assert.match(await send(retry),/重新確認/);
+  assert.deepEqual(calls,[]);
+});
+it('a failed lookup with an outdated ticket cannot replace newer controls',async()=>{
+  const {send,ctx,open}=setup();
+  const edit=key(await open(normal),'＋');
+  let reject!:(reason:Error)=>void;
+  const reload=ctx.reload;
+  ctx.reload=()=>new Promise((_,fail)=>{reject=fail});
+  const late=send(edit);
+  ctx.reload=reload;
+  const cart=await open(offers);
+  reject(new Error('private-network'));
+  assert.doesNotMatch(await late,/重新查看購物車|NT\$|weekly_switch/);
+  assert.match(await send(key(cart,'＋')),/商品小計 NT\$225/);
+});
+it('an invalid price timestamp cannot create a cart or mutate it on retry',async()=>{
+  const {ctx,send,check,calls,sale}=await emptyPair();
+  ctx.reload=async()=>({...check,now:-1});
+  const card=await send(sale);
+  assert.match(card,/未變更/);
+  assert.match(await send(key(card,'重新查看購物車')),/購物車目前沒有商品/);
+  assert.deepEqual(calls,[]);
+});
+it('a first add interrupted by a cart change does not write to the new selection',async()=>{
+  const {send,ctx,auth,check,calls}=await emptyPair();
+  ctx.reload=async()=>{auth.revision='private-updated';auth.mode='weekly';return check};
+  assert.match(await send(add),/重新確認/);
+  assert.deepEqual(calls,[]);
+});
+it('unverified price readback after an accepted add never claims nothing changed',async()=>{
+  const {ctx,send,auth,regular,weekly,sale}=setup();
+  auth.mode='regular';
+  ctx.switchCart=createCartSessions()({ownerKey,regular,current:()=>auth,weekly:(e,c)=>{
+    const result=weekly(e,c);auth.verified=false;return result;
+  }});
+  const card=await send(sale);
+  assert.doesNotMatch(card,/未變更|重新查看購物車|NT\$/);
+});
+
+for (const stage of ['write','readback']) {
+  it('acknowledgement lost at '+stage+' never encourages a repeated add',async()=>{
+    const {send,ctx,regular,weekly,auth,open}=setup();
+    let uncertain=false, writes=0;
+    ctx.switchCart=createCartSessions()({ownerKey,weekly,current:()=>{
+      if(uncertain && stage==='readback') throw Error('private-readback');
+      return auth;
+    },regular:(e,check)=>{
+      const result=regular(e,check);
+      if(e.data===add){
+        writes++;
+        uncertain=true;
+        if(stage==='write') throw Error('private-timeout');
+      }
+      return result;
+    }});
+    const choice=key(await send(add),'加入一般購物車');
+    const unknown=await send(choice,'uncertain');
+    assert.match(unknown,/勿重複操作/);
+    assert.doesNotMatch(unknown,/未變更|無法確認商品價格|NT\$|weekly_switch/);
+    uncertain=false;
+    assert.match(await send(choice,'uncertain'),/已處理/);
+    assert.match(await open(normal),/商品小計 NT\$160/);
+    assert.equal(writes,1);
+  });
+}
