@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { getCurrentUser } from '@/lib/auth';
 import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import { labels, moves, stage, nextStage, lineKey, purchaseInfo } from '@/lib/orders/purchase-progress';
-import { Button } from '@/components/ui/button';
+import { PurchaseButtons } from './purchase-buttons';
 
 const entityType = 'hq_purchase_progress';
 const eligible: Prisma.OrderWhereInput = {
@@ -26,12 +26,11 @@ async function manager() {
   return prisma.user.findFirst({ where: { id: session.userId, role: 'admin' }, select: { id: true } });
 }
 
-async function change(itemId: string, key: string, revision: string, orderId: string, form: FormData) {
+async function change(itemId: string, key: string, revision: string, orderId: string, next: string) {
   'use server';
   const user = await manager();
   if (!user) throw new Error('需要 HQ 管理員權限');
-  const next = form.get('next');
-  await prisma.$transaction(async tx => {
+  const saved = await prisma.$transaction(async tx => {
     const item = await tx.shipmentItem.findFirst({
       where: { ...pending, id: itemId }, select: {
         id: true, productId: true, variantKey: true, quantity: true, shipment: { select: { orderId: true } },
@@ -44,14 +43,16 @@ async function change(itemId: string, key: string, revision: string, orderId: st
     if (!to) return;
     // One successor per revision, including double clicks from different tabs.
     const id = createHash('sha256').update(entityType + key + revision).digest('hex');
-    await tx.statusAuditLog.createMany({ skipDuplicates: true, data: [{
+    const inserted = await tx.statusAuditLog.createMany({ skipDuplicates: true, data: [{
       id, entityType, entityId: key, actorId: user.id, actorType: 'admin',
       previousStatus: from, newStatus: to, metadataJson: JSON.stringify({ orderId, itemId }),
     }] });
+    return inserted.count === 1;
   }, { isolationLevel: 'Serializable' });
   revalidatePath('/dashboard');
   revalidatePath('/shipments');
   revalidatePath('/orders/' + orderId);
+  return Boolean(saved);
 }
 
 export async function PurchaseWork({ orderIds, today = false }: { orderIds?: string[]; today?: boolean }) {
@@ -93,7 +94,7 @@ export async function PurchaseWork({ orderIds, today = false }: { orderIds?: str
     }) : [];
     if (!lines.length && !missing.length) return null;
     const open = lines.filter(l => !l.closed);
-    return <details className="my-3 rounded-xl border bg-card p-4" open={Boolean(orderIds?.length === 1)}>
+    return <details className="my-3 rounded-xl border bg-card p-4" open={Boolean(orderIds?.length === 1 || today && lines.length <= 5)}>
       <summary className="cursor-pointer font-semibold">採購追蹤 · 待處理 {open.length} 項 · 缺商品直連 {open.filter(l => !l.info.url).length} 項{missing.length ? ' · 待核對商品 ' + missing.length + ' 單' : ''}</summary>
       <p className="mt-2 text-sm text-muted-foreground">已付款的 Shopify 待出貨品項。先確認庫存及既有採購單，進度標記不會下單或入庫。</p>
       {missing.map(o => <Link className="block py-2 underline" key={o.id} href={'/orders/' + o.id}>{o.externalOrderName || o.orderNumber} · 核對待審商品對應</Link>)}
@@ -111,11 +112,10 @@ export async function PurchaseWork({ orderIds, today = false }: { orderIds?: str
             {info.contact && <a className="underline" href={info.contact} target="_blank" rel="noopener noreferrer">供應商連結 ↗</a>}
             <Link className="underline" href={'/products/' + item.productId}>{info.url ? '核對商品' : '補貨源'}</Link>
           </div>
-          <form action={change.bind(null, item.id, key, revision, order.id)} className="flex flex-wrap gap-2">
-            {moves[state].map(to => <Button key={to} type="submit" name="next" value={to} variant="outline" size="sm">
-              {state === 'bought' && to === 'needed' || state === 'received' || state === 'skip' ? '退回' : '標記'}{labels[to]}
-            </Button>)}
-          </form>
+          <PurchaseButtons saveAction={change.bind(null, item.id, key, revision, order.id)}
+            options={moves[state].map(to => ({
+              value: to, label: (state === 'bought' && to === 'needed' || state === 'received' || state === 'skip' ? '退回' : '標記') + labels[to],
+            }))} />
         </li>)}</ul>
     </details>;
   } catch {
