@@ -1,0 +1,189 @@
+--- a/app/api/refill/orders/route.ts
++++ b/app/api/refill/orders/route.ts
+@@ -1,7 +1,9 @@
+ import { NextResponse } from 'next/server';
+ import { requireRefillCustomer } from '@/lib/refill/auth-customer';
+ import { createRefillOrder, getRefillOrderForCustomer } from '@/lib/refill/service';
+-import { toRefillHttp } from '@/lib/refill/errors';
++import { currentOwnerWhere } from '@/lib/line/current-owner';
++import { prisma } from '@/lib/prisma';
++import { RefillError, toRefillHttp } from '@/lib/refill/errors';
+ 
+ export const dynamic = 'force-dynamic';
+ 
+@@ -23,12 +25,16 @@
+     const customer = await requireRefillCustomer(body.idToken ?? '');
+     const { order, reused } = await createRefillOrder({
+       customerId: customer.customerId,
++      lineUserId: customer.lineUserId,
+       requestedFlavourId: body.requestedFlavourId,
+       requestedOrderType: body.requestedOrderType,
+       clientAmount: body.amount,
+       idempotencyKey: body.idempotencyKey,
+     });
+     const detail = await getRefillOrderForCustomer(order.id, customer.customerId);
++    if (!await currentOwnerWhere(prisma, customer.customerId, customer.lineUserId)) {
++      throw new RefillError('會員關聯已變更，請重新登入 LINE', 'LINE_BINDING_CHANGED', 401);
++    }
+     return NextResponse.json({ order: detail, reused }, { status: reused ? 200 : 201 });
+   } catch (e) {
+     const { status, body } = toRefillHttp(e);
+--- a/lib/refill/service.ts
++++ b/lib/refill/service.ts
+@@ -7,6 +7,9 @@
+   type RefillOrderType,
+   type RefillOrderStatus,
+ } from '@/lib/refill/constants';
++import {
++  isRefillKeyRace, lockCreateOwner, refillRequestConflict, rethrowCreateConflict, reuseRefill,
++} from '@/lib/refill/create-owner';
+ import { RefillError } from '@/lib/refill/errors';
+ import { writeRefillAudit } from '@/lib/refill/audit';
+ import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
+@@ -421,67 +424,71 @@
+ 
+ export async function createRefillOrder(input: {
+   customerId: string;
++  lineUserId: string;
+   requestedFlavourId: string;
+   requestedOrderType: RefillOrderType;
+   /** 前端傳入金額一律忽略 */
+   clientAmount?: number;
+   idempotencyKey?: string | null;
+ }) {
+-  const customer = await prisma.customer.findUnique({
+-    where: { id: input.customerId },
+-    select: {
+-      petName: true,
+-      signupStore: true,
+-      storeId: true,
+-      storeName: true,
+-    },
+-  });
+-  if (!customer) throw new RefillError('請先完成會員註冊。', 'NOT_REGISTERED', 404);
+-  if (!['first', 'exchange'].includes(input.requestedOrderType)) {
+-    throw new RefillError('請選擇第一次買罐或換罐。', 'ORDER_TYPE_REQUIRED', 400);
+-  }
+-  const merchantId = await resolveCustomerJarMerchantId(customer);
+-  if (!merchantId) {
+-    throw new RefillError('會員尚未綁定合作店家。', 'STORE_NOT_BOUND', 409);
+-  }
+-  const flavour = await prisma.refillFlavour.findFirst({
+-    where: {
+-      id: input.requestedFlavourId,
+-      isActive: true,
+-      name: { in: REFILL_INTRO_PRODUCTS.map((item) => item.name) },
+-    },
+-    select: { id: true, name: true },
+-  });
+-  if (!flavour) {
+-    throw new RefillError('請選擇目前可預購的換罐品項。', 'FLAVOUR_NOT_AVAILABLE', 400);
+-  }
+-
+-  const idem =
+-    input.idempotencyKey?.trim() ||
+-    `refill:${input.customerId}:${merchantId}:${flavour.id}:${Date.now()}`;
+-
+-  const existingByKey = await prisma.refillOrder.findUnique({
+-    where: { idempotencyKey: idem },
+-  });
+-  if (existingByKey) {
+-    return { order: existingByKey, reused: true as const };
++  if (input.idempotencyKey != null && typeof input.idempotencyKey !== 'string') {
++    refillRequestConflict();
+   }
++  let idem = input.idempotencyKey?.trim();
++  let originalMerchant: string | undefined;
++  const attempt = (recover: boolean) =>
++    prisma.$transaction(async (tx) => {
++      await lockCreateOwner(tx, input.customerId, input.lineUserId);
++      const customer = await tx.customer.findUnique({
++        where: { id: input.customerId },
++        select: {
++          petName: true,
++          signupStore: true,
++          storeId: true,
++          storeName: true,
++        },
++      });
++      if (!customer) throw new RefillError('請先完成會員註冊。', 'NOT_REGISTERED', 404);
++      if (!['first', 'exchange'].includes(input.requestedOrderType)) {
++        throw new RefillError('請選擇第一次買罐或換罐。', 'ORDER_TYPE_REQUIRED', 400);
++      }
++      const merchantId = await resolveCustomerJarMerchantId(customer, tx);
++      if (!merchantId) {
++        throw new RefillError('會員尚未綁定合作店家。', 'STORE_NOT_BOUND', 409);
++      }
++      const flavour = await tx.refillFlavour.findFirst({
++        where: {
++          id: input.requestedFlavourId,
++          isActive: true,
++          name: { in: REFILL_INTRO_PRODUCTS.map((item) => item.name) },
++        },
++        select: { id: true, name: true },
++      });
++      if (!flavour) {
++        throw new RefillError('請選擇目前可預購的換罐品項。', 'FLAVOUR_NOT_AVAILABLE', 400);
++      }
+ 
+-  const active = await prisma.refillOrder.findFirst({
+-    where: {
+-      customerId: input.customerId,
+-      merchantId,
+-      requestedFlavourId: flavour.id,
+-      orderType: input.requestedOrderType,
+-      status: { in: [...REFILL_ACTIVE_STATUSES] },
+-    },
+-  });
+-  if (active) {
+-    return { order: active, reused: true as const };
+-  }
++      if (recover && merchantId !== originalMerchant) refillRequestConflict();
++      originalMerchant = merchantId;
++      idem ||= `refill:${input.customerId}:${merchantId}:${flavour.id}:${Date.now()}`;
++      const intent = {
++        customerId: input.customerId,
++        merchantId,
++        requestedFlavourId: flavour.id,
++        orderType: input.requestedOrderType,
++      };
++      const existing = await tx.refillOrder.findUnique({ where: { idempotencyKey: idem } });
++      if (existing) return reuseRefill(existing, intent, idem);
++      // A retry only reads the exact winner. Never fall through to a second insert.
++      if (recover) refillRequestConflict();
++
++      const active = await tx.refillOrder.findMany({
++        where: { ...intent, status: { in: [...REFILL_ACTIVE_STATUSES] } },
++        take: 2,
++      });
++      if (active.length > 1) refillRequestConflict();
++      if (active.length === 1) return reuseRefill(active[0], intent);
+ 
+-  try {
+-    const order = await prisma.$transaction(async (tx) => {
+       const requestedAmounts = amountsForOrderType(input.requestedOrderType);
+       let created = await tx.refillOrder.create({
+         data: {
+@@ -546,14 +553,14 @@
+           clientAmountIgnored: input.clientAmount ?? null,
+         },
+       });
+-      return created;
+-    });
+-    return { order, reused: false as const };
+-  } catch (e) {
+-    // unique idempotency race
+-    const again = await prisma.refillOrder.findUnique({ where: { idempotencyKey: idem } });
+-    if (again) return { order: again, reused: true as const };
+-    throw e;
++      return { order: created, reused: false as const };
++    }, { isolationLevel: 'Serializable' });
++
++  try {
++    return await attempt(false);
++  } catch (error) {
++    if (!isRefillKeyRace(error)) rethrowCreateConflict(error);
++    return attempt(true).catch(rethrowCreateConflict);
+   }
+ }
+ 
