@@ -182,3 +182,15 @@ Node 24 隔離執行原 7 項與 lib/line/__tests__/weekly-sources.test.ts 新�
 - 重現方式為兩份隔離 checkout，會員版使用 36b5881c26e021d0771fe697b8db351be48e2484。在週優惠根目錄執行 `node docs/fm-member/check-pending-access.mjs ../member/docs/fm-member`。Node 24.24，weekly 模組與測試 tsc strict noEmit 通過。臨時解析器補相對匯入副檔名，weekly 加 storefront 114、跨分支 29、會員四組 97，共 240 過、0 敗、0 跳過。
 - 直接唯讀核對 Shopify active 126 款 286 規格、有效折扣 15。HQ ProductPriceTier 唯一 203、缺 83、重複 0。薇樂 2026/01/05 報價 33 條碼，SUISA 上架 17 規格現售均等於底價，排除。未重算完整選品或核准折價。
 - 未驗真實登入、跨節點一致性、手機顯示、正式 webhook 或付款。正式接入前須核對可信返回參照的簽發與撤銷、LINE 原生訂單和 Shopify 原單鍵對照、重新取得付款授權及交易內最新餘額。回復只撤銷本提交。下輪回 04 模擬新客與換罐舊客獨立驗證及重送防重，之後 W2 處理轉帳中與舊車切換。未改正式環境。
+
+## 2026/12/14 W2｜轉帳進度與新車並存
+
+接 W2 fe908bb、會員 41e5f12。DB main 6bff6da 與分支規則一致。主題 main 6f6e523 未取得根 AGENTS.md，#6、#11 未見 workflow。#763 7e41587 CI 通過，原價加入仍在。MIN-9 進行中，未介入。
+
+- 唯讀確認主線 shop-checkout.ts 的 transfer 是付款方式選擇。ASK_LAST5 回報會更新訂單備註，不能據此推定已入帳。本輪不讀顧客備註或末五碼，未修改 webhook、付款、核帳或 OMS。
+- weekly-pending.ts 沿用原核對卡，轉帳中只顯示進度、避免重複轉帳提示與客服。只在可信回報證據符合本人、綁定版本、原單、付款及時間時顯示待人工核帳。未給帳號、金額或付款連結。轉帳階段改變使先前卡片失效，既有 ready 卡摘要維持相容。
+- weekly-router.ts 在啟用本週優惠車並提供可信待付查詢的隔離路徑，將重試轉帳、分頁及查詢失敗重試限定於轉帳清單。舊轉帳按鈕找不到原單時不自動改開新車或別筆訂單。一般待付清單仍可選其他單。新車保留獨立金額，沒有重送付款。
+- weekly-pending.test.ts 首批新增 18 項先失敗，後續重現混合訂單重試、分頁及查詢錯誤後跳回全清單，共增 21 項。check-pending-access.mjs 再加 1 項查詢中換綁及舊卡重試。Node 24.24，weekly 模組與測試 tsc strict noEmit 通過。臨時解析器補相對匯入副檔名，weekly 加 storefront 共 135 過。node docs/fm-member/check-pending-access.mjs ../member/docs/fm-member 30 過，會員分支五個測試檔 137 過，合計 302 過、零敗零跳過。
+- 唯讀核對 Shopify active 126 款 286 規格、有效折扣 15，HQ ProductPriceTier 唯一 203、缺 83、重複 0。薇樂 2026/01/05 報價解析 33 條碼，SUISA 上架 17 規格現售等於底價，排除。未重算完整選品或核准折扣。
+- 僅隔離模擬。未接實際轉帳回報證據、未驗實機、真實並行或金流。正式串接前須確認回報證據來源、付款期限與人工核帳期限、card_open、末五碼回報冪等及不帶付款記錄的原單。未提供待付查詢或未啟用本週車的舊路徑不在本輪保護範圍。回復僅撤此提交。
+- 下輪回 03，重啟或回復後先拒絕舊授權，再驗證本人。04 後續補行銷撤銷、告知與刪除申請。W2 回來先處理 card_open 與舊車切換，勿變更正式付款。

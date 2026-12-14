@@ -27,8 +27,9 @@ function classify(input:Input, ownsCart:boolean) {
     p.getAll('category').some(c=>c.trim().toLowerCase() === 'weekly');
   if (actions.includes('weekly_pending') || actions.includes('weekly_refresh')) return 'pending';
   if (!weekly) {
+    if (ownsCart && actions.includes('shop_pay_transfer')) return 'transfer';
     if (ownsCart && actions.includes('shop_add')) return 'cart';
-    if (ownsCart && actions.some(a=>['shop_cart','shop_cart_qty','shop_checkout','shop_pay_transfer'].includes(a))) return 'view';
+    if (ownsCart && actions.some(a=>['shop_cart','shop_cart_qty','shop_checkout'].includes(a))) return 'view';
     return null;
   }
   if (input.value.length > 300 || new Set(p.keys()).size !== p.size) return 'reject';
@@ -44,12 +45,17 @@ export async function routeWeekly(input:Input, ctx:Context) {
   if (!route) return null;
   if (route === 'reject') return weeklyCartFlex({kind:'invalid'});
   try {
-    const resume = route === 'view' && ctx.weeklyCart && (input.type === 'text'
+    const resume = route === 'transfer' || (route === 'view' && ctx.weeklyCart && (input.type === 'text'
       ? checkoutConversationIntent(input.value) === 'resume'
-      : input.value === 'jd=shop_checkout' || input.value.startsWith('jd=shop_pay_transfer&'));
+      : input.value === 'jd=shop_checkout'));
     if (route === 'pending' || (resume && ctx.pending)) {
       if (!ctx.pending || input.value.length > 300) return weeklyCartFlex({kind:'stale'});
       const refresh = input.value === 'jd=weekly_refresh';
+      const transferRefresh = 'jd=weekly_refresh&scope=transfer';
+      const retryTransfer = input.type==='text' ? normalizeCheckoutText(input.value).startsWith('重試轉帳')
+        : input.value===transferRefresh;
+      const transferScope = route==='transfer' || retryTransfer || input.value.startsWith('jd=weekly_pending&transfers=');
+      const retryKey = transferScope ? transferRefresh : 'jd=weekly_refresh';
       const {box,line,button}=weeklyFlex;
       let state:PendingSnapshot|null;
       try {
@@ -58,27 +64,35 @@ export async function routeWeekly(input:Input, ctx:Context) {
       } catch {
         const altText='暫時無法查詢訂單，請稍後再試。';
         return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
-          footer:box([button('重新查看清單','jd=weekly_refresh',true),button('繼續逛街','jd=shop_browse')])}};
+          footer:box([button('重新查看清單',retryKey,true),button('繼續逛街','jd=shop_browse')])}};
       }
       if (!state || state.verified!==true || state.ownerKey!==ctx.ownerKey) {
         const altText='請重新驗證會員身分後再查看訂單。';
         return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
           footer:box([button('繼續逛街','jd=shop_browse')])}};
       }
-      const card = pendingPreview(state,ctx.ownerKey,
-        input.type==='text' || refresh ? 'resume' : input.value);
+      const target = retryTransfer ? 'jd=weekly_pending&transfers=1'
+        : input.type==='text' || refresh ? 'resume' : input.value;
+      const card = pendingPreview(state,ctx.ownerKey,target);
       if (card) return card;
+      // A stale transfer must never substitute the current cart or a different order.
+      if (transferScope || (resume && state.orders.some(o=>
+          o.payment.status==='transfer' || o.payment.transferReport!==undefined))) {
+        const altText='暫時無法確認原訂單，請勿重複轉帳。';
+        return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
+          footer:box([button('重新查看清單',retryKey,true),button('聯繫客服','jd=shop_support')])}};
+      }
       if (route === 'pending') {
         if (refresh) return weeklyCartFlex({kind:'stale'});
         const altText='這張卡片已失效，請重新查看清單。';
         return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
-          footer:box([button('重新查看清單','jd=weekly_refresh',true),button('查看新購物車','jd=shop_cart')])}};
+          footer:box([button('重新查看清單',retryKey,true),button('查看新購物車','jd=shop_cart')])}};
       }
     }
     const check = await ctx.reload();
     if (!Number.isSafeInteger(check.now)) return weeklyCartFlex({kind:'inactive'});
-    if (route === 'cart' || route === 'view') {
-      const data = route === 'view' ? 'jd=shop_cart' : input.value;
+    if (route === 'cart' || route === 'view' || route === 'transfer') {
+      const data = route === 'cart' ? input.value : 'jd=shop_cart';
       return weeklyCartFlex(ctx.run({data,ownerKey:ctx.ownerKey,eventId:ctx.eventId},check));
     }
     const result = previewWeeklyLine(route === 'list' ? {type:'text',value:'本週優惠'} : input,

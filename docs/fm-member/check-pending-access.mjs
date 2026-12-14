@@ -139,3 +139,23 @@ test('temporary lookup errors are retryable without switching to cart or reveali
   state.after=()=>{};
   assert.equal(choices(await send()).length,2);
 });
+
+test('transfer report stays private on mid-read rebind, including a later retry',async()=>{
+  const f=fixture(),{state,send}=f.login();
+  const row=state.rows[0].attempt;
+  row.payment.status='transfer';
+  row.payment.transferReport={verified:true,ownerKey:row.ownerKey,generation:row.generation,
+    paymentId:row.payment.id,orderId:row.id,receivedAt:8};
+  const menu=await send('jd=weekly_pending&transfers=1');
+  const keys=choices(menu);
+  assert.equal(keys.length,1);
+  assert.match(await send(keys[0]),/待人工核帳/);
+  state.after=()=>f.rebind();
+  for(const input of [keys[0],refresh,'jd=shop_pay_transfer&id='+row.payment.id]){
+    const reply=await send(input);
+    hidden(reply);
+    assert.doesNotMatch(reply,/核帳|已選擇轉帳|轉帳進度/);
+    assert.match(reply,/重新驗證會員身分/);
+  }
+  assert.equal(state.reads,3);
+});

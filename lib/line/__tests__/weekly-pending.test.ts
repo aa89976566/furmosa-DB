@@ -152,3 +152,140 @@ it('refreshes only on explicit request and rechecks authorization',async()=>{
   x.state.verified=false;
   assert.doesNotMatch(await x.send('jd=weekly_refresh'),/NT\$|weekly_pending|weekly_refresh/);
 });
+
+type Attempt=PendingSnapshot['orders'][number];
+function report(order:Attempt) {
+  return {verified:true,ownerKey:order.ownerKey,generation:order.generation,
+    orderId:order.id,paymentId:order.payment.id,receivedAt:95};
+}
+function transferring(reported=false) {
+  const x=setup(), order:Attempt=x.order;
+  order.payment.status='transfer';
+  if (reported) order.payment.transferReport=report(order);
+  return {...x,attempt:order};
+}
+const legacy='jd=shop_pay_transfer&id=private-payment';
+const safe=(json:string)=>assert.doesNotMatch(json,/NT\$|末五碼|銀行|轉帳帳號|尚未付款|已付款|weekly_checkout|weekly_add|shop_pay_transfer/);
+for(const command of ['重試轉帳','查看付款資訊','jd=shop_checkout',legacy]){
+  it('separates transfer selection from receipt and settlement via '+command,async()=>{
+    const x=transferring(),before=structuredClone(x.state);
+    const menu=await x.send(command);
+    safe(menu);
+    assert.match(menu,/查看轉帳進度/);
+    const [key]=picks(menu);
+    assert.ok(key);
+    const detail=await x.send(key);
+    safe(detail);
+    assert.match(detail,/已選擇銀行轉帳|已選擇轉帳/);
+    assert.match(detail,/請勿重複轉帳/);
+    assert.doesNotMatch(detail,/待人工核帳/);
+    assert.match(detail,/jd=shop_support/);
+    assert.equal(await x.send(key),detail);
+    assert.deepEqual(x.state,before);
+  });
+}
+it('invalidates earlier choices at each transfer stage and preserves the new cart',async()=>{
+  const x=setup(),order:Attempt=x.order;
+  const add=(await x.send('本週優惠')).match(/jd=weekly_add&[^"]+/)?.[0];
+  assert.ok(add);
+  await x.send(add);
+  const cart=await x.send('jd=shop_cart');
+  assert.match(cart,/商品小計 NT\$112\.50/);
+  const ready=await x.choice();
+  order.payment.status='transfer';
+  const stale=await x.send(ready);
+  safe(stale);
+  assert.match(stale,/weekly_refresh/);
+  const transfer=await x.choice('jd=weekly_refresh');
+  assert.notEqual(transfer,ready);
+  order.payment.transferReport=report(order);
+  assert.match(await x.send(transfer),/已失效/);
+  const reported=await x.choice('jd=weekly_refresh');
+  assert.notEqual(reported,transfer);
+  const details=await x.send(reported);
+  safe(details);
+  assert.match(details,/待人工核帳/);
+  assert.match(details,/請勿重複轉帳/);
+  order.status='paid';
+  assert.match(await x.send(reported),/已失效/);
+  assert.equal(await x.send('jd=shop_cart'),cart);
+});
+it('keeps the original transfer separate from other unpaid amounts after reordering',async()=>{
+  const x=many(),first:Attempt=x.rows[0];
+  first.payment.status='transfer';
+  first.payment.transferReport={...report(first),receivedAt:x.state.now};
+  const menu=await x.send('繼續結帳');
+  safe(menu);
+  const keys=picks(menu);
+  assert.equal(keys.length,2);
+  x.rows.reverse();
+  assert.match(await x.send(keys[0]),/NT\$510/);
+  assert.match(await x.send(keys[1]),/待人工核帳/);
+  assert.deepEqual(picks(await x.send(legacy+'-0')),[keys[1]]);
+});
+for (const [name,change] of Object.entries({
+  owner:{ownerKey:'other'},order:{orderId:'other'},payment:{paymentId:'other'},
+  generation:{generation:'6'},unverified:{verified:false},future:{receivedAt:101},
+  invalid:{receivedAt:-1}
+})){
+  it('never treats mismatched report evidence as received — '+name,async()=>{
+    const x=transferring(true);
+    Object.assign(x.attempt.payment.transferReport!,change);
+    const json=await x.send(legacy);
+    safe(json);
+    assert.match(json,/重新查看清單/);
+    assert.doesNotMatch(json,/待人工核帳|沒有商品|weekly_pending/);
+  });
+}
+it('a ready attempt with a report cannot offer an unpaid amount',async()=>{
+  const x=transferring(true);
+  x.pay.status='ready';
+  const json=await x.send('重試轉帳');
+  safe(json);
+  assert.equal(picks(json).length,0);
+});
+for(const entry of [legacy+'&id=other','jd=shop_pay_transfer&id=old','jd=shop_pay_transfer','重試轉帳']){
+  it('does not fall through to the current cart on expired or invalid transfer — '+entry,async()=>{
+    const x=transferring();
+    x.state.now=x.pay.expiresAt;
+    let reads=0;
+    x.ctx.reload=async()=>{reads++;throw Error('unexpected new cart')};
+    const json=await x.send(entry);
+    safe(json);
+    assert.match(json,/重新查看清單/);
+    assert.equal(reads,0);
+  });
+}
+it('transfer retry never selects an unrelated ready order when the transfer expired',async()=>{
+  const x=many();
+  x.rows[0].payment.status='transfer';
+  x.rows[0].payment.expiresAt=x.state.now;
+  const json=await x.send('重試轉帳！');
+  assert.equal(picks(json).length,0);
+  assert.match(json,/請勿重複轉帳/);
+  assert.equal(picks(await x.send('繼續結帳')).length,1);
+});
+it('transfer-only paging keeps unrelated orders out and labels compact',async()=>{
+  const x=many(7);
+  for(const row of x.rows.slice(0,5)) row.payment.status='transfer';
+  const page=await x.send('重試轉帳');
+  assert.match(page,/jd=weekly_pending&transfers=2/);
+  const last=await x.send('jd=weekly_pending&transfers=2');
+  assert.equal(new Set([...picks(page),...picks(last)]).size,5);
+  assert.doesNotMatch(page+last,/查看待付款訂單/);
+  for(const label of (page+last).matchAll(/"label":"([^"]+)"/g)) assert.ok(label[1].length<=20);
+  x.rows[0].status='paid';
+  assert.equal(picks(await x.send('jd=weekly_pending&transfers=2')).length,0);
+});
+it('keeps the retry button transfer-only even after a lookup error',async()=>{
+  const x=many(),pending=x.ctx.pending;
+  x.rows[0].payment.status='transfer';
+  x.ctx.pending=async()=>{throw Error('mock')};
+  const first=await x.send('重試轉帳');
+  assert.match(first,/jd=weekly_refresh&scope=transfer/);
+  x.ctx.pending=pending;
+  x.rows[0].status='paid';
+  const retry=await x.send('jd=weekly_refresh&scope=transfer');
+  assert.match(retry,/jd=weekly_refresh&scope=transfer/);
+  assert.doesNotMatch(retry,/jd=weekly_refresh"|查看待付款訂單|weekly_pending/);
+});
