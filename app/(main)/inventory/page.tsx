@@ -1,3 +1,4 @@
+import { OperationTabs } from '@/components/layout/operation-tabs';
 import Link from 'next/link';
 import { SectionCard } from '@/components/shared/section-card';
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from '@/components/ui/table';
@@ -66,6 +67,7 @@ export default async function InventoryPage(props: {
     const alerts = [...signatures.values()].filter(group => group.length > 1).map(group => ({ id: group[0].id, title: `${group[0].vendor?.name ?? '未指定廠商'}：${group.length} 筆採購內容相同`, detail: '請核對是否重複下單，勿直接重複入庫' }));
     for (const order of pendingOrders) if (/需沖銷|提前入庫|不得重複入庫/.test(order.note ?? '')) alerts.push({ id: order.id, title: `${order.orderNumber} 備註需核對`, detail: '原單註記入庫異常，收貨前請先核對' });
     return <div className="mx-auto w-full max-w-[1600px] p-4 sm:p-6">
+      {!query.view && <div className="mb-4"><OperationTabs section="inventory" active="庫存總覽" /></div>}
       {visibleVariants.length > 0 ? <div className="mb-6"><SectionCard title="香氣庫存" description="同香氣共用數量，各商品列不可相加；查看商品可核對異動紀錄">
         <div className="overflow-x-auto"><Table aria-label="香氣庫存總覽">
           <TableHeader><TableRow><TableHead>商品</TableHead><TableHead>香氣</TableHead><TableHead>倉庫</TableHead><TableHead className="text-right">數量</TableHead></TableRow></TableHeader>

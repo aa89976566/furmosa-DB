@@ -1,3 +1,5 @@
+import { navGroups } from '@/lib/nav';
+import { OperationTabs } from '@/components/layout/operation-tabs';
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { prisma } from '@/lib/prisma';
@@ -95,6 +97,13 @@ export default async function CustomersPage(
           </Button>
         }
       />
+      <OperationTabs section="customers" active="客戶總覽" />
+      <nav aria-label="換罐計畫" className="mx-4 mt-4 flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3 text-sm sm:mx-6">
+        <strong className="mr-2">換罐計畫</strong>
+        {navGroups.flatMap(group => group.items).filter(item => item.href.startsWith('/jar-exchange/')).map(item => (
+          <Link key={item.href} href={item.href} prefetch={false} className="rounded-lg bg-muted px-3 py-2 hover:bg-amber-100 hover:text-black">{item.label}</Link>
+        ))}
+      </nav>
       <div className="space-y-4 p-6">
         <nav aria-label="客戶分類" className="overflow-x-auto pb-1">
           <div className="inline-flex min-w-full gap-1 rounded-xl border border-border/70 bg-card p-1.5 sm:min-w-0">

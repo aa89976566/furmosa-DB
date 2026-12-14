@@ -1,5 +1,23 @@
 import Link from 'next/link';
 const tabs = {
+  inventory: [
+    ['庫存總覽', '/inventory'],
+    ['今日製作', '/dashboard?view=operations#production-demand'],
+    ['採購進貨', '/inventory/purchases'],
+    ['補貨申請', '/restock-requests'],
+    ['庫存紀錄', '/inventory/transactions'],
+  ],
+  finance: [
+    ['營運數據', '/dashboard?view=insights'],
+    ['結算紀錄', '/settlements'],
+    ['店家核銷報表', '/admin/store-report'],
+  ],
+  customers: [
+    ['客戶總覽', '/customers'],
+    ['訂閱合約', '/subscriptions'],
+    ['訂閱方案', '/subscriptions/plans'],
+    ['雞霸活動', '/campaigns/jiba-two-piece'],
+  ],
   products: [
     ['全部商品', '/products'],
     ['商品健檢', '/products/health'],
@@ -7,7 +25,7 @@ const tabs = {
     ['供應商', '/vendors'],
   ],
   orders: [
-    ['全部訂單', '/orders'],
+    ['全部訂單', '/orders?work=all'],
     ['待審核', '/reviews'],
     ['出貨中心', '/shipments?status=pending'],
     ['訂閱出貨', '/subscriptions/shipments'],
