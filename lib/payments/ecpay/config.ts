@@ -55,10 +55,11 @@ export function getPreviewEcpayRelayUrl(): string | null {
     : null;
 }
 
-export function isEcpayCheckoutAllowed(): boolean {
+export function isEcpayCheckoutAllowed({ allowPreviewStage = true } = {}): boolean {
   const appEnv = readEnv('APP_ENV');
   const deploymentEnv = readEnv('VERCEL_ENV');
   if (appEnv === 'preview' && deploymentEnv === 'preview') {
+    if (!allowPreviewStage) return false;
     const branchHost = readEnv('VERCEL_BRANCH_URL');
     if (!branchHost || !/^[a-z0-9-]+\.vercel\.app$/.test(branchHost)) return false;
     const origin = `https://${branchHost}`;

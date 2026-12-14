@@ -145,7 +145,7 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
     let draft = command.action === 'check' ? reviewDraft(command.draft) : reviewDraft(saved.draft);
     if (command.sourceOnly) {
       const override = quickApprove ? reviewDraft(saved.sourceHash === command.sourceHash ? saved.draft : undefined) : command.action === 'check' ? reviewDraft(command.draft) : reviewDraft(saved.draft);
-      draft = mergeShopifyFulfillmentDraft(shopifySourceDraft(snapshot), override);
+      draft = mergeShopifyFulfillmentDraft(shopifySourceDraft(snapshot), override, { preferSourceMethod: quickApprove });
       if (!quickApprove && command.action !== 'check' && saved.reviewMode !== SOURCE_REVIEW_VERSION) throw new ReviewError('審核規則已更新，請先儲存並檢查', { kind: 'blocked' });
     }
     if (!quickApprove && command.action !== 'check' && saved.sourceHash !== command.sourceHash) throw new ReviewError('請先儲存並檢查目前版本', { kind: 'blocked' });
@@ -183,7 +183,7 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
         products.map(p => ({ ...p, available: null })),
         draft.duplicateConfirmed,
       );
-      draft = mergeShopifyFulfillmentDraft(sourceWithProducts, draft);
+      draft = mergeShopifyFulfillmentDraft(sourceWithProducts, draft, { preferSourceMethod: quickApprove });
 
       if (command.action !== 'check' && !quickApprove) {
         const submitted = mergeShopifyFulfillmentDraft(

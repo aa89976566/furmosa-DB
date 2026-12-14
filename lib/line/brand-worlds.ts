@@ -241,7 +241,7 @@ export function buildJarHubItems(
       items.push({
         id: 'jar_refill_pay',
         mark: '',
-        label: '線上預購換罐',
+        label: '換罐／買第一罐',
         subtitle: '選好口味並完成付款，再到綁定合作店領取。',
         heroKey: 'jar-explain',
         uri: refillUrl,

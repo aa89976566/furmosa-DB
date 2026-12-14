@@ -8,8 +8,11 @@ const STORE_COLLECTIONS = {
   gifts_custom: '特殊與客製商品',
 };
 
+export const CHRISTMAS_HANDLE = 'furmosa-christmas-pet-party-set';
+const CHRISTMAS_ID = 16021756707193;
+
 const FEATURED_PRODUCTS = {
-  christmas: ['汪喵大盜-大盜聖誕派對禮'],
+  christmas: [CHRISTMAS_HANDLE],
   chicken: ['chicken-fillet'],
   weekly: ['bundle-06-04-2026', '毛孩海陸三鮮凍乾組-各30g'],
 };
@@ -229,13 +232,33 @@ type ShopifyAjaxProduct = {
   variants: Array<{ id: number; title: string; price: number; available: boolean }>;
 };
 
-async function fetchStorefrontJson<T>(path: string): Promise<T> {
+async function fetchStorefrontJson<T>(path: string, signal = AbortSignal.timeout(4500)): Promise<T> {
   const response = await fetch(SHOP_ORIGIN + path, {
     headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(4500),
+    signal,
   });
   if (!response.ok) throw new Error(`Shopify 商品讀取失敗 (${response.status})`);
   return (await response.json()) as T;
+}
+
+async function featuredProduct(handle: string) {
+  const signal = AbortSignal.timeout(4500);
+  const read = (slug: string) =>
+    fetchStorefrontJson<ShopifyAjaxProduct>(`/products/${encodeURIComponent(slug)}.js`, signal);
+  if (handle !== CHRISTMAS_HANDLE) return read(handle);
+
+  // A handle may change or be reused. Only accept the original Shopify product.
+  const product = await read(handle).catch(() => null);
+  if (product?.id === CHRISTMAS_ID) return product;
+  const results = await fetchStorefrontJson<{
+    resources: { results: { products: Array<{ id: number | string; handle: string }> } };
+  }>(`/search/suggest.json?q=${encodeURIComponent('毛孩聖誕派對禮')}&resources[type]=product&resources[limit]=10`, signal);
+  const match = results.resources.results.products.find(item => Number(item.id) === CHRISTMAS_ID);
+  if (match?.handle && match.handle !== handle) {
+    const updated = await read(match.handle);
+    if (updated.id === CHRISTMAS_ID) return updated;
+  }
+  throw new Error('找不到指定的聖誕禮盒');
 }
 
 export async function listLineShopListing(
@@ -255,7 +278,7 @@ export async function listLineShopListing(
 
   const handles = FEATURED_PRODUCTS[category as keyof typeof FEATURED_PRODUCTS];
   const featured = await Promise.allSettled(handles.map(async handle => {
-    const product = await fetchStorefrontJson<ShopifyAjaxProduct>(`/products/${encodeURIComponent(handle)}.js`);
+    const product = await featuredProduct(handle);
     return normalizeShopifyProducts({ products: [{
       id: product.id,
       title: product.title,
@@ -271,6 +294,12 @@ export async function listLineShopListing(
   const products = featured.flatMap(result => result.status === 'fulfilled' ? result.value : []);
   if (!products.length && featured.some(result => result.status === 'rejected')) {
     throw new Error('Shopify 主打商品暫時無法讀取');
+  }
+  if (category === 'christmas') {
+    return products.flatMap(product => (product.variants ?? []).flatMap(variant => {
+      const selected = selectLineShopVariant(product, variant.id);
+      return selected?.available ? [{ ...selected, title: variant.title }] : [];
+    }));
   }
   return products;
 }

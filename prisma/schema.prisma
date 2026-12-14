@@ -1568,6 +1568,7 @@ model Order {
   merchantStockTxns MerchantStockTxn[]
   shipments         Shipment[]
   financialEvents   FinancialEvent[]
+  lineShopPayment   LineShopPayment?
 
   @@unique([externalStore, externalOrderId])
   @@index([source])
@@ -1583,6 +1584,40 @@ model Order {
   @@index([omsReviewedById])
   @@index([archivedAt])
   @@index([archivedById])
+}
+
+/// A LINE order selects one payment channel. The provider identifiers are unique for callback deduplication.
+model LineShopPayment {
+  id              String   @id @default(cuid())
+  orderId         String   @unique @map("order_id")
+  lineUserId      String   @map("line_user_id")
+  merchantTradeNo String   @unique @map("merchant_trade_no")
+  providerTradeNo String?  @unique @map("provider_trade_no")
+  amount          Int
+  status          String   @default("ready") // ready / card_open / transfer / paid
+  expiresAt       DateTime @map("expires_at")
+  paidAt          DateTime? @map("paid_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  order    Order                    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  attempts LineShopPaymentAttempt[]
+
+  @@map("line_shop_payments")
+}
+
+model LineShopPaymentAttempt {
+  id              String    @id @default(cuid())
+  paymentId       String    @map("payment_id")
+  merchantTradeNo String    @unique @map("merchant_trade_no")
+  status          String    @default("opened") // opened / closed_unpaid / paid
+  checkedAt       DateTime? @map("checked_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  payment LineShopPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId, createdAt])
+  @@map("line_shop_payment_attempts")
 }
 
 /// 跨 LINE 購物、換罐、寄賣與進貨的不可覆寫財務事件。
@@ -2265,4 +2300,3 @@ model ProductVariantInventoryTransaction {
   reversal ProductVariantInventoryTransaction? @relation("VariantReversal")
   @@index([reference])
 }
-

@@ -547,6 +547,15 @@ test('changing delivery method does not reuse the previous address or pickup sto
   assert.equal(homeDraft.storeName, '');
 });
 
+test('quick approval follows an explicit current Shopify home delivery method', () => {
+  const source = reviewDraft({ method: 'home', recipient: 'A', phone: '0912345678', address: '宅配地址' });
+  const stalePickup = reviewDraft({ method: 'convenience', recipient: 'A', phone: '0912345678', address: '舊門市地址', storeId: '123456', storeName: '舊門市' });
+  const merged = mergeShopifyFulfillmentDraft(source, stalePickup, { preferSourceMethod: true });
+  assert.equal(merged.method, 'home');
+  assert.equal(merged.storeId, '');
+  assert.equal(merged.storeName, '');
+});
+
 test('infers convenience shipping from a saved store name when Shopify method is blank', () => {
   const merged = mergeShopifyFulfillmentDraft(
     reviewDraft({ method: '', storeName: '', storeId: '', recipient: 'A', phone: '0912345678', address: 'X' }),

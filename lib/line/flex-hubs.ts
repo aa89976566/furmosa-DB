@@ -579,6 +579,7 @@ function buildJarNavigationMenu(opts: {
 /** 聊天內備援：與正式 Rich Menu 同一組六個入口。 */
 export function buildThreeWorldsMenuMessages(opts?: { body?: string }): LineReplyMessage[] {
   const intro = opts?.body ?? '想做什麼，從這裡開始。';
+  const refillUrl = getLiffUrlIfConfigured('refill');
   return [
     buildButtonMenuFlex({
       altText: '匠寵入口',
@@ -586,8 +587,10 @@ export function buildThreeWorldsMenuMessages(opts?: { body?: string }): LineRepl
       title: '匠寵',
       subtitle: intro,
       items: [
-        { label: '線上購物', action: { type: 'message', text: '線上購物' }, style: 'primary' },
-        { label: '換罐計畫', action: { type: 'message', text: '換罐計畫' }, style: 'primary' },
+        { label: '買零食', action: { type: 'message', text: '線上購物' }, style: 'primary' },
+        { label: '換罐／買第一罐', action: refillUrl
+          ? { type: 'uri', uri: refillUrl }
+          : { type: 'message', text: '換罐計畫' }, style: 'primary' },
         { label: '會員中心', action: { type: 'message', text: '會員中心' }, style: 'primary' },
         { label: '輸入序號', action: { type: 'message', text: '輸入序號' }, style: 'primary' },
         { label: '點數折價券', action: { type: 'message', text: '點數折價券' }, style: 'primary' },

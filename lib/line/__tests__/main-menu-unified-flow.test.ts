@@ -3,8 +3,8 @@ import test from 'node:test';
 import { buildThreeWorldsMenuMessages } from '@/lib/line/flex-hubs';
 
 const CANONICAL_LABELS = [
-  '線上購物',
-  '換罐計畫',
+  '買零食',
+  '換罐／買第一罐',
   '會員中心',
   '輸入序號',
   '點數折價券',

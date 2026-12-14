@@ -147,8 +147,11 @@ export function deliveryDefaults(snapshot: Snapshot) {
   const embedded = embeddedPickup(snapshot);
   const storeId = first(['取貨門市店號', '門市店號', 'cvs_store_id']) || embedded.storeId;
   const storeName = first(['取貨門市名稱', '門市名稱', 'cvs_store_name']) || embedded.storeName;
+  // A store identifier embedded in Shopify's delivery address is stronger than a
+  // generic label such as「宅配寄送」, which some 7-11 C2C orders carry.
+  const methodFromAddress = embedded.storeId || embedded.storeName ? 'convenience' : '';
   return {
-    method: method || (storeId || storeName ? 'convenience' : ''),
+    method: method === 'convenience' ? 'convenience' : methodFromAddress || method || (storeId || storeName ? 'convenience' : ''),
     temperature,
     storeId,
     storeName,

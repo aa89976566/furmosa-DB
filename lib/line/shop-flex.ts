@@ -1,4 +1,5 @@
 import type { LineReplyMessage } from '@/lib/line/reply';
+import { CHRISTMAS_HANDLE } from './shop-catalog';
 import type { LineShopListing, LineShopProduct } from './shop-catalog';
 
 const PAPER = '#FFF9EC';
@@ -318,6 +319,12 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
   return contents;
 }
 
+function giftWebsiteButtons(category: LineShopListing) {
+  return category === 'christmas'
+    ? [websiteButton('到官網看聖誕禮盒', `/products/${CHRISTMAS_HANDLE}`, 'link')]
+    : [];
+}
+
 export function buildShopProductMessages(
   category: LineShopListing,
   products: LineShopProduct[],
@@ -336,6 +343,7 @@ export function buildShopProductMessages(
           { type: 'text', text: '可以先看看其他分類。', size: 'sm', color: SITE_MUTED, wrap: true },
         ] },
         footer: { type: 'box', layout: 'vertical', paddingAll: '18px', paddingTop: '0px', contents: [
+          ...giftWebsiteButtons(category),
           { type: 'button', style: 'secondary', height: 'sm', action: homeAction() },
         ] },
       },
@@ -360,6 +368,7 @@ export function buildShopProductMessages(
       { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm', action: hasMore ? {
         type: 'postback', label: '看更多', data: `jd=shop_more&category=${category}&page=${page + 1}`, displayText: `看更多${label}`,
       } : cartAction() },
+      ...giftWebsiteButtons(category),
       { type: 'button', style: 'secondary', height: 'sm', action: hasMore ? cartAction() : homeAction() },
     ] },
   });
@@ -478,12 +487,13 @@ export function buildShopFallbackMessages(category: LineShopListing): LineReplyM
       styles: { body: { backgroundColor: PAPER }, footer: { backgroundColor: PAPER } },
       body: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', contents: [
         { type: 'text', text: `${CATEGORY_LABELS[category]}剛剛讀取比較慢`, size: 'lg', color: BLUE, weight: 'bold', wrap: true },
-        { type: 'text', text: '可以再試一次，或先看看其他分類。', size: 'sm', color: SITE_MUTED, wrap: true },
+        { type: 'text', text: category === 'christmas' ? '可直接到官網選購紅盒或綠盒。' : '可以再試一次，或先看看其他分類。', size: 'sm', color: SITE_MUTED, wrap: true },
       ] },
       footer: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', paddingTop: '0px', contents: [
         { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm', action: {
           type: 'postback', label: '再試一次', data: `jd=shop_category&category=${category}`, displayText: `再看一次${CATEGORY_LABELS[category]}`,
         } },
+        ...giftWebsiteButtons(category),
         { type: 'button', style: 'secondary', height: 'sm', action: homeAction() },
       ] },
     },

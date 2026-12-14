@@ -11,8 +11,14 @@ import type { OmsIssue } from './oms';
 export const SOURCE_REVIEW_VERSION = 'shopify-source-v1';
 
 /** Keep Shopify product lines authoritative while allowing HQ to correct fulfillment fields. */
-export function mergeShopifyFulfillmentDraft(source: ReturnType<typeof shopifySourceDraft>, override: ReturnType<typeof reviewDraft>) {
-  const method = override.method || source.method ||
+export function mergeShopifyFulfillmentDraft(
+  source: ReturnType<typeof shopifySourceDraft>,
+  override: ReturnType<typeof reviewDraft>,
+  options: { preferSourceMethod?: boolean } = {},
+) {
+  // Inbox quick-approval must follow an explicit current Shopify delivery method.
+  // This prevents an old saved 7-11 draft from blocking a later宅配 order.
+  const method = options.preferSourceMethod && source.method ? source.method : override.method || source.method ||
     (override.storeName || override.storeId || source.storeName || source.storeId ? 'convenience' : '');
   const sourceMethod = source.method || (source.storeName || source.storeId ? 'convenience' : '');
   const sameMethod = method === sourceMethod || !sourceMethod;
