@@ -13,14 +13,19 @@ function sameSource(order, proof) {
     proof.store === order.store && proof.version === order.version;
 }
 
-function visible(ledger, session, order, evidence) {
+function visible(ledger, claims, session, order, evidence, now) {
   if (!order || order.shop !== session.shop || !origins.has(order.origin) ||
       !key(order.id) || !key(order.hqId) || !key(order.version) ||
       (order.origin === 'partner' ? !key(order.store) : order.store !== null) ||
       order.snapshotId !== order.id || order.deleted !== false || order.archived !== false ||
-      order.member !== session.member || order.attributionVerified !== true ||
       !sameSource(order, evidence) || evidence.sourceVerified !== true || evidence.current !== true)
     return false;
+
+  const direct = order.member === session.member && order.attributionVerified === true;
+  const guest = order.member === null && order.attributionVerified === false &&
+    claims?.allows(session,order,evidence,now) === true;
+  if (!direct && !guest) return false;
+  if (guest) return true;
 
   if (order.origin === 'shopify')
     return ledger.checkOrder(session, order, evidence) === 'visible' &&
@@ -145,14 +150,14 @@ function summary(order, statement, seen) {
   };
 }
 
-function history(ledger, session, batch, revision, now) {
+function history(ledger, claims, session, batch, revision, now) {
   if (!batch || batch.shop !== session.shop || batch.member !== session.member ||
       batch.revision !== revision || batch.complete !== true || batch.errorFree !== true ||
       !Array.isArray(batch.rows)) return null;
   const originals = new Set(), hq = new Set(), events = new Set(), output = [];
   for (const row of batch.rows) {
     const {order, evidence, statement} = row ?? {};
-    if (!visible(ledger, session, order, evidence) ||
+    if (!visible(ledger, claims, session, order, evidence, now) ||
         !natural(order.placedAt) || order.placedAt > now) return null;
     const id = JSON.stringify([order.shop, order.origin, order.store, order.id]);
     if (originals.has(id) || hq.has(order.hqId)) return null;
@@ -189,6 +194,8 @@ export async function prepareHistory(source) {
   const hidden = () => null;
   try {
     const {ledger} = source;
+    const claims = source.claims ?? null;
+    if (claims !== null && typeof claims.allows !== 'function') return hidden;
     const start = source.now();
     const session = {...source.current()};
     if (!valid(ledger, session, start) || !returnedToMember(source, session, start)) return hidden;
@@ -202,10 +209,11 @@ export async function prepareHistory(source) {
         const now = source.now(), current = source.current();
         if (source.ledger !== ledger || !valid(ledger, current, now) || now < start ||
             now >= session.expiresAt || now >= until || current.issuedAt !== session.issuedAt ||
+            (source.claims ?? null) !== claims ||
             !returnedToMember(source, current, now) ||
             sessionKeys.some(k => current[k] !== session[k]) ||
             source.revision(owner) !== revision) return null;
-        return history(ledger, current, batch, revision, now);
+        return history(ledger, claims, current, batch, revision, now);
       } catch {
         return null;
       }
@@ -214,3 +222,4 @@ export async function prepareHistory(source) {
     return hidden;
   }
 }
+
