@@ -42,17 +42,32 @@ export function projectPointHistory(events) {
     if (prior && prior.encoded!==encoded) return null;
     if (!prior) unique.set(e.key,{event:{...e},encoded});
   }
-  for (const {event:e} of unique.values()) if (e.reverses) {
+  const reversedBy=new Map();
+  for (const {event:e} of unique.values()) {
+    if (!e.reverses) {
+      if (e.reason==='reversal') return null;
+      continue;
+    }
     const original=unique.get(e.reverses)?.event;
     if (!original || original.ledger!==e.ledger || original.points!==-e.points ||
+        original.occurredAt>e.occurredAt || reversedBy.has(e.reverses) ||
         !['refund','reversal'].includes(e.reason)) return null;
+    reversedBy.set(e.reverses,e.key);
   }
+  // Every valid chain has one root and at most one successor per event.
+  // Counting reachable entries detects cycles even at equal timestamps.
+  let reachable=0;
+  for (const {event:e} of unique.values()) if (!e.reverses) {
+    for (let id=e.key; id!==undefined; id=reversedBy.get(id)) reachable++;
+  }
+  if (reachable!==unique.size) return null;
   const rows=[...unique.values()].map(x=>x.event)
     .sort((a,b)=>a.occurredAt-b.occurredAt || a.key.localeCompare(b.key));
   const grouped={shopping:[],refill:[]};
   const balance={shopping:0,refill:0};
   for (const e of rows) {
     balance[e.ledger]+=e.points;
+    if (!Number.isSafeInteger(balance[e.ledger])) return null;
     grouped[e.ledger].push(Object.freeze({key:e.key,points:e.points,reason:e.reason,
       channel:e.channel,occurredAt:e.occurredAt,store:e.store??null,pet:e.pet??null,
       activity:e.activity??null,redemption:e.redemption??null,reverses:e.reverses??null}));

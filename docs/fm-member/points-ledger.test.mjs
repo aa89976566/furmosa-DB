@@ -87,3 +87,26 @@ test('projection does not mutate trusted events',()=>{
   const rows=[event({pet:'pet-a'})], before=structuredClone(rows);
   projectPointHistory(rows); assert.deepEqual(rows,before);
 });
+
+test('an original can be reversed only once even with two different refund keys',()=>{
+  const undo=event({key:'undo',reason:'refund',points:-10,reverses:'evt-1',occurredAt:925});
+  assert.equal(projectPointHistory([event(),undo,{...undo,key:'again'}]),null);
+  assert.equal(projectPointHistory([undo,event(),{...undo}]).balance.shopping,0);
+});
+test('a cycle cannot be presented as a pair of trusted reversals',()=>{
+  assert.equal(projectPointHistory([event({reason:'reversal',reverses:'two'}),
+    event({key:'two',points:-10,reason:'reversal',reverses:'evt-1'})]),null);
+});
+test('backdated reversal and orphan reversal are unresolved',()=>{
+  for (const change of [{reverses:'evt-1',occurredAt:1},{reverses:null}])
+    assert.equal(projectPointHistory([event(),event({key:'undo',reason:'reversal',points:-10,...change})]),null);
+});
+test('balances must remain safe integers even when each entry was safe',()=>{
+  for(const sign of [-1,1]) assert.equal(projectPointHistory([event({points:sign*Number.MAX_SAFE_INTEGER}),
+    event({key:'extra',points:sign,occurredAt:910})]),null);
+});
+test('a valid chain can reinstate an earlier reversal without double counting',()=>{
+  const undo=event({key:'undo',points:-10,reason:'reversal',reverses:'evt-1',occurredAt:900});
+  const restore=event({key:'restore',points:10,reason:'reversal',reverses:'undo',occurredAt:900});
+  assert.equal(projectPointHistory([restore,undo,event()]).balance.shopping,10);
+});
