@@ -84,13 +84,15 @@ describe('LINE hybrid shopping Flex', () => {
     for (const [index, product] of products.entries()) {
       assert.equal(cards[index].hero.url, product.imageUrl);
       assert.ok(cards[index].body.contents.some((component: { text?: string }) => component.text === product.description));
-      assert.deepEqual(cards[index].footer.contents.map((button: { action: { data: string } }) => button.action.data), [
-        `jd=shop_product&variant=${product.variantId}&category=weekly`,
-        `jd=shop_add&variant=${product.variantId}&category=weekly`,
-      ]);
+      const [offer, add] = cards[index].footer.contents;
+      assert.equal(offer.action.type, 'uri');
+      assert.equal(offer.action.uri, 'https://furmosa.com/pages/weekly-deals#deal-' + product.id);
+      assert.equal(add.action.data, `jd=shop_add&variant=${product.variantId}&category=weekly`);
       assert.equal(cards[index].hero.action.type, 'postback');
+      assert.equal(cards[index].hero.action.data, `jd=shop_product&variant=${product.variantId}&category=weekly`);
     }
-    assert.doesNotMatch(raw, /"type":"uri"/);
+    const other = JSON.stringify(buildShopProductMessages('chicken', products));
+    assert.doesNotMatch(other, /"type":"uri"/);
   });
 
   it('shows five products and a LINE-native more card', () => {
