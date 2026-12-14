@@ -70,7 +70,7 @@ export default async function EditCustomerPage(props: { params: Promise<{ id: st
               phone: customer.phone,
               email: customer.email,
               address: customer.address,
-              lineUserId: customer.lineUserId,
+              hasLineBinding: Boolean(customer.lineUserId?.trim()),
               lineDisplay: customer.lineDisplay,
               preferredShippingMethod: customer.preferredShippingMethod,
               preferredCvsBrand: customer.preferredCvsBrand,

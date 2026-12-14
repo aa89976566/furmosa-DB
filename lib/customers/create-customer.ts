@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client';
+import { assertNewLineSignup, bindingNotice, rejectLineBinding } from '@/lib/customers/line-signup';
 import { prisma } from '@/lib/prisma';
 import { nextCustomerId } from '@/lib/customers/customer-id';
 import { validatePetFieldsConsistency, type ParsedPetFields } from '@/lib/customers/pet-fields';
@@ -127,6 +129,9 @@ export async function updateCustomerRecord(
   input: CustomerCreateInput,
 ): Promise<CreatedCustomerOption> {
   if (!id) throw new Error('缺少客戶 ID');
+  rejectLineBinding(input);
+  if (input.lineDisplay != null) throw new Error(bindingNotice);
+  // 普通資料編輯不寫入綁定、合作店家或表單未提供的品種。
   const f = await normalizeCustomerInput(input);
 
   return prisma.customer.update({
@@ -137,19 +142,13 @@ export async function updateCustomerRecord(
       phone: f.phone,
       email: f.email,
       address: f.address,
-      lineUserId: f.lineUserId,
-      lineDisplay: f.lineDisplay,
       preferredShippingMethod: f.preferredShippingMethod,
       preferredCvsBrand: f.preferredCvsBrand,
       preferredCvsStoreId: f.preferredCvsStoreId,
       preferredCvsStoreName: f.preferredCvsStoreName,
-      signupStore: f.signupStore,
-      storeId: f.storeId,
-      storeName: f.storeName,
       petSpecies: f.pet.petSpecies,
       petSpeciesOther: f.pet.petSpecies === 'other' ? f.pet.petSpeciesOther : null,
       petName: f.pet.petName,
-      petBreed: f.pet.petBreed,
       petAgeYears: f.pet.petAgeYears,
       petBirthday: f.pet.petBirthday,
     },
@@ -167,10 +166,35 @@ export async function updateCustomerRecord(
   });
 }
 
+// HQ 新客及換罐櫃台只能新增未綁會員。顯示名稱僅供聯絡。
+export async function createUnlinkedCustomerRecord(input: CustomerCreateInput) {
+  rejectLineBinding(input);
+  return createCustomerRecord({ ...input, lineUserId: null });
+}
+
+// 帶 LINE 身分的呼叫僅來自已驗簽聊天與驗證過的 LIFF。
 export async function createCustomerRecord(
   input: CustomerCreateInput,
 ): Promise<CreatedCustomerOption> {
-  const f = await normalizeCustomerInput(input);
+  if (input.lineUserId == null) return insertCustomer(prisma, await normalizeCustomerInput(input));
+  try {
+    const f = await normalizeCustomerInput(input);
+    if (!f.lineUserId || f.lineUserId !== input.lineUserId) throw new Error(bindingNotice);
+    const uid = f.lineUserId;
+    return await prisma.$transaction(async (tx) => {
+      await assertNewLineSignup(tx, uid, f.phone);
+      return insertCustomer(tx, f);
+    }, { isolationLevel: 'Serializable' });
+  } catch {
+    // 聊天會顯示例外文字，不能揭露是否已有會員、資料庫錯誤或唯一鍵。
+    throw new Error('無法確認開戶結果，請先查看會員狀態，若仍無法開戶請聯絡客服。');
+  }
+}
+
+async function insertCustomer(
+  db: Pick<Prisma.TransactionClient, 'customer'>,
+  f: NormalizedCustomerFields,
+): Promise<CreatedCustomerOption> {
   const {
     name,
     type,
@@ -186,8 +210,8 @@ export async function createCustomerRecord(
     pet,
   } = f;
 
-  const customerId = await nextCustomerId();
-  return prisma.customer.create({
+  const customerId = await nextCustomerId(db);
+  return db.customer.create({
     data: {
       customerId,
       name,

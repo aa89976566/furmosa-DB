@@ -20,7 +20,7 @@ export type CustomerFormDefaults = {
   phone: string | null;
   email: string | null;
   address: string | null;
-  lineUserId: string | null;
+  hasLineBinding: boolean;
   lineDisplay: string | null;
   preferredShippingMethod: string | null;
   preferredCvsBrand: string | null;
@@ -76,17 +76,11 @@ export function CustomerForm({ customer }: { customer?: CustomerFormDefaults }) 
         <Field label="Email">
           <Input name="email" type="text" inputMode="email" maxLength={120} placeholder="選填" defaultValue={customer?.email ?? ''} />
         </Field>
-        <Field label="LINE User ID" className="sm:col-span-2">
-          <Input
-            name="lineUserId"
-            maxLength={40}
-            placeholder="選填，例：Uxxxxxxxx（Messaging API 的 userId）"
-            className="font-mono text-sm"
-            defaultValue={customer?.lineUserId ?? ''}
-          />
-        </Field>
-        <Field label="LINE 顯示名稱" className="sm:col-span-2">
-          <Input name="lineDisplay" maxLength={60} placeholder="選填" defaultValue={customer?.lineDisplay ?? ''} />
+        <Field label="LINE 綁定" className="sm:col-span-2">
+          <p className="text-sm">
+            {customer?.hasLineBinding ? customer.lineDisplay || '已綁定' : '未綁定'}
+            {' · '}綁定或換綁須由會員本人驗證
+          </p>
         </Field>
       </div>
 

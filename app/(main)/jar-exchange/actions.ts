@@ -16,7 +16,7 @@ import { ensureJarExchangeService, syncCustomerServices } from '@/lib/jar-exchan
 import { DEFAULT_BATCH_SIZE } from '@/lib/jar-exchange/print-labels';
 import { pushLineText } from '@/lib/line/push';
 import {
-  createCustomerRecord,
+  createUnlinkedCustomerRecord,
   type CustomerCreateInput,
 } from '@/lib/customers/create-customer';
 import { parsePetFieldsFromFormData } from '@/lib/customers/pet-fields';
@@ -437,7 +437,7 @@ export async function addJarExchangeMember(customerId: string) {
 
 export async function createJarExchangeMember(input: CustomerCreateInput) {
   try {
-    const created = await createCustomerRecord(input);
+    const created = await createUnlinkedCustomerRecord(input);
     const enabled = await enableJarExchangeForCustomer(created.id);
     if (!enabled.ok) {
       return { ok: false as const, error: enabled.error };

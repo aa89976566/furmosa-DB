@@ -1,9 +1,10 @@
 'use server';
 
+import { bindingNotice } from '@/lib/customers/line-signup';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import {
-  createCustomerRecord,
+  createUnlinkedCustomerRecord,
   updateCustomerRecord,
   type CustomerCreateInput,
   type CreatedCustomerOption,
@@ -15,7 +16,7 @@ import { protectCustomerHistory } from '@/lib/customers/protect-customer-history
 export type { CustomerCreateInput, CreatedCustomerOption };
 
 export async function createCustomer(input: CustomerCreateInput): Promise<CreatedCustomerOption> {
-  const created = await createCustomerRecord(input);
+  const created = await createUnlinkedCustomerRecord(input);
   revalidatePath('/customers');
   revalidatePath('/orders/new');
   revalidatePath('/jar-exchange/members');
@@ -24,6 +25,7 @@ export async function createCustomer(input: CustomerCreateInput): Promise<Create
 
 /** 客戶列表頁「新增客戶」表單 */
 export async function createCustomerFromForm(formData: FormData) {
+  if (formData.has('lineUserId') || formData.has('lineDisplay')) throw new Error(bindingNotice);
   const pet = parsePetFieldsFromFormData(formData);
   const created = await createCustomer({
     name: String(formData.get('name') ?? ''),
@@ -31,8 +33,6 @@ export async function createCustomerFromForm(formData: FormData) {
     phone: String(formData.get('phone') ?? ''),
     email: String(formData.get('email') ?? ''),
     address: String(formData.get('address') ?? ''),
-    lineUserId: String(formData.get('lineUserId') ?? ''),
-    lineDisplay: String(formData.get('lineDisplay') ?? ''),
     preferredShippingMethod:
       String(formData.get('preferredShippingMethod') ?? '') === 'home'
         ? 'home'
@@ -50,6 +50,7 @@ export async function createCustomerFromForm(formData: FormData) {
 
 /** 客戶編輯頁表單 */
 export async function updateCustomerFromForm(id: string, formData: FormData) {
+  if (formData.has('lineUserId') || formData.has('lineDisplay')) throw new Error(bindingNotice);
   const pet = parsePetFieldsFromFormData(formData);
   await updateCustomerRecord(id, {
     name: String(formData.get('name') ?? ''),
@@ -57,8 +58,6 @@ export async function updateCustomerFromForm(id: string, formData: FormData) {
     phone: String(formData.get('phone') ?? ''),
     email: String(formData.get('email') ?? ''),
     address: String(formData.get('address') ?? ''),
-    lineUserId: String(formData.get('lineUserId') ?? ''),
-    lineDisplay: String(formData.get('lineDisplay') ?? ''),
     preferredShippingMethod:
       String(formData.get('preferredShippingMethod') ?? '') === 'home'
         ? 'home'
