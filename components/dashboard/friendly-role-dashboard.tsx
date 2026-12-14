@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import { Component, type ReactNode, useState } from 'react';
-import { Check, ClipboardList, Factory, ImagePlus, Lightbulb, PackageCheck, Store, Truck, Users, X } from 'lucide-react';
+import { Check, ClipboardList, Factory, ImagePlus, Lightbulb, PackageCheck, Store, Users, X } from 'lucide-react';
 import { addTaskAttachment, assignTodayTask, createTodayTask, getTaskDetails, toggleTodayTask, updateTaskDescription, type TaskDetails } from '@/app/(main)/dashboard/task-actions';
 import type { TaskAssignee, TodayTaskRow } from '@/lib/dashboard-tasks';
 
-type RoleKey = 'ming' | 'cc' | 'chang-jun' | 'jia-jun' | 'jie-xin';
+type RoleKey = 'ming' | 'cc' | 'jia-jun' | 'jie-xin';
 type RolePlan = { title: string; intro: string; priorities: { title: string; href: string; icon: typeof ClipboardList }[] };
 type DashboardKpis = { todayOrderCount: number; lowStockCount: number; merchantsCount: number; activeSubscriptionsCount: number; weekJarRedeemCount: number };
 type BoundaryProps = { children: ReactNode };
@@ -23,9 +23,24 @@ export class WorkbenchErrorBoundary extends Component<BoundaryProps, BoundarySta
 
 const plans: Record<RoleKey, RolePlan> = {
   ming: { title: 'Ming｜公司負責人', intro: '今天先做一個能讓團隊往前的決定。', priorities: [{ title: '看公司進度與瓶頸', href: '/mission', icon: Factory }, { title: '看通路成長', href: '/merchants', icon: Store }, { title: '看產品進度', href: '/products', icon: Lightbulb }] },
-  cc: { title: 'cc｜營運協調', intro: '先把今天會卡住出貨的事情清掉。', priorities: [{ title: '處理訂單與出貨', href: '/orders', icon: ClipboardList }, { title: '確認低庫存', href: '/inventory', icon: PackageCheck }, { title: '看出貨狀態', href: '/shipments?status=pending', icon: Truck }] },
-  'chang-jun': { title: '常峻｜通路成長', intro: '先追最有機會產生首購或補貨的店家。', priorities: [{ title: '追蹤店家', href: '/merchants', icon: Store }, { title: '看首購訂單', href: '/orders', icon: PackageCheck }, { title: '看補貨需求', href: '/restock-requests', icon: ClipboardList }] },
-  'jia-jun': { title: '佳君｜內容與研究', intro: '先整理一個能幫團隊做決定的洞察。', priorities: [{ title: '整理消費者回饋', href: '/customers', icon: Users }, { title: '看本週任務', href: '/tasks', icon: ClipboardList }, { title: '送往產品的洞察', href: '/products', icon: Lightbulb }] },
+  cc: {
+    title: 'CC｜庫存、食品製作與業務',
+    intro: '核對庫存與今天要製作的品項，再跟進店家開發與補貨。',
+    priorities: [
+      { title: '庫存與盤點', href: '/inventory', icon: PackageCheck },
+      { title: '食品製作需求', href: '/dashboard?view=operations#production-demand', icon: Factory },
+      { title: '業務與店家追蹤', href: '/merchants', icon: Store },
+    ],
+  },
+  'jia-jun': {
+    title: '佳君｜社群活動與客戶關係',
+    intro: '安排社群發文與活動，追蹤客戶回饋及後續聯繫。',
+    priorities: [
+      { title: '社群與活動任務', href: '/tasks', icon: ClipboardList },
+      { title: '活動申請與審核', href: '/campaigns/jiba-two-piece', icon: Lightbulb },
+      { title: '客戶關係與回訪', href: '/customers', icon: Users },
+    ],
+  },
   'jie-xin': { title: '潔心｜產品專案', intro: '先把一個洞察變成下一個可測試的動作。', priorities: [{ title: '看產品專案', href: '/products', icon: Lightbulb }, { title: '看來源洞察', href: '/customers', icon: Users }, { title: '看生產與庫存', href: '/inventory', icon: PackageCheck }] },
 };
 
@@ -33,8 +48,30 @@ function today(value: string | null) {
   return value ? new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei' }).format(new Date(value)) === new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei' }).format(new Date()) : false;
 }
 
+export function TeamShortcuts() {
+  const [selected, select] = useState<RoleKey | null>(null);
+  const plan = selected && plans[selected];
+  return <section aria-label="工作分工" className="space-y-3 rounded-2xl border bg-card p-4">
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 className="mr-2 font-semibold">工作分工</h2>
+      {(Object.keys(plans) as RoleKey[]).map(key =>
+        <button key={key} type="button" aria-pressed={key === selected}
+          className="min-h-10 rounded-lg border px-4 font-medium aria-pressed:bg-[#ffcf19] aria-pressed:text-black"
+          onClick={() => select(selected === key ? null : key)}>{plans[key].title.split('｜')[0]}</button>)}
+    </div>
+    {plan && <>
+      <h3 className="font-bold">{plan.title}</h3>
+      <p className="text-sm text-muted-foreground">{plan.intro}</p>
+      <div className="grid gap-2 sm:grid-cols-3">{plan.priorities.map(({title,href,icon:Icon}) =>
+        <Link key={href} prefetch={false} href={href} className="flex items-center gap-2 rounded-lg border p-3 text-sm hover:border-amber-400">
+          <Icon size={18}/>{title}
+        </Link>)}</div>
+    </>}
+  </section>;
+}
+
 export function FriendlyRoleDashboard({ initialRole = 'ming', initialTasks = [], assignees = [], kpis = null }: { initialRole?: string; initialTasks?: TodayTaskRow[]; assignees?: TaskAssignee[]; kpis?: DashboardKpis | null }) {
-  const role = (initialRole in plans ? initialRole : 'ming') as RoleKey;
+  const role = (Object.prototype.hasOwnProperty.call(plans, initialRole) ? initialRole : 'ming') as RoleKey;
   const plan = plans[role];
   const [tasks, setTasks] = useState(initialTasks);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -118,7 +155,7 @@ export function FriendlyRoleDashboard({ initialRole = 'ming', initialTasks = [],
     <header className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
       <div>
         <p className="text-sm font-medium text-muted-foreground">工作台</p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight text-navy sm:text-4xl">{plan.title.split('｜')[0]} 的工作台</h1>
+        <h1 className="mt-1 text-3xl font-semibold tracking-tight text-navy sm:text-4xl">{plan.title}</h1>
         <p className="mt-2 text-base text-muted-foreground">{role === 'ming' ? '今天先處理真正需要你決定的事' : plan.intro}</p>
       </div>
       <button type="button" onClick={() => setAdding((value) => !value)} className="rounded-xl bg-foreground px-4 py-3 text-sm font-medium text-background hover:opacity-90">新增工作</button>
