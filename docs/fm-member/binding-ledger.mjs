@@ -105,6 +105,37 @@ function open(shop, seed, prior, receipts, history, complete) {
     history.push({sequence:history.length+1, action, at:now, before:generation, after:next});
     return 'applied';
   }
+  // Offline transaction. A reserved HQ key or an existing refill key comes
+  // from a complete server lookup, never a member number supplied in chat.
+  function register(intent, lookup, login, grant, now) {
+    if (closed || !complete || !intent || !grant || !lookup || !login ||
+        !Number.isSafeInteger(now) || now<0 || !key(intent.session) || !key(intent.flow) ||
+        !Number.isSafeInteger(intent.issuedAt) || intent.issuedAt<0 ||
+        !Number.isSafeInteger(intent.expiresAt) || now<intent.issuedAt || now>=intent.expiresAt)
+      return 'review';
+    const {kind,member,customer,revision}=lookup;
+    if (!['new','refill-only'].includes(kind) || !key(member) || !decimal(customer) ||
+        lookup.origin!==(kind==='new'?'reservation':'refill') ||
+        !key(revision) || lookup.shop!==shop || lookup.unique!==true || lookup.complete!==true ||
+        lookup.current!==true || lookup.linkedSubject!==null || members.has(member) ||
+        customers.has(customer) || (intent.subject!==null &&
+          (!key(intent.subject) || previous.has(intent.subject)))) return 'review';
+    const scoped=p=>p && p.shop===shop && p.customer===customer && p.session===intent.session &&
+      Number.isSafeInteger(p.expiresAt) && now<p.expiresAt;
+    const bound=p=>scoped(p) && p.flow===intent.flow && p.kind===kind && p.member===member &&
+      p.revision===revision && Number.isSafeInteger(p.issuedAt) &&
+      p.issuedAt>=intent.issuedAt && p.issuedAt<=now;
+    if (!scoped(login) || login.verified!==true || !bound(grant) || grant.consent!==true)
+      return 'review';
+    if (kind==='refill-only' && (!bound(grant.refill) || grant.refill.verified!==true ||
+        grant.refill.purpose!=='refill-owner')) return 'review';
+    // Only the mapping changes. No points, pets, marketing or LINE link.
+    members.set(member,{shop,member,customer,subject:null,generation:'1'});
+    customers.add(customer);
+    history.push({sequence:history.length+1,action:kind==='new'?'register':'attach-refill',
+      at:now,before:null,after:'1'});
+    return 'applied';
+  }
   // No snapshot of the membership is accepted from a session or stale cart.
   function checkOrder(session, order, evidence) {
     if (closed) return 'deny';
@@ -119,5 +150,5 @@ function open(shop, seed, prior, receipts, history, complete) {
       expected.customer===row.customer && expected.generation===row.generation &&
       expected.subject===row.subject;
   }
-  return {apply, close, checkOrder, matches, audit:()=>structuredClone(history)};
+  return {apply, register, close, checkOrder, matches, audit:()=>structuredClone(history)};
 }

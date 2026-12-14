@@ -28,7 +28,7 @@ export function simulateEnrollment(shop, ledger) {
     flows.set(id,{session,channel,subject,route,reference,issuedAt,expiresAt});
     return id;
   }
-  function advance(id, {session, now, subject, lookup, shopify, line, consent, cancel}) {
+  function advance(id, {session, now, subject, lookup, shopify, line, consent, cancel, registration}) {
     const f=flows.get(id);
     if (!f || !time(now) || now<f.issuedAt || session!==f.session || subject!==f.subject)
       return result('deny');
@@ -42,9 +42,31 @@ export function simulateEnrollment(shop, ledger) {
     if (lookup.kind==='conflict') return end('review');
     // Do not infer identity from phone, name, or a customer number. New accounts
     // and unmapped refill customers require separate, independently verified steps.
-    if (!f.owner && lookup.kind==='refill-only') return end('verify-existing');
+    if (f.pending || (!f.owner && ['new','refill-only'].includes(lookup.kind))) {
+      const candidate=JSON.stringify([lookup.kind,lookup.member,lookup.customer,lookup.revision,lookup.origin]);
+      const prompt=lookup.kind==='new'?'enrollment-required':'verify-existing';
+      if (!f.pending) {
+        if (lookup.current!==true || lookup.unique!==true || !key(lookup.member) ||
+            !key(lookup.customer) || !key(lookup.revision) || lookup.linkedSubject!==null)
+          return end(prompt);
+        f.pending=candidate;
+        return result(prompt);
+      }
+      if (candidate!==f.pending) return end('review');
+      if (!registration) return result(prompt);
+      if (line || ledger.register({...f,flow:id},lookup,shopify,registration,now)!=='applied')
+        return end('review');
+      delete f.pending;
+      if (f.channel==='web') {
+        flows.delete(id);
+        return {kind:'return',route:f.route,reference:f.reference};
+      }
+      // A registration grant cannot double as LINE consent. Require a new
+      // mapped lookup and run the existing accountLink flow on the next step.
+      f.owner=JSON.stringify([lookup.member,lookup.customer,'1',null]);
+      return result('confirm-link');
+    }
     if (!f.owner && lookup.kind==='guest') return result('guest');
-    if (!f.owner && lookup.kind==='new') return end('enrollment-required');
     if (lookup.kind!=='mapped') return end('review');
     const {member,customer,generation,linkedSubject}=lookup;
     if (!ledger.matches({shop,member,customer,generation,subject:linkedSubject}))
