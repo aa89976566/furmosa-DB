@@ -1,3 +1,5 @@
+import { allowsExternalEffects } from '@/lib/external-effects';
+
 function readEnv(name: string): string | undefined {
   const v = process.env[name]?.trim();
   return v || undefined;
@@ -21,7 +23,7 @@ export function getEcpayConfig(): {
   const appUrl = (readEnv('NEXT_PUBLIC_APP_URL') ?? '').replace(/\/$/, '');
   const paymentUrl =
     readEnv('ECPAY_PAYMENT_URL') ??
-    'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5';
+    STAGE_CHECKOUT_URL;
   const returnUrl =
     readEnv('ECPAY_RETURN_URL') ?? `${appUrl}/api/payments/ecpay/return`;
   const orderResultUrl =
@@ -41,4 +43,35 @@ export function isEcpayConfigured(): boolean {
       readEnv('ECPAY_HASH_KEY') &&
       readEnv('ECPAY_HASH_IV'),
   );
+}
+
+const STAGE_CHECKOUT_URL = 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5';
+
+export function getPreviewEcpayRelayUrl(): string | null {
+  if (readEnv('APP_ENV') !== 'preview' || readEnv('VERCEL_ENV') !== 'preview') return null;
+  const relayUrl = readEnv('ECPAY_PREVIEW_STAGE_RELAY_URL');
+  return relayUrl && /^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/[a-f0-9]{48}$/.test(relayUrl)
+    ? relayUrl
+    : null;
+}
+
+export function isEcpayCheckoutAllowed({ allowPreviewStage = true } = {}): boolean {
+  const appEnv = readEnv('APP_ENV');
+  const deploymentEnv = readEnv('VERCEL_ENV');
+  if (appEnv === 'preview' && deploymentEnv === 'preview') {
+    if (!allowPreviewStage) return false;
+    const branchHost = readEnv('VERCEL_BRANCH_URL');
+    if (!branchHost || !/^[a-z0-9-]+\.vercel\.app$/.test(branchHost)) return false;
+    const origin = `https://${branchHost}`;
+    return (
+      readEnv('ECPAY_PREVIEW_STAGE_ENABLED') === 'true' &&
+      getPreviewEcpayRelayUrl() !== null &&
+      readEnv('ECPAY_MERCHANT_ID') === '3002607' &&
+      readEnv('ECPAY_PAYMENT_URL') === STAGE_CHECKOUT_URL &&
+      readEnv('ECPAY_RETURN_URL') === `${origin}/api/payments/ecpay/return` &&
+      readEnv('ECPAY_ORDER_RESULT_URL') === `${origin}/api/payments/ecpay/callback`
+    );
+  }
+  if (deploymentEnv === 'preview') return false;
+  return allowsExternalEffects({ APP_ENV: appEnv, EXTERNAL_EFFECTS_MODE: readEnv('EXTERNAL_EFFECTS_MODE') });
 }

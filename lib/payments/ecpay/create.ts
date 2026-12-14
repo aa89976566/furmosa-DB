@@ -1,6 +1,5 @@
-import { allowsExternalEffects } from '@/lib/external-effects';
 import { generateCheckMacValue } from '@/lib/payments/ecpay/check-mac';
-import { getEcpayConfig } from '@/lib/payments/ecpay/config';
+import { getEcpayConfig, getPreviewEcpayRelayUrl, isEcpayCheckoutAllowed } from '@/lib/payments/ecpay/config';
 
 export type EcpayCheckoutForm = {
   paymentUrl: string;
@@ -9,13 +8,6 @@ export type EcpayCheckoutForm = {
 
 const EXTERNAL_EFFECTS_DISABLED_ERROR = '外部副作用已停用';
 
-/** Runtime adapter：僅在 choke 讀取兩個政策變數名，傳給純核心。 */
-function isEcpayExternalEffectsAllowed(): boolean {
-  return allowsExternalEffects({
-    APP_ENV: process.env.APP_ENV,
-    EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE,
-  });
-}
 
 /** MerchantTradeNo：綠界最長 20，英數 */
 export function buildMerchantTradeNo(prefix = 'RF'): string {
@@ -39,12 +31,12 @@ export function buildEcpayAioCheckout(input: {
   channel?: 'line-shop';
 }): EcpayCheckoutForm {
   // Fail-closed：讀取 merchant config／產生 CheckMac／form／付款 URL 之前先拒絕。
-  if (!isEcpayExternalEffectsAllowed()) {
+  const lineShop = input.channel === 'line-shop';
+  if (!isEcpayCheckoutAllowed({ allowPreviewStage: !lineShop })) {
     throw new Error(EXTERNAL_EFFECTS_DISABLED_ERROR);
   }
 
   const cfg = getEcpayConfig();
-  const lineShop = input.channel === 'line-shop';
   const callbackUrl = lineShop
     ? new URL('/api/payments/ecpay/line-shop/callback', cfg.orderResultUrl).href
     : cfg.orderResultUrl;
@@ -60,7 +52,7 @@ export function buildEcpayAioCheckout(input: {
     TradeDesc: input.tradeDesc ?? 'FurmosaRefill',
     ItemName: input.itemName.slice(0, 200),
     // ReturnURL is the server-to-server payment truth and must acknowledge 1|OK.
-    ReturnURL: callbackUrl,
+    ReturnURL: lineShop ? callbackUrl : getPreviewEcpayRelayUrl() ?? callbackUrl,
     // OrderResultURL is posted in the customer's browser and must redirect to LIFF.
     OrderResultURL: resultUrl,
     ClientBackURL: input.clientBackUrl ?? resultUrl,

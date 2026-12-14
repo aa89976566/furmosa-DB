@@ -1,3 +1,4 @@
+import { isRefillPaymentAvailable } from '@/lib/refill/payment';
 import { getLiffIdIfConfigured } from '@/lib/line/liff-config';
 import { LiffProfileClient } from '../profile/profile-client';
 import { LiffRefillClient } from './refill-client';
@@ -42,6 +43,7 @@ export default async function LiffRefillPage(
       storeId={searchParams?.storeId ?? null}
       orderId={searchParams?.orderId ?? null}
       paidHint={searchParams?.paid === '1'}
+      paymentAvailable={isRefillPaymentAvailable()}
     />
   );
 }

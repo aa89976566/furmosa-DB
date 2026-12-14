@@ -7,6 +7,7 @@ import {
   type RefillOrderType,
   type RefillOrderStatus,
 } from '@/lib/refill/constants';
+import { resolveCouponStoreForMerchant } from '@/lib/coupons/merchant-store-access';
 import { RefillError } from '@/lib/refill/errors';
 import { writeRefillAudit } from '@/lib/refill/audit';
 import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
@@ -383,6 +384,19 @@ export async function getRefillEligibility(input: {
   const orderType: RefillOrderType = hasIssuedJar ? 'exchange' : 'first';
   const amounts = amountsForOrderType(orderType);
 
+  const storeAccess = await resolveCouponStoreForMerchant(merchantId);
+  const stockedFlavours = storeAccess
+    ? await prisma.merchantRefillStock.findMany({
+        where: {
+          store: { slug: storeAccess.storeSlug },
+          isAvailable: true,
+          quantity: { gt: 0 },
+        },
+        select: { flavourId: true },
+      })
+    : [];
+  const availableFlavourIds = new Set(stockedFlavours.map(({ flavourId }) => flavourId));
+
   const productDetails = new Map<string, (typeof REFILL_INTRO_PRODUCTS)[number]>(
     REFILL_INTRO_PRODUCTS.map((item) => [item.name, item]),
   );
@@ -391,6 +405,7 @@ export async function getRefillEligibility(input: {
     .map((flavour) => ({
       id: flavour.id,
       code: flavour.code,
+      available: availableFlavourIds.has(flavour.id),
       name: flavour.name,
       imageUrl: flavour.imageUrl,
       size: productDetails.get(flavour.name)?.size ?? flavour.label,
@@ -482,6 +497,20 @@ export async function createRefillOrder(input: {
 
   try {
     const order = await prisma.$transaction(async (tx) => {
+      const storeAccess = await resolveCouponStoreForMerchant(merchantId, tx);
+      const stock = storeAccess && await tx.merchantRefillStock.findFirst({
+        where: {
+          store: { slug: storeAccess.storeSlug },
+          flavourId: flavour.id,
+          isAvailable: true,
+          quantity: { gt: 0 },
+        },
+        select: { id: true },
+      });
+      if (!stock) {
+        throw new RefillError('這款目前缺貨，請改選有庫存的口味。', 'FLAVOUR_OUT_OF_STOCK', 409);
+      }
+
       const requestedAmounts = amountsForOrderType(input.requestedOrderType);
       let created = await tx.refillOrder.create({
         data: {
