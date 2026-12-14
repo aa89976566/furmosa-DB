@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { parseRegularAdd, type simulateWeeklyCart, weeklyCartFlex } from './weekly-cart';
 import { weeklyFlex } from './weekly-native';
+import { createCartEventReceipts, type CartEventReceipts } from './weekly-receipts';
 
 type Run = ReturnType<typeof simulateWeeklyCart>;
 type Side = 'regular' | 'weekly';
@@ -29,16 +30,16 @@ export function simulateCartSwitch(pair:Pair) {
 
 // Share across verified logins. Activate once per new session, never per event.
 // Receipts outlive a screen and login. Only the newest dispatcher may operate.
-export function createCartSessions() {
-  const owners=new Map<string,{seen:Map<string,string>}>();
+export function createCartSessions(receipts:CartEventReceipts=createCartEventReceipts()) {
+  const owners=new Map<string,object>();
   return (pair:Session)=>{
-    const state={seen:owners.get(pair.ownerKey)?.seen ?? new Map<string,string>()};
+    const state={};
     owners.set(pair.ownerKey,state);
-    return dispatch(pair,state.seen,()=>owners.get(pair.ownerKey)===state);
+    return dispatch(pair,receipts,()=>owners.get(pair.ownerKey)===state);
   };
 }
 
-function dispatch({ownerKey,regular,weekly,current}:Session,seen:Map<string,string>,active:()=>boolean) {
+function dispatch({ownerKey,regular,weekly,current}:Session,receipts:CartEventReceipts,active:()=>boolean) {
   const controls=new Map<string,Command>();
   let screen=0;
   function snapshot() {
@@ -73,6 +74,12 @@ function dispatch({ownerKey,regular,weekly,current}:Session,seen:Map<string,stri
         button('繼續逛街','jd=shop_browse'),
       ])}};
   }
+  function uncertain() {
+    const {box,line,button}=weeklyFlex;
+    const altText='暫時無法確認購物車狀態，請先查看購物車，勿重複操作。';
+    return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
+      footer:box([button('查看購物車',view,true),button('聯繫客服','jd=shop_support')])}};
+  }
   return async (input:{type:'text'|'postback';value:string},ctx:Context)=>{
     const {eventId}=ctx;
     const stale=()=>weeklyCartFlex({kind:'stale'});
@@ -81,28 +88,40 @@ function dispatch({ownerKey,regular,weekly,current}:Session,seen:Map<string,stri
     if (!state || input.value.length>300) return stale();
     const {mode,version}=state;
     const request=input.type+'|'+input.value;
-    const prior=seen.get(eventId);
-    if (prior!==undefined) return weeklyCartFlex({kind:prior===request?'duplicate':'conflict'});
-    seen.set(eventId,request);
+    const reservation=receipts.reserve(ownerKey,eventId,request);
+    if (reservation.kind==='duplicate' || reservation.kind==='conflict')
+      return weeklyCartFlex({kind:reservation.kind});
+    if (reservation.kind!=='accepted') return uncertain();
+    const token=reservation.token;
+    const complete=<T>(card:T):T|ReturnType<typeof uncertain>=>{
+      if (receipts.finish(token)) return card;
+      controls.clear();screen++;
+      return uncertain();
+    };
+    const unknown=()=>{
+      receipts.markUncertain(token);
+      controls.clear();screen++;
+      return uncertain();
+    };
     const raw=input.type==='postback'?input.value:view;
     const actions=new URLSearchParams(raw).getAll('jd');
-    if (actions.length!==1) return stale();
+    if (actions.length!==1) return complete(stale());
     let command:Command;
     if (actions[0]==='weekly_switch') {
       const selected=controls.get(raw);
-      if (!selected || selected.revision!==version) return stale();
+      if (!selected || selected.revision!==version) return complete(stale());
       command=selected;
     } else if (raw.startsWith('jd=weekly_add&')) {
       command={side:'weekly',data:raw,revision:version};
     } else {
       // Unscoped legacy edits and checkout cannot authorize a change in either cart.
       // A general add requires a choice when both carts are present.
-      if (actions[0]==='shop_add' && !parseRegularAdd(raw)) return weeklyCartFlex({kind:'invalid'});
+      if (actions[0]==='shop_add' && !parseRegularAdd(raw)) return complete(weeklyCartFlex({kind:'invalid'}));
       const data=raw.startsWith('jd=shop_add&')?raw:view;
       if (mode==='both') {
         controls.clear();
         screen++;
-        return menu(data,version);
+        return complete(menu(data,version));
       }
       // Only a valid explicit add may start a new cart. Weekly adds already
       // have their own route above. Never revive the last selection.
@@ -111,16 +130,16 @@ function dispatch({ownerKey,regular,weekly,current}:Session,seen:Map<string,stri
     controls.clear();
     const ticket=++screen;
     const {side,data}=command;
-    if (mode==='empty' && data===view) return weeklyCartFlex({kind:'empty'});
+    if (mode==='empty' && data===view) return complete(weeklyCartFlex({kind:'empty'}));
     let check:Awaited<ReturnType<Context['reload']>> | null;
     try {
       check=await ctx.reload();
     } catch {
       check=null;
     }
-    if (ticket!==screen || version!==snapshot()?.version) return stale();
+    if (ticket!==screen || version!==snapshot()?.version) return complete(stale());
     if (!check || !Number.isSafeInteger(check.now) || check.now<0) {
-      return priceUnavailable(side,version);
+      return complete(priceUnavailable(side,version));
     }
     const run=side==='regular'?regular:weekly;
     let result:ReturnType<Run>, next:ReturnType<typeof snapshot>;
@@ -129,30 +148,28 @@ function dispatch({ownerKey,regular,weekly,current}:Session,seen:Map<string,stri
       next=snapshot();
     } catch {
       // The write may have committed. Keep the receipt; never reissue the command.
-      const {box,line,button}=weeklyFlex;
-      const altText='暫時無法確認購物車狀態，請先查看購物車，勿重複操作。';
-      return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
-        footer:box([button('查看購物車',view,true),button('聯繫客服','jd=shop_support')])}};
+      return unknown();
     }
-    if (!next) return stale();
+    if (!next) return unknown();
     if (result.kind==='removed' && next.mode==='empty') {
       const {box,line,button}=weeklyFlex;
       const altText='已移除商品，購物車目前沒有商品。';
-      return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
-        footer:box([button('本週優惠','jd=shop_weekly',true),button('繼續逛街','jd=shop_browse')])}};
+      return complete({type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
+        footer:box([button('本週優惠','jd=shop_weekly',true),button('繼續逛街','jd=shop_browse')])}});
     }
     // The trusted adapter updates the mode synchronously with an accepted add.
     // Never suggest retrying an already committed add on an inconsistent readback.
     if (next.mode!=='both' && next.mode!==side && result.kind==='cart') {
       const {box,line,button}=weeklyFlex;
       const altText='商品已加入，請重新查看購物車，勿重複加購。';
-      return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
-        footer:box([button('購物車',view)])}};
+      return complete({type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
+        footer:box([button('購物車',view)])}});
     }
-    return weeklyCartFlex(result,{
+    return complete(weeklyCartFlex(result,{
       title:side==='regular'?'一般購物車':'優惠購物車',
       single:next.mode!=='both',
       control:data=>issue(side,data,next.version),
-    });
+    }));
   };
 }
+

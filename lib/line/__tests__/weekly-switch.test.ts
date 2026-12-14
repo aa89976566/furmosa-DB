@@ -3,6 +3,7 @@ import { it } from 'node:test';
 import { routeWeekly } from '../weekly-router';
 import { simulateWeeklyCart } from '../weekly-cart';
 import { createCartSessions, simulateCartSwitch } from '../weekly-switch';
+import { createCartEventReceipts, resumeCartEventReceipts } from '../weekly-receipts';
 import { approved, photo, start, week } from './weekly-fixture';
 
 const ownerKey = 'private-binding';
@@ -218,13 +219,13 @@ it('loses access if binding changes while loading',async()=>{
   ctx.reload=async()=>{auth.verified=false;return check};
   assert.doesNotMatch(await send(token),/一般商品|NT\$/);
 });
-it('a new selection wins over a slow edit and duplicate deliveries',async()=>{
+it('a new selection wins while an in-flight replay stays non-mutating',async()=>{
   const {open,ctx,send,check}=setup();
   const plus=key(await open(normal),'＋');
   let finish!:()=>void;
   ctx.reload=()=>new Promise(resolve=>{finish=()=>resolve(check)});
   const first=send(plus,'inflight');
-  assert.match(await send(plus,'inflight'),/已處理/);
+  assert.match(await send(plus,'inflight'),/勿重複操作/);
   await send(view);
   finish();
   assert.match(await first,/重新確認/);
@@ -501,8 +502,67 @@ for (const stage of ['write','readback']) {
     assert.match(unknown,/勿重複操作/);
     assert.doesNotMatch(unknown,/未變更|無法確認商品價格|NT\$|weekly_switch/);
     uncertain=false;
-    assert.match(await send(choice,'uncertain'),/已處理/);
+    assert.match(await send(choice,'uncertain'),/勿重複操作/);
     assert.match(await open(normal),/商品小計 NT\$160/);
     assert.equal(writes,1);
   });
 }
+
+it('two nodes receiving the same add event mutate the cart exactly once',async()=>{
+  const {regular,weekly,auth,check}=setup();
+  const receipts=createCartEventReceipts();
+  let writes=0;
+  const counted:typeof regular=(event,prices)=>{
+    if(event.data===add) writes++;
+    return regular(event,prices);
+  };
+  const node=()=>createCartSessions(receipts)({ownerKey,regular:counted,weekly,current:()=>auth});
+  auth.mode='regular';
+  const ctx=(switchCart:ReturnType<typeof node>)=>({ownerKey,eventId:'cross-node-add',
+    weeklyCart:true,run:weekly,switchCart,reload:async()=>check});
+  const input={value:add,type:'postback' as const};
+  const [a,b]=await Promise.all([routeWeekly(input,ctx(node())),routeWeekly(input,ctx(node()))]);
+  assert.equal(writes,1);
+  assert.ok([a,b].some(card=>JSON.stringify(card).includes('商品小計')));
+  assert.ok([a,b].some(card=>/已處理|勿重複操作/.test(JSON.stringify(card))));
+});
+
+it('completed add is not repeated by a different node after receipt restart',async()=>{
+  const {regular,weekly,auth,check}=setup();
+  let writes=0;
+  const counted:typeof regular=(event,prices)=>{
+    if(event.data===add) writes++;
+    return regular(event,prices);
+  };
+  auth.mode='regular';
+  const receipts=createCartEventReceipts();
+  const first=createCartSessions(receipts)({ownerKey,regular:counted,weekly,current:()=>auth});
+  const event={ownerKey,eventId:'restart-add',weeklyCart:true,run:weekly,
+    switchCart:first,reload:async()=>check};
+  assert.match(JSON.stringify(await routeWeekly({value:add,type:'postback'},event)),/商品小計/);
+  const saved=receipts.close();
+  const restored=resumeCartEventReceipts(saved.encoded,saved.head);
+  const second=createCartSessions(restored)({ownerKey,regular:counted,weekly,current:()=>auth});
+  const replay=await routeWeekly({value:add,type:'postback'},{...event,switchCart:second});
+  assert.match(JSON.stringify(replay),/已處理/);
+  assert.equal(writes,1);
+});
+
+it('crash after reservation returns an uncertain card and never calls the cart',async()=>{
+  const {regular,weekly,auth,check}=setup();
+  let writes=0;
+  const counted:typeof regular=(event,prices)=>{writes++;return regular(event,prices);};
+  auth.mode='regular';
+  const receipts=createCartEventReceipts();
+  assert.equal(receipts.reserve(ownerKey,'crash-add','postback|'+add).kind,'accepted');
+  const saved=receipts.close();
+  const restored=resumeCartEventReceipts(saved.encoded,saved.head);
+  const switchCart=createCartSessions(restored)({ownerKey,regular:counted,weekly,current:()=>auth});
+  const reply=await routeWeekly({value:add,type:'postback'},{ownerKey,eventId:'crash-add',
+    weeklyCart:true,run:weekly,switchCart,reload:async()=>check});
+  const card=JSON.stringify(reply);
+  assert.match(card,/勿重複操作/);
+  assert.doesNotMatch(card,/未變更|商品小計|weekly_switch/);
+  assert.equal(writes,0);
+});
+
