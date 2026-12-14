@@ -51,10 +51,15 @@ function notice(text: string) {
 function money(n: number) {
   return 'NT$' + Math.floor(n / 100) + (n % 100 ? '.' + String(n % 100).padStart(2, '0') : '');
 }
+function deadline(endsAt: number) {
+  const end = new Date(endsAt + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+  return line('台灣時間 ' + end + ' 前有效', 'xs');
+}
+export const weeklyFlex = { action, box, button, line, money, deadline };
+
 function bubble(feed: Feed, item: Item, mode: 'list' | 'detail' | 'confirm') {
   const keys = '&rev=' + feed.revision + '&product=' + item.productId + '&variant=' + item.variantId;
   const detail = 'jd=weekly_detail' + keys;
-  const end = new Date(feed.endsAt + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
   const confirm = mode === 'confirm';
   return {
     type: 'bubble',
@@ -66,7 +71,7 @@ function bubble(feed: Feed, item: Item, mode: 'list' | 'detail' | 'confirm') {
       ...(item.variantTitle ? [line('規格 ' + item.variantTitle)] : []),
       { ...line('原價 ' + money(item.priceMinor), 'sm', '#666666'), decoration: 'line-through' },
       { ...line('優惠價 ' + money(item.saleMinor), 'xl'), weight: 'bold' },
-      line('台灣時間 ' + end + ' 前有效', 'xs'),
+      deadline(feed.endsAt),
     ]),
     footer: box([
       button(confirm ? '確認新優惠並加入' : '加入購物車', 'jd=weekly_add' + keys, true),
