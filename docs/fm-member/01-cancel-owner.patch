@@ -1,0 +1,38 @@
+--- a/app/api/refill/orders/[id]/cancel/route.ts
++++ b/app/api/refill/orders/[id]/cancel/route.ts
+@@ -17,6 +17,7 @@
+     const result = await cancelUnpaidRefillOrder({
+       orderId: id,
+       customerId: customer.customerId,
++      lineUserId: customer.lineUserId,
+       reason: body.reason,
+     });
+     return NextResponse.json({
+--- a/lib/refill/service.ts
++++ b/lib/refill/service.ts
+@@ -1,3 +1,4 @@
++import { lockRefillOwner, rethrowRefillConflict } from '@/lib/refill/write-owner';
+ import { Prisma } from '@prisma/client';
+ import { prisma } from '@/lib/prisma';
+ import {
+@@ -98,9 +99,11 @@
+ export async function cancelUnpaidRefillOrder(input: {
+   orderId: string;
+   customerId: string;
++  lineUserId: string;
+   reason?: string | null;
+ }) {
+   return prisma.$transaction(async (tx) => {
++    await lockRefillOwner(tx, input.customerId, input.lineUserId);
+     await tx.$queryRaw(
+       Prisma.sql`SELECT id FROM refill_orders WHERE id = ${input.orderId} FOR UPDATE`,
+     );
+@@ -167,7 +170,7 @@
+       repeated: false as const,
+       releasedJarCount: released.count,
+     };
+-  });
++  }, { isolationLevel: 'Serializable' }).catch(rethrowRefillConflict);
+ }
+ 
+ async function refreshUnpaidOrderQualification(
