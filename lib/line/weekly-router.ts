@@ -9,7 +9,7 @@ type Input = {type:'text'|'postback'; value:string};
 type Context = {
   ownerKey:string; eventId:string;
   // Verified server context. Never infer cart ownership or mode from LINE payload.
-  pending?:()=>Promise<PendingSnapshot>;
+  pending?:()=>Promise<PendingSnapshot | (()=>PendingSnapshot|null)>;
   weeklyCart:boolean; run:Run; reload:()=>Promise<Check>;
 };
 
@@ -50,12 +50,26 @@ export async function routeWeekly(input:Input, ctx:Context) {
     if (route === 'pending' || (resume && ctx.pending)) {
       if (!ctx.pending || input.value.length > 300) return weeklyCartFlex({kind:'stale'});
       const refresh = input.value === 'jd=weekly_refresh';
-      const card = pendingPreview(await ctx.pending(),ctx.ownerKey,
+      const {box,line,button}=weeklyFlex;
+      let state:PendingSnapshot|null;
+      try {
+        const loaded = await ctx.pending();
+        state = typeof loaded === 'function' ? loaded() : loaded;
+      } catch {
+        const altText='暫時無法查詢訂單，請稍後再試。';
+        return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
+          footer:box([button('重新查看清單','jd=weekly_refresh',true),button('繼續逛街','jd=shop_browse')])}};
+      }
+      if (!state || state.verified!==true || state.ownerKey!==ctx.ownerKey) {
+        const altText='請重新驗證會員身分後再查看訂單。';
+        return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
+          footer:box([button('繼續逛街','jd=shop_browse')])}};
+      }
+      const card = pendingPreview(state,ctx.ownerKey,
         input.type==='text' || refresh ? 'resume' : input.value);
       if (card) return card;
       if (route === 'pending') {
         if (refresh) return weeklyCartFlex({kind:'stale'});
-        const {box,line,button}=weeklyFlex;
         const altText='這張卡片已失效，請重新查看清單。';
         return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
           footer:box([button('重新查看清單','jd=weekly_refresh',true),button('查看新購物車','jd=shop_cart')])}};
@@ -74,3 +88,4 @@ export async function routeWeekly(input:Input, ctx:Context) {
     return weeklyCartFlex({kind:'inactive'});
   }
 }
+
