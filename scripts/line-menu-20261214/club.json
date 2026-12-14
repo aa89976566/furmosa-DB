@@ -1,0 +1,113 @@
+{
+  "size": {
+    "width": 2500,
+    "height": 1686
+  },
+  "selected": true,
+  "name": "fm-20261214-club",
+  "chatBarText": "今天想找什麼？",
+  "areas": [
+    {
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 833,
+        "height": 342
+      },
+      "action": {
+        "type": "richmenuswitch",
+        "richMenuAliasId": "fm-20261214-shop",
+        "data": "jd=fm_shop"
+      }
+    },
+    {
+      "bounds": {
+        "x": 833,
+        "y": 0,
+        "width": 834,
+        "height": 342
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=fm_club",
+        "displayText": "匠子俱樂部"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1667,
+        "y": 0,
+        "width": 833,
+        "height": 342
+      },
+      "action": {
+        "type": "richmenuswitch",
+        "richMenuAliasId": "fm-20261214-refill",
+        "data": "jd=fm_refill"
+      }
+    },
+    {
+      "bounds": {
+        "x": 0,
+        "y": 342,
+        "width": 833,
+        "height": 660
+      },
+      "action": {
+        "type": "uri",
+        "uri": "https://furmosa.com/account"
+      }
+    },
+    {
+      "bounds": {
+        "x": 833,
+        "y": 342,
+        "width": 834,
+        "height": 660
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=fm_events",
+        "displayText": "我的活動"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1667,
+        "y": 342,
+        "width": 833,
+        "height": 660
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=fm_signup",
+        "displayText": "活動報名"
+      }
+    },
+    {
+      "bounds": {
+        "x": 0,
+        "y": 1002,
+        "width": 1250,
+        "height": 684
+      },
+      "action": {
+        "type": "uri",
+        "uri": "https://furmosa.com/account/orders"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1250,
+        "y": 1002,
+        "width": 1250,
+        "height": 684
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=cp_list",
+        "displayText": "優惠券"
+      }
+    }
+  ]
+}

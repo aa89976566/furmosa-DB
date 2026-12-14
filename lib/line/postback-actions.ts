@@ -35,6 +35,7 @@ import {
 } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
+import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { resolveLineMemberContext } from '@/lib/line/member-context';
 import { handleRegisterPostback } from '@/lib/line/register-from-chat';
@@ -139,6 +140,11 @@ export async function handleLinePostback(
 ): Promise<void> {
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
+  const tabReply = menuTabReply(action);
+  if (tabReply) {
+    await replyLineMessage(replyToken, tabReply);
+    return;
+  }
 
   const legacyEntry = adaptLegacyLineEntry({ type: 'postback', value: data });
   if (legacyEntry) {

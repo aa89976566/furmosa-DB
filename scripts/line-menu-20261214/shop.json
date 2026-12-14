@@ -1,0 +1,126 @@
+{
+  "size": {
+    "width": 2500,
+    "height": 1686
+  },
+  "selected": true,
+  "name": "fm-20261214-shop",
+  "chatBarText": "今天想找什麼？",
+  "areas": [
+    {
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 833,
+        "height": 342
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=fm_shop",
+        "displayText": "逛匠寵"
+      }
+    },
+    {
+      "bounds": {
+        "x": 833,
+        "y": 0,
+        "width": 834,
+        "height": 342
+      },
+      "action": {
+        "type": "richmenuswitch",
+        "richMenuAliasId": "fm-20261214-club",
+        "data": "jd=fm_club"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1667,
+        "y": 0,
+        "width": 833,
+        "height": 342
+      },
+      "action": {
+        "type": "richmenuswitch",
+        "richMenuAliasId": "fm-20261214-refill",
+        "data": "jd=fm_refill"
+      }
+    },
+    {
+      "bounds": {
+        "x": 0,
+        "y": 342,
+        "width": 833,
+        "height": 660
+      },
+      "action": {
+        "type": "uri",
+        "uri": "https://furmosa.com/pages/weekly-deals"
+      }
+    },
+    {
+      "bounds": {
+        "x": 833,
+        "y": 342,
+        "width": 834,
+        "height": 660
+      },
+      "action": {
+        "type": "uri",
+        "uri": "https://furmosa.com/collections/charity-selection"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1667,
+        "y": 342,
+        "width": 833,
+        "height": 660
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=shop_category&category=budget",
+        "displayText": "百元以下"
+      }
+    },
+    {
+      "bounds": {
+        "x": 0,
+        "y": 1002,
+        "width": 833,
+        "height": 684
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=shop_category&category=group_buy",
+        "displayText": "團購專區"
+      }
+    },
+    {
+      "bounds": {
+        "x": 833,
+        "y": 1002,
+        "width": 834,
+        "height": 684
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=shop_home",
+        "displayText": "全部商品"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1667,
+        "y": 1002,
+        "width": 833,
+        "height": 684
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=shop_cart",
+        "displayText": "購物車"
+      }
+    }
+  ]
+}
