@@ -144,3 +144,12 @@ Node 24 隔離執行原 7 項與 lib/line/__tests__/weekly-sources.test.ts 新�
 - 唯讀複查 Shopify active 126 商品 286 唯一規格，ACTIVE 折扣 15。HQ ProductPriceTier 203 唯一、83 缺、0 重複。此輪未重核供應商原件、庫存分攤或品牌條件，不產生本週核准清單。
 
 下一步回 05 唯讀查 Shopify 原訂單顧客鍵，續 03 版本與撤銷。W2 尚需以共用購物車原子狀態串接，補非 all 一般分類加購（目前優惠車會安全拒絕）、舊結帳步驟與跨車切換，確認活動 v2 公開來源、整元政策及 MIN-9 免運合約。未接正式系統。
+
+## 2026/12/14 W2｜一般分類混合加購與舊付款分流
+
+接 94b2384、會員 c1cd26f。DB main f42f358、主題 6f6e523、#763 7e41587、#756 0acec11。核對 #763 既有 shop-checkout-input.ts 與隔離分支內容一致。MIN-9 進行中，未介入。唯讀重查 Shopify active 126 商品 286 唯一規格、有效折扣 15；HQ 203 唯一對應、83 缺、0 重複。未重核供應商報價、未選品或折價。
+
+- weekly-cart.ts 僅模擬。沿用 all，新增 treats、toys、gifts、lifestyle、budget、snacks、care、gifts_custom。非 all 須後端唯一核准規格包含指定分類，沿用價格、庫存與併用檢查。保留完整事件以辨別重送與衝突。團購、五包、聖誕不推定可併用。
+- weekly-router.ts 沿用 checkoutConversationIntent。伺服器判定優惠車時，舊結帳文字和 shop_pay_transfer 回購物車重核，不寫付款。未啟用優惠車時維持舊處理。正式串接前仍須區分同時存在的獨立待付訂單與目前購物車，保留合法續付，並驗證一般車先建立再移轉、跨車原子操作、收件步驟、分類來源與限購。未修改 webhook。
+- weekly-category.test.ts 最初 12 項中 10 敗，修正後再加入獨立待付分流共 13 項。Node 24 臨時解析器補 .ts，weekly-*.test.ts 加 storefront/weekly-deals.test.mjs 共 84 過，會員分支 order-*.test.mjs 另 35 過，皆零敗零跳過。使用模擬資料，未跑整站型別建置、實機或付款。回復僅撤銷本次提交。
+- 下輪 03 模擬同帳號解綁重綁版本與舊授權撤銷，後續 W2 回到上述待付分流。05 仍需受控環境匿名核對。未變更正式資料或發布。

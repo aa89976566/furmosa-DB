@@ -8,6 +8,8 @@ type Event = { ownerKey: string; eventId: string; data: string };
 // Independently reloaded by the server, including on confirmation. eligible means
 // published, sellable at this exact standard price and outside conflicting rules.
 type Regular = {
+  // Trusted catalog memberships. Special campaigns require separate validation.
+  categories?: readonly string[];
   productId: string; variantId: string; title: string; variantTitle: string; imageUrl: string;
   priceMinor: number; currency: string; stock: number; eligible: boolean;
 };
@@ -41,11 +43,12 @@ const checkout = /^jd=weekly_checkout&v=(0|[1-9]\d*)$/;
 const confirm = /^jd=weekly_confirm&v=(0|[1-9]\d*)&rev=([a-f0-9]{64})$/;
 const key = (v: string) => typeof v === 'string' && v.length > 0 && v.trim() === v;
 
-function standardPrice(check: Check, id: string) {
+function standardPrice(check: Check, id: string, category = 'all') {
   if (!Array.isArray(check.catalog)) return null;
   const matches = check.catalog.filter((c: Regular) => c?.variantId === id);
   if (matches.length !== 1) return null;
   const c: Regular = matches[0];
+  if (category !== 'all' && (!Array.isArray(c.categories) || !c.categories.includes(category))) return null;
   const imageUrl = publicPhoto(c.imageUrl);
   if (!imageUrl || !key(c.productId) || !/^[1-9]\d{0,19}$/.test(c.productId) ||
       !key(c.title) || typeof c.variantTitle !== 'string' || c.eligible !== true ||
@@ -108,7 +111,7 @@ function openCart(ownerKey: string, seen: Map<string,string>, active: () => bool
     const pay = checkout.exec(data);
     const accept = confirm.exec(data);
     const add = /^jd=weekly_add&rev=[a-f0-9]{64}&product=[1-9]\d{0,19}&variant=([1-9]\d{0,19})$/.exec(data);
-    const regular = /^jd=shop_add&variant=([1-9]\d{0,19})&category=all$/.exec(data);
+    const regular = /^jd=shop_add&variant=([1-9]\d{0,19})&category=(all|treats|toys|gifts|lifestyle|budget|snacks|care|gifts_custom)$/.exec(data);
     const view = data === 'jd=shop_cart';
     const command = edit || pay || accept;
     if (!view && !command && !add && !regular) return { kind: 'invalid' };
@@ -145,7 +148,7 @@ function openCart(ownerKey: string, seen: Map<string,string>, active: () => bool
       const variantId = regular[1];
       const existing = next.find(r => r.variantId === variantId);
       if (existing?.revision || feed?.products.some(p => p.variantId === variantId)) return blocked('conflict');
-      const item = standardPrice(check, variantId);
+      const item = standardPrice(check, variantId, regular[2]);
       if (!item) return blocked('inactive');
       if (existing) existing.quantity++;
       else next.push({ label:'', productId:item.productId, variantId, revision:null, discountId:null,

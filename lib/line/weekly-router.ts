@@ -1,3 +1,4 @@
+import { checkoutConversationIntent, normalizeCheckoutText } from './shop-checkout-input';
 import { previewWeeklyLine } from './weekly-native';
 import { type simulateWeeklyCart, weeklyCartFlex } from './weekly-cart';
 
@@ -12,9 +13,10 @@ type Context = {
 
 function classify(input:Input, ownsCart:boolean) {
   if (input.type === 'text') {
-    const text = input.value.trim();
+    const text = normalizeCheckoutText(input.value);
     if (text === '本週優惠' || text === '再看一次本週優惠') return 'list';
-    if (ownsCart && (text === '購物車' || text === '查看購物車' || text === '結帳')) return 'view';
+    if (ownsCart && (text === '購物車' || text === '查看購物車' || text === '確認金額,繼續結帳' ||
+        checkoutConversationIntent(text) === 'resume')) return 'view';
     return null;
   }
   const p = new URLSearchParams(input.value);
@@ -23,7 +25,7 @@ function classify(input:Input, ownsCart:boolean) {
     p.getAll('category').some(c=>c.trim().toLowerCase() === 'weekly');
   if (!weekly) {
     if (ownsCart && actions.includes('shop_add')) return 'cart';
-    if (ownsCart && actions.some(a=>['shop_cart','shop_cart_qty','shop_checkout'].includes(a))) return 'view';
+    if (ownsCart && actions.some(a=>['shop_cart','shop_cart_qty','shop_checkout','shop_pay_transfer'].includes(a))) return 'view';
     return null;
   }
   if (input.value.length > 300 || new Set(p.keys()).size !== p.size) return 'reject';
