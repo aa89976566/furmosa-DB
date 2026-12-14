@@ -82,3 +82,73 @@ it('preserves new promotional units and total across independent pending review'
   assert.doesNotMatch(invoice,/112\.50/);
   assert.equal(await x.send('jd=shop_cart'),before);
 });
+
+function many(n=2){
+  const x=setup();
+  const rows=Array.from({length:n},(_,i)=>{
+    const id='private-order-'+i;
+    return {...x.order,id,createdAt:start+i*60000,payment:{...x.pay,orderId:id,
+      id:'private-payment-'+i,nonce:(i+1).toString(16).padStart(64,'0'),expiresAt:start+3600000}};
+  });
+  x.state.now=start+1800000;
+  x.state.orders=rows;
+  return {...x,rows};
+}
+const picks=(json:string)=>[...json.matchAll(/jd=weekly_pending&rev=[a-f0-9]{64}/g)].map(m=>m[0]);
+it('distinguishes equal totals after reordering without exposing keys',async()=>{
+  const x=many();
+  const menu=await x.send('繼續結帳');
+  const keys=picks(menu);
+  assert.equal(new Set(keys).size,2);
+  assert.match(menu,/12\/14 09:01/);
+  x.rows.reverse();
+  assert.deepEqual(picks(await x.send('繼續結帳')),keys);
+  assert.match(await x.send(keys[0]),/12\/14 09:01/);
+  assert.match(await x.send(keys[1]),/12\/14 09:00/);
+});
+it('does not substitute a remaining order after payment',async()=>{
+  const x=many(),keys=picks(await x.send('繼續結帳'));
+  assert.equal(keys.length,2);
+  x.rows[1].status='paid';
+  assert.doesNotMatch(await x.send(keys[0]),/NT\$|待付/);
+  assert.deepEqual(picks(await x.send('繼續結帳')),[keys[1]]);
+  assert.match(await x.send(keys[1]),/NT\$510/);
+});
+it('scopes old transfer buttons to the original payment',async()=>{
+  const x=many();
+  const keys=picks(await x.send('繼續結帳'));
+  assert.equal(keys.length,2);
+  assert.deepEqual(picks(await x.send('jd=shop_pay_transfer&id=private-payment-0')),[keys[1]]);
+  x.rows[0].payment.expiresAt=x.state.now;
+  assert.equal(picks(await x.send('jd=shop_pay_transfer&id=private-payment-0')).length,0);
+});
+it('rejects duplicate payment references, wrong owners and revoked sessions',async()=>{
+  for(const field of ['duplicate','owner','session']){
+    const x=many(),keys=picks(await x.send('繼續結帳'));
+    assert.equal(keys.length,2);
+    if(field==='duplicate') x.rows[0].payment.id=x.rows[1].payment.id;
+    if(field==='owner') x.rows[0].ownerKey='other';
+    if(field==='session') x.state.verified=false;
+    assert.doesNotMatch(await x.send(keys[0]),/NT\$|待付/);
+    assert.equal(picks(await x.send('繼續結帳')).length,0);
+  }
+});
+it('paginates without repeating entries and returns to the first page',async()=>{
+  const x=many(6), first=await x.send('繼續結帳');
+  assert.match(first,/jd=weekly_pending&page=2/);
+  const last=await x.send('jd=weekly_pending&page=2');
+  assert.equal(new Set([...picks(first),...picks(last)]).size,6);
+  assert.match(last,/jd=weekly_pending&page=1/);
+  assert.equal(picks(await x.send('jd=weekly_pending&page=3')).length,0);
+});
+it('refreshes only on explicit request and rechecks authorization',async()=>{
+  const x=many();
+  const keys=picks(await x.send('繼續結帳'));
+  x.rows[1].status='paid';
+  const stale=await x.send(keys[0]);
+  assert.match(stale,/jd=weekly_refresh/);
+  assert.doesNotMatch(stale,/NT\$|weekly_pending/);
+  assert.deepEqual(picks(await x.send('jd=weekly_refresh')),[keys[1]]);
+  x.state.verified=false;
+  assert.doesNotMatch(await x.send('jd=weekly_refresh'),/NT\$|weekly_pending|weekly_refresh/);
+});

@@ -1,6 +1,6 @@
 import { pendingPreview, type PendingSnapshot } from './weekly-pending';
 import { checkoutConversationIntent, normalizeCheckoutText } from './shop-checkout-input';
-import { previewWeeklyLine } from './weekly-native';
+import { previewWeeklyLine, weeklyFlex } from './weekly-native';
 import { type simulateWeeklyCart, weeklyCartFlex } from './weekly-cart';
 
 type Run = ReturnType<typeof simulateWeeklyCart>;
@@ -25,7 +25,7 @@ function classify(input:Input, ownsCart:boolean) {
   const actions = p.getAll('jd');
   const weekly = actions.some(a=>a === 'shop_weekly' || a.startsWith('weekly_')) ||
     p.getAll('category').some(c=>c.trim().toLowerCase() === 'weekly');
-  if (actions.includes('weekly_pending')) return 'pending';
+  if (actions.includes('weekly_pending') || actions.includes('weekly_refresh')) return 'pending';
   if (!weekly) {
     if (ownsCart && actions.includes('shop_add')) return 'cart';
     if (ownsCart && actions.some(a=>['shop_cart','shop_cart_qty','shop_checkout','shop_pay_transfer'].includes(a))) return 'view';
@@ -49,9 +49,17 @@ export async function routeWeekly(input:Input, ctx:Context) {
       : input.value === 'jd=shop_checkout' || input.value.startsWith('jd=shop_pay_transfer&'));
     if (route === 'pending' || (resume && ctx.pending)) {
       if (!ctx.pending || input.value.length > 300) return weeklyCartFlex({kind:'stale'});
-      const card = pendingPreview(await ctx.pending(),ctx.ownerKey,input.type==='text'?'resume':input.value);
+      const refresh = input.value === 'jd=weekly_refresh';
+      const card = pendingPreview(await ctx.pending(),ctx.ownerKey,
+        input.type==='text' || refresh ? 'resume' : input.value);
       if (card) return card;
-      if (route === 'pending') return weeklyCartFlex({kind:'stale'});
+      if (route === 'pending') {
+        if (refresh) return weeklyCartFlex({kind:'stale'});
+        const {box,line,button}=weeklyFlex;
+        const altText='這張卡片已失效，請重新查看清單。';
+        return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
+          footer:box([button('重新查看清單','jd=weekly_refresh',true),button('查看新購物車','jd=shop_cart')])}};
+      }
     }
     const check = await ctx.reload();
     if (!Number.isSafeInteger(check.now)) return weeklyCartFlex({kind:'inactive'});
