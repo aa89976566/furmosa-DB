@@ -1,3 +1,5 @@
+import { showClubMenu } from './club-switch';
+import { runAfterReply } from './defer';
 import { createCustomerRecord } from '@/lib/customers/create-customer';
 import { resolvePetSpeciesLabel, type PetSpeciesCode } from '@/lib/customers/pet-fields';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
@@ -395,6 +397,7 @@ export async function handleRegisterPostback(
         petBirthday: null,
       });
       await ensureJarExchangeService(prisma, created.id);
+      runAfterReply(showClubMenu(lineUserId, true, true));
       const resumeAfter = draft.resumeAfter;
       await clearLineChatSession(lineUserId);
 

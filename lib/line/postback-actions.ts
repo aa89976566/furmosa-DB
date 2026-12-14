@@ -35,6 +35,8 @@ import {
 } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
+import { showClubMenu } from './club-switch';
+import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { resolveLineMemberContext } from '@/lib/line/member-context';
 import { handleRegisterPostback } from '@/lib/line/register-from-chat';
@@ -139,6 +141,35 @@ export async function handleLinePostback(
 ): Promise<void> {
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
+  if (action === 'fm_club' || action === 'fm_card') {
+    const context = await resolveLineMemberContext(lineUserId).catch(() => null);
+    if (!context) {
+      await replyLineText(replyToken, '目前無法查詢會員資料，請稍後再試，不用重新註冊。');
+      return;
+    }
+    const linked = Boolean(context.customer);
+    if (action === 'fm_club' && await showClubMenu(lineUserId, linked)) return;
+    if (context.customer) {
+      const snapshot = await loadVaultSnapshot(context.customer);
+      await replyLineMessage(replyToken, buildMemberHubMessages(snapshot, {
+        refillLiffUrl: getLiffUrlIfConfigured('refill'),
+      }));
+    } else {
+      await replyLineMessage(replyToken, [{
+        type: 'text', text: '歡迎加入匠子俱樂部！首次使用請選「免費註冊」。已有官網會員請選「申請綁定」，由客服協助核對，不用重複開戶。',
+        quickReply: { items: [
+          { type: 'action', action: { type: 'message', label: '免費註冊', text: '加入會員' } },
+          { type: 'action', action: { type: 'postback', label: '申請綁定', data: 'jd=fm_bind', displayText: '申請綁定' } },
+        ] },
+      }]);
+    }
+    return;
+  }
+  const tabReply = menuTabReply(action);
+  if (tabReply) {
+    await replyLineMessage(replyToken, tabReply);
+    return;
+  }
 
   const legacyEntry = adaptLegacyLineEntry({ type: 'postback', value: data });
   if (legacyEntry) {
