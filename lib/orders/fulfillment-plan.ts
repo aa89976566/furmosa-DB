@@ -367,7 +367,13 @@ export function buildFulfillmentPlan(snapshot: Snapshot, draft: ReviewDraft, pro
     const campaignGift = campaignGiftSet.has(index);
     const product = products.find(item => item.id === choice?.productId && item.status === 'active');
     if (!product) {
-      issues.push({ code: 'PRODUCT_UNMAPPED', severity: 'blocking', message: `第 ${index + 1} 項商品尚未對應有效商品` });
+      const variant = string(row.variant_title);
+      const label = [string(row.title), variant === 'Default Title' ? '' : variant, string(row.sku)]
+        .filter(Boolean).join(' · ');
+      const message = label
+        ? `第 ${index + 1} 項「${label}」尚未對應有效商品，請開啟完整資料核對商品規格。`
+        : `第 ${index + 1} 項商品尚未對應有效商品`;
+      issues.push({ code: 'PRODUCT_UNMAPPED', severity: 'blocking', message });
       canCount = false;
     }
     if (campaignGift) {
