@@ -43,6 +43,10 @@ const checkout = /^jd=weekly_checkout&v=(0|[1-9]\d*)$/;
 const confirm = /^jd=weekly_confirm&v=(0|[1-9]\d*)&rev=([a-f0-9]{64})$/;
 const key = (v: string) => typeof v === 'string' && v.length > 0 && v.trim() === v;
 
+export function parseRegularAdd(data:string) {
+  return /^jd=shop_add&variant=([1-9]\d{0,19})&category=(all|treats|toys|gifts|lifestyle|budget|snacks|care|gifts_custom)$/.exec(data);
+}
+
 function standardPrice(check: Check, id: string, category = 'all') {
   if (!Array.isArray(check.catalog)) return null;
   const matches = check.catalog.filter((c: Regular) => c?.variantId === id);
@@ -111,7 +115,7 @@ function openCart(ownerKey: string, seen: Map<string,string>, active: () => bool
     const pay = checkout.exec(data);
     const accept = confirm.exec(data);
     const add = /^jd=weekly_add&rev=[a-f0-9]{64}&product=[1-9]\d{0,19}&variant=([1-9]\d{0,19})$/.exec(data);
-    const regular = /^jd=shop_add&variant=([1-9]\d{0,19})&category=(all|treats|toys|gifts|lifestyle|budget|snacks|care|gifts_custom)$/.exec(data);
+    const regular = parseRegularAdd(data);
     const view = data === 'jd=shop_cart';
     const command = edit || pay || accept;
     if (!view && !command && !add && !regular) return { kind: 'invalid' };
@@ -231,13 +235,17 @@ function openCart(ownerKey: string, seen: Map<string,string>, active: () => bool
 }
 
 // Allow-list the display fields. This is a merchandise review, not payment approval.
-export function weeklyCartFlex(result: Result) {
+export function weeklyCartFlex(result: Result, scope?: { title:string; control:(data:string)=>string }) {
+  const control = (data:string) => scope ? scope.control(data) : data;
   const { box, button, line, money } = weeklyFlex;
   const browse = button('繼續逛街', 'jd=shop_browse');
-  const cart = button('購物車', 'jd=shop_cart');
+  const cart = button(scope ? '切換購物車' : '購物車', 'jd=shop_cart');
   const flex = (title: string, body: unknown[], footer: unknown[]) => ({
-    type: 'flex' as const, altText: title,
-    contents: { type:'bubble', body:box([{...line(title,'lg'),weight:'bold'}, ...body]), footer:box(footer) },
+    type: 'flex' as const, altText: scope ? scope.title + '｜' + title : title,
+    contents: { type:'bubble', body:box([
+      ...(scope ? [line(scope.title,'sm')] : []),
+      {...line(title,'lg'),weight:'bold'}, ...body]),
+      footer:box(scope && !footer.includes(cart) ? [...footer,cart] : footer) },
   });
   if (!('quote' in result)) {
     const labels = {
@@ -248,7 +256,7 @@ export function weeklyCartFlex(result: Result) {
     };
     if (result.kind === 'empty') return flex(labels.empty, [], [button('本週優惠','jd=shop_weekly',true),browse]);
     const removals = 'removals' in result ? result.removals ?? [] : [];
-    return flex(labels[result.kind], removals.flatMap(r => [line(r.label),button('移除',r.data)]), [cart, browse]);
+    return flex(labels[result.kind], removals.flatMap(r => [line(r.label),button('移除',control(r.data))]), [cart, browse]);
   }
   const { quote, version } = result;
   const confirming = result.kind === 'confirm';
@@ -256,8 +264,8 @@ export function weeklyCartFlex(result: Result) {
   const body: unknown[] = [];
   for (const item of quote.items) {
     const qty = item.quantity;
-    const edit = (to: number) => 'jd=weekly_qty&v=' + version + '&variant=' + item.variantId +
-      '&from=' + qty + '&to=' + to;
+    const edit = (to: number) => control('jd=weekly_qty&v=' + version + '&variant=' + item.variantId +
+      '&from=' + qty + '&to=' + to);
     const detail = item.revision === null ? 'jd=shop_product&variant=' + item.variantId + '&category=all'
       : 'jd=weekly_detail&rev=' + item.revision + '&product=' + item.productId + '&variant=' + item.variantId;
     const controls = [button(qty === 1 ? '移除' : '－', edit(qty-1)), button('＋', edit(qty+1))];
@@ -280,8 +288,8 @@ export function weeklyCartFlex(result: Result) {
     ...(quote.expiresAt === null ? [] : [weeklyFlex.deadline(quote.expiresAt)]),
     line('尚未計入運費，未送出訂單。','xs'));
   if (result.kind === 'confirm') return flex('價格或優惠已更新，請重新確認', body,
-    [button('確認更新購物車', result.action, true),browse]);
+    [button('確認更新購物車', control(result.action), true),browse]);
   if (review) return flex('核對結帳商品',body,[cart,browse]);
-  return flex('購物車',body,
-    [button('核對結帳商品','jd=weekly_checkout&v='+version,true),browse]);
+  return flex(scope ? '確認商品與數量' : '購物車',body,
+    [button('核對結帳商品',control('jd=weekly_checkout&v='+version),true),browse]);
 }

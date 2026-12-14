@@ -1,3 +1,4 @@
+import type { simulateCartSwitch } from './weekly-switch';
 import { pendingPreview, type PendingSnapshot } from './weekly-pending';
 import { checkoutConversationIntent, normalizeCheckoutText } from './shop-checkout-input';
 import { previewWeeklyLine, weeklyFlex } from './weekly-native';
@@ -10,6 +11,8 @@ type Context = {
   ownerKey:string; eventId:string;
   // Verified server context. Never infer cart ownership or mode from LINE payload.
   pending?:()=>Promise<PendingSnapshot | (()=>PendingSnapshot|null)>;
+  // Only while both independent carts are present. Do not infer this from postback data.
+  switchCart?:ReturnType<typeof simulateCartSwitch>;
   weeklyCart:boolean; run:Run; reload:()=>Promise<Check>;
 };
 
@@ -25,6 +28,7 @@ function classify(input:Input, ownsCart:boolean) {
   const actions = p.getAll('jd');
   const weekly = actions.some(a=>a === 'shop_weekly' || a.startsWith('weekly_')) ||
     p.getAll('category').some(c=>c.trim().toLowerCase() === 'weekly');
+  if (actions.includes('weekly_switch')) return 'switch';
   if (actions.includes('weekly_pending') || actions.includes('weekly_refresh')) return 'pending';
   if (!weekly) {
     if (ownsCart && actions.includes('shop_pay_transfer')) return 'transfer';
@@ -41,11 +45,11 @@ function classify(input:Input, ownsCart:boolean) {
 // Isolated pre-dispatch adapter. Only null permits legacy dispatch.
 // Call after signature and identity checks, before #763 catalog and cart handlers.
 export async function routeWeekly(input:Input, ctx:Context) {
-  const route = classify(input,ctx.weeklyCart);
+  const route = classify(input,ctx.weeklyCart || !!ctx.switchCart);
   if (!route) return null;
   if (route === 'reject') return weeklyCartFlex({kind:'invalid'});
   try {
-    const resume = route === 'transfer' || (route === 'view' && ctx.weeklyCart && (input.type === 'text'
+    const resume = route === 'transfer' || (route === 'view' && (ctx.weeklyCart || !!ctx.switchCart) && (input.type === 'text'
       ? checkoutConversationIntent(input.value) === 'resume'
       : input.value === 'jd=shop_checkout'));
     if (route === 'pending' || (resume && ctx.pending)) {
@@ -95,6 +99,10 @@ export async function routeWeekly(input:Input, ctx:Context) {
           footer:box([button('重新查看清單',retryKey,true),button('查看新購物車','jd=shop_cart')])}};
       }
     }
+    if (ctx.switchCart && (route === 'switch' || route === 'view' || route === 'cart' || route === 'transfer')) {
+      return await ctx.switchCart(input,ctx);
+    }
+    if (route === 'switch') return weeklyCartFlex({kind:'stale'});
     const check = await ctx.reload();
     if (!Number.isSafeInteger(check.now)) return weeklyCartFlex({kind:'inactive'});
     if (route === 'cart' || route === 'view' || route === 'transfer') {
@@ -108,4 +116,3 @@ export async function routeWeekly(input:Input, ctx:Context) {
     return weeklyCartFlex({kind:'inactive'});
   }
 }
-
