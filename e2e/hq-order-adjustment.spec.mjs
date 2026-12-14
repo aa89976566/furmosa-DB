@@ -244,6 +244,10 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     await page.goto(`/orders/${order.id}`);
     await reveal();
     await line.getByRole('button', { name: '標記已到貨', exact: true }).click();
+    await expect.poll(async () => ({
+      text: (await line.allTextContents()).join(' '),
+      stages: (await db.statusAuditLog.findMany({where: {entityType:'hq_purchase_progress', metadataJson:{contains:order.id}},orderBy:{createdAt:'asc'}})).map(row=>row.newStatus),
+    })).toEqual({ text: expect.stringContaining('已到貨'), stages: ['needed','bought','received'] });
     await expect(line.getByText('已到貨', { exact: true })).toBeVisible();
     await page.goto('/dashboard?view=operations');
     await expect(page.getByRole('heading', { name: '營運首頁', exact: true })).toBeVisible();

@@ -47,12 +47,12 @@ async function change(itemId: string, key: string, revision: string, orderId: st
       id, entityType, entityId: key, actorId: user.id, actorType: 'admin',
       previousStatus: from, newStatus: to, metadataJson: JSON.stringify({ orderId, itemId }),
     }] });
-    return inserted.count === 1;
+    return inserted.count === 1 ? { revision: id, state: to } : null;
   }, { isolationLevel: 'Serializable' });
   revalidatePath('/dashboard');
   revalidatePath('/shipments');
   revalidatePath('/orders/' + orderId);
-  return Boolean(saved);
+  return saved ?? null;
 }
 
 export async function PurchaseWork({ orderIds, today = false }: { orderIds?: string[]; today?: boolean }) {
@@ -103,7 +103,6 @@ export async function PurchaseWork({ orderIds, today = false }: { orderIds?: str
           <div className="flex flex-wrap items-center gap-2">
             <Link className="underline" href={'/orders/' + order.id}>{order.externalOrderName || order.orderNumber}</Link>
             <strong>{item.productName} × {item.quantity}</strong>
-            <span className="rounded-full bg-muted px-3 py-1">{labels[state]}</span>
           </div>
           <p>{info.spec} · {info.vendor} · {info.cost === null ? '成本待確認' : '每規格成本 NT$' + info.cost}</p>
           <div className="flex flex-wrap items-center gap-3">
@@ -112,10 +111,8 @@ export async function PurchaseWork({ orderIds, today = false }: { orderIds?: str
             {info.contact && <a className="underline" href={info.contact} target="_blank" rel="noopener noreferrer">供應商連結 ↗</a>}
             <Link className="underline" href={'/products/' + item.productId}>{info.url ? '核對商品' : '補貨源'}</Link>
           </div>
-          <PurchaseButtons saveAction={change.bind(null, item.id, key, revision, order.id)}
-            options={moves[state].map(to => ({
-              value: to, label: (state === 'bought' && to === 'needed' || state === 'received' || state === 'skip' ? '退回' : '標記') + labels[to],
-            }))} />
+          <PurchaseButtons key={revision} saveAction={change.bind(null, item.id, key)}
+            initial={{ revision, state }} orderId={order.id} labels={labels} moves={moves} />
         </li>)}</ul>
     </details>;
   } catch {
