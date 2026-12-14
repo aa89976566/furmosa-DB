@@ -7,7 +7,8 @@ export async function receiveLinkedRefillStock(
   input: { merchantId: string; productId: string; quantity: number; shipmentNumber: string },
 ) {
   const links = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM refill_flavours WHERE product_id = ${input.productId}
+    SELECT flavour.id FROM refill_flavours AS flavour
+    WHERE to_jsonb(flavour)->>'product_id' = ${input.productId}
   `;
   // Legacy products without a flavour link retain their existing receipt behavior.
   if (!links.length) return;
