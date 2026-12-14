@@ -1,24 +1,20 @@
 import { NextResponse } from 'next/server';
-import { getLineMemberDashboard } from '@/lib/line/liff-customer';
-import { listActiveRewardsForLine } from '@/lib/line/reward-menu';
+import { getLineMemberOverview } from '@/lib/line/liff-customer';
 
 export const dynamic = 'force-dynamic';
+const headers = { 'Cache-Control': 'private, no-store' };
 
 export async function POST(req: Request) {
   try {
     const { idToken } = (await req.json()) as { idToken?: string };
-    if (!idToken?.trim()) {
-      return NextResponse.json({ error: '缺少登入資訊' }, { status: 400 });
+    if (typeof idToken !== 'string' || !idToken.trim()) {
+      return NextResponse.json({ error: '缺少登入資訊' }, { status: 400, headers });
     }
-
-    const dashboard = await getLineMemberDashboard(idToken);
-    const rewards = dashboard.registered
-      ? await listActiveRewardsForLine()
-      : [];
-
-    return NextResponse.json({ dashboard, rewards });
+    return NextResponse.json(await getLineMemberOverview(idToken), { headers });
   } catch (e) {
-    const message = e instanceof Error ? e.message : '讀取失敗';
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (e instanceof Error && /IdToken expired/i.test(e.message)) {
+      return NextResponse.json({ error: 'IdToken expired.' }, { status: 401, headers });
+    }
+    return NextResponse.json({ error: '無法讀取會員資料，請重新登入或聯絡客服。' }, { status: 400, headers });
   }
 }

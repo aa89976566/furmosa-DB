@@ -7,7 +7,8 @@ import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { resolvePetSpeciesLabel } from '@/lib/customers/pet-fields';
 import { verifyLineIdToken } from '@/lib/line/verify-id-token';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
-import { listCouponsForCustomer } from '@/lib/coupons/service';
+import { readOwnedCard } from '@/lib/line/member-card-access';
+import { listActiveRewardsForLine } from '@/lib/line/reward-menu';
 import { formatRefillOrderStatus, memberRewardProgress } from '@/lib/line/member-dashboard';
 import {
   listPartnerStoresFromDb,
@@ -145,94 +146,109 @@ export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
 }
 
 export async function getLineMemberDashboard(idToken: string) {
+  return (await getLineMemberOverview(idToken, false)).dashboard;
+}
+
+export async function getLineMemberOverview(idToken: string, includeRewards = true) {
   const { lineUserId } = await authenticateLineIdToken(idToken);
   const customer = await findCustomerByLineUserId(lineUserId);
-  if (!customer) {
-    return { registered: false as const };
-  }
+  if (!customer) return { dashboard: { registered: false as const }, rewards: [] };
 
-  const [full, stats, recentCodes, recentPreorders, coupons] = await Promise.all([
-    prisma.customer.findUnique({
-      where: { id: customer.id },
-      select: {
-        name: true,
-        customerId: true,
-        petSpecies: true,
-        petSpeciesOther: true,
-        petName: true,
-        petAgeYears: true,
-        petBirthday: true,
-        phone: true,
-        storeId: true,
-        storeName: true,
-        signupStore: true,
-      },
-    }),
-    getJarExchangeStatsForCustomer(customer.id),
-    prisma.jarCode.findMany({
-      where: { redeemedByCustomerId: customer.id, status: 'used' },
-      orderBy: { redeemedAt: 'desc' },
-      take: 5,
-      select: { code: true, redeemedAt: true },
-    }),
-    prisma.refillOrder.findMany({
-      where: { customerId: customer.id },
-      orderBy: { createdAt: 'desc' },
-      take: 5,
-      select: {
-        id: true,
-        orderType: true,
-        totalAmount: true,
-        status: true,
-        createdAt: true,
-        requestedFlavour: { select: { name: true } },
-        merchant: { select: { name: true } },
-      },
-    }),
-    listCouponsForCustomer(customer.id),
-  ]);
+  return readOwnedCard(
+    prisma, customer.id, lineUserId,
+    async (tx, owner) => {
+      const [full, stats, recentCodes, recentPreorders, coupons] = await Promise.all([
+        tx.customer.findUnique({
+          where: owner,
+          select: {
+            name: true,
+            customerId: true,
+            petSpecies: true,
+            petSpeciesOther: true,
+            petName: true,
+            petAgeYears: true,
+            petBirthday: true,
+            phone: true,
+            storeId: true,
+            storeName: true,
+            signupStore: true,
+          },
+        }),
+        getJarExchangeStatsForCustomer(owner.id, tx),
+        tx.jarCode.findMany({
+          where: { redeemedByCustomerId: owner.id, status: 'used' },
+          orderBy: { redeemedAt: 'desc' },
+          take: 5,
+          select: { code: true, redeemedAt: true },
+        }),
+        tx.refillOrder.findMany({
+          where: { customerId: owner.id },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+          select: {
+            id: true,
+            orderType: true,
+            totalAmount: true,
+            status: true,
+            createdAt: true,
+            requestedFlavour: { select: { name: true } },
+            merchant: { select: { name: true } },
+          },
+        }),
+        // Same expiration boundary as isCouponExpired, without updating coupon status.
+        tx.groomingCoupon.findMany({
+          where: { customerId: owner.id, status: 'available', expiresAt: { gte: new Date() } },
+          orderBy: { expiresAt: 'desc' },
+          select: { couponCode: true, discountAmount: true, storeName: true, expiresAt: true },
+        }),
+      ]);
+      if (!full) throw new LineCustomerInputError('會員關聯已變更，請重新登入');
+      return { full, stats, recentCodes, recentPreorders, coupons };
+    },
+    async ({ full, stats, recentCodes, recentPreorders, coupons }) => {
+      const storeId = full.storeId ?? full.signupStore;
+      const storeName =
+        full.storeName ?? (storeId ? await resolvePartnerStoreLabel(storeId) : null);
+      const rewardProgress = memberRewardProgress(stats.pointsBalance);
 
-  if (!full) return { registered: false as const };
-
-  const storeId = full.storeId ?? full.signupStore;
-  const storeName =
-    full.storeName ?? (storeId ? await resolvePartnerStoreLabel(storeId) : null);
-  const rewardProgress = memberRewardProgress(stats.pointsBalance);
-
-  return {
-    registered: true as const,
-    name: full.name,
-    customerCode: full.customerId,
-    petName: full.petName,
-    petSpeciesLabel: resolvePetSpeciesLabel(full.petSpecies, full.petSpeciesOther),
-    petAgeYears: full.petAgeYears,
-    petBirthday: full.petBirthday?.toISOString().slice(0, 10) ?? null,
-    phone: full.phone,
-    storeName,
-    hasStoreBinding: Boolean(full.storeId ?? full.signupStore),
-    pointsBalance: stats.pointsBalance,
-    jarsDeposited: stats.codesRedeemed,
-    rewardsRedeemed: stats.rewardsRedeemed,
-    rewardProgress,
-    recentCodes: recentCodes.map((row) => ({
-      code: row.code,
-      redeemedAt: row.redeemedAt?.toISOString() ?? null,
-    })),
-    recentPreorders: recentPreorders.map((order) => ({
-      id: order.id,
-      orderType: order.orderType,
-      totalAmount: order.totalAmount,
-      status: order.status,
-      statusLabel: formatRefillOrderStatus(order.status),
-      createdAt: order.createdAt.toISOString(),
-      flavourName: order.requestedFlavour?.name ?? null,
-      storeName: order.merchant.name,
-    })),
-    availableCoupons: coupons.available.map((coupon) => ({
-      couponCode: coupon.couponCode,
-      discountAmount: coupon.discountAmount,
-      storeName: coupon.storeName,
-      expiresAt: coupon.expiresAt.toISOString(),
-    })),
-  };
+      const dashboard = {
+        registered: true as const,
+        name: full.name,
+        customerCode: full.customerId,
+        petName: full.petName,
+        petSpeciesLabel: resolvePetSpeciesLabel(full.petSpecies, full.petSpeciesOther),
+        petAgeYears: full.petAgeYears,
+        petBirthday: full.petBirthday?.toISOString().slice(0, 10) ?? null,
+        phone: full.phone,
+        storeName,
+        hasStoreBinding: Boolean(full.storeId ?? full.signupStore),
+        pointsBalance: stats.pointsBalance,
+        jarsDeposited: stats.codesRedeemed,
+        rewardsRedeemed: stats.rewardsRedeemed,
+        rewardProgress,
+        recentCodes: recentCodes.map((row) => ({
+          code: row.code,
+          redeemedAt: row.redeemedAt?.toISOString() ?? null,
+        })),
+        recentPreorders: recentPreorders.map((order) => ({
+          id: order.id,
+          orderType: order.orderType,
+          totalAmount: order.totalAmount,
+          status: order.status,
+          statusLabel: formatRefillOrderStatus(order.status),
+          createdAt: order.createdAt.toISOString(),
+          flavourName: order.requestedFlavour?.name ?? null,
+          storeName: order.merchant.name,
+        })),
+        availableCoupons: coupons.map((coupon) => ({
+          couponCode: coupon.couponCode,
+          discountAmount: coupon.discountAmount,
+          storeName: coupon.storeName,
+          expiresAt: coupon.expiresAt.toISOString(),
+        })),
+      };
+      const rewards = includeRewards ? await listActiveRewardsForLine() : [];
+      return { dashboard, rewards };
+    },
+  );
 }

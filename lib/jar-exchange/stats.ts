@@ -5,27 +5,30 @@ import {
   taipeiWeekRangeSunday,
 } from '@/lib/taipei-date';
 
-export async function getJarExchangeStatsForCustomer(customerId: string) {
+export async function getJarExchangeStatsForCustomer(
+  customerId: string,
+  db: import('@prisma/client').Prisma.TransactionClient = prisma,
+) {
   const [balance, codesUsed, rewardsRedeemed, lastLedger, jarService] = await Promise.all([
-    prisma.memberPointsLedger
+    db.memberPointsLedger
       .findFirst({
         where: { customerId },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: { balanceAfter: true },
       })
       .then((r) => r?.balanceAfter ?? 0),
-    prisma.jarCode.count({
+    db.jarCode.count({
       where: { redeemedByCustomerId: customerId, status: 'used' },
     }),
-    prisma.rewardRedemption.count({
+    db.rewardRedemption.count({
       where: { customerId, couponStatus: { not: 'cancelled' } },
     }),
-    prisma.memberPointsLedger.findFirst({
+    db.memberPointsLedger.findFirst({
       where: { customerId },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: { createdAt: true },
     }),
-    prisma.customerService.findUnique({
+    db.customerService.findUnique({
       where: { customerId_serviceType: { customerId, serviceType: 'jar_exchange' } },
     }),
   ]);
