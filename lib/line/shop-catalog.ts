@@ -14,7 +14,7 @@ const CHRISTMAS_ID = 16021756707193;
 const FEATURED_PRODUCTS = {
   christmas: [CHRISTMAS_HANDLE],
   chicken: ['chicken-fillet'],
-  weekly: ['bundle-06-04-2026', '毛孩海陸三鮮凍乾組-各30g'],
+  weekly: [] as string[],
 };
 
 type StoreListing = keyof typeof STORE_COLLECTIONS | keyof typeof FEATURED_PRODUCTS;
@@ -36,6 +36,7 @@ export type LineShopProduct = {
   price: number;
   available: boolean;
   description?: string;
+  websiteOnly?: boolean;
   variants?: LineShopVariant[];
 };
 
@@ -261,10 +262,44 @@ async function featuredProduct(handle: string) {
   throw new Error('找不到指定的聖誕禮盒');
 }
 
+type WeeklyFeed = ShopifyProductsResponse & {
+  version: number; currency: string; label: string; ends: string; rate: number;
+};
+
+export function weeklyProducts(feed: WeeklyFeed, now = Date.now()): LineShopProduct[] {
+  if (feed.version !== 1 || feed.currency !== 'TWD' || !feed.label || !Array.isArray(feed.products)) {
+    throw new Error('本週優惠資料格式錯誤');
+  }
+  if (feed.ends !== '' && !(Date.parse(feed.ends) > now)) return [];
+  const until = feed.ends ? ' 至 ' + new Date(feed.ends).toLocaleString('zh-TW', {
+    timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+  }) : '';
+  const seen = new Set<string>();
+  return normalizeShopifyProducts(feed).flatMap(product => {
+    if (!/^\d+$/.test(product.id) || !/^\d+$/.test(product.variantId) || seen.has(product.id) ||
+        !product.available || !product.imageUrl?.startsWith('https://') || product.price <= 0 ||
+        !productMatchesCategory(product, 'all')) return [];
+    seen.add(product.id);
+    const estimate = feed.rate > 0 && feed.rate < 100
+      ? '，約 NT$' + Math.round(product.price * (100 - feed.rate) / 100) + '／件' : '';
+    const spec = product.variantTitle === 'Default Title' ? '' : product.variantTitle + '｜';
+    return [{ ...product, description: spec + '官網' + feed.label + estimate + until }];
+  });
+}
+
+async function weeklyListing() {
+  const response = await fetch(SHOP_ORIGIN + '/pages/weekly-deals?view=fm-week-feed', {
+    headers: { Accept: 'text/html' }, cache: 'no-store', signal: AbortSignal.timeout(6000),
+  });
+  if (!response.ok) throw new Error('無法取得本週優惠');
+  return weeklyProducts(await response.json());
+}
+
 export async function listLineShopListing(
   category: LineShopListing,
   { forceRefresh = false } = {},
 ): Promise<LineShopProduct[]> {
+  if (category === 'weekly') return weeklyListing();
   if (!isStoreListing(category)) return listLineShopProducts(category, { limit: 100, forceRefresh });
 
   if (Object.hasOwn(STORE_COLLECTIONS, category)) {

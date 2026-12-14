@@ -37,7 +37,7 @@ export async function publishMenus(previous: string) {
     const json = await readFile(join(dir, key + '.json'), 'utf8');
     const config = JSON.parse(json);
     const image = new Uint8Array(await readFile(join(dir, key + '.jpg')));
-    if (config.name !== 'fm-20261214-' + key || image.length > 1000000) throw new Error('素材不符');
+    if (config.name !== 'fm-20261214-' + (key === 'shop' ? 'shop-v2' : key) || image.length > 1000000) throw new Error('素材不符');
     await request('/richmenu/validate','POST',json);
     return { key, config, json, image };
   }));
@@ -61,6 +61,13 @@ export async function publishMenus(previous: string) {
   }
   const shop = menuId(ids.get('shop'));
   if (await current() !== previous) throw new Error('預設選單已變更');
+  const alias = '/richmenu/alias/fm-20261214-shop';
+  const old = 'richmenu-8764838358242e5ad7c3b8f72a3919b1';
+  const readAlias = async () => menuId((await (await request(alias))!.json()).richMenuId);
+  const target = await readAlias();
+  if (![old,shop].includes(previous) || ![old,shop].includes(target)) throw new Error('購物選單已變更');
+  if (target !== shop) await request(alias,'POST',JSON.stringify({richMenuId:shop}));
+  if (await readAlias() !== shop || await current() !== previous) throw new Error('請確認購物選單');
   if (shop !== previous) await request('/user/all/richmenu/' + shop,'POST');
   if (await current() !== shop) throw new Error('請重新確認預設選單');
   return { previous, active: shop, verified: Object.fromEntries(ids) };

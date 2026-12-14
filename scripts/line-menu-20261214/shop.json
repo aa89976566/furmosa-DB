@@ -4,7 +4,7 @@
     "height": 1686
   },
   "selected": true,
-  "name": "fm-20261214-shop",
+  "name": "fm-20261214-shop-v2",
   "chatBarText": "今天想找什麼？",
   "areas": [
     {
@@ -53,8 +53,9 @@
         "height": 660
       },
       "action": {
-        "type": "uri",
-        "uri": "https://furmosa.com/pages/weekly-deals"
+        "type": "postback",
+        "data": "jd=shop_weekly",
+        "displayText": "本週優惠"
       }
     },
     {

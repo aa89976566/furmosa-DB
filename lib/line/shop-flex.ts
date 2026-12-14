@@ -263,7 +263,7 @@ function formatPrice(price: number) {
 }
 
 function productPostback(product: LineShopProduct, category: LineShopListing, action: 'shop_product' | 'shop_add') {
-  const label = action === 'shop_add' ? '加入購物車' : '看商品介紹';
+  const label = action === 'shop_add' ? (category === 'weekly' ? '原價加入 LINE 購物車' : '加入購物車') : '看商品介紹';
   return {
     type: 'postback',
     label,
@@ -273,7 +273,9 @@ function productPostback(product: LineShopProduct, category: LineShopListing, ac
 }
 
 function productBubble(product: LineShopProduct, category: LineShopListing) {
-  const productAction = productPostback(product, category, 'shop_product');
+  const productAction = product.websiteOnly
+    ? websiteButton('到官網享優惠', '/pages/weekly-deals#deal-' + product.id).action
+    : productPostback(product, category, 'shop_product');
   const contents: Record<string, unknown> = {
     type: 'bubble',
     size: 'kilo',
@@ -292,7 +294,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
           type: 'text', text: product.description, size: 'sm', color: SITE_MUTED, wrap: true, maxLines: 3,
         }] : []),
         {
-          type: 'text', text: formatPrice(product.price), size: 'lg',
+          type: 'text', text: (category === 'weekly' ? '原價 ' : '') + formatPrice(product.price), size: 'lg',
           color: BLUE, weight: 'bold',
         },
       ],
@@ -300,9 +302,11 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
     footer: {
       type: 'box', layout: 'vertical',
       contents: [
-        { type: 'button', style: 'link', height: 'sm', action: productAction },
-        { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
-          action: productPostback(product, category, 'shop_add') },
+        category === 'weekly'
+          ? websiteButton('到官網享優惠', '/pages/weekly-deals#deal-' + product.id, 'primary')
+          : { type: 'button', style: 'link', height: 'sm', action: productAction },
+        ...(product.websiteOnly ? [] : [{ type: 'button', style: category === 'weekly' ? 'link' : 'primary',
+          color: SITE_BLUE, height: 'sm', action: productPostback(product, category, 'shop_add') }]),
       ],
     },
   };
@@ -320,6 +324,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
 }
 
 function giftWebsiteButtons(category: LineShopListing) {
+  if (category === 'weekly') return [websiteButton('官網本週優惠', '/pages/weekly-deals', 'link')];
   return category === 'christmas'
     ? [websiteButton('到官網看聖誕禮盒', `/products/${CHRISTMAS_HANDLE}`, 'link')]
     : [];
@@ -459,8 +464,9 @@ export function buildShopProductDetailMessages(
       ],
     },
     footer: {
-      type: 'box', layout: 'horizontal', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
+      type: 'box', layout: category === 'weekly' ? 'vertical' : 'horizontal', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
       contents: [
+        ...(category === 'weekly' ? [websiteButton('到官網享優惠', '/pages/weekly-deals#deal-' + product.id)] : []),
         {
           type: 'button', style: 'secondary', height: 'sm',
           action: cartAction(),
