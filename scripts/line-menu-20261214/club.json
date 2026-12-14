@@ -29,7 +29,7 @@
       },
       "action": {
         "type": "postback",
-        "data": "jd=fm_club",
+        "data": "jd=fm_card",
         "displayText": "匠子俱樂部"
       }
     },
@@ -50,20 +50,46 @@
       "bounds": {
         "x": 0,
         "y": 342,
-        "width": 833,
-        "height": 660
+        "width": 2500,
+        "height": 389
       },
       "action": {
-        "type": "uri",
-        "uri": "https://furmosa.com/account"
+        "type": "postback",
+        "data": "jd=fm_card",
+        "displayText": "加入匠子俱樂部"
       }
     },
     {
       "bounds": {
-        "x": 833,
-        "y": 342,
-        "width": 834,
-        "height": 660
+        "x": 0,
+        "y": 731,
+        "width": 1250,
+        "height": 359
+      },
+      "action": {
+        "type": "uri",
+        "uri": "https://furmosa.com/account/orders"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1250,
+        "y": 731,
+        "width": 1250,
+        "height": 359
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=cp_list",
+        "displayText": "我的優惠券"
+      }
+    },
+    {
+      "bounds": {
+        "x": 0,
+        "y": 1090,
+        "width": 1250,
+        "height": 359
       },
       "action": {
         "type": "postback",
@@ -73,10 +99,10 @@
     },
     {
       "bounds": {
-        "x": 1667,
-        "y": 342,
-        "width": 833,
-        "height": 660
+        "x": 1250,
+        "y": 1090,
+        "width": 1250,
+        "height": 359
       },
       "action": {
         "type": "postback",
@@ -87,26 +113,14 @@
     {
       "bounds": {
         "x": 0,
-        "y": 1002,
-        "width": 1250,
-        "height": 684
-      },
-      "action": {
-        "type": "uri",
-        "uri": "https://furmosa.com/account/orders"
-      }
-    },
-    {
-      "bounds": {
-        "x": 1250,
-        "y": 1002,
-        "width": 1250,
-        "height": 684
+        "y": 1449,
+        "width": 2500,
+        "height": 237
       },
       "action": {
         "type": "postback",
-        "data": "jd=cp_list",
-        "displayText": "優惠券"
+        "data": "jd=shop_support",
+        "displayText": "聯繫客服"
       }
     }
   ]

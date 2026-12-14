@@ -28,8 +28,7 @@
         "height": 342
       },
       "action": {
-        "type": "richmenuswitch",
-        "richMenuAliasId": "fm-20261214-club",
+        "type": "postback",
         "data": "jd=fm_club"
       }
     },

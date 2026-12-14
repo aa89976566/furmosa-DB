@@ -6,6 +6,7 @@ const POSTER = 'https://furmosa.com/cdn/shop/t/75/assets/fm-meet-1227-family.jpg
 const JARS = 'https://cdn.shopify.com/s/files/1/0989/6316/1465/files/raw_9c005843-0e4a-4b5a-a9cb-74b475c6cbc4.png?v=1797075998';
 
 export function menuTabReply(action: string | null, now = Date.now()): LineReplyMessage[] | null {
+  if (action === 'fm_bind') return [{ type: 'text', text: '請在這裡留言「協助綁定官網會員」，由客服協助確認。請勿傳送密碼或驗證碼。' }];
   if (action === 'fm_events') {
     return [{ type: 'text', text: '查詢活動登記請點下方「聯繫客服」，再傳活動日期和報名稱呼。名額以客服回覆為準。',
       quickReply: { items: [{ type: 'action', action: { type: 'postback', label: '聯繫客服', data: 'jd=shop_support' } }] } }];
@@ -16,7 +17,7 @@ export function menuTabReply(action: string | null, now = Date.now()): LineReply
   if (action === 'fm_refill') {
     return card('匠寵換罐計畫', JARS, '3:2', { type: 'postback', label: '我要換罐', data: 'jd=jar_start', displayText: '我要換罐' });
   }
-  if (action !== 'fm_shop' && action !== 'fm_club' && action !== 'fm_signup') return null;
+  if (action !== 'fm_shop' && action !== 'fm_signup') return null;
   if (now >= EVENT_START) {
     if (action === 'fm_shop') return [{ type: 'text', text: '從下方選單挑選商品，或打開購物車繼續結帳。' }];
     return [{ type: 'text', text: '12/27 見面會報名已結束。最新活動請看官網 https://furmosa.com/#pet-meetups' }];
