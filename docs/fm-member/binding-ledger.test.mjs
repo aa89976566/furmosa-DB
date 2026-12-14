@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {simulateBindings} from './binding-ledger.mjs';
+import {spawnSync} from 'node:child_process';
+import {simulateBindings,resumeBindings} from './binding-ledger.mjs';
 
 const member={member:'m',customer:'42',generation:'1',subject:'a'};
 const other={member:'n',customer:'43',generation:'1',subject:'b'};
@@ -76,4 +77,93 @@ test('a refused attempt cannot claim the target after another owner unlinks it',
   assert.equal(l.apply({...unlink,...other,nonce:'release'},12),'applied');
   assert.equal(l.apply(attempt,13),'conflict');
   assert.equal(can(l),'visible');
+});
+
+test('fresh proof cannot transfer a previously released subject',()=>{
+  const l=setup();
+  assert.equal(l.apply({...unlink,...other,nonce:'release'},11),'applied');
+  assert.equal(l.apply({...proof,nonce:'fresh',target:'b',verifiedLine:'b'},12),'review');
+  assert.equal(can(l),'visible');
+  assert.equal(l.audit().length,1);
+});
+test('replaced subject stays reserved for the same member',()=>{
+  const l=setup();
+  assert.equal(l.apply(proof,11),'applied');
+  assert.equal(l.apply({...proof,...other,nonce:'new',target:'a',verifiedLine:'a'},12),'review');
+  assert.equal(l.apply({...proof,subject:'c',target:'a',verifiedLine:'a',generation:'2',nonce:'restore'},13),'applied');
+  assert.equal(can(l),'deny');
+  assert.equal(can(l,{...session,generation:'3'}),'visible');
+});
+test('bootstrap reserves known former owners, blocks ambiguous imports',()=>{
+  const past={subject:'earlier',member:'n'};
+  const l=simulateBindings('demo',[member,other],[past]);
+  assert.equal(l.apply({...proof,target:'earlier',verifiedLine:'earlier'},11),'review');
+  assert.throws(()=>simulateBindings('demo',[member,other],[past,{...past,member:'m'}]),/ambiguous/);
+  assert.throws(()=>simulateBindings('demo',[member,other],[{subject:'a',member:'n'}]),/ambiguous/);
+  assert.throws(()=>simulateBindings('demo',[member,other],[{subject:'d',member:'absent'}]),/ambiguous/);
+});
+test('revocation survives restart, same subject requires a new generation',()=>{
+  const l=setup();
+  assert.equal(l.apply(unlink,11),'applied');
+  const {encoded,head}=l.close();
+  assert.equal(can(l),'deny');
+  assert.equal(l.apply(proof,12),'deny');
+  assert.throws(()=>l.close(),/closed/);
+  const resumed=resumeBindings('demo',encoded,head);
+  assert.equal(can(resumed),'deny');
+  assert.equal(resumed.apply(unlink,12),'duplicate');
+  assert.equal(resumed.apply({...proof,nonce:'bind-again',subject:null,generation:'2',
+    target:'a',verifiedLine:'a'},13),'applied');
+  assert.equal(can(resumed),'deny');
+  assert.equal(can(resumed,{...session,generation:'3'}),'visible');
+  assert.equal(resumed.audit().length,2);
+});
+test('rejects wrong shop, missing pointer, corruption and rollback to old checkpoint',()=>{
+  const old=setup().close();
+  const l=resumeBindings('demo',old.encoded,old.head);
+  assert.equal(l.apply(proof,11),'applied');
+  const current=l.close();
+  assert.throws(()=>resumeBindings('other',current.encoded,current.head),/invalid/);
+  assert.throws(()=>resumeBindings('demo',current.encoded),/untrusted/);
+  assert.throws(()=>resumeBindings('demo',current.encoded+' ',current.head),/untrusted/);
+  assert.throws(()=>resumeBindings('demo',old.encoded,current.head),/untrusted/);
+});
+test('rejected attempts are not silently reusable after a fresh process starts',()=>{
+  const l=setup();
+  const attempt={...proof,nonce:'refused-replay',target:'b',verifiedLine:'b'};
+  const release={...unlink,...other,nonce:'release-once'};
+  assert.equal(l.apply(attempt,11),'conflict');
+  assert.equal(l.apply(release,12),'applied');
+  const {encoded,head}=l.close();
+  assert.doesNotMatch(encoded,/refused-replay|release-once|ownerVerified/);
+  const child=spawnSync(process.execPath,['--input-type=module','-e',`
+    import {readFileSync} from 'node:fs';
+    import {resumeBindings} from './binding-ledger.mjs';
+    const {encoded,head,attempt,release}=JSON.parse(readFileSync(0,'utf8'));
+    const l=resumeBindings('demo',encoded,head);
+    const results=[l.apply(attempt,13),l.apply(release,13),
+      l.apply({...attempt,nonce:'fresh'},14),l.audit().length];
+    process.stdout.write(JSON.stringify(results));
+  `],{cwd:new URL('.',import.meta.url),encoding:'utf8',
+    input:JSON.stringify({encoded,head,attempt,release})});
+  assert.equal(child.status,0,child.stderr);
+  assert.deepEqual(JSON.parse(child.stdout),['conflict','duplicate','review',1]);
+});
+test('history and refused receipts remain effective across two restart cycles',()=>{
+  const l=setup();
+  assert.equal(l.apply(proof,10),'applied');
+  const freed={...unlink,subject:'c',generation:'2',nonce:'unlink-new'};
+  assert.equal(l.apply(freed,11),'applied');
+  const first=l.close();
+  const restored=resumeBindings('demo',first.encoded,first.head);
+  const claim={...proof,...other,nonce:'claim'};
+  assert.equal(restored.apply(claim,12),'review');
+  const second=restored.close();
+  assert.notEqual(first.head,second.head);
+  const again=resumeBindings('demo',second.encoded,second.head);
+  assert.equal(again.apply(claim,13),'conflict');
+  assert.equal(again.apply({...claim,nonce:'different'},14),'review');
+  assert.equal(again.apply({...proof,generation:'3',subject:null,nonce:'own'},15),'applied');
+  assert.equal(can(again,{...session,subject:'c',generation:'4'}),'visible');
+  assert.equal(again.audit().length,3);
 });

@@ -1,10 +1,32 @@
 // Offline model, one store and one LINE provider. Input is synthetic trusted
 // server state, never client claims. Start with a complete verified HQ map.
+import { createHash } from 'node:crypto';
 import { reviewOwner } from './order-owner.mjs';
 
 const key = s => typeof s === 'string' && s.length > 0 && s.trim() === s;
 const decimal = s => key(s) && /^[1-9][0-9]{0,19}$/.test(s);
-export function simulateBindings(shop, seed) {
+const hash = value => createHash('sha256').update(value).digest('hex');
+const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+// Bootstrap only. The optional prior list represents verified pre-existing history.
+// A restart must use resumeBindings, never re-bootstrap from the active rows.
+export function simulateBindings(shop, seed, prior = []) {
+  return open(shop,seed,prior,[],[]);
+}
+
+// trustedHead models a separate authoritative pointer, not a value from the file.
+// A digest alone does not authenticate a checkpoint or prove it is current.
+export function resumeBindings(shop, encoded, trustedHead) {
+  if (!digest(trustedHead) || typeof encoded !== 'string' || hash(encoded)!==trustedHead)
+    throw Error('untrusted checkpoint');
+  const data=JSON.parse(encoded);
+  if (data?.version!==1 || data.shop!==shop || !Array.isArray(data.history) ||
+      !Array.isArray(data.consumed) || !Array.isArray(data.prior))
+    throw Error('invalid checkpoint');
+  return open(shop,data.rows,data.prior,data.consumed,data.history);
+}
+
+function open(shop, seed, prior, receipts, history) {
   if (!key(shop) || !Array.isArray(seed)) throw Error('invalid scope');
   const members = new Map(), customers = new Set(), subjects = new Set();
   for (const {member, customer, subject, generation} of seed) {
@@ -17,11 +39,32 @@ export function simulateBindings(shop, seed) {
     customers.add(customer);
     if (subject !== null) subjects.add(subject);
   }
-  const consumed = new Map(), history = [];
+  const previous = new Map(), consumed = new Map();
+  function remember(subject,member) {
+    if (!key(subject) || !members.has(member) ||
+        (previous.has(subject) && previous.get(subject)!==member)) throw Error('ambiguous history');
+    previous.set(subject,member);
+  }
+  for (const {subject,member} of prior) remember(subject,member);
+  for (const row of members.values()) if (row.subject!==null) remember(row.subject,row.member);
+  for (const [nonce,signature] of receipts) {
+    if (!digest(nonce) || consumed.has(nonce) || !(signature===null || digest(signature)))
+      throw Error('invalid receipt');
+    consumed.set(nonce,signature);
+  }
+  let closed=false;
+  function close() {
+    if (closed) throw Error('already closed');
+    const encoded=JSON.stringify({version:1,shop,rows:[...members.values()],
+      prior:[...previous].map(([subject,member])=>({subject,member})),
+      consumed:[...consumed],history});
+    closed=true;
+    return {encoded,head:hash(encoded)};
+  }
   // A single transition models a transaction with compare-and-swap.
   // Proof represents a server record bound to the exact operation and target.
   function apply(proof, now) {
-    if (!proof || proof.shop !== shop || proof.ownerVerified !== true ||
+    if (closed || !proof || proof.shop !== shop || proof.ownerVerified !== true ||
         !key(proof.nonce) || !Number.isSafeInteger(now) || now < 0 ||
         !Number.isSafeInteger(proof.issuedAt) || proof.issuedAt < 0 ||
         !Number.isSafeInteger(proof.expiresAt) ||
@@ -35,29 +78,38 @@ export function simulateBindings(shop, seed) {
     } else if (action !== 'link' || !key(target) || proof.verifiedLine !== target) {
       return 'deny';
     }
-    const signature = JSON.stringify([member,customer,generation,subject,target,action,proof.issuedAt,proof.expiresAt]);
-    if (consumed.has(nonce)) return consumed.get(nonce) === signature ? 'duplicate' : 'conflict';
+    const receipt = hash(nonce);
+    const signature = hash(JSON.stringify([member,customer,generation,subject,target,action,proof.issuedAt,proof.expiresAt]));
+    if (consumed.has(receipt)) return consumed.get(receipt) === signature ? 'duplicate' : 'conflict';
     if (row.generation !== generation || row.subject !== subject) return 'stale';
     if (target === subject) return 'unchanged';
     if (target !== null && subjects.has(target)) {
       // A refused proof must remain refused even if the other member later unlinks.
-      consumed.set(nonce, null);
+      consumed.set(receipt, null);
       return 'conflict';
+    }
+    if (target !== null && previous.has(target) && previous.get(target)!==member) {
+      consumed.set(receipt,null);
+      return 'review';
     }
     const next = String(BigInt(generation) + 1n);
     if (!decimal(next)) return 'deny';
     subjects.delete(subject);
-    if (target !== null) subjects.add(target);
+    if (target !== null) {
+      remember(target,member);
+      subjects.add(target);
+    }
     members.set(member, {...row, subject:target, generation:next});
-    consumed.set(nonce, signature);
+    consumed.set(receipt, signature);
     history.push({sequence:history.length+1, action, at:now, before:generation, after:next});
     return 'applied';
   }
   // No snapshot of the membership is accepted from a session or stale cart.
   function checkOrder(session, order, evidence) {
+    if (closed) return 'deny';
     const bindings = [...members.values()].filter(b=>b.subject !== null)
       .map(b=>({...b,status:'active'}));
     return reviewOwner({session, bindings, order, evidence});
   }
-  return {apply, checkOrder, audit:()=>structuredClone(history)};
+  return {apply, close, checkOrder, audit:()=>structuredClone(history)};
 }
