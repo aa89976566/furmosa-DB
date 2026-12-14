@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { parseRegularAdd, type simulateWeeklyCart, weeklyCartFlex } from './weekly-cart';
 import { weeklyFlex } from './weekly-native';
-import { createCartEventReceipts, type CartEventReceipts } from './weekly-receipts';
+import { createCartEventReceipts, type CartReceiptStore } from './weekly-receipts';
 
 type Run = ReturnType<typeof simulateWeeklyCart>;
 type Side = 'regular' | 'weekly';
@@ -28,20 +28,46 @@ export function simulateCartSwitch(pair:Pair) {
   }});
 }
 
-// Share across verified logins. Activate once per new session, never per event.
-// Receipts outlive a screen and login. Only the newest dispatcher may operate.
-export function createCartSessions(receipts:CartEventReceipts=createCartEventReceipts()) {
-  const owners=new Map<string,object>();
+type Screen = {ticket:number; controls:Map<string,Command>};
+const emptyScreen=():Screen=>({ticket:0,controls:new Map()});
+
+// One trusted authority per simulation. Begin once after login, then attach
+// individual workers using a server-only handle. Neither the handle nor the
+// commands are checkpointed. On restart all old screen keys must expire.
+export function createCartControlStore(receipts:CartReceiptStore) {
+  const owners=new Map<string,{handle:string;screen:Screen}>();
+  function begin(owner:string) {
+    if (!valid(owner)) throw Error('invalid cart owner');
+    const handle=randomUUID();
+    owners.get(owner)?.screen.controls.clear();
+    owners.set(owner,{handle,screen:emptyScreen()});
+    return handle;
+  }
+  function end(owner:string,handle:string) {
+    const state=owners.get(owner);
+    if (!state || state.handle!==handle) return false;
+    state.screen.controls.clear();
+    return owners.delete(owner);
+  }
+  function attach(pair:Session,handle:string) {
+    const owner=pair.ownerKey, state=owners.get(owner);
+    const screen=state && state.handle===handle ? state.screen : emptyScreen();
+    return dispatch(pair,receipts,screen,()=>owners.get(owner)?.screen===screen);
+  }
+  return {begin,end,attach};
+}
+
+// Compatibility path for a single worker. Do not call this per event.
+export function createCartSessions(receipts:CartReceiptStore=createCartEventReceipts()) {
+  const store=createCartControlStore(receipts);
   return (pair:Session)=>{
-    const state={};
-    owners.set(pair.ownerKey,state);
-    return dispatch(pair,receipts,()=>owners.get(pair.ownerKey)===state);
+    return store.attach(pair,store.begin(pair.ownerKey));
   };
 }
 
-function dispatch({ownerKey,regular,weekly,current}:Session,receipts:CartEventReceipts,active:()=>boolean) {
-  const controls=new Map<string,Command>();
-  let screen=0;
+function dispatch({ownerKey,regular,weekly,current}:Session,receipts:CartReceiptStore,
+                  screen:Screen,active:()=>boolean) {
+  const {controls}=screen;
   function snapshot() {
     const state=current();
     if (!active() || state?.verified!==true || state.ownerKey!==ownerKey ||
@@ -88,20 +114,42 @@ function dispatch({ownerKey,regular,weekly,current}:Session,receipts:CartEventRe
     if (!state || input.value.length>300) return stale();
     const {mode,version}=state;
     const request=input.type+'|'+input.value;
-    const reservation=receipts.reserve(ownerKey,eventId,request);
+    const unavailable=()=>{
+      // No durable acknowledgement. Do not let that particular button
+      // unexpectedly change the cart after the customer returns.
+      if (input.type==='postback' && controls.has(input.value)) {
+        controls.clear();
+        screen.ticket++;
+      }
+      return uncertain();
+    };
+    let reservation:ReturnType<CartReceiptStore['reserve']>;
+    try {
+      reservation=receipts.reserve(ownerKey,eventId,request);
+    } catch {
+      return unavailable();
+    }
+    if (!reservation || reservation.kind==='unavailable') return unavailable();
     if (reservation.kind==='duplicate' || reservation.kind==='conflict')
       return weeklyCartFlex({kind:reservation.kind});
     if (reservation.kind!=='accepted') return uncertain();
     const token=reservation.token;
-    const complete=<T>(card:T):T|ReturnType<typeof uncertain>=>{
-      if (receipts.finish(token)) return card;
-      controls.clear();screen++;
-      return uncertain();
+    if (!valid(token)) return unavailable();
+    let ticket=screen.ticket;
+    const advance=()=>{
+      controls.clear();
+      ticket=++screen.ticket;
     };
     const unknown=()=>{
-      receipts.markUncertain(token);
-      controls.clear();screen++;
+      try { receipts.markUncertain(token); } catch { /* Remain pending, never retry the write. */ }
+      if (ticket===screen.ticket) advance();
       return uncertain();
+    };
+    const complete=<T>(card:T):T|ReturnType<typeof uncertain>=>{
+      try {
+        if (receipts.finish(token)===true) return card;
+      } catch { /* The result of the write is unknown. */ }
+      return unknown();
     };
     const raw=input.type==='postback'?input.value:view;
     const actions=new URLSearchParams(raw).getAll('jd');
@@ -119,16 +167,16 @@ function dispatch({ownerKey,regular,weekly,current}:Session,receipts:CartEventRe
       if (actions[0]==='shop_add' && !parseRegularAdd(raw)) return complete(weeklyCartFlex({kind:'invalid'}));
       const data=raw.startsWith('jd=shop_add&')?raw:view;
       if (mode==='both') {
-        controls.clear();
-        screen++;
+        advance();
         return complete(menu(data,version));
       }
       // Only a valid explicit add may start a new cart. Weekly adds already
       // have their own route above. Never revive the last selection.
       command={side:mode==='empty'?'regular':mode,data,revision:version};
     }
-    controls.clear();
-    const ticket=++screen;
+    // Selecting a button and consuming its entire sibling set must be one
+    // synchronous transition before any price lookup on either worker.
+    advance();
     const {side,data}=command;
     if (mode==='empty' && data===view) return complete(weeklyCartFlex({kind:'empty'}));
     let check:Awaited<ReturnType<Context['reload']>> | null;
@@ -137,7 +185,12 @@ function dispatch({ownerKey,regular,weekly,current}:Session,receipts:CartEventRe
     } catch {
       check=null;
     }
-    if (ticket!==screen || version!==snapshot()?.version) return complete(stale());
+    if (ticket!==screen.ticket || version!==snapshot()?.version) return complete(stale());
+    try {
+      if (receipts.pending(token)!==true) return unknown();
+    } catch {
+      return unknown();
+    }
     if (!check || !Number.isSafeInteger(check.now) || check.now<0) {
       return complete(priceUnavailable(side,version));
     }

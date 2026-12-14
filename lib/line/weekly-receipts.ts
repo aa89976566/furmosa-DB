@@ -6,6 +6,15 @@ type Reservation =
   | {kind:'accepted';token:string}
   | {kind:'duplicate'|'conflict'|'uncertain'|'unavailable'};
 
+// Synchronous simulation of one shared authority. Implementations must check
+// ownership of a live reservation again at the cart write, not just at intake.
+export interface CartReceiptStore {
+  reserve(ownerKey:string,eventId:string,request:string):Reservation;
+  pending(token:string):boolean;
+  finish(token:string):boolean;
+  markUncertain(token:string):boolean;
+}
+
 const valid = (value:string)=>typeof value==='string' && value.length>0 && value.trim()===value;
 const digest = (value:string)=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
 const hash = (value:string)=>createHash('sha256').update(value).digest('hex');
@@ -20,6 +29,10 @@ function open(seed:Row[],restored=false) {
     rows.set(input.receipt,{...input,state:restored && input.state==='pending'?'uncertain':input.state});
   }
   let closed=false;
+  function pending(token:string) {
+    const receipt=tokens.get(token);
+    return !closed && !!receipt && rows.get(receipt)?.state==='pending';
+  }
   function reserve(ownerKey:string,eventId:string,request:string):Reservation {
     if (closed) return {kind:'unavailable'};
     if (!valid(ownerKey) || !valid(eventId) || !valid(request) || request.length>400)
@@ -55,7 +68,7 @@ function open(seed:Row[],restored=false) {
     for(const row of rows.values()) answer[row.state]++;
     return answer;
   }
-  return {reserve,finish:(token:string)=>transition(token,'done'),
+  return {reserve,pending,finish:(token:string)=>transition(token,'done'),
     markUncertain:(token:string)=>transition(token,'uncertain'),close,summary};
 }
 

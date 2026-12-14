@@ -66,3 +66,27 @@ for (const name of ['wrong pointer','corrupt checkpoint','duplicate receipt','in
       assert.throws(()=>resumeCartEventReceipts(encoded,cartReceiptCheckpointHead(encoded)));
     }
   });
+
+it('only a live outstanding reservation is eligible at the write boundary',()=>{
+  const receipts=createCartEventReceipts();
+  const result=receipts.reserve(owner,'event-live',request);
+  assert.equal(result.kind,'accepted');
+  assert.equal(receipts.pending('unknown'),false);
+  assert.equal(receipts.pending(result.token),true);
+  assert.equal(receipts.finish(result.token),true);
+  assert.equal(receipts.pending(result.token),false);
+  assert.equal(receipts.finish(result.token),false);
+});
+it('uncertain and closed reservations are never writable after a checkpoint',()=>{
+  const receipts=createCartEventReceipts();
+  const a=receipts.reserve(owner,'event-a',request),b=receipts.reserve(owner,'event-b',request);
+  assert.equal(a.kind,'accepted');assert.equal(b.kind,'accepted');
+  assert.equal(receipts.markUncertain(a.token),true);
+  assert.equal(receipts.pending(a.token),false);
+  const saved=receipts.close();
+  assert.equal(receipts.pending(b.token),false);
+  const restored=resumeCartEventReceipts(saved.encoded,saved.head);
+  assert.equal(restored.pending(b.token),false);
+  assert.equal(restored.finish(b.token),false);
+  assert.deepEqual(restored.summary(),{done:0,pending:0,uncertain:2});
+});

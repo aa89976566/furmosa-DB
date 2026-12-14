@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { routeWeekly } from '../weekly-router';
 import { simulateWeeklyCart } from '../weekly-cart';
-import { createCartSessions, simulateCartSwitch } from '../weekly-switch';
-import { createCartEventReceipts, resumeCartEventReceipts } from '../weekly-receipts';
+import { createCartControlStore, createCartSessions, simulateCartSwitch } from '../weekly-switch';
+import { createCartEventReceipts, resumeCartEventReceipts, type CartReceiptStore } from '../weekly-receipts';
 import { approved, photo, start, week } from './weekly-fixture';
 
 const ownerKey = 'private-binding';
@@ -566,3 +566,182 @@ it('crash after reservation returns an uncertain card and never calls the cart',
   assert.equal(writes,0);
 });
 
+
+it('closing the receipt authority while prices load must prevent a late write',async()=>{
+  const {regular,weekly,auth,check}=setup();
+  auth.mode='regular';
+  const receipts=createCartEventReceipts();
+  let calls=0;
+  const run:typeof regular=(e,c)=>{calls++;return regular(e,c)};
+  const switchCart=createCartSessions(receipts)({ownerKey,regular:run,weekly,current:()=>auth});
+  const response=await routeWeekly({type:'postback',value:add},{ownerKey,eventId:'interrupted',
+    weeklyCart:true,run:weekly,switchCart,reload:async()=>{receipts.close();return check}});
+  assert.match(JSON.stringify(response),/勿重複操作/);
+  assert.equal(calls,0);
+});
+
+function sharedPair() {
+  const f=setup();
+  const receipts=createCartEventReceipts();
+  const port:CartReceiptStore={...receipts};
+  const store=createCartControlStore(port);
+  const handle=store.begin(ownerKey);
+  const calls:string[]=[];
+  const count=(run:typeof f.regular):typeof f.regular=>(e,c)=>{
+    calls.push(e.data);return run(e,c);
+  };
+  const pair={ownerKey,current:()=>f.auth,regular:count(f.regular),weekly:count(f.weekly)};
+  let sequence=0;
+  const worker=(token:string=handle,authority=store)=>{
+    const switchCart=authority.attach(pair,token);
+    return async (value:string,eventId='worker-'+ ++sequence,reload=f.ctx.reload)=>{
+      const card=await routeWeekly({type:'postback',value},{...f.ctx,switchCart,eventId,reload});
+      const json=JSON.stringify(card);
+      assert.equal(card?.type,'flex');
+      assert.doesNotMatch(json,/private-|internal-only|unitCost|weekly_qty|weekly_checkout|"uri"/);
+      assert.ok(!json.includes(handle));
+      return json;
+    };
+  };
+  const a=worker(),b=worker();
+  const openRegular=async()=>b(key(await a(view),normal));
+  return {...f,a,b,openRegular,worker,handle,store,receipts,port,calls,pair};
+}
+it('a valid control travels to another worker, its sibling and later clicks cannot change quantities',async()=>{
+  const {a,b,openRegular,calls}=sharedPair();
+  const card=await openRegular();
+  const plus=key(card,'＋'),remove=key(card,'移除');
+  const [first,second]=await Promise.all([a(plus,'first'),b(plus,'second')]);
+  assert.match(first,/商品小計 NT\$160/);
+  assert.match(second,/重新確認/);
+  assert.match(await b(remove),/重新確認/);
+  assert.equal(calls.filter(x=>x.includes('weekly_qty')).length,1);
+  assert.match(await b(key(first,'核對結帳商品')),/一般購物車｜核對結帳商品/);
+});
+it('one add prompt cannot add to both carts when two workers receive opposite choices',async()=>{
+  const {a,b,calls}=sharedPair();
+  const prompt=await a(add);
+  const [one,two]=await Promise.all([b(key(prompt,'加入優惠購物車')),a(key(prompt,'加入一般購物車'))]);
+  assert.match(one,/商品小計 NT\$192.50/);assert.match(two,/重新確認/);
+  assert.deepEqual(calls,[add]);
+  assert.match(await a(key(await b(view),normal)),/商品小計 NT\$80"/);
+});
+it('a newer screen on a different worker invalidates the old card even at the same revision',async()=>{
+  const {a,b,calls,openRegular}=sharedPair();
+  const first=await openRegular();
+  const latest=await b(view);
+  assert.match(await a(key(first,'移除')),/重新確認/);
+  assert.match(await a(key(latest,offers)),/優惠購物車｜確認商品與數量/);
+  assert.deepEqual(calls,[view,view]);
+});
+it('a new cart menu on another node wins over a slow first change',async()=>{
+  const {a,b,openRegular,check,calls}=sharedPair();
+  const plus=key(await openRegular(),'＋');
+  let release!:()=>void;
+  const slow=a(plus,'waiting',()=>new Promise(resolve=>{release=()=>resolve(check)}));
+  const menu=await b(view);
+  release();assert.match(await slow,/重新確認/);
+  assert.match(await a(key(menu,normal)),/商品小計 NT\$80"/);
+  assert.deepEqual(calls,[view,view]);
+});
+it('a fresh login invalidates both old workers and cannot be closed by the prior login',async()=>{
+  const {a,b,openRegular,worker,store,handle,calls}=sharedPair();
+  const plus=key(await openRegular(),'＋');
+  const latest=store.begin(ownerKey);
+  const next=worker(latest);
+  assert.equal(store.end(ownerKey,handle),false);
+  for (const old of [a,b,worker(handle)]) assert.match(await old(view),/重新確認/);
+  assert.match(await next(plus),/重新確認/);
+  assert.match(await next(view),/查看一般購物車/);
+  assert.deepEqual(calls,[view]);
+  assert.equal(store.end(ownerKey,latest),true);
+  assert.match(await next(view),/重新確認/);
+});
+it('a session handle is never valid for a different owner',async()=>{
+  const {store,worker,a,openRegular,calls}=sharedPair();
+  const plus=key(await openRegular(),'＋');
+  const wrong=worker(store.begin('other-owner'));
+  assert.match(await wrong(plus),/重新確認/);
+  assert.deepEqual(calls,[view]);
+  assert.match(await a(plus),/商品小計 NT\$160/);
+});
+it('failure before the write gives a shared read-only retry and no second edit',async()=>{
+  const {a,b,openRegular,calls}=sharedPair();
+  const plus=key(await openRegular(),'＋');
+  const error=await a(plus,'error',async()=>{throw Error('private-error')});
+  const retry=key(error,'重新查看購物車');
+  assert.match(await b(retry),/商品小計 NT\$80"/);
+  assert.match(await a(retry),/重新確認/);
+  assert.deepEqual(calls,[view,view]);
+});
+it('worker restart preserves receipts but removes old controls and sessions',async()=>{
+  const {a,worker,receipts,handle,openRegular,calls}=sharedPair();
+  const key1=key(await openRegular(),'＋');
+  const next=await a(key1,'processed');
+  const oldKey=key(next,'＋');
+  const saved=receipts.close();
+  assert.ok(!saved.encoded.includes(handle));assert.ok(!saved.encoded.includes(oldKey));
+  const newStore=createCartControlStore(resumeCartEventReceipts(saved.encoded,saved.head));
+  assert.match(await worker(handle,newStore)(view),/重新確認/);
+  const b=worker(newStore.begin(ownerKey),newStore);
+  assert.match(await b(key1,'processed'),/已處理/);
+  assert.match(await b(oldKey),/重新確認/);
+  assert.match(await b(key(await b(view),normal)),/商品小計 NT\$160/);
+  assert.equal(calls.filter(x=>x.includes('weekly_qty')).length,1);
+});
+for(const method of ['reserve','pending','finish'] as const) {
+  it('an unavailable receipt method '+method+' never causes an automatic second write',async()=>{
+    const {a,b,port,calls,openRegular,receipts}=sharedPair();
+    const plus=key(await openRegular(),'＋');
+    port[method]=()=>{throw Error('private-receipt')};
+    const result=await a(plus,'once');
+    assert.match(result,/勿重複操作/);
+    assert.doesNotMatch(result,/NT\$|weekly_switch|未變更/);
+    Object.assign(port,receipts);
+    const expected=method==='finish'?1:0;
+    assert.equal(calls.filter(x=>x.includes('weekly_qty')).length,expected);
+    if(method!=='reserve') assert.match(await b(plus,'once'),/勿重複操作/);
+    assert.equal(calls.filter(x=>x.includes('weekly_qty')).length,expected);
+  });
+}
+it('closing the shared session at the other node while waiting prevents the cart call',async()=>{
+  const {store,handle,a,openRegular,check,calls}=sharedPair();
+  const plus=key(await openRegular(),'＋');
+  const result=await a(plus,'ending',async()=>{store.end(ownerKey,handle);return check});
+  assert.match(result,/重新確認/);
+  assert.deepEqual(calls,[view]);
+});
+
+it('a stale response that fails to finish cannot discard newer controls on another worker',async()=>{
+  const {a,b,openRegular,check,port,calls}=sharedPair();
+  const plus=key(await openRegular(),'＋');
+  let release!:()=>void;
+  const stalled=a(plus,'slow',()=>new Promise(resolve=>{release=()=>resolve(check)}));
+  const menu=await b(view);
+  const finish=port.finish;port.finish=()=>false;
+  release();
+  assert.match(await stalled,/勿重複操作/);
+  port.finish=finish;
+  assert.match(await a(key(menu,normal)),/商品小計 NT\$80"/);
+  assert.deepEqual(calls,[view,view]);
+});
+it('a missing reservation response cannot leave a quantity button available for delayed replay',async()=>{
+  const {a,b,port,calls,openRegular}=sharedPair();
+  const plus=key(await openRegular(),'＋');
+  const reserve=port.reserve;port.reserve=()=>{throw Error('private-timeout')};
+  assert.match(await a(plus,'lost'),/勿重複操作/);
+  port.reserve=reserve;
+  assert.match(await b(plus,'lost'),/重新確認/);
+  assert.deepEqual(calls,[view]);
+});
+it('consuming a key prevents replay from another worker while its first price check is in progress',async()=>{
+  const {a,b,openRegular,check,calls}=sharedPair();
+  const plus=key(await openRegular(),'＋');
+  let release!:()=>void;
+  const stalled=a(plus,'delta',()=>new Promise(resolve=>{release=()=>resolve(check)}));
+  assert.match(await b(plus,'delta'),/勿重複操作/);
+  assert.match(await b(plus,'more'),/重新確認/);
+  release();
+  assert.match(await stalled,/商品小計 NT\$160/);
+  assert.equal(calls.filter(x=>x.includes('weekly_qty')).length,1);
+});
