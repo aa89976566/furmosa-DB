@@ -11,7 +11,7 @@ type Context = {
   ownerKey:string; eventId:string;
   // Verified server context. Never infer cart ownership or mode from LINE payload.
   pending?:()=>Promise<PendingSnapshot | (()=>PendingSnapshot|null)>;
-  // Only while both independent carts are present. Do not infer this from postback data.
+  // Retain the same dispatcher through single/dual transitions. Never infer mode from LINE.
   switchCart?:ReturnType<typeof simulateCartSwitch>;
   weeklyCart:boolean; run:Run; reload:()=>Promise<Check>;
 };

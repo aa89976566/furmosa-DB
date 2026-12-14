@@ -235,11 +235,11 @@ function openCart(ownerKey: string, seen: Map<string,string>, active: () => bool
 }
 
 // Allow-list the display fields. This is a merchandise review, not payment approval.
-export function weeklyCartFlex(result: Result, scope?: { title:string; control:(data:string)=>string }) {
+export function weeklyCartFlex(result: Result, scope?: { title:string; single?:boolean; control:(data:string)=>string }) {
   const control = (data:string) => scope ? scope.control(data) : data;
   const { box, button, line, money } = weeklyFlex;
   const browse = button('繼續逛街', 'jd=shop_browse');
-  const cart = button(scope ? '切換購物車' : '購物車', 'jd=shop_cart');
+  const cart = button(scope && !scope.single ? '切換購物車' : '購物車', 'jd=shop_cart');
   const flex = (title: string, body: unknown[], footer: unknown[]) => ({
     type: 'flex' as const, altText: scope ? scope.title + '｜' + title : title,
     contents: { type:'bubble', body:box([

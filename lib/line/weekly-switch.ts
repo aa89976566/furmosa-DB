@@ -4,12 +4,15 @@ import { weeklyFlex } from './weekly-native';
 
 type Run = ReturnType<typeof simulateWeeklyCart>;
 type Side = 'regular' | 'weekly';
+type Mode = Side | 'both';
+type Snapshot = {verified:boolean; ownerKey:string; revision:string};
 type Pair = Record<Side,Run> & {
   ownerKey:string;
   // Re-read the authenticated binding/session and both cart versions synchronously.
   // Null when revoked or replaced. Never recycle a pair revision after a rebuild.
-  current:()=>{verified:boolean; ownerKey:string; revision:string} | null;
+  current:()=>Snapshot | null;
 };
+type Session = Omit<Pair,'current'> & {current:()=> (Snapshot & {mode:Mode}) | null};
 type Context = {ownerKey:string; eventId:string; reload:()=>Promise<Parameters<Run>[1]>};
 type Command = {side:Side; data:string; revision:string};
 const view = 'jd=shop_cart';
@@ -17,14 +20,32 @@ const valid = (s:string)=>typeof s==='string' && s.length>0 && s.trim()===s;
 
 // Isolated two-cart preview. One instance per verified session, shared by its events.
 // Only the latest card has actionable controls. LINE never chooses the backing store.
-export function simulateCartSwitch({ownerKey,regular,weekly,current}:Pair) {
-  const seen=new Map<string,string>();
+export function simulateCartSwitch(pair:Pair) {
+  return createCartSessions()({...pair,current:()=>{
+    const active=pair.current();
+    return active && {...active,mode:'both'};
+  }});
+}
+
+// Share across verified logins. Activate once per new session, never per event.
+// Receipts outlive a screen and login. Only the newest dispatcher may operate.
+export function createCartSessions() {
+  const owners=new Map<string,{seen:Map<string,string>}>();
+  return (pair:Session)=>{
+    const state={seen:owners.get(pair.ownerKey)?.seen ?? new Map<string,string>()};
+    owners.set(pair.ownerKey,state);
+    return dispatch(pair,state.seen,()=>owners.get(pair.ownerKey)===state);
+  };
+}
+
+function dispatch({ownerKey,regular,weekly,current}:Session,seen:Map<string,string>,active:()=>boolean) {
   const controls=new Map<string,Command>();
   let screen=0;
-  function revision() {
+  function snapshot() {
     const state=current();
-    return state?.verified===true && state.ownerKey===ownerKey && valid(state.revision)
-      ? state.revision : null;
+    if (!active() || state?.verified!==true || state.ownerKey!==ownerKey ||
+        !valid(state.revision) || !['regular','weekly','both'].includes(state.mode)) return null;
+    return {mode:state.mode,version:JSON.stringify([state.mode,state.revision])};
   }
   function issue(side:Side,data:string,version:string) {
     const key='jd=weekly_switch&key='+randomUUID();
@@ -45,8 +66,9 @@ export function simulateCartSwitch({ownerKey,regular,weekly,current}:Pair) {
     const {eventId}=ctx;
     const stale=()=>weeklyCartFlex({kind:'stale'});
     if (!valid(ownerKey) || ctx.ownerKey!==ownerKey || !valid(eventId) || regular===weekly) return stale();
-    const version=revision();
-    if (!version || input.value.length>300) return stale();
+    const state=snapshot();
+    if (!state || input.value.length>300) return stale();
+    const {mode,version}=state;
     const request=input.type+'|'+input.value;
     const prior=seen.get(eventId);
     if (prior!==undefined) return weeklyCartFlex({kind:prior===request?'duplicate':'conflict'});
@@ -63,24 +85,37 @@ export function simulateCartSwitch({ownerKey,regular,weekly,current}:Pair) {
       command={side:'weekly',data:raw,revision:version};
     } else {
       // Unscoped legacy edits and checkout cannot authorize a change in either cart.
-      // A general add needs an explicit target before the normal catalog checks.
+      // A general add requires a choice when both carts are present.
       if (actions[0]==='shop_add' && !parseRegularAdd(raw)) return weeklyCartFlex({kind:'invalid'});
-      controls.clear();
-      screen++;
-      return menu(raw.startsWith('jd=shop_add&')?raw:view,version);
+      const data=raw.startsWith('jd=shop_add&')?raw:view;
+      if (mode==='both') {
+        controls.clear();
+        screen++;
+        return menu(data,version);
+      }
+      command={side:mode,data,revision:version};
     }
     controls.clear();
     const ticket=++screen;
     const check=await ctx.reload();
-    if (ticket!==screen || version!==revision() || !Number.isSafeInteger(check.now)) return stale();
+    if (ticket!==screen || version!==snapshot()?.version || !Number.isSafeInteger(check.now)) return stale();
     const {side,data}=command;
     const run=side==='regular'?regular:weekly;
     const result=run({ownerKey,eventId,data},check);
-    const next=revision();
+    const next=snapshot();
     if (!next) return stale();
+    // The trusted adapter updates the mode synchronously with an accepted add.
+    // Never suggest retrying an already committed add on an inconsistent readback.
+    if (next.mode!=='both' && next.mode!==side && result.kind==='cart') {
+      const {box,line,button}=weeklyFlex;
+      const altText='商品已加入，請重新查看購物車，勿重複加購。';
+      return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
+        footer:box([button('購物車',view)])}};
+    }
     return weeklyCartFlex(result,{
       title:side==='regular'?'一般購物車':'優惠購物車',
-      control:data=>issue(side,data,next),
+      single:next.mode!=='both',
+      control:data=>issue(side,data,next.version),
     });
   };
 }
