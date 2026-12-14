@@ -187,39 +187,61 @@ function returnedToMember(source, session, now) {
     ledger.matches(intent) === true;
 }
 
-// Call after authorizing the LINE member route. revision(owner) is a trusted,
-// synchronous read of a never-reused version covering ownership AND payments.
-// As with pendingAccess, invoke the returned function after the last await.
+// A combined revision must already cover ownership, pricing AND payments.
+// For separate settlement feeds require a matching version in the snapshot
+// and the live authority. Never fall back silently when one is unavailable.
+function prepareGate(source) {
+  const {ledger,settlementRevision}=source,claims=source.claims ?? null;
+  const start=source.now(),session={...source.current()};
+  if (!valid(ledger,session,start) || !returnedToMember(source,session,start)) return null;
+  const until=source.intent.expiresAt;
+  const owner=Object.freeze({shop:session.shop,member:session.member});
+  const revision=source.revision(owner);
+  const money=settlementRevision===undefined ? undefined : source.settlementRevision(owner);
+  const rights=claims && claims.ownerRevision(session,start);
+  if (!key(revision) || (settlementRevision!==undefined && !key(money)) ||
+      (claims && (!key(rights) || typeof claims.allows!=='function'))) return null;
+  let lastCheck=start;
+  function current() {
+    const now=source.now(),s=source.current();
+    if (source.ledger!==ledger || (source.claims ?? null)!==claims ||
+        !valid(ledger,s,now) || now<lastCheck || now>=session.expiresAt || now>=until ||
+        s.issuedAt!==session.issuedAt || sessionKeys.some(k=>s[k]!==session[k]) ||
+        !returnedToMember(source,s,now) || source.revision(owner)!==revision ||
+        (claims && claims.ownerRevision(s,now)!==rights) ||
+        source.settlementRevision!==settlementRevision ||
+        (settlementRevision!==undefined && source.settlementRevision(owner)!==money)) return null;
+    lastCheck=now;
+    return {now,session:s};
+  }
+  return {ledger,claims,owner,revision,money,current};
+}
+
+// Keep the raw batch out of the release closure. Only allow-listed totals
+// survive the read. Recheck authority after the caller's last await.
+async function project(source,gate) {
+  const batch=await source.read(gate.owner);
+  const live=gate.current();
+  if (!live || batch?.settlementRevision!==gate.money) return null;
+  return history(gate.ledger,gate.claims,live.session,batch,gate.revision,live.now);
+}
 export async function prepareHistory(source) {
-  const hidden = () => null;
+  const hidden=()=>null;
   try {
-    const {ledger} = source;
-    const claims = source.claims ?? null;
-    if (claims !== null && typeof claims.allows !== 'function') return hidden;
-    const start = source.now();
-    const session = {...source.current()};
-    if (!valid(ledger, session, start) || !returnedToMember(source, session, start)) return hidden;
-    const until = source.intent.expiresAt;
-    const owner = Object.freeze({shop:session.shop, member:session.member});
-    const revision = source.revision(owner);
-    if (!key(revision)) return hidden;
-    const batch = structuredClone(await source.read(owner));
+    const gate=prepareGate(source);
+    if (!gate) return hidden;
+    let summary=await project(source,gate);
+    if (!summary) return hidden;
     return () => {
       try {
-        const now = source.now(), current = source.current();
-        if (source.ledger !== ledger || !valid(ledger, current, now) || now < start ||
-            now >= session.expiresAt || now >= until || current.issuedAt !== session.issuedAt ||
-            (source.claims ?? null) !== claims ||
-            !returnedToMember(source, current, now) ||
-            sessionKeys.some(k => current[k] !== session[k]) ||
-            source.revision(owner) !== revision) return null;
-        return history(ledger, claims, current, batch, revision, now);
+        if (summary && gate.current()) return structuredClone(summary);
       } catch {
-        return null;
+        // A transient failure cannot be repaired by reusing an older reply.
       }
+      summary=null;
+      return null;
     };
   } catch {
     return hidden;
   }
 }
-
