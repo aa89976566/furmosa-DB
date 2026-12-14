@@ -8,10 +8,11 @@ const decimal = s => key(s) && /^[1-9][0-9]{0,19}$/.test(s);
 const hash = value => createHash('sha256').update(value).digest('hex');
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
-// Bootstrap only. The optional prior list represents verified pre-existing history.
+// Bootstrap only. Only an explicitly supplied complete, trusted history permits linking.
 // A restart must use resumeBindings, never re-bootstrap from the active rows.
-export function simulateBindings(shop, seed, prior = []) {
-  return open(shop,seed,prior,[],[]);
+export function simulateBindings(shop, seed, source) {
+  const complete = source?.shop===shop && source.complete===true && Array.isArray(source.rows);
+  return open(shop,seed,complete ? source.rows : [],[],[],complete);
 }
 
 // trustedHead models a separate authoritative pointer, not a value from the file.
@@ -23,10 +24,10 @@ export function resumeBindings(shop, encoded, trustedHead) {
   if (data?.version!==1 || data.shop!==shop || !Array.isArray(data.history) ||
       !Array.isArray(data.consumed) || !Array.isArray(data.prior))
     throw Error('invalid checkpoint');
-  return open(shop,data.rows,data.prior,data.consumed,data.history);
+  return open(shop,data.rows,data.prior,data.consumed,data.history,data.complete===true);
 }
 
-function open(shop, seed, prior, receipts, history) {
+function open(shop, seed, prior, receipts, history, complete) {
   if (!key(shop) || !Array.isArray(seed)) throw Error('invalid scope');
   const members = new Map(), customers = new Set(), subjects = new Set();
   for (const {member, customer, subject, generation} of seed) {
@@ -55,7 +56,7 @@ function open(shop, seed, prior, receipts, history) {
   let closed=false;
   function close() {
     if (closed) throw Error('already closed');
-    const encoded=JSON.stringify({version:1,shop,rows:[...members.values()],
+    const encoded=JSON.stringify({version:1,shop,complete,rows:[...members.values()],
       prior:[...previous].map(([subject,member])=>({subject,member})),
       consumed:[...consumed],history});
     closed=true;
@@ -88,7 +89,7 @@ function open(shop, seed, prior, receipts, history) {
       consumed.set(receipt, null);
       return 'conflict';
     }
-    if (target !== null && previous.has(target) && previous.get(target)!==member) {
+    if (target !== null && (!complete || (previous.has(target) && previous.get(target)!==member))) {
       consumed.set(receipt,null);
       return 'review';
     }

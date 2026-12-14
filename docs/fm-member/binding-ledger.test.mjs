@@ -10,7 +10,8 @@ const proof={...member,shop:'demo',nonce:'one',ownerVerified:true,action:'link',
 const session={member:'m',shop:'demo',verified:true,subject:'a',generation:'1'};
 const order={shop:'demo',id:'9',snapshotId:'9',member:'m',attributionVerified:true};
 const evidence={shop:'demo',orderId:'9',customer:'42',sourceVerified:true,current:true};
-const setup=()=>simulateBindings('demo',[member,other]);
+const verifiedHistory=(rows=[])=>({shop:'demo',complete:true,rows});
+const setup=()=>simulateBindings('demo',[member,other],verifiedHistory());
 const can=(l,s=session)=>l.checkOrder(s,order,evidence);
 const unlink={...proof,action:'revoke',target:null,verifiedLine:null};
 
@@ -66,7 +67,7 @@ for (const field of ['member','customer','subject']) test('duplicate '+field+' b
   assert.throws(()=>simulateBindings('demo',[member,{...other,[field]:member[field]}]),/ambiguous/);
 });
 test('two unlinked members do not share access',()=>{
-  const l=simulateBindings('demo',[member,other].map(r=>({...r,subject:null})));
+  const l=simulateBindings('demo',[member,other].map(r=>({...r,subject:null})),verifiedHistory());
   assert.equal(can(l),'deny');
   assert.equal(l.apply({...proof,subject:null},11),'applied');
   assert.equal(l.checkOrder({...session,subject:'c',generation:'2'}, {...order,member:null},evidence),'candidate-only');
@@ -96,11 +97,11 @@ test('replaced subject stays reserved for the same member',()=>{
 });
 test('bootstrap reserves known former owners, blocks ambiguous imports',()=>{
   const past={subject:'earlier',member:'n'};
-  const l=simulateBindings('demo',[member,other],[past]);
+  const l=simulateBindings('demo',[member,other],verifiedHistory([past]));
   assert.equal(l.apply({...proof,target:'earlier',verifiedLine:'earlier'},11),'review');
-  assert.throws(()=>simulateBindings('demo',[member,other],[past,{...past,member:'m'}]),/ambiguous/);
-  assert.throws(()=>simulateBindings('demo',[member,other],[{subject:'a',member:'n'}]),/ambiguous/);
-  assert.throws(()=>simulateBindings('demo',[member,other],[{subject:'d',member:'absent'}]),/ambiguous/);
+  assert.throws(()=>simulateBindings('demo',[member,other],verifiedHistory([past,{...past,member:'m'}])),/ambiguous/);
+  assert.throws(()=>simulateBindings('demo',[member,other],verifiedHistory([{subject:'a',member:'n'}])),/ambiguous/);
+  assert.throws(()=>simulateBindings('demo',[member,other],verifiedHistory([{subject:'d',member:'absent'}])),/ambiguous/);
 });
 test('revocation survives restart, same subject requires a new generation',()=>{
   const l=setup();
@@ -166,4 +167,25 @@ test('history and refused receipts remain effective across two restart cycles',(
   assert.equal(again.apply({...proof,generation:'3',subject:null,nonce:'own'},15),'applied');
   assert.equal(can(again,{...session,subject:'c',generation:'4'}),'visible');
   assert.equal(again.audit().length,3);
+});
+test('absent history does not authorize an unknown target or disable revocation',()=>{
+  const l=simulateBindings('demo',[member,other]);
+  assert.equal(l.apply(proof,11),'review');
+  assert.equal(can(l),'visible');
+  assert.equal(l.apply({...unlink,nonce:'remove'},12),'applied');
+  assert.equal(can(l),'deny');
+  const copy=l.close();
+  const r=resumeBindings('demo',copy.encoded,copy.head);
+  assert.equal(r.apply({...proof,nonce:'retry',subject:null,generation:'2'},13),'review');
+  assert.equal(r.apply({...proof,nonce:'restore',subject:null,generation:'2',
+    target:'a',verifiedLine:'a'},14),'review');
+  assert.equal(r.audit().length,1);
+});
+test('a different shop, incomplete page or missing rows cannot attest history',()=>{
+  for (const source of [{...verifiedHistory(),shop:'elsewhere'},
+    {...verifiedHistory(),complete:false},{complete:true,shop:'demo'}]){
+    const l=simulateBindings('demo',[member,other],source);
+    assert.equal(l.apply(proof,12),'review');
+    assert.equal(can(l),'visible');
+  }
 });
