@@ -1,3 +1,4 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import { pendingQueueCounts } from '@/lib/orders/pending-queue-counts';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
@@ -34,7 +35,7 @@ export async function OmsDashboard() {
   const { end: endOfToday } = taipeiTodayRange();
   const [orders, reviewedToday, fulfilledToday, reviewCounts, procurement, jarWeekActivity, queue] = await Promise.all([
     prisma.order.findMany({
-      where: { deletedAt: null, omsStatus: { in: ['NEW', 'REVIEW', 'READY', 'FULFILLMENT_PENDING'] } },
+      where: { ...operationalOrderWhere, deletedAt: null, omsStatus: { in: ['NEW', 'REVIEW', 'READY', 'FULFILLMENT_PENDING'] } },
       orderBy: [{ orderedAt: 'asc' }, { id: 'asc' }], take: 30,
       select: {
         id: true, orderNumber: true, source: true, total: true, paymentStatus: true,
@@ -43,8 +44,8 @@ export async function OmsDashboard() {
         items: { take: 1, select: { productName: true } },
       },
     }),
-    prisma.order.count({ where: { deletedAt: null, omsReviewedAt: today } }),
-    prisma.order.count({ where: { deletedAt: null, omsStatus: 'FULFILLED', updatedAt: today } }),
+    prisma.order.count({ where: { ...operationalOrderWhere, deletedAt: null, omsReviewedAt: today } }),
+    prisma.order.count({ where: { ...operationalOrderWhere, deletedAt: null, omsStatus: 'FULFILLED', updatedAt: today } }),
     countReviewInbox(),
     loadDashboardProcurement(),
     loadJarWeekActivity(),

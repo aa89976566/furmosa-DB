@@ -1,3 +1,4 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import { unstable_cache } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { withDbRetry } from '@/lib/prisma-retry';
@@ -40,7 +41,7 @@ async function runInBatches(
 
 const loadDashboardDataCached = unstable_cache(
   () => loadDashboardData(),
-  ['dashboard-overview-v3'],
+  ['dashboard-overview-v4'],
   { revalidate: 60, tags: [CACHE_TAGS.dashboard] },
 );
 
@@ -96,7 +97,7 @@ async function loadDashboardData() {
       prisma.order.count({
         where: {
           orderedAt: { gte: startOfDay, lte: endOfDay },
-          ...dashboardSalesOrderWhere,
+          ...dashboardSalesOrderWhere, AND: [operationalOrderWhere],
         },
       }),
     () =>
@@ -104,7 +105,7 @@ async function loadDashboardData() {
         _sum: { total: true },
         where: {
           orderedAt: { gte: startOfMonth },
-          ...revenueEligibleOrderWhere,
+          ...revenueEligibleOrderWhere, AND: [operationalOrderWhere],
         },
       }),
     () =>
@@ -146,7 +147,7 @@ async function loadDashboardData() {
       prisma.order.findMany({
         where: {
           orderedAt: { gte: last30 },
-          ...revenueEligibleOrderWhere,
+          ...revenueEligibleOrderWhere, AND: [operationalOrderWhere],
         },
         select: { orderedAt: true, total: true, source: true },
       }),
@@ -157,7 +158,7 @@ async function loadDashboardData() {
         _count: { _all: true },
         where: {
           orderedAt: { gte: startOfMonth },
-          ...revenueEligibleOrderWhere,
+          ...revenueEligibleOrderWhere, AND: [operationalOrderWhere],
         },
       }),
     () =>
@@ -167,7 +168,7 @@ async function loadDashboardData() {
         where: {
           order: {
             orderedAt: { gte: last30 },
-            ...revenueEligibleOrderWhere,
+            ...revenueEligibleOrderWhere, AND: [operationalOrderWhere],
           },
         },
         orderBy: { _sum: { subtotal: 'desc' } },
@@ -181,7 +182,7 @@ async function loadDashboardData() {
         where: {
           merchantId: { not: null },
           orderedAt: { gte: last30 },
-          ...revenueEligibleOrderWhere,
+          ...revenueEligibleOrderWhere, AND: [operationalOrderWhere],
         },
         orderBy: { _sum: { total: 'desc' } },
         take: 5,
@@ -325,7 +326,7 @@ async function loadDashboardData() {
       where: {
         orderedAt: { gte: startOfMonth },
         customerId: { not: null },
-        ...dashboardSalesOrderWhere,
+        ...dashboardSalesOrderWhere, AND: [operationalOrderWhere],
       },
       select: { customerId: true },
       distinct: ['customerId'],
@@ -351,7 +352,7 @@ async function loadDashboardData() {
       where: {
         customerId: { in: customerIdsThisMonth },
         orderedAt: { lt: startOfMonth },
-        ...dashboardSalesOrderWhere,
+        ...dashboardSalesOrderWhere, AND: [operationalOrderWhere],
       },
     });
     repurchaseRate = repurchased.length / customerIdsThisMonth.length;

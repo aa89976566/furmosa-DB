@@ -1,3 +1,4 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import type { Prisma } from '@prisma/client';
 import { SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES } from '@/lib/campaigns/jiba-two-piece/payment';
 import { ensureOrdersForOrphanRestockShipments, migrateRestockOrdersToConsignment } from '@/lib/merchant-restock-order';
@@ -21,7 +22,7 @@ export const activeShipmentQueueWhere: Prisma.ShipmentWhereInput = {
   status: { in: ['pending', 'packed', 'shipped'] },
   OR: [
     { orderId: null },
-    { order: { status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
+    { order: { ...operationalOrderWhere, status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
   ],
 };
 

@@ -1,4 +1,5 @@
 import './dashboard-reference.css';
+import { DashboardTodayTasks } from '@/components/dashboard/dashboard-today-tasks';
 import { OperationsHome } from '@/components/dashboard/operations-home';
 import Link from 'next/link';
 import nextDynamic from 'next/dynamic';
@@ -36,6 +37,7 @@ export default async function DashboardPage(props: DashboardPageProps) {
         <Link aria-current={!insights ? 'page' : undefined} href='/dashboard?view=operations' className={`rounded-lg px-4 py-2 text-sm font-medium ${!insights ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>今日工作</Link>
         <Link aria-current={insights ? 'page' : undefined} href="/dashboard?view=insights" className={`rounded-lg px-4 py-2 text-sm font-medium ${insights ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>營運數據</Link>
       </nav>
+      {!insights && !workbench && <Suspense fallback={<p>團隊待辦載入中…</p>}><TeamTasks /></Suspense>}
       {insights
         ? <Suspense fallback={<DashboardBodyFallback />}><DashboardBodySection /></Suspense>
         : workbench
@@ -43,6 +45,15 @@ export default async function DashboardPage(props: DashboardPageProps) {
           : <Suspense fallback={<DashboardTasksFallback />}><OmsDashboard /></Suspense>}
     </main>
   </>;
+}
+
+async function TeamTasks() {
+  try {
+    const tasks = await getTodayTasksForDashboard();
+    return <DashboardTodayTasks tasks={tasks} />;
+  } catch {
+    return <Link href="/tasks" className="underline">暫時無法載入今日任務，開啟任務看板</Link>;
+  }
 }
 
 function RoleSwitcher({ activeRole }: { activeRole?: string }) {

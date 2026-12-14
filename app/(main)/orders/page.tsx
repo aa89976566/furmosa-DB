@@ -1,3 +1,5 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
+import { testOrderWhere } from '@/lib/orders/test-visibility';
 import { OperationTabs } from '@/components/layout/operation-tabs';
 import Link from 'next/link';
 import { Suspense } from 'react';
@@ -22,7 +24,7 @@ import { loadOrderWorkSummary } from '@/lib/orders/work-summary';
 import { ShopifyReconcilePanel } from '@/components/orders/shopify-reconcile-panel';
 
 const ORDER_SOURCES = ORDER_SOURCE_KEYS;
-type SearchParams = { source?: string; status?: string; q?: string; page?: string; oms?: string; work?: string; deleted?: string; archived?: string };
+type SearchParams = { tests?: string; source?: string; status?: string; q?: string; page?: string; oms?: string; work?: string; deleted?: string; archived?: string };
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -40,6 +42,7 @@ function OrdersTotalsFallback() {
 }
 
 function activeWorkFilter(searchParams: SearchParams) {
+  if (searchParams.tests === 'true') return 'tests';
   if (searchParams.archived === 'true') return 'history';
   if ((searchParams.q ?? '').trim()) return 'all';
   if (searchParams.deleted === 'true') return 'all';
@@ -89,14 +92,14 @@ async function OrdersTableSection({
   const isSearching = q.length > 0;
   const activeWork = activeWorkFilter(searchParams);
   const where: Record<string, unknown> = { AND: [
-    searchParams.archived === 'true'
-      ? historicalOrderWhere
+    activeWork === 'tests' ? { deletedAt: null, ...testOrderWhere } : searchParams.archived === 'true'
+      ? { AND: [historicalOrderWhere, operationalOrderWhere] }
       : isSearching || activeWork === 'all' || activeWork === 'cancelled'
       ? orderListVisibleWhere
       : searchParams.deleted === 'true'
         ? { deletedAt: { not: null } }
         : workbenchVisibleWhere,
-    searchParams.archived === 'true' || isSearching || activeWork === 'all' ? {} : orderWorkWhere(activeWork),
+    activeWork === 'tests' || searchParams.archived === 'true' || isSearching || activeWork === 'all' ? {} : orderWorkWhere(activeWork),
   ] };
   const sourceFilter =
     searchParams.source === 'restock' ? 'consignment' : searchParams.source;
@@ -144,7 +147,7 @@ async function OrdersTableSection({
     source: searchParams.source,
     status: searchParams.status,
     q: searchParams.q,
-    work: activeWork, deleted: searchParams.deleted, archived: searchParams.archived,
+    work: activeWork, tests: searchParams.tests, deleted: searchParams.deleted, archived: searchParams.archived,
   };
 
   return (
@@ -225,10 +228,12 @@ export default async function OrdersPage(
                 <Link className="rounded-lg border px-3 py-2 hover:bg-muted" href="/orders?work=all">全部訂單</Link>
                 <Link className="rounded-lg border px-3 py-2 hover:bg-muted" href="/orders?archived=true">歷史訂單</Link>
               </div>
+              <Link className="block text-sm text-info hover:underline" href="/orders?tests=true">測試訂單</Link>
               <Link className="block text-sm text-info hover:underline" href="/orders?deleted=true">查看已移出的訂單</Link>
             </div>
           </details>
         </div>
+        {activeWork === 'tests' && <p className="rounded-lg bg-amber-50 p-3 text-sm text-black">測試訂單已從日常清單分開，原始紀錄保留。<Link className="underline" href="/orders?work=all">返回一般訂單</Link></p>}
         {searchParams.deleted === 'true' ? <p className="text-sm">目前顯示已移出的訂單 · <Link className="underline" href="/orders">返回一般清單</Link></p> : null}
         {searchParams.archived === 'true' ? <p className="text-sm">目前顯示歷史訂單；原始金額、付款與出貨資料均保留。 · <Link className="underline" href="/orders">返回工作清單</Link></p> : null}
 
