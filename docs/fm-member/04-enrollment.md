@@ -50,3 +50,24 @@ Node 24.24 通過 node --check 與 node --test docs/fm-member/enrollment.test.mj
 - Node 24.24 的 node --check privacy.mjs 與 privacy.test.mjs 通過。新增 25 項，補測時發現原確認輸出只有版本，修正為包含告知全文。於本目錄執行 node --test *.test.mjs 七檔 181 過（含新增 25），另在 W2 c949784 執行 node docs/fm-member/check-pending-access.mjs ../member/docs/fm-member 30 過，共 211 過、0 敗、0 跳過。未驗正式 API、實機或整站建置。僅撤此提交可回復。
 - 直接唯讀重算 Shopify active 126 款 286 規格、有效折扣 15。HQ ProductPriceTier 唯一 203、缺 83、重複 0。薇樂 2026/01/05 報價解析 33 條碼，SUISA 上架 17 規格皆等於底價，維持排除。未完整重排每週選品，無折價或上架。
 - 下輪交替 W2，先測一般車與優惠車同時存在時的明確切換及舊操作防重。會員線再驗 04 重啟和跨節點的退訂、申請留存與亂序回放，05 原始訂單交叉核對仍限受控環境。
+
+## 2026/12/14｜04 退訂與刪除申請持久化合約模擬
+
+接會員 3a7d530、W2 8880537。DB main 6bff6da，#763 仍為 7e41587，主題 main 6f6e523，#6、#11 無新提交。W2 預覽 Vercel 成功。MIN-9 仍在處理補給與免運。本輪未改上述分支、PR、正式環境或付款流程。
+
+### 本輪可驗收範圍
+
+- privacy.mjs 增加可注入的原子狀態存放層、可信 checkpoint head 及重啟還原。會員、Shopify customer、LINE subject、工作階段與 Email 修訂不寫入 checkpoint，僅保存雜湊後的 owner、scope、目的地、版本、一次性意圖、處理結果及最小稽核事件。
+- 同一存放層可由兩個模擬節點共用。確認時在單一同步交易模型內核對本人 owner、工作階段 scope、意圖是否用過、有效期、偏好修訂及目的地。重送只處理一次，另一節點回 duplicate。退訂先到時，較早建立的訂閱確認回 stale，不能恢復行銷。
+- 退訂、取消的意圖、刪除待審及稽核事件可寫入 checkpoint 並於模擬重啟後還原。舊節點在 close 後立即拒絕讀寫。未完成意圖只有重新驗證且帶新 ledger epoch 的工作階段可接續；舊驗證、換綁前帳號、錯誤 head、遭竄改或重複 owner checkpoint 均拒絕。
+- 刪除仍只建立一筆 pending-review 並暫停 Email、LINE 行銷，不刪會員、訂單、點數或換罐資料。兩節點同時送出只保留一個稽核事件。此提交未新增通知、驗證碼、對客收據、正式資料表或 migration。
+
+### 驗證及交接
+
+- privacy-persist.test.mjs 新增 10 項，涵蓋雙節點單次消耗、退訂與訂閱亂序、退訂重啟、刪除重啟、未完成意圖續辦、取消後重送、刪除防重、換綁競態、checkpoint 竄改及舊節點失效。Node 24.24 的 node --check 通過，會員八檔 191 過。
+- 以 W2 8880537 交叉驗證 check-pending-access.mjs 30 過。W2 TypeScript strict noEmit 及 weekly、storefront 167 過。共 388 過、0 敗、0 跳過。型別檢查第一次從會員目錄執行而找不到 W2 的 Node 型別，改回 W2 隔離目錄後完整通過，未刪測試或降低檢查。
+- 本輪直接唯讀重算 Shopify active 126 款 286 規格、有效折扣 15。HQ ProductPriceTier 唯一對應 203、缺 83、重複 0。薇樂 2026/01/05 報價解析 33 條碼，SUISA 上架 17 規格均只有一個條碼且現售等於底價，維持排除。未完整重排每週選品，無折價、上架或正式資料修改。
+- 仍是單程序記憶體交易模擬。多個真正程序必須共用具條件寫入的資料庫交易，並在同一交易重查最新綁定與可信 checkpoint pointer。此版不具備正式持久化、人工刪除複核、跨系統履行、失敗重試、最終收據或資料保留政策，不可直接作為寄送判斷。
+- 下輪交替 W2，驗雙車縮成單車後舊控制鍵、事件去重及跨工作階段失效。會員線再接 05 原始訂單歸戶唯讀合約，先涵蓋未付款、取消、部分退款與全額退款，仍只向已驗證本人顯示。
+
+
