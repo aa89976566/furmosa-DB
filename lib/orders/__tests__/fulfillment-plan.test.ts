@@ -310,3 +310,14 @@ describe('fulfillment plan gift lines', () => {
     assert.equal(aligned.display.expectedShipQuantity, 11);
   });
 });
+
+it('identifies an unmapped line without relaxing approval or changing legacy fallback', () => {
+  const snapshot = source([
+    { title: '潔牙水', variant_title: '300 mL', sku: 'TEST-18', quantity: 1, price: '390' },
+    { quantity: 1, price: '400' },
+  ]);
+  const plan = buildFulfillmentPlan(snapshot, draftFor(snapshot, ''), [feed]);
+  const messages = plan.issues.filter(i => i.code === 'PRODUCT_UNMAPPED' && i.severity === 'blocking').map(i => i.message);
+  assert.ok(messages.some(message => message.includes('第 1 項「潔牙水 · 300 mL · TEST-18」')));
+  assert.ok(messages.includes('第 2 項商品尚未對應有效商品'));
+});
