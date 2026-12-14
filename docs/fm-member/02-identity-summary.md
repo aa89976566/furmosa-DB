@@ -35,3 +35,17 @@ SELECT count(*) total,count(sid) snapshot_customer_id,count(h) hq_link,count(*) 
 ```
 
 W2 接續 #763 入口攔截與失效時拒絕原價加入。CI 先做隔離驗收，不改主分支或使用正式憑證。
+
+## 2026/12/14｜02、03、05 訂單識別查核與權限模擬
+
+更正初盤查詢。lib/shopify/intake-policy.ts 的 shopifySnapshot 回傳 order 包裝，order.customer 只挑姓名與聯絡欄位，未保留 id。lib/shopify/intake.ts 依商店及外部訂單鍵收單。不可將無會員關聯視為漏單或訪客。
+
+```sql
+SELECT count(*) total, count(shopify_snapshot #>> '{order,id}') order_path, count(shopify_snapshot #>> '{order,customer,id}') customer_path, count(*) filter(where shopify_snapshot #>> '{order,id}' = external_order_id) matching_order, count(*) filter(where nullif(trim(external_store),'') is not null and nullif(trim(external_order_id),'') is not null) complete_store_keys,count(distinct (external_store,external_order_id)) distinct_keys,count("customerId") linked FROM "Order" WHERE shopify_snapshot IS NOT NULL;
+```
+
+63 筆有快照訂單全有店鋪及訂單鍵、63 組相異、63 筆快照訂單編號吻合。巢狀顧客 ID 及 HQ 訂單會員外鍵各 0。Shopify customersCount(limit:null) 精確計數 143 個顧客檔案，未核登入或跨站交集。不得按聯絡資料自動合併。
+
+order-owner.mjs 為單店及單 LINE provider 模擬，所有驗證狀態來自模擬伺服器，禁止直接接用戶欄位。僅 visible 可展示，其他狀態對顧客統一不顯示。候選不寫入、不回傳明細。node --test docs/fm-member/order-owner.test.mjs 通過 20/20，含換綁舊帳號、跨店、衝突、重試及未驗歸戶。未連正式系統。回復僅撤銷本次提交。
+
+下一步交替 W2 入口分流與 03 關聯版本。05 先以 Shopify 唯讀核對原訂單是否有顧客 ID，僅留匿名計數，再評估獨立映射。禁止改舊快照或直接增加雜湊輸入，須先驗同時間重播與版本相容。未獲准前不建表不回填。#756、#764、#765 另有並行工作，未動其檔案。
