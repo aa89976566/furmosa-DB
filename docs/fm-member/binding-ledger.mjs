@@ -17,17 +17,30 @@ export function simulateBindings(shop, seed, source) {
 
 // trustedHead models a separate authoritative pointer, not a value from the file.
 // A digest alone does not authenticate a checkpoint or prove it is current.
-export function resumeBindings(shop, encoded, trustedHead) {
+export function resumeBindings(shop, encoded, trustedHead, recoveredHistory) {
   if (!digest(trustedHead) || typeof encoded !== 'string' || hash(encoded)!==trustedHead)
     throw Error('untrusted checkpoint');
   const data=JSON.parse(encoded);
   if (data?.version!==1 || data.shop!==shop || !Array.isArray(data.history) ||
       !Array.isArray(data.consumed) || !Array.isArray(data.prior))
     throw Error('invalid checkpoint');
-  return open(shop,data.rows,data.prior,data.consumed,data.history,data.complete===true);
+  // Only a complete, independently attested history for this exact snapshot
+  // may fill a gap. Never discard an already known historical owner.
+  if (recoveredHistory!==undefined) {
+    const h=recoveredHistory;
+    if (!h || data.complete!==false || h.shop!==shop || h.head!==trustedHead ||
+        h.complete!==true || !Array.isArray(h.rows)) throw Error('invalid recovery history');
+    const known=new Map(h.rows.map(r=>[r.subject,r.member]));
+    if (known.size!==h.rows.length || data.prior.some(r=>known.get(r.subject)!==r.member))
+      throw Error('inconsistent recovery history');
+    data.prior=h.rows;
+    data.complete=true;
+  }
+  return open(shop,data.rows,data.prior,data.consumed,data.history,data.complete===true,
+    Symbol('restored instance'));
 }
 
-function open(shop, seed, prior, receipts, history, complete) {
+function open(shop, seed, prior, receipts, history, complete, epoch) {
   if (!key(shop) || !Array.isArray(seed)) throw Error('invalid scope');
   const members = new Map(), customers = new Set(), subjects = new Set();
   for (const {member, customer, subject, generation} of seed) {
@@ -54,6 +67,9 @@ function open(shop, seed, prior, receipts, history, complete) {
     consumed.set(nonce,signature);
   }
   let closed=false;
+  // Only trusted mock adapters attach this in-memory marker after re-verifying.
+  // Never copy it to old claims. It is not a credential or a binding version.
+  const current=claim=>!closed && !!claim && claim.epoch===epoch;
   function close() {
     if (closed) throw Error('already closed');
     const encoded=JSON.stringify({version:1,shop,complete,rows:[...members.values()],
@@ -82,6 +98,8 @@ function open(shop, seed, prior, receipts, history, complete) {
     const receipt = hash(nonce);
     const signature = hash(JSON.stringify([member,customer,generation,subject,target,action,proof.issuedAt,proof.expiresAt]));
     if (consumed.has(receipt)) return consumed.get(receipt) === signature ? 'duplicate' : 'conflict';
+    // Consumed receipts above may report duplicate/conflict but cannot mutate.
+    if (!current(proof)) return 'deny';
     if (row.generation !== generation || row.subject !== subject) return 'stale';
     if (target === subject) return 'unchanged';
     if (target !== null && subjects.has(target)) {
@@ -108,7 +126,7 @@ function open(shop, seed, prior, receipts, history, complete) {
   // Offline transaction. A reserved HQ key or an existing refill key comes
   // from a complete server lookup, never a member number supplied in chat.
   function register(intent, lookup, login, grant, now) {
-    if (closed || !complete || !intent || !grant || !lookup || !login ||
+    if (!complete || !intent || !current(lookup) || !current(grant) || !current(login) ||
         !Number.isSafeInteger(now) || now<0 || !key(intent.session) || !key(intent.flow) ||
         !Number.isSafeInteger(intent.issuedAt) || intent.issuedAt<0 ||
         !Number.isSafeInteger(intent.expiresAt) || now<intent.issuedAt || now>=intent.expiresAt)
@@ -120,7 +138,7 @@ function open(shop, seed, prior, receipts, history, complete) {
         lookup.current!==true || lookup.linkedSubject!==null || members.has(member) ||
         customers.has(customer) || (intent.subject!==null &&
           (!key(intent.subject) || previous.has(intent.subject)))) return 'review';
-    const scoped=p=>p && p.shop===shop && p.customer===customer && p.session===intent.session &&
+    const scoped=p=>current(p) && p.shop===shop && p.customer===customer && p.session===intent.session &&
       Number.isSafeInteger(p.expiresAt) && now<p.expiresAt;
     const bound=p=>scoped(p) && p.flow===intent.flow && p.kind===kind && p.member===member &&
       p.revision===revision && Number.isSafeInteger(p.issuedAt) &&
@@ -138,7 +156,7 @@ function open(shop, seed, prior, receipts, history, complete) {
   }
   // No snapshot of the membership is accepted from a session or stale cart.
   function checkOrder(session, order, evidence) {
-    if (closed) return 'deny';
+    if (!current(session)) return 'deny';
     const bindings = [...members.values()].filter(b=>b.subject !== null)
       .map(b=>({...b,status:'active'}));
     return reviewOwner({session, bindings, order, evidence});
@@ -146,9 +164,9 @@ function open(shop, seed, prior, receipts, history, complete) {
   // Server-only check. Explicit null denotes an unlinked, known HQ record.
   function matches(expected) {
     const row=members.get(expected?.member);
-    return !closed && !!row && expected.shop===shop &&
+    return current(expected) && !!row && expected.shop===shop &&
       expected.customer===row.customer && expected.generation===row.generation &&
       expected.subject===row.subject;
   }
-  return {apply, register, close, checkOrder, matches, audit:()=>structuredClone(history)};
+  return {epoch, current, apply, register, close, checkOrder, matches, audit:()=>structuredClone(history)};
 }

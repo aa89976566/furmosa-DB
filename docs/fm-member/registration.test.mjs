@@ -11,10 +11,10 @@ function fixture(kind='refill-only',channel='web',ledger=ledgerOf(),session='tab
   const flow=simulateEnrollment(shop,ledger);
   const intent={session,channel,subject,route:'refill',reference:'original',issuedAt:1,expiresAt:80};
   const id=flow.begin(intent);
-  const lookup={shop,kind,complete:true,current:true,origin:kind==='new'?'reservation':'refill',member:kind==='new'?reserved:member,
+  const lookup={epoch:ledger.epoch,shop,kind,complete:true,current:true,origin:kind==='new'?'reservation':'refill',member:kind==='new'?reserved:member,
     customer,revision:'v1',unique:true,linkedSubject:null};
-  const shopify={shop,session,customer,verified:true,expiresAt:60};
-  const registration={shop,session,flow:id,customer,kind,member:lookup.member,revision:'v1',
+  const shopify={epoch:ledger.epoch,shop,session,customer,verified:true,expiresAt:60};
+  const registration={epoch:ledger.epoch,shop,session,flow:id,customer,kind,member:lookup.member,revision:'v1',
     consent:true,issuedAt:5,expiresAt:50};
   if(kind==='refill-only') registration.refill={...registration,verified:true,purpose:'refill-owner'};
   const step=(patch={})=>flow.advance(id,{session,subject,now:10,lookup,shopify,registration,...patch});
@@ -140,3 +140,16 @@ test('registration consent cannot double as marketing consent',()=>{
   assert.deepEqual(x.step({marketing:true}),returned);
   assert.deepEqual(x.ledger.audit().map(e=>e.action),['register']);
 });
+for(const part of ['shopify','registration','refill','lookup']){
+  test('recovery requires fresh '+part+' evidence before attaching refill history',()=>{
+    const {encoded,head}=ledgerOf().close();
+    const ledger=resumeBindings(shop,encoded,head);
+    const x=fixture('refill-only','web',ledger);
+    delete (part==='refill'?x.registration.refill:x[part]).epoch;
+    assert.equal(x.step().kind,'review');
+    assert.deepEqual(ledger.audit(),[]);
+    const next=fixture('refill-only','web',ledger,'second');
+    assert.deepEqual(next.step(),returned);
+    assert.equal(ledger.audit().length,1);
+  });
+}

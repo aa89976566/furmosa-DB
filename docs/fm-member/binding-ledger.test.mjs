@@ -113,16 +113,17 @@ test('revocation survives restart, same subject requires a new generation',()=>{
   const resumed=resumeBindings('demo',encoded,head);
   assert.equal(can(resumed),'deny');
   assert.equal(resumed.apply(unlink,12),'duplicate');
-  assert.equal(resumed.apply({...proof,nonce:'bind-again',subject:null,generation:'2',
+  assert.equal(resumed.apply({...proof,epoch:resumed.epoch,nonce:'bind-again',subject:null,generation:'2',
     target:'a',verifiedLine:'a'},13),'applied');
   assert.equal(can(resumed),'deny');
-  assert.equal(can(resumed,{...session,generation:'3'}),'visible');
+  assert.equal(can(resumed,{...session,epoch:resumed.epoch,generation:'3'}),'visible');
   assert.equal(resumed.audit().length,2);
 });
 test('rejects wrong shop, missing pointer, corruption and rollback to old checkpoint',()=>{
   const old=setup().close();
   const l=resumeBindings('demo',old.encoded,old.head);
-  assert.equal(l.apply(proof,11),'applied');
+  assert.equal(l.apply(proof,11),'deny');
+  assert.equal(l.apply({...proof,epoch:l.epoch,nonce:'new-proof'},11),'applied');
   const current=l.close();
   assert.throws(()=>resumeBindings('other',current.encoded,current.head),/invalid/);
   assert.throws(()=>resumeBindings('demo',current.encoded),/untrusted/);
@@ -143,7 +144,7 @@ test('rejected attempts are not silently reusable after a fresh process starts',
     const {encoded,head,attempt,release}=JSON.parse(readFileSync(0,'utf8'));
     const l=resumeBindings('demo',encoded,head);
     const results=[l.apply(attempt,13),l.apply(release,13),
-      l.apply({...attempt,nonce:'fresh'},14),l.audit().length];
+      l.apply({...attempt,epoch:l.epoch,nonce:'fresh'},14),l.audit().length];
     process.stdout.write(JSON.stringify(results));
   `],{cwd:new URL('.',import.meta.url),encoding:'utf8',
     input:JSON.stringify({encoded,head,attempt,release})});
@@ -157,15 +158,15 @@ test('history and refused receipts remain effective across two restart cycles',(
   assert.equal(l.apply(freed,11),'applied');
   const first=l.close();
   const restored=resumeBindings('demo',first.encoded,first.head);
-  const claim={...proof,...other,nonce:'claim'};
+  const claim={...proof,...other,epoch:restored.epoch,nonce:'claim'};
   assert.equal(restored.apply(claim,12),'review');
   const second=restored.close();
   assert.notEqual(first.head,second.head);
   const again=resumeBindings('demo',second.encoded,second.head);
   assert.equal(again.apply(claim,13),'conflict');
-  assert.equal(again.apply({...claim,nonce:'different'},14),'review');
-  assert.equal(again.apply({...proof,generation:'3',subject:null,nonce:'own'},15),'applied');
-  assert.equal(can(again,{...session,subject:'c',generation:'4'}),'visible');
+  assert.equal(again.apply({...claim,epoch:again.epoch,nonce:'different'},14),'review');
+  assert.equal(again.apply({...proof,epoch:again.epoch,generation:'3',subject:null,nonce:'own'},15),'applied');
+  assert.equal(can(again,{...session,epoch:again.epoch,subject:'c',generation:'4'}),'visible');
   assert.equal(again.audit().length,3);
 });
 test('absent history does not authorize an unknown target or disable revocation',()=>{
@@ -176,8 +177,8 @@ test('absent history does not authorize an unknown target or disable revocation'
   assert.equal(can(l),'deny');
   const copy=l.close();
   const r=resumeBindings('demo',copy.encoded,copy.head);
-  assert.equal(r.apply({...proof,nonce:'retry',subject:null,generation:'2'},13),'review');
-  assert.equal(r.apply({...proof,nonce:'restore',subject:null,generation:'2',
+  assert.equal(r.apply({...proof,epoch:r.epoch,nonce:'retry',subject:null,generation:'2'},13),'review');
+  assert.equal(r.apply({...proof,epoch:r.epoch,nonce:'restore',subject:null,generation:'2',
     target:'a',verifiedLine:'a'},14),'review');
   assert.equal(r.audit().length,1);
 });

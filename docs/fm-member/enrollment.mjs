@@ -39,6 +39,7 @@ export function simulateEnrollment(shop, ledger) {
     if (now>=f.expiresAt || cancel===true) return end('restart');
     if (f.nonce && (consent===false || now>=f.until)) return end('restart');
     if (!lookup || lookup.shop!==shop || lookup.complete!==true) return result('retry');
+    if (!ledger.current(lookup)) return end(f.pending?'review':'restart');
     if (lookup.kind==='conflict') return end('review');
     // Do not infer identity from phone, name, or a customer number. New accounts
     // and unmapped refill customers require separate, independently verified steps.
@@ -69,7 +70,7 @@ export function simulateEnrollment(shop, ledger) {
     if (!f.owner && lookup.kind==='guest') return result('guest');
     if (lookup.kind!=='mapped') return end('review');
     const {member,customer,generation,linkedSubject}=lookup;
-    if (!ledger.matches({shop,member,customer,generation,subject:linkedSubject}))
+    if (!ledger.matches({shop,member,customer,generation,subject:linkedSubject,epoch:lookup.epoch}))
       return end('restart');
     const owner=JSON.stringify([member,customer,generation,linkedSubject]);
     if (f.owner && f.owner!==owner) return end('restart');
@@ -79,10 +80,10 @@ export function simulateEnrollment(shop, ledger) {
       return end('review');
     if (f.channel==='web' || needsLink) {
       if (!shopify || shopify.verified!==true) return result('shopify-login');
-      if (shopify.customer!==customer || shopify.shop!==shop || shopify.session!==session ||
+      if (!ledger.current(shopify) || shopify.customer!==customer || shopify.shop!==shop || shopify.session!==session ||
           !time(shopify.expiresAt) || now>=shopify.expiresAt) return end('restart');
     } else {
-      if (!line || line.verified!==true || line.session!==session || line.subject!==subject ||
+      if (!ledger.current(line) || line.verified!==true || line.session!==session || line.subject!==subject ||
           line.shop!==shop || line.generation!==generation || !time(line.expiresAt) ||
           now>=line.expiresAt) return end('restart');
     }
@@ -97,11 +98,11 @@ export function simulateEnrollment(shop, ledger) {
       if (now>=f.until || consent===false) return end('restart');
       // Internal handoff to the simulated LINE adapter only, never a user reply.
       if (!line) return {kind:'await-line',nonce:f.nonce};
-      if (line.type!=='accountLink' || line.verified!==true || line.result!=='ok' ||
+      if (!ledger.current(line) || line.type!=='accountLink' || line.verified!==true || line.result!=='ok' ||
           line.subject!==subject || line.shop!==shop || line.nonce!==f.nonce ||
           now<f.started) return end('restart');
       const status=ledger.apply({shop,member,customer,generation,subject:null,action:'link',
-        target:subject,verifiedLine:line.subject,ownerVerified:true,nonce:f.nonce,
+        target:subject,verifiedLine:line.subject,epoch:line.epoch,ownerVerified:true,nonce:f.nonce,
         issuedAt:f.started,expiresAt:f.until},now);
       if (status!=='applied') return end('review');
     }
