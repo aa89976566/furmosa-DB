@@ -1,3 +1,4 @@
+import { PurchaseWork } from '@/components/orders/purchase-work';
 import './dashboard-reference.css';
 import Link from 'next/link';
 import nextDynamic from 'next/dynamic';
@@ -32,6 +33,7 @@ export default async function DashboardPage(props: DashboardPageProps) {
         <Link aria-current={!insights ? 'page' : undefined} href='/dashboard' className={`rounded-lg px-4 py-2 text-sm font-medium ${!insights ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>今日工作</Link>
         <Link aria-current={insights ? 'page' : undefined} href="/dashboard?view=insights" className={`rounded-lg px-4 py-2 text-sm font-medium ${insights ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>營運數據</Link>
       </nav>
+      {!insights && <Suspense fallback={null}><PurchaseWork today /></Suspense>}
       {insights
         ? <Suspense fallback={<DashboardBodyFallback />}><DashboardBodySection /></Suspense>
         : workbench
