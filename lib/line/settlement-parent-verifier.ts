@@ -176,6 +176,7 @@ export function projectSettlementParents(
     return invalidProjection(order, issues);
   }
   if (issues.length) return invalidProjection(order, issues);
+  const verifiedOrder = order as SettlementOrder;
 
   const grouped = new Map<string, SettlementTransaction[]>();
   transactionList.forEach((value, index) => {
@@ -199,8 +200,8 @@ export function projectSettlementParents(
 
   const scoped = new Map<string, SettlementTransaction>();
   for (const [id, tx] of unique) {
-    if (tx.source !== order.source || tx.store !== order.store ||
-        tx.sourceOrderId !== order.sourceOrderId) {
+    if (tx.source !== verifiedOrder.source || tx.store !== verifiedOrder.store ||
+        tx.sourceOrderId !== verifiedOrder.sourceOrderId) {
       issues.push(issue('PAYMENT_ORDER_MISMATCH', `transactions.${id}`));
       continue;
     }
@@ -241,7 +242,7 @@ export function projectSettlementParents(
   }
 
   const capturedMinor = [...captures.values()].reduce((sum, tx) => sum + tx.amountMinor, 0);
-  if (capturedMinor > order.totalMinor) {
+  if (capturedMinor > verifiedOrder.totalMinor) {
     issues.push(issue('PAYMENT_CAPTURE_EXCEEDS_ORDER', 'transactions.capture.amountMinor'));
   }
   for (const [captureId, refundedMinor] of refundsByCapture) {
@@ -253,7 +254,7 @@ export function projectSettlementParents(
   if (issues.length) {
     return Object.freeze({
       disposition: 'review' as const,
-      omsStatus: order.omsStatus,
+      omsStatus: verifiedOrder.omsStatus,
       payment: 'review' as const,
       totals: null,
       issues: Object.freeze(issues),
@@ -267,7 +268,7 @@ export function projectSettlementParents(
   const payment = capturedMinor === 0 ? 'unpaid' as const
     : netPaidMinor === 0 ? 'refunded' as const
     : refundedMinor > 0 ? 'partially_refunded' as const
-    : capturedMinor === order.totalMinor ? 'paid' as const
+    : capturedMinor === verifiedOrder.totalMinor ? 'paid' as const
     : 'partial' as const;
   const shoppingState = capturedMinor === 0 ? 'not_applicable' as const
     : netPaidMinor === 0 ? 'pending_reversal_review' as const
@@ -275,7 +276,7 @@ export function projectSettlementParents(
 
   return Object.freeze({
     disposition: 'verified' as const,
-    omsStatus: order.omsStatus,
+    omsStatus: verifiedOrder.omsStatus,
     payment,
     totals: Object.freeze({ capturedMinor, refundedMinor, netPaidMinor }),
     issues: Object.freeze([]),
