@@ -19,7 +19,7 @@ import {
   notifyAppointmentRequested,
   notifyAppointmentRescheduled,
 } from '@/lib/booking/notify';
-import { bindCustomerLineUserId } from '@/lib/line/bind-customer';
+import { assertBookingOwner } from '@/lib/booking/booking-owner';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -89,17 +89,21 @@ export async function findOrCreateCustomerByPhone(input: {
   name: string;
   phone: string;
   petName?: string | null;
-  /** 可選：公開預約經 LIFF 驗證後綁定，供 Round 2 通知 */
+  /** 只接受伺服器已驗證的 LINE subject，不接受表單自填識別碼。 */
   lineUserId?: string | null;
-}) {
+}, publicTx?: Prisma.TransactionClient) {
+  const db = publicTx ?? prisma;
   const phone = input.phone.trim();
   const digits = normalizePhone(phone);
   if (!input.name.trim()) throw new Error('請填寫姓名');
   if (digits.length < 8) throw new Error('請填寫有效電話');
 
-  const candidates = await prisma.customer.findMany({
+  const uid = input.lineUserId?.trim() || null;
+  if (uid && !publicTx) throw new Error('請從已驗證的預約入口重試');
+  const candidates = await db.customer.findMany({
     where: {
       OR: [
+        ...(uid ? [{ lineUserId: uid }] : []),
         { phone },
         { phone: digits },
         { phone: { contains: digits.slice(-9) } },
@@ -107,30 +111,34 @@ export async function findOrCreateCustomerByPhone(input: {
     },
     orderBy: { createdAt: 'asc' },
   });
+  if (uid) {
+    const owners = await db.customer.findMany({
+      where: { lineUserId: uid },
+      select: { id: true },
+      take: 2,
+    });
+    assertBookingOwner(uid, digits, candidates, owners);
+  }
   const existing = resolveCustomerByPhoneCandidates(candidates);
   if (existing) {
-    let row = existing;
-    if (input.petName?.trim() && !existing.petName) {
-      row = await prisma.customer.update({
+    // 公開表單的毛孩名只寫入預約，不覆寫會員主檔。
+    if (!publicTx && input.petName?.trim() && !existing.petName) {
+      return db.customer.update({
         where: { id: existing.id },
         data: { petName: input.petName.trim() },
       });
     }
-    if (input.lineUserId?.trim() && !row.lineUserId) {
-      await bindCustomerLineUserId(row.id, input.lineUserId.trim());
-      return prisma.customer.findUniqueOrThrow({ where: { id: row.id } });
-    }
-    return row;
+    return existing;
   }
 
-  const created = await prisma.customer.create({
+  const created = await db.customer.create({
     data: {
-      customerId: await nextCustomerId(),
+      customerId: await nextCustomerId(db),
       name: input.name.trim(),
       phone: digits,
       petName: input.petName?.trim() || null,
       type: 'individual',
-      lineUserId: input.lineUserId?.trim() || null,
+      lineUserId: uid,
     },
   });
   return created;
@@ -234,13 +242,6 @@ export async function submitCustomerBooking(input: {
   }
   if (!serviceName) serviceName = '美容';
 
-  const customer = await findOrCreateCustomerByPhone({
-    name: input.customerName,
-    phone: input.customerPhone,
-    petName: input.petName,
-    lineUserId: input.lineUserId,
-  });
-
   // Serializable tx: capacity check + create must not race into double-book
   const created = await prisma.$transaction(
     async (tx) => {
@@ -249,6 +250,12 @@ export async function submitCustomerBooking(input: {
         startsAt: input.startsAt,
         allowOverbook: false,
       });
+      const customer = await findOrCreateCustomerByPhone({
+        name: input.customerName,
+        phone: input.customerPhone,
+        petName: input.petName,
+        lineUserId: input.lineUserId,
+      }, tx);
       return tx.appointment.create({
         data: {
           merchantId: input.merchantId,
