@@ -134,3 +134,13 @@ Node 24 隔離執行原 7 項與 lib/line/__tests__/weekly-sources.test.ts 新�
 ### 下一步
 
 先回 02 做匿名識別欄位與重複彙總。再回 W2 以 #763 副本檢查舊解析、文字與 postback 分流及失敗時不得回原價路徑。正式切換仍需可供主題取用的無快取 v2 公開來源、現行主題獨立預覽及再次核價，並保留 MIN-9 分工。
+
+## 2026/12/14 W2｜LINE 舊入口與加購分流
+
+接續 cd0fed9、會員 9e383fb。查 #763 7e41587 的 shop.json、shop-flex、postback-actions、shop-checkout、shop-catalog 與 webhook。shop_weekly、shop_category、shop_more 都可能到 v1，舊 shop_add 會直達原加購。#756 0acec11、#763 可見狀態成功，MIN-9 進行中，未寫入並行分支。
+
+- weekly-router.ts 為隔離模擬。驗簽與身分查核後、舊文字與 postback 處理前呼叫 routeWeekly。僅 null 轉交舊流程。舊加購需重新確認，有優惠購物車時舊數量與結帳按鈕改看最新購物車。驗證失敗不回原價。每次 reload 由伺服器重取，weeklyCart、run、ownerKey、eventId 均不可由顧客提供。
+- Node 24 加臨時副檔名解析器，weekly-*.test.ts 與 storefront/weekly-deals.test.mjs 共 71 過、0 敗、0 跳過，含 10 項新測試。使用模擬卡片實際按鈕，單件 112.50、兩件 225 僅為測試值。未驗正式 webhook、付款、實機、型別建置。回復僅撤銷此次提交。
+- 唯讀複查 Shopify active 126 商品 286 唯一規格，ACTIVE 折扣 15。HQ ProductPriceTier 203 唯一、83 缺、0 重複。此輪未重核供應商原件、庫存分攤或品牌條件，不產生本週核准清單。
+
+下一步回 05 唯讀查 Shopify 原訂單顧客鍵，續 03 版本與撤銷。W2 尚需以共用購物車原子狀態串接，補非 all 一般分類加購（目前優惠車會安全拒絕）、舊結帳步驟與跨車切換，確認活動 v2 公開來源、整元政策及 MIN-9 免運合約。未接正式系統。

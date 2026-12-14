@@ -1,0 +1,54 @@
+import { previewWeeklyLine } from './weekly-native';
+import { type simulateWeeklyCart, weeklyCartFlex } from './weekly-cart';
+
+type Run = ReturnType<typeof simulateWeeklyCart>;
+type Check = Parameters<Run>[1];
+type Input = {type:'text'|'postback'; value:string};
+type Context = {
+  ownerKey:string; eventId:string;
+  // Verified server context. Never infer cart ownership or mode from LINE payload.
+  weeklyCart:boolean; run:Run; reload:()=>Promise<Check>;
+};
+
+function classify(input:Input, ownsCart:boolean) {
+  if (input.type === 'text') {
+    const text = input.value.trim();
+    if (text === '本週優惠' || text === '再看一次本週優惠') return 'list';
+    if (ownsCart && (text === '購物車' || text === '查看購物車' || text === '結帳')) return 'view';
+    return null;
+  }
+  const p = new URLSearchParams(input.value);
+  const actions = p.getAll('jd');
+  const weekly = actions.some(a=>a === 'shop_weekly' || a.startsWith('weekly_')) ||
+    p.getAll('category').some(c=>c.trim().toLowerCase() === 'weekly');
+  if (!weekly) {
+    if (ownsCart && actions.includes('shop_add')) return 'cart';
+    if (ownsCart && actions.some(a=>['shop_cart','shop_cart_qty','shop_checkout'].includes(a))) return 'view';
+    return null;
+  }
+  if (input.value.length > 300 || new Set(p.keys()).size !== p.size) return 'reject';
+  if (/^jd=(?:shop_weekly|shop_category&category=weekly|shop_more&category=weekly&page=[1-9]\d*)$/.test(input.value)) return 'list';
+  if (/^jd=weekly_(?:add|qty|checkout|confirm)&/.test(input.value)) return 'cart';
+  return 'detail';
+}
+
+// Isolated pre-dispatch adapter. Only null permits legacy dispatch.
+// Call after signature and identity checks, before #763 catalog and cart handlers.
+export async function routeWeekly(input:Input, ctx:Context) {
+  const route = classify(input,ctx.weeklyCart);
+  if (!route) return null;
+  if (route === 'reject') return weeklyCartFlex({kind:'invalid'});
+  try {
+    const check = await ctx.reload();
+    if (!Number.isSafeInteger(check.now)) return weeklyCartFlex({kind:'inactive'});
+    if (route === 'cart' || route === 'view') {
+      const data = route === 'view' ? 'jd=shop_cart' : input.value;
+      return weeklyCartFlex(ctx.run({data,ownerKey:ctx.ownerKey,eventId:ctx.eventId},check));
+    }
+    const result = previewWeeklyLine(route === 'list' ? {type:'text',value:'本週優惠'} : input,
+      check.snapshot,check.now);
+    return result.kind === 'reply' ? result.message : weeklyCartFlex({kind:'invalid'});
+  } catch {
+    return weeklyCartFlex({kind:'inactive'});
+  }
+}
