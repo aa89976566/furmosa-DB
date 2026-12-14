@@ -1,4 +1,3 @@
-import { allowsExternalEffects } from '@/lib/external-effects';
 import { prisma } from '@/lib/prisma';
 import { assertTransition } from '@/lib/refill/transitions';
 import { RefillError } from '@/lib/refill/errors';
@@ -12,19 +11,12 @@ import {
   buildEcpayAioCheckout,
   buildMerchantTradeNo,
 } from '@/lib/payments/ecpay/create';
-import { isEcpayConfigured } from '@/lib/payments/ecpay/config';
+import { isEcpayCheckoutAllowed, isEcpayConfigured } from '@/lib/payments/ecpay/config';
 import type { RefillOrderStatus } from '@/lib/refill/constants';
 
-/** Runtime adapter：僅在 choke 讀取兩個政策變數名，傳給純核心。 */
-function isEcpayExternalEffectsAllowed(): boolean {
-  return allowsExternalEffects({
-    APP_ENV: process.env.APP_ENV,
-    EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE,
-  });
-}
 
 export function isRefillPaymentAvailable(): boolean {
-  return isEcpayExternalEffectsAllowed() && isEcpayConfigured();
+  return isEcpayCheckoutAllowed() && isEcpayConfigured();
 }
 
 export function assertRefillPaymentSnapshot(input: {
@@ -71,8 +63,8 @@ export async function initiateRefillPayment(input: {
   customerId: string;
   purpose?: PaymentPurpose;
 }) {
-  // Fail-closed：任何 Prisma 讀寫／pending／transaction 之前先拒絕非 production checkout。
-  if (!isEcpayExternalEffectsAllowed()) {
+  // Fail-closed：任何 Prisma 讀寫／pending／transaction 之前先拒絕未獲環境授權的 checkout。
+  if (!isEcpayCheckoutAllowed()) {
     throw new RefillError(
       '付款功能目前無法使用，請稍後再試。',
       'EXTERNAL_EFFECTS_DISABLED',
