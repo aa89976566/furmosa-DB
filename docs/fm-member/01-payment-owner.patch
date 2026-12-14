@@ -1,0 +1,218 @@
+diff --git a/app/api/refill/orders/[id]/extra-payment/route.ts b/app/api/refill/orders/[id]/extra-payment/route.ts
+index a8be44e..552af98 100644
+--- a/app/api/refill/orders/[id]/extra-payment/route.ts
++++ b/app/api/refill/orders/[id]/extra-payment/route.ts
+@@ -17,6 +17,7 @@ export async function POST(
+     const result = await initiateRefillPayment({
+       orderId: id,
+       customerId: customer.customerId,
++      lineUserId: customer.lineUserId,
+       purpose: 'extra_topup',
+     });
+     return NextResponse.json(result);
+diff --git a/app/api/refill/orders/[id]/payment/route.ts b/app/api/refill/orders/[id]/payment/route.ts
+index 6156d6f..1a236b4 100644
+--- a/app/api/refill/orders/[id]/payment/route.ts
++++ b/app/api/refill/orders/[id]/payment/route.ts
+@@ -17,6 +17,7 @@ export async function POST(
+     const result = await initiateRefillPayment({
+       orderId: id,
+       customerId: customer.customerId,
++      lineUserId: customer.lineUserId,
+       purpose: 'refill',
+     });
+     return NextResponse.json(result);
+diff --git a/lib/payments/ecpay/__tests__/external-effects-ecpay-checkout-choke.test.ts b/lib/payments/ecpay/__tests__/external-effects-ecpay-checkout-choke.test.ts
+index c642f2c..d42e29d 100644
+--- a/lib/payments/ecpay/__tests__/external-effects-ecpay-checkout-choke.test.ts
++++ b/lib/payments/ecpay/__tests__/external-effects-ecpay-checkout-choke.test.ts
+@@ -240,6 +240,7 @@ describe('ECPay checkout choke (initiateRefillPayment before DB)', () => {
+             paymentMod.initiateRefillPayment({
+               orderId: 'synthetic-order-id',
+               customerId: 'synthetic-customer-id',
++              lineUserId: 'verified-subject',
+             }),
+           (err: unknown) => {
+             assert.ok(err instanceof Error);
+diff --git a/lib/refill/__tests__/payment-retry.test.ts b/lib/refill/__tests__/payment-retry.test.ts
+index 01e6177..a9e06bf 100644
+--- a/lib/refill/__tests__/payment-retry.test.ts
++++ b/lib/refill/__tests__/payment-retry.test.ts
+@@ -52,6 +52,14 @@ describe('refill payment retry', () => {
+       fn: (tx: unknown) => Promise<unknown>,
+     ) => {
+       const tx = {
++        $queryRaw: async (parts: TemplateStringsArray, ...values: string[]) => {
++          if (parts.join('?').includes('"Customer"')) {
++            assert.deepEqual(values, ['verified-subject']);
++            return [{ id: 'customer-1' }];
++          }
++          assert.deepEqual(values, ['refill-1', 'customer-1']);
++          return [{ id: 'refill-1' }];
++        },
+         paymentOrder: {
+           create: async ({ data }: { data: { merchantTradeNo: string } }) => {
+             tradeNos.push(data.merchantTradeNo);
+@@ -90,10 +98,12 @@ describe('refill payment retry', () => {
+ 
+     const first = await initiateRefillPayment({
+       orderId: 'refill-1',
++      lineUserId: 'verified-subject',
+       customerId: 'customer-1',
+     });
+     const retry = await initiateRefillPayment({
+       orderId: 'refill-1',
++      lineUserId: 'verified-subject',
+       customerId: 'customer-1',
+     });
+ 
+diff --git a/lib/refill/merchant.ts b/lib/refill/merchant.ts
+index bee61f6..92a5f55 100644
+--- a/lib/refill/merchant.ts
++++ b/lib/refill/merchant.ts
+@@ -16,7 +16,7 @@ import {
+   type RefillOrderStatus,
+ } from '@/lib/refill/constants';
+ import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
+-import { initiateRefillPayment } from '@/lib/refill/payment';
++import { assertRefillCheckoutAvailable, initiateMerchantRefillTopup } from '@/lib/refill/payment';
+ import { resolveCouponStoreForMerchant } from '@/lib/coupons/merchant-store-access';
+ 
+ export type MerchantJarExchangeMember = {
+@@ -872,7 +872,8 @@ export async function markMissingContainer(input: {
+     return { ok: true as const, choice: 'keep' as const, status: order.status };
+   }
+ 
+-  // topup
++  // Do not move an order to awaiting payment when checkout is disabled.
++  assertRefillCheckoutAvailable();
+   await prisma.$transaction(async (tx) => {
+     assertTransition('paid_waiting_return', 'awaiting_extra_payment');
+     await tx.refillOrder.update({
+@@ -892,10 +893,11 @@ export async function markMissingContainer(input: {
+   });
+ 
+   // Create payment checkout for customer (store shows QR / link)
+-  const payment = await initiateRefillPayment({
++  const payment = await initiateMerchantRefillTopup({
+     orderId: order.id,
+     customerId: order.customerId,
+-    purpose: 'extra_topup',
++    merchantId: input.merchantId,
++    actorId: input.actorId,
+   });
+ 
+   return {
+diff --git a/lib/refill/payment.ts b/lib/refill/payment.ts
+index 0e39e59..a703de8 100644
+--- a/lib/refill/payment.ts
++++ b/lib/refill/payment.ts
+@@ -1,4 +1,5 @@
+ import { allowsExternalEffects } from '@/lib/external-effects';
++import { lockRefillOwner, rethrowRefillConflict } from '@/lib/refill/write-owner';
+ import { prisma } from '@/lib/prisma';
+ import { assertTransition } from '@/lib/refill/transitions';
+ import { RefillError } from '@/lib/refill/errors';
+@@ -62,11 +63,7 @@ export function assertRefillPaymentSnapshot(input: {
+   }
+ }
+ 
+-export async function initiateRefillPayment(input: {
+-  orderId: string;
+-  customerId: string;
+-  purpose?: PaymentPurpose;
+-}) {
++export function assertRefillCheckoutAvailable(): void {
+   // Fail-closed：任何 Prisma 讀寫／pending／transaction 之前先拒絕非 production checkout。
+   if (!isEcpayExternalEffectsAllowed()) {
+     throw new RefillError(
+@@ -83,6 +80,36 @@ export async function initiateRefillPayment(input: {
+       503,
+     );
+   }
++}
++
++type CustomerPayment = {
++  orderId: string;
++  customerId: string;
++  lineUserId: string;
++  purpose?: PaymentPurpose;
++};
++type MerchantTopup = {
++  orderId: string;
++  customerId: string;
++  merchantId: string;
++  actorId: string;
++};
++
++// Keep authenticated merchant QR issuance separate from the two LIFF routes.
++// An omitted LINE subject must never select the merchant path.
++export async function initiateRefillPayment(input: CustomerPayment) {
++  return checkoutAttempt({ ...input, actor: 'customer' });
++}
++
++export async function initiateMerchantRefillTopup(input: MerchantTopup) {
++  return checkoutAttempt({ ...input, actor: 'merchant', purpose: 'extra_topup' });
++}
++
++async function checkoutAttempt(input:
++  | (CustomerPayment & { actor: 'customer' })
++  | (MerchantTopup & { actor: 'merchant'; purpose: 'extra_topup' })
++) {
++  assertRefillCheckoutAvailable();
+ 
+   const purpose: PaymentPurpose = input.purpose ?? 'refill';
+   // ECPay rejects a MerchantTradeNo after it has already received that checkout,
+@@ -90,11 +117,25 @@ export async function initiateRefillPayment(input: {
+   // Therefore every explicit checkout request is a new payment attempt. Older
+   // pending attempts remain available for their signed callback and audit trail.
+   const { order, payment } = await prisma.$transaction(async (tx) => {
++    if (input.actor === 'customer') {
++      await lockRefillOwner(tx, input.customerId, input.lineUserId);
++    } else if (!input.merchantId?.trim() || !input.actorId?.trim()) {
++      throw new RefillError('請重新登入店家帳號', 'MERCHANT_REQUIRED', 401);
++    }
++    const rows = await tx.$queryRaw<{ id: string }[]>`
++      SELECT "id" FROM "refill_orders"
++      WHERE "id" = ${input.orderId} AND "customer_id" = ${input.customerId}
++      FOR UPDATE
++    `;
++    if (rows.length !== 1) {
++      throw new RefillError('找不到這筆換罐訂單。', 'ORDER_NOT_FOUND', 404);
++    }
+     const order = await tx.refillOrder.findUnique({
+       where: { id: input.orderId },
+       include: { merchant: { select: { name: true } } },
+     });
+-    if (!order || order.customerId !== input.customerId) {
++    if (!order || order.customerId !== input.customerId ||
++        (input.actor === 'merchant' && order.merchantId !== input.merchantId)) {
+       throw new RefillError('找不到這筆換罐訂單。', 'ORDER_NOT_FOUND', 404);
+     }
+ 
+@@ -159,13 +200,22 @@ export async function initiateRefillPayment(input: {
+       refillOrderId: order.id,
+       paymentOrderId: created.id,
+       action: 'payment_initiated',
+-      actorType: 'customer',
+-      actorId: input.customerId,
++      actorType: input.actor,
++      actorId: input.actor === 'customer' ? input.customerId : input.actorId,
+       merchantId: order.merchantId,
+       detail: { purpose, amount, merchantTradeNo: created.merchantTradeNo },
+     });
+     return { order, payment: created };
+-  });
++  }, { isolationLevel: 'Serializable' }).catch(rethrowRefillConflict);
++
++  if (input.actor === 'customer') {
++    // Withhold the form on reassignment after commit. Never repeat the write
++    // or delete the original pending attempt and its audit record.
++    await prisma.$transaction(
++      tx => lockRefillOwner(tx, input.customerId, input.lineUserId),
++      { isolationLevel: 'Serializable' },
++    ).catch(rethrowRefillConflict);
++  }
+ 
+   const itemName =
+     purpose === 'extra_topup'

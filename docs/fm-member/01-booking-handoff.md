@@ -143,3 +143,36 @@ git apply -R docs/fm-member/01-create-owner.patch
 本輪讀週試算與建檔摘要，重查 Shopify active 規格 286（上輪 288），21 個折扣中 12 有效。HQ 唯一對應 203、缺 83、重複 0、正成本衝突 10、共庫關聯 8。薇樂 2026/01/05 報價解析 33 個條碼，17 個上架 SUISA 規格均達底價，排除。未推定規格減少原因，未新增核准或發布選品。
 
 下一輪接 W2 一般與優惠商品同車、活動撤銷後確認恢復現價、購物車重建與重送。回 01 檢查換罐付款及補款前的交易內持有人，保留非正式金流封鎖；受阻則接 02 匿名彙總。
+
+## 2026/12/14｜01 換罐付款、補款及門市 QR 身分分流
+
+基底 4b52a1c 包含 89898d1。W2 已在 b32e0e9 完成混合購物車隔離模擬。DB main f42f358 與兩支 AGENTS.md 相同，主題 main 6f6e523 未取得根 AGENTS.md。#714、#723、#741、#708、#763 可見工作流程成功。#756、主題 #6、#11、兩支及 main 在所查 SHA 未見執行紀錄。#763 7e41587 仍含導網與原價加入。MIN-9 進行中，未介入免運或排程。
+
+### 發現及交付
+
+- 付款、補款入口先透過 requireRefillCustomer 驗證，原服務交易僅核對訂單 customerId。模擬入口驗證後發生解除、改綁或重複關聯，交易仍能建立待付紀錄。門市忘帶空罐選擇線上補款，原流程先更新狀態及稽核才遇到非正式金流封鎖。僅為隔離重現，不表示正式環境曾發生事件。
+- docs/fm-member/01-payment-owner.patch 限本分支離線評估，未直接更動共用服務。涵蓋 app/api/refill/orders/[id] 下 payment 與 extra-payment 的 route.ts、lib/refill/payment.ts、lib/refill/merchant.ts、付款重試及外部效果封鎖兩個既有測試的輸入與替身。
+- 只採入口驗證過的 LINE 主體。Serializable 交易內重用 lockRefillOwner，先鎖唯一會員再按訂單及會員鎖單。P2034 回 409 不自動重做。提交後建立表單前另行核對，改綁則拒發，保留原 pending 和稽核。金額沿用後端，保留明確重試使用不同交易編號。
+- 門市仍使用原店家登入，獨立函式限定 extra_topup，核對店家與訂單，按店員稽核。顧客缺 LINE 主體不得改走店家路徑。補款改狀態前先查金流可用性，保留空罐下次領取不依賴金流。未改簽章或回呼。
+
+### 離線驗收與回復
+
+在乾淨的會員分支副本，使用 Node 24.24，執行以下命令。測試替換 LINE 身分、資料庫及付款建構器，禁止網路，預覽情境用純政策函式。未變更環境、接觸真人或產生實際付款。
+
+```sh
+git apply --check docs/fm-member/01-payment-owner.patch
+git apply docs/fm-member/01-payment-owner.patch
+node --experimental-transform-types --test docs/fm-member/01-payment-offline.mjs
+git apply -R --check docs/fm-member/01-payment-owner.patch
+git apply -R docs/fm-member/01-payment-owner.patch
+```
+
+- 原版 9 過 20 敗，含新介面與交易順序斷言，不能解讀為 20 個正式缺陷。套用後 29 過、0 敗、0 跳過。反套後再套重跑一致，最後反套並逐檔對回原始版本。
+- #723 9463b41 有補款條件、訂單鎖及 pending 重用，#756 a6f5414 有不同金流閘門。只在暫存副本試過早期顧客核對邏輯各 22 過，未驗最終門市版與各 PR 完整整合。不得直接跨分支套用。
+- 尚未驗完整型別、既有專案套件測試、真實 PostgreSQL 競態、金流或手機。關聯同主鍵解除又重綁、最後核對後改綁、已簽表單撤銷及店家改狀態與建付款分開提交仍待解。正式採用前需核對店家稽核報表與 #723 的重試規則。無 schema 或正式資料變動。
+
+### W1 唯讀核對與接續
+
+重讀週試算與建檔可用摘要，另查當期 Shopify active 286 個唯一規格，21 個折扣中 15 個狀態 ACTIVE（含自動 App 及運費類型，不代表本週優惠核准）。HQ ProductPriceTier 按 variant ID 唯一 203、缺 83、重複 0、正成本衝突 10。另以雙向來源鍵及 inventory_policy 交叉彙總，191 個 shared 無直接鍵、8 個 variant 有來源或被引用、4 個 variant 無關聯。前兩組共 199 個須核對共庫，不表示其餘 4 個可推薦。weekly-sources.ts 已有兩類保護，接資料時須保留雙向判定。薇樂 2026/01/05 報價解析 33 個條碼，17 個上架 SUISA 規格各一條碼且現售等於底價，排除。未完整重排銷量、未核准任何優惠。
+
+下輪回 W2 核對官網首頁及優惠頁 v2 接口與 #763 入口攔截。會員線接 02 匿名識別欄位與重複彙總，將上述未核准事項列入 03、08。
