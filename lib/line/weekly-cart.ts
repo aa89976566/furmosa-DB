@@ -33,6 +33,7 @@ type Quote = {
 };
 type Rejection = 'empty' | 'invalid' | 'stale' | 'inactive' | 'stock' | 'stacking' | 'duplicate' | 'conflict';
 type Result =
+  | Extract<ReturnType<typeof previewWeeklyLine>, { kind: 'reply' }>
   | { kind: Rejection; removals?: { label: string; data: string }[] }
   | { kind: 'removed'; version: number }
   | { kind: 'confirm'; version: number; action: string; quote: Quote }
@@ -171,7 +172,11 @@ function openCart(ownerKey: string, seen: Map<string,string>, active: () => bool
           { revision:existing.revision, unitMinor:existing.unitMinor } : null,
         compatible: true, alreadyProcessed: false, sellableUnits: available,
       });
-      if (offer.kind !== 'quote') return { kind: 'stale' };
+      // The first add may have been repriced since a legacy card was refreshed.
+      // Preserve the server's new offer without applying it. If this line is
+      // already in the cart, the customer must review its existing quantity
+      // and price there instead of being prompted to add another unit.
+      if (offer.kind === 'reply') return existing ? {kind:'stale'} : offer;
       if (existing) existing.quantity = offer.quantityAfter;
       else next.push({ label:'', productId: offer.productId, variantId, revision: offer.revision,
         discountId: snapshot[2]!.discountId, quantity: offer.quantityAfter, unitMinor: offer.unitMinor });
@@ -236,6 +241,7 @@ function openCart(ownerKey: string, seen: Map<string,string>, active: () => bool
 
 // Allow-list the display fields. This is a merchandise review, not payment approval.
 export function weeklyCartFlex(result: Result, scope?: { title:string; single?:boolean; control:(data:string)=>string }) {
+  if (result.kind === 'reply') return result.message;
   const control = (data:string) => scope ? scope.control(data) : data;
   const { box, button, line, money } = weeklyFlex;
   const browse = button('繼續逛街', 'jd=shop_browse');

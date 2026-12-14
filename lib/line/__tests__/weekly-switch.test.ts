@@ -745,3 +745,36 @@ it('consuming a key prevents replay from another worker while its first price ch
   assert.match(await stalled,/商品小計 NT\$160/);
   assert.equal(calls.filter(x=>x.includes('weekly_qty')).length,1);
 });
+
+it('offers a fresh price after the first add changed, with no switch or write until confirmed',async()=>{
+  const {ctx,auth,regular,weekly,open,send,sale,check}=setup();
+  ctx.switchCart=createCartSessions()({ownerKey,regular,current:()=>auth,weekly:(event,prices)=>{
+    const result=weekly(event,prices);
+    if(result.kind==='removed') auth.mode='regular';
+    if(result.kind==='cart' && event.data.startsWith('jd=weekly_add&')) auth.mode='both';
+    return result;
+  }});
+  await send(key(await open(offers),'移除'));
+  check.snapshot=approved(150);
+  const updated=await send(sale,'changed');
+  assert.match(updated,/優惠價 NT\$135/);
+  assert.equal(auth.mode,'regular');
+  assert.match(await send(sale,'changed'),/已處理/);
+  assert.match(await send(view),/商品小計 NT\$80"/);
+  const confirmed=key(updated,'確認新優惠並加入');
+  assert.match(await send(confirmed,'accepted'),/商品小計 NT\$135"/);
+  assert.match(await send(confirmed,'accepted'),/已處理/);
+  assert.match(await open(offers),/商品小計 NT\$135"/);
+  assert.match(await open(normal),/商品小計 NT\$80"/);
+});
+it('does not offer a blind second add when the same line already needs repricing',async()=>{
+  const {send,open,sale,check}=setup();
+  check.snapshot=approved(150);
+  const reply=await send(sale);
+  assert.doesNotMatch(reply,/jd=weekly_add/);
+  const changed=await open(offers);
+  assert.match(changed,/原購物車單價 NT\$112\.50/);
+  assert.match(changed,/NT\$135/);
+  assert.doesNotMatch(changed,/NT\$270/);
+  assert.match(await send(key(changed,'確認更新購物車')),/商品小計 NT\$135"/);
+});
