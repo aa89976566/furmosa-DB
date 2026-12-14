@@ -19,6 +19,7 @@ const TOUCHED_ENV_KEYS = [
   'VERCEL_ENV',
   'VERCEL_BRANCH_URL',
   'ECPAY_PREVIEW_STAGE_ENABLED',
+  'ECPAY_PREVIEW_STAGE_RELAY_URL',
   'EXTERNAL_EFFECTS_MODE',
   'ECPAY_MERCHANT_ID',
   'ECPAY_HASH_KEY',
@@ -269,7 +270,10 @@ it('allows opted-in Preview checkout only for the Stage merchant and same-branch
   setEnv('ECPAY_ORDER_RESULT_URL', `https://${host}/api/payments/ecpay/callback`);
   assert.equal(isEcpayCheckoutAllowed(), false);
   setEnv('ECPAY_PREVIEW_STAGE_ENABLED', 'true');
+  assert.equal(isEcpayCheckoutAllowed(), false);
+  setEnv('ECPAY_PREVIEW_STAGE_RELAY_URL', 'https://test-relay.trycloudflare.com/' + 'a'.repeat(48));
   assert.equal(isEcpayCheckoutAllowed(), true);
+  assert.equal(buildEcpayAioCheckout({ merchantTradeNo: SYNTHETIC_TRADE_NO, amount: 129, itemName: SYNTHETIC_ITEM }).fields.ReturnURL, 'https://test-relay.trycloudflare.com/' + 'a'.repeat(48));
   setEnv('ECPAY_ORDER_RESULT_URL', 'https://other.example/api/payments/ecpay/callback');
   assert.equal(isEcpayCheckoutAllowed(), false);
   setEnv('ECPAY_ORDER_RESULT_URL', `https://${host}/api/payments/ecpay/callback`);

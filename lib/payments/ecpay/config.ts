@@ -47,6 +47,14 @@ export function isEcpayConfigured(): boolean {
 
 const STAGE_CHECKOUT_URL = 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5';
 
+export function getPreviewEcpayRelayUrl(): string | null {
+  if (readEnv('APP_ENV') !== 'preview' || readEnv('VERCEL_ENV') !== 'preview') return null;
+  const relayUrl = readEnv('ECPAY_PREVIEW_STAGE_RELAY_URL');
+  return relayUrl && /^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/[a-f0-9]{48}$/.test(relayUrl)
+    ? relayUrl
+    : null;
+}
+
 export function isEcpayCheckoutAllowed(): boolean {
   const appEnv = readEnv('APP_ENV');
   const deploymentEnv = readEnv('VERCEL_ENV');
@@ -56,6 +64,7 @@ export function isEcpayCheckoutAllowed(): boolean {
     const origin = `https://${branchHost}`;
     return (
       readEnv('ECPAY_PREVIEW_STAGE_ENABLED') === 'true' &&
+      getPreviewEcpayRelayUrl() !== null &&
       readEnv('ECPAY_MERCHANT_ID') === '2000132' &&
       readEnv('ECPAY_PAYMENT_URL') === STAGE_CHECKOUT_URL &&
       readEnv('ECPAY_RETURN_URL') === `${origin}/api/payments/ecpay/return` &&

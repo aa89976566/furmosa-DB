@@ -1,5 +1,5 @@
 import { generateCheckMacValue } from '@/lib/payments/ecpay/check-mac';
-import { getEcpayConfig, isEcpayCheckoutAllowed } from '@/lib/payments/ecpay/config';
+import { getEcpayConfig, getPreviewEcpayRelayUrl, isEcpayCheckoutAllowed } from '@/lib/payments/ecpay/config';
 
 export type EcpayCheckoutForm = {
   paymentUrl: string;
@@ -44,7 +44,7 @@ export function buildEcpayAioCheckout(input: {
     TradeDesc: input.tradeDesc ?? 'FurmosaRefill',
     ItemName: input.itemName.slice(0, 200),
     // ReturnURL is the server-to-server payment truth and must acknowledge 1|OK.
-    ReturnURL: cfg.orderResultUrl,
+    ReturnURL: getPreviewEcpayRelayUrl() ?? cfg.orderResultUrl,
     // OrderResultURL is posted in the customer's browser and must redirect to LIFF.
     OrderResultURL: cfg.returnUrl,
     ClientBackURL: input.clientBackUrl ?? cfg.returnUrl,
