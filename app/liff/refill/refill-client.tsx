@@ -56,6 +56,11 @@ function RefillFlow({ idToken, orderId, paidHint, paymentAvailable }: Props & { 
     const data = await res.json();
     if (res.status === 404 && data.code === 'NOT_REGISTERED') { setStep('register'); return null; }
     if (res.status === 409 && data.code === 'STORE_NOT_BOUND') { setStep('store'); return null; }
+    if (res.status === 409 && data.code === 'STORE_NOT_READY') {
+      setError(data.error ?? REFILL_COPY.genericError);
+      setStep('error');
+      return null;
+    }
     if (!res.ok) throw new Error(data.error ?? REFILL_COPY.genericError);
     setElig(data as Eligibility);
     return data as Eligibility;
@@ -122,9 +127,15 @@ function RefillFlow({ idToken, orderId, paidHint, paymentAvailable }: Props & { 
         const created = await createRes.json();
         if (createRes.status === 409 && created.code === 'FLAVOUR_OUT_OF_STOCK') {
           setSelectedFlavourId(null);
-          await loadEligibility();
+          const refreshed = await loadEligibility();
+          if (!refreshed) return;
           setStep('pick');
           setError(created.error ?? REFILL_COPY.genericError);
+          return;
+        }
+        if (createRes.status === 409 && created.code === 'STORE_NOT_READY') {
+          setError(created.error ?? REFILL_COPY.genericError);
+          setStep('error');
           return;
         }
         if (!createRes.ok) throw new Error(created.error ?? REFILL_COPY.genericError);
