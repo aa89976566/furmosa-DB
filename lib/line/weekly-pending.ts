@@ -23,7 +23,7 @@ function choice(order:Order, owner:string, now:number) {
   const pay=order.payment;
   if (!key(pay.nonce) || !/^[a-f0-9]{64}$/.test(pay.nonce) ||
       order.active!==true || order.status!=='unpaid' || order.currency!=='TWD' ||
-      !['ready','transfer'].includes(pay.status) || !Number.isSafeInteger(pay.expiresAt) ||
+      !['ready','transfer','card_open'].includes(pay.status) || !Number.isSafeInteger(pay.expiresAt) ||
       now>=pay.expiresAt || !Number.isSafeInteger(order.dueMinor) || order.dueMinor<=0 ||
       order.dueMinor!==pay.dueMinor) return null;
   const report=pay.transferReport;
@@ -32,7 +32,7 @@ function choice(order:Order, owner:string, now:number) {
       report.orderId!==order.id || report.paymentId!==pay.id ||
       !Number.isSafeInteger(report.receivedAt) || report.receivedAt<(order.createdAt??0) ||
       report.receivedAt>now)) return null;
-  const stage=pay.status==='ready'?'ready':report?'reported':'selected';
+  const stage=pay.status==='transfer' ? (report?'reported':'selected') : pay.status;
   // Preserve existing ready buttons. A change of stage invalidates the old review.
   const revision=[pay.nonce,owner,order.generation,order.id,pay.id,order.dueMinor,pay.expiresAt];
   if (stage!=='ready') revision.push(stage,report?.receivedAt??'');
@@ -66,7 +66,7 @@ export function pendingPreview(state:PendingSnapshot, owner:string, data:string)
   }
   const pageMatch=/^jd=weekly_pending&(page|transfers)=([1-9]\d{0,6})$/.exec(data);
   const transfersOnly=pageMatch?.[1]==='transfers';
-  const entries=transfersOnly ? eligible.filter(item=>item.stage!=='ready') : eligible;
+  const entries=transfersOnly ? eligible.filter(item=>item.stage==='selected' || item.stage==='reported') : eligible;
   if(!entries.length) return null;
   entries.sort((a,b)=>b.at-a.at || a.select.localeCompare(b.select));
   const review=entries.find(x=>x.select===data);
@@ -78,18 +78,20 @@ export function pendingPreview(state:PendingSnapshot, owner:string, data:string)
   const visible=transfer?[transfer]:entries.slice((page-1)*size,page*size);
   if (!visible.length) return null;
   const progress=review && review.stage!=='ready';
-  const title=progress ? (review.stage==='reported'?'待人工核帳':'已選擇轉帳')
+  const cardOpen=review?.stage==='card_open';
+  const title=cardOpen?'刷卡結果尚未確認':progress ? (review.stage==='reported'?'待人工核帳':'已選擇轉帳')
     : review?'原訂單付款核對':'要查看哪一筆？';
   const lines=review ? (progress ? [
     line(review.label),
-    line(review.stage==='reported'?'已收到轉帳回報，尚未確認入帳。':'如果已匯款，請先確認入帳進度。'),
-    line('請勿重複轉帳。需要協助請聯繫客服。'),
+    line(cardOpen?'已開啟信用卡付款頁，請先確認原交易結果。':
+      review.stage==='reported'?'已收到轉帳回報，尚未確認入帳。':'如果已匯款，請先確認入帳進度。'),
+    line(cardOpen?'請勿重複付款或改用轉帳。':'請勿重複轉帳。需要協助請聯繫客服。'),
     button('聯繫客服','jd=shop_support',true)
   ] : [line(review.label),line('原訂單待付 '+money(review.amount),'lg'),
     line('僅供核對，尚未付款。新購物車不會併入原訂單。')]) :
     [line('原訂單與本週優惠購物車分開計算。'),
       ...visible.map(item=>{
-        const label=item.stage==='ready'?'查看待付款訂單':
+        const label=item.stage==='card_open'?'查看刷卡進度':item.stage==='ready'?'查看待付款訂單':
           item.stage==='reported'?'待人工核帳':'查看轉帳進度';
         return entries.length===1 ? button(label,item.select,true)
           : box([line(label,'xs'),button(item.label,item.select,true)]);

@@ -289,3 +289,84 @@ it('keeps the retry button transfer-only even after a lookup error',async()=>{
   assert.match(retry,/jd=weekly_refresh&scope=transfer/);
   assert.doesNotMatch(retry,/jd=weekly_refresh"|查看待付款訂單|weekly_pending/);
 });
+
+function opened(){
+  const x=setup();
+  x.pay.status='card_open';
+  return x;
+}
+for(const entry of ['繼續結帳','查看付款資訊','jd=shop_checkout',legacy]){
+  it('reviews an open card page without another payment action via '+entry,async()=>{
+    const x=opened(), before=structuredClone(x.state);
+    const menu=await x.send(entry);
+    assert.match(menu,/查看刷卡進度/);
+    safe(menu);
+    const [key]=picks(menu);
+    const review=await x.send(key);
+    safe(review);
+    assert.match(review,/刷卡結果尚未確認/);
+    assert.match(review,/請勿重複付款/);
+    assert.match(review,/jd=shop_support/);
+    assert.doesNotMatch(review,/已選擇轉帳|待人工核帳|已扣款|付款成功/);
+    assert.equal(await x.send(key),review);
+    assert.deepEqual(x.state,before);
+  });
+}
+it('separates open card, ready and transfer reviews across reordering and retry',async()=>{
+  const x=many(3);
+  x.rows[2].payment.status='card_open';
+  x.rows[1].payment.status='transfer';
+  const keys=picks(await x.send('繼續結帳'));
+  assert.equal(keys.length,3);
+  x.rows.reverse();
+  assert.deepEqual(picks(await x.send('重試轉帳')),[keys[1]]);
+  assert.match(await x.send(keys[0]),/刷卡結果尚未確認/);
+  assert.match(await x.send(keys[1]),/已選擇轉帳/);
+  assert.match(await x.send(keys[2]),/NT\$510/);
+});
+it('invalidates old buttons while switching between the card page and a new cart',async()=>{
+  const x=setup();
+  const add=(await x.send('本週優惠')).match(/jd=weekly_add&[^"]+/)?.[0];
+  assert.ok(add);
+  await x.send(add);
+  const cart=await x.send('jd=shop_cart');
+  assert.match(cart,/NT\$112\.50/);
+  const ready=await x.choice();
+  x.pay.status='card_open';
+  assert.match(await x.send(ready),/已失效/);
+  const key=await x.choice('jd=weekly_refresh');
+  assert.notEqual(key,ready);
+  assert.match(await x.send(key),/刷卡結果尚未確認/);
+  x.order.status='paid';
+  assert.match(await x.send(key),/已失效/);
+  assert.equal(await x.send('jd=shop_cart'),cart);
+});
+for(const reason of ['expired','cancelled','amount','conflicting report']){
+  it('never substitutes a new cart for unresolved card status — '+reason,async()=>{
+    const x=opened();
+    if(reason==='expired') x.state.now=x.pay.expiresAt;
+    if(reason==='cancelled') x.order.active=false;
+    if(reason==='amount') x.pay.dueMinor++;
+    if(reason==='conflicting report') (x.order as Attempt).payment.transferReport=report(x.order);
+    let reloads=0;
+    x.ctx.reload=async()=>{reloads++;throw Error('cart fallback')};
+    const json=await x.send('查看付款資訊');
+    assert.equal(reloads,0);
+    assert.match(json,/請勿重複付款/);
+    assert.equal(picks(json).length,0);
+    safe(json);
+  });
+}
+it('does not reveal open card status on loss of identity',async()=>{
+  const x=opened(),key=await x.choice();
+  x.state.verified=false;
+  assert.doesNotMatch(await x.send(key),/刷卡|信用卡|NT\$/);
+});
+it('rechecking an expired open page does not imply failure or switch to checkout',async()=>{
+  const x=opened();
+  x.state.now=x.pay.expiresAt;
+  const json=await x.send('jd=weekly_refresh');
+  safe(json);
+  assert.match(json,/請勿重複付款/);
+  assert.doesNotMatch(json,/付款失敗|已失敗|沒有商品/);
+});

@@ -75,6 +75,12 @@ export async function routeWeekly(input:Input, ctx:Context) {
         : input.type==='text' || refresh ? 'resume' : input.value;
       const card = pendingPreview(state,ctx.ownerKey,target);
       if (card) return card;
+      // Expiry of a card page does not establish that a charge failed.
+      if ((resume || refresh) && !transferScope && state.orders.some(o=>o.payment.status==='card_open')) {
+        const altText='暫時無法確認原訂單，請勿重複付款。';
+        return {type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
+          footer:box([button('重新查看清單',retryKey,true),button('聯繫客服','jd=shop_support')])}};
+      }
       // A stale transfer must never substitute the current cart or a different order.
       if (transferScope || (resume && state.orders.some(o=>
           o.payment.status==='transfer' || o.payment.transferReport!==undefined))) {
