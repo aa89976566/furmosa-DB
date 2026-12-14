@@ -112,3 +112,25 @@ Node 24 隔離執行原 7 項與 lib/line/__tests__/weekly-sources.test.ts 新�
 - 持久化方案待評估。由伺服器以通路、持有人與已驗證綁定版本界定購物車，換綁時廢止舊關聯。以通路及事件 ID 唯一記錄請求摘要，重送比對持有人與摘要，異內容拒絕。同交易比對購物車世代、版本與確認摘要，重驗核價及分配量後才提交事件及車內容。失敗一併回滾。重建不可重用舊版本，資料層未就緒不可開放跨程序寫入。
 - 未驗實際 webhook、一般品其他分類、實機、付款、庫存保留、OMS、全專案 CI 或跨程序鎖。未改 schema、正式資料或部署。回復僅撤銷本次隔離提交。
 - 下輪先回 01 檢查換罐付款及補款持有人驗證，無非正式環境時維持付款阻擋並改做 02 匿名查核。再回 W2 核對官網首頁及本週優惠頁 v2 接口與 #763 入口攔截。等 MIN-9 提供免運判定，整元結算待決。
+
+## 2026/12/14｜W2 官網三處與 LINE 共用 v2 的隔離驗收
+
+接續 b32e0e9、會員 1c5b351（含 89898d1）。DB main f42f358 與兩支 AGENTS.md 相同。主題 main 6f6e523 未取得根 AGENTS.md，未在該版找到對應上線片段，另唯讀檢視 Shopify MAIN。#756 已前進至 44453fc，與 #763 7e41587、#741、#723、#714 可見 CI 成功。主題 #6、#11、兩支及 main 在查詢時未見對應工作流程。MIN-9 仍進行中，未介入。
+
+### 唯讀核對
+
+- Shopify 本週優惠頁已發布，使用一般頁面樣板。sections/main-page.liquid、fm-home-needs.liquid、fm-mobile-storefront.liquid 及 templates/page.fm-week-feed.liquid 皆引用 snippets/fm-week-deals.liquid 的 page、home、rail、feed 模式。無活動時改取五包九折，feed 為 v1、無期限、含比例，頁面按整元試算，首頁上限 4、手機列 8。另見 fm-seasonal-home、fm-xmas-home 及 fm-weekly-pdp-offer，切換前須逐一比對實際啟用狀態。不可用 GitHub 主題舊版覆蓋 Shopify MAIN。
+- Shopify 查到「匠寵｜本週優惠 9 折」已於台灣 12/07 09:00 到期。shop 自訂 weekly_promo_campaign 本次查詢回 null，不能據此斷定被刪除。#763 圖文選單 jd=shop_weekly、分類及文字應在舊 shop-catalog.ts 之前攔截。該檔只認 v1，空期限可通過，shop-flex.ts 仍導官網及原價加入。不能直接把舊接口換成 v2。
+- 重查週試算與 B14 摘要及當期資料。286 個 Shopify active 規格，HQ 唯一 203、缺 83、重複 0、正成本衝突 10、共庫政策或來源關聯 199。薇樂 2026/01/05 報價解析 33 個條碼，17 個上架 SUISA 單條碼規格全在底價，排除。未完整重排銷量或核准折扣。
+- 21 折扣中 15 ACTIVE。FMMEMBER90 三類併用旗標皆否，Merry2026 及五包九折允許商品與運費類，不允許訂單類。僅為設定，尚未驗特定購物車、首購資格或同品疊加。未修改規則。
+
+### 交付與操作
+
+- docs/fm-member/storefront/weekly-deals.mjs 為展示用 ES 模組。對三處的空白內容容器分別標 data-weekly 為 home、rail、page，呼叫 weeklyStorefront(roots, readPublicSnapshot) 後 await ui.refresh()，卸載時 ui.stop()。供應函式須從同一受控來源取最新 {feed,catalog}，不可傳入私有驗證資料。feed 是 weeklyPublicFeed 輸出的 JSON，無核准時 null。catalog 每列提供字串 productId、variantId、handle、title、variantTitle、imageUrl、currency，安全整數 priceMinor 及布林 available。需 HTTPS 或本機可信環境使用 Web Crypto。版本雜湊可檢出錯版，不能當成授權或取代後端核價。
+- 三處共用同一批排序及指定規格連結。保留精確金額，不以比例重算。拒絕 v1、額外欄位、逾期、缺貨、同規格多列、版本或售價不合。整批失敗即顯示無活動及繼續逛街。到期自動清除、重返分頁重讀、舊回應不覆蓋新結果。尚無常駐即時撤銷訊號，後端下單仍須重驗。未提供原價加購捷徑。
+- weekly-deals.test.mjs 新增 10 項，使用既有核准模擬資料與 LINE 三入口、DOM 替身。原 51 項加新測試共 61 過、0 敗、0 跳過。一次規格文字斷言與 fixture 不符，已改為逐字核對來源並重跑。Node 24.24 臨時載入器補 .ts，TypeScript strict noEmit 僅檢查原 weekly 模組。專案可跑 node --import tsx --test lib/line/__tests__/weekly-*.test.ts docs/fm-member/storefront/weekly-deals.test.mjs。
+- weekly-mobile.py 為離線 Playwright 檢核，預設 320、390、1280 寬。雲端 Chromium 缺執行檔，僅 Python 語法檢查通過，未驗真實排版、實機、正式主題樣式或圖檔載入。未改 Shopify、LINE webhook 或正式資料。回復僅撤銷本次隔離提交。
+
+### 下一步
+
+先回 02 做匿名識別欄位與重複彙總。再回 W2 以 #763 副本檢查舊解析、文字與 postback 分流及失敗時不得回原價路徑。正式切換仍需可供主題取用的無快取 v2 公開來源、現行主題獨立預覽及再次核價，並保留 MIN-9 分工。
