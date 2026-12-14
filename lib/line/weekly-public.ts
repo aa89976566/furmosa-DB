@@ -37,7 +37,7 @@ export function auditWeeklyCampaign(
   return auditWeeklySources({ ...source, campaigns: { ...c, fivePackProducts } }, startsAt, now);
 }
 
-function publicPhoto(value: string) {
+export function publicPhoto(value: string) {
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return null;

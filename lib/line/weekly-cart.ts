@@ -1,10 +1,18 @@
+import { createHash } from 'node:crypto';
 import { previewWeeklyLine, weeklyFlex, type WeeklySnapshot } from './weekly-native';
-import { weeklyPublicFeed } from './weekly-public';
+import { publicPhoto, weeklyPublicFeed } from './weekly-public';
 
 // Server-only simulation. One instance per authenticated cart. No I/O, orders or payments.
 // eventId and ownerKey must come from verified LINE / account context, never postback fields.
 type Event = { ownerKey: string; eventId: string; data: string };
+// Independently reloaded by the server, including on confirmation. eligible means
+// published, sellable at this exact standard price and outside conflicting rules.
+type Regular = {
+  productId: string; variantId: string; title: string; variantTitle: string; imageUrl: string;
+  priceMinor: number; currency: string; stock: number; eligible: boolean;
+};
 type Check = {
+  catalog?: readonly Regular[];
   snapshot: WeeklySnapshot | null;
   now: number;
   compatible: boolean;
@@ -13,12 +21,13 @@ type Check = {
 };
 type Row = {
   label: string;
-  productId: string; variantId: string; quantity: number; revision: string; unitMinor: number;
+  productId: string; variantId: string; quantity: number; revision: string | null; unitMinor: number;
+  discountId: string | null;
 };
-type Item = Row & { imageUrl: string; previousMinor: number; priceMinor: number };
+type Item = Omit<Row, 'discountId'> & { restored: boolean; imageUrl: string; previousMinor: number; priceMinor: number };
 type Quote = {
   items: Item[]; currency: 'TWD'; subtotalMinor: number; discountMinor: number;
-  merchandiseMinor: number; expiresAt: number;
+  merchandiseMinor: number; expiresAt: number | null;
 };
 type Rejection = 'empty' | 'invalid' | 'stale' | 'inactive' | 'stock' | 'stacking' | 'duplicate' | 'conflict';
 type Result =
@@ -32,11 +41,57 @@ const checkout = /^jd=weekly_checkout&v=(0|[1-9]\d*)$/;
 const confirm = /^jd=weekly_confirm&v=(0|[1-9]\d*)&rev=([a-f0-9]{64})$/;
 const key = (v: string) => typeof v === 'string' && v.length > 0 && v.trim() === v;
 
+function standardPrice(check: Check, id: string) {
+  if (!Array.isArray(check.catalog)) return null;
+  const matches = check.catalog.filter((c: Regular) => c?.variantId === id);
+  if (matches.length !== 1) return null;
+  const c: Regular = matches[0];
+  const imageUrl = publicPhoto(c.imageUrl);
+  if (!imageUrl || !key(c.productId) || !/^[1-9]\d{0,19}$/.test(c.productId) ||
+      !key(c.title) || typeof c.variantTitle !== 'string' || c.eligible !== true ||
+      c.currency !== 'TWD' || !Number.isSafeInteger(c.priceMinor) || c.priceMinor <= 0) return null;
+  return { productId:c.productId, title:c.title, variantTitle:c.variantTitle, imageUrl,
+    priceMinor:c.priceMinor, saleMinor:c.priceMinor, stock:c.stock };
+}
+
+// A missing feed alone is never evidence that a discount was withdrawn.
+function withdrawn(row: Row, snapshot: WeeklySnapshot | null) {
+  const approval = snapshot?.[2];
+  const discount = snapshot?.[3];
+  if (!row.discountId || approval?.status !== 'revoked' || approval.revision !== row.revision ||
+      approval.discountId !== row.discountId || discount?.status !== 'inactive' ||
+      discount.id !== row.discountId || discount.currency !== 'TWD' ||
+      !Array.isArray(discount.prices)) return false;
+  const matches = discount.prices.filter(p => p.variantId === row.variantId);
+  return matches.length === 1 && matches[0].productId === row.productId && matches[0].sale === row.unitMinor;
+}
+
+// One shared in-memory ledger for tests. A cart rebuild is a new, empty cart.
+// The production equivalent needs an atomic owner/binding + generation + event
+// check with the cart write. Two independent ledgers cannot prevent replay.
+export function createCartLedger() {
+  return { sequence:0, owners:new Map<string, { seen:Map<string,string>; generation:number }>() };
+}
+
+export function simulateWeeklyCartStore(ledger = createCartLedger()) {
+  return (ownerKey: string) => {
+    const prior = ledger.owners.get(ownerKey);
+    const generation = (prior?.generation ?? 0) + 1;
+    const seen = prior?.seen ?? new Map<string,string>();
+    ledger.owners.set(ownerKey,{seen,generation});
+    return openCart(ownerKey, seen,
+      () => ledger.owners.get(ownerKey)?.generation === generation, () => ++ledger.sequence);
+  };
+}
+
 export function simulateWeeklyCart(ownerKey: string) {
+  return simulateWeeklyCartStore()(ownerKey);
+}
+
+function openCart(ownerKey: string, seen: Map<string,string>, active: () => boolean, advance: () => number) {
   let version = 0;
   let rows: Row[] = [];
   let pending: string | null = null;
-  const seen = new Map<string, string>();
 
   // One synchronous transition represents a future atomic event + version check.
   // Never reuse a previous checkout quote when LINE redelivers an event.
@@ -44,6 +99,7 @@ export function simulateWeeklyCart(ownerKey: string) {
     const { data, eventId } = event;
     if (!key(ownerKey) || event.ownerKey !== ownerKey || !key(eventId) ||
         !key(data) || data.length > 300) return { kind: 'invalid' };
+    if (!active()) return { kind: 'stale' };
     const prior = seen.get(eventId);
     if (prior !== undefined) return { kind: prior === data ? 'duplicate' : 'conflict' };
     seen.set(eventId, data);
@@ -52,9 +108,10 @@ export function simulateWeeklyCart(ownerKey: string) {
     const pay = checkout.exec(data);
     const accept = confirm.exec(data);
     const add = /^jd=weekly_add&rev=[a-f0-9]{64}&product=[1-9]\d{0,19}&variant=([1-9]\d{0,19})$/.exec(data);
+    const regular = /^jd=shop_add&variant=([1-9]\d{0,19})&category=all$/.exec(data);
     const view = data === 'jd=shop_cart';
     const command = edit || pay || accept;
-    if (!view && !command && !add) return { kind: 'invalid' };
+    if (!view && !command && !add && !regular) return { kind: 'invalid' };
     if (view && !rows.length) return { kind: 'empty' };
     if (command && Number(command[1]) !== version) return { kind: 'stale' };
     if (accept && pending !== data) return { kind: 'stale' };
@@ -71,7 +128,8 @@ export function simulateWeeklyCart(ownerKey: string) {
       if (target === 0) {
         rows = next.filter(r => r !== row);
         pending = null;
-        return { kind: 'removed', version: ++version };
+        version = advance();
+        return { kind: 'removed', version };
       }
       row.quantity = target;
     }
@@ -80,25 +138,36 @@ export function simulateWeeklyCart(ownerKey: string) {
         '&variant=' + row.variantId + '&from=' + row.quantity + '&to=0'})),
     });
     const { snapshot, now, units } = check;
-    if (!snapshot) return blocked('inactive');
-    const feed = weeklyPublicFeed(...snapshot, now);
-    if (!feed) return blocked('inactive');
+    const feed = snapshot ? weeklyPublicFeed(...snapshot, now) : null;
     if (check.compatible !== true) return blocked('stacking');
 
+    if (regular) {
+      const variantId = regular[1];
+      const existing = next.find(r => r.variantId === variantId);
+      if (existing?.revision || feed?.products.some(p => p.variantId === variantId)) return blocked('conflict');
+      const item = standardPrice(check, variantId);
+      if (!item) return blocked('inactive');
+      if (existing) existing.quantity++;
+      else next.push({ label:'', productId:item.productId, variantId, revision:null, discountId:null,
+        quantity:1, unitMinor:item.priceMinor });
+    }
     if (add) {
+      if (!snapshot || !feed) return blocked('inactive');
       const variantId = add[1];
       const existing = next.find(r => r.variantId === variantId);
+      if (existing?.revision === null) return blocked('conflict');
       const available = units.get(variantId);
       if (available === undefined || !Number.isSafeInteger(available) ||
           available <= (existing?.quantity ?? 0)) return blocked('stock');
       const offer = previewWeeklyLine({type:'postback', value:data}, snapshot, now, {
-        variantId, quantityInCart: existing?.quantity ?? 0, existingLine: existing ?? null,
+        variantId, quantityInCart: existing?.quantity ?? 0, existingLine: existing?.revision ?
+          { revision:existing.revision, unitMinor:existing.unitMinor } : null,
         compatible: true, alreadyProcessed: false, sellableUnits: available,
       });
       if (offer.kind !== 'quote') return { kind: 'stale' };
       if (existing) existing.quantity = offer.quantityAfter;
       else next.push({ label:'', productId: offer.productId, variantId, revision: offer.revision,
-        quantity: offer.quantityAfter, unitMinor: offer.unitMinor });
+        discountId: snapshot[2]!.discountId, quantity: offer.quantityAfter, unitMinor: offer.unitMinor });
     }
     if (!next.length) return { kind: 'invalid' };
 
@@ -107,11 +176,17 @@ export function simulateWeeklyCart(ownerKey: string) {
     let merchandiseMinor = 0;
     let changed = false;
     for (const row of next) {
-      const item = feed.products.find(p => p.productId === row.productId && p.variantId === row.variantId);
-      if (!item) return blocked('inactive');
-      const stock = snapshot[0].variants.find(v => v.legacyResourceId === row.variantId)?.inventoryQuantity;
+      const restored = row.revision !== null && withdrawn(row, snapshot);
+      const weekly = row.revision !== null && !restored;
+      const offer = feed?.products.find(p => p.variantId === row.variantId);
+      if (!weekly && offer) return blocked('conflict');
+      const item = weekly ? offer : standardPrice(check, row.variantId);
+      if (!item || item.productId !== row.productId) return blocked('inactive');
+      const stock = 'stock' in item ? item.stock :
+        snapshot?.[0].variants.find(v => v.legacyResourceId === row.variantId)?.inventoryQuantity;
       const available = units.get(row.variantId);
-      if (stock === undefined || available === undefined || !Number.isSafeInteger(available) ||
+      if (stock === undefined || !Number.isSafeInteger(stock) || available === undefined ||
+          !Number.isSafeInteger(available) || !Number.isSafeInteger(row.quantity) ||
           row.quantity > Math.min(stock, available)) return blocked('stock');
       subtotalMinor += item.priceMinor * row.quantity;
       merchandiseMinor += item.saleMinor * row.quantity;
@@ -119,26 +194,36 @@ export function simulateWeeklyCart(ownerKey: string) {
         return { kind: 'invalid' };
       }
       const previousMinor = row.unitMinor;
-      changed ||= row.revision !== feed.revision || row.unitMinor !== item.saleMinor;
+      const revision = weekly ? feed!.revision : null;
+      const discountId = weekly ? snapshot![2]!.discountId : null;
+      changed ||= row.revision !== revision || row.discountId !== discountId || row.unitMinor !== item.saleMinor;
       row.label = [item.title,item.variantTitle].filter(Boolean).join('｜');
-      row.revision = feed.revision;
+      row.revision = revision;
+      row.discountId = discountId;
       row.unitMinor = item.saleMinor;
-      items.push({ ...row, previousMinor, imageUrl: item.imageUrl, priceMinor: item.priceMinor });
+      items.push({ productId:row.productId, variantId:row.variantId, quantity:row.quantity,
+        label:row.label, unitMinor:row.unitMinor, revision, restored, previousMinor,
+        imageUrl:item.imageUrl, priceMinor:item.priceMinor });
     }
     const quote: Quote = { items, currency:'TWD', subtotalMinor, merchandiseMinor,
-      discountMinor: subtotalMinor - merchandiseMinor, expiresAt: feed.endsAt };
-    if (changed && (!accept || accept[2] !== feed.revision)) {
+      discountMinor: subtotalMinor - merchandiseMinor,
+      expiresAt: items.some(i => i.revision !== null) ? feed!.endsAt : null };
+    // Two changes can offset each other. Match the entire quote, not just its total.
+    const digest = createHash('sha256').update(JSON.stringify([quote,next])).digest('hex');
+    if (changed && (!accept || accept[2] !== digest)) {
       // Do not commit the edit or add. Show only a reprice of the original quantities.
       if (!pay && !accept && !view) return { kind: 'stale' };
-      pending = 'jd=weekly_confirm&v=' + (++version) + '&rev=' + feed.revision;
+      version = advance();
+      pending = 'jd=weekly_confirm&v=' + version + '&rev=' + digest;
       return { kind: 'confirm', version, action: pending, quote };
     }
-    if (accept && (!changed || accept[2] !== feed.revision)) return { kind: 'stale' };
+    if (accept && !changed) return { kind: 'stale' };
     if (view) return { kind: 'cart', version, quote };
     pending = null;
     rows = next;
     // Confirmation only updates the cart. Checkout must be requested again.
-    return { kind: pay ? 'checkout' : 'cart', version: ++version, quote };
+    version = advance();
+    return { kind: pay ? 'checkout' : 'cart', version, quote };
   };
 }
 
@@ -153,8 +238,8 @@ export function weeklyCartFlex(result: Result) {
   });
   if (!('quote' in result)) {
     const labels = {
-      empty:'購物車目前沒有本週優惠商品', invalid:'請重新查看購物車', stale:'購物車或優惠已更新，請重新確認',
-      inactive:'目前無法使用本週優惠，未改按原價結帳', stock:'目前可售數量不足',
+      empty:'購物車目前沒有商品', invalid:'請重新查看購物車', stale:'購物車或優惠已更新，請重新確認',
+      inactive:'目前無法確認商品價格，請稍後再試', stock:'目前可售數量不足',
       stacking:'優惠併用條件尚未確認', duplicate:'這次操作已處理', conflict:'請重新確認操作',
       removed:'已移除商品',
     };
@@ -170,13 +255,15 @@ export function weeklyCartFlex(result: Result) {
     const qty = item.quantity;
     const edit = (to: number) => 'jd=weekly_qty&v=' + version + '&variant=' + item.variantId +
       '&from=' + qty + '&to=' + to;
-    const detail = 'jd=weekly_detail&rev=' + item.revision + '&product=' + item.productId + '&variant=' + item.variantId;
+    const detail = item.revision === null ? 'jd=shop_product&variant=' + item.variantId + '&category=all'
+      : 'jd=weekly_detail&rev=' + item.revision + '&product=' + item.productId + '&variant=' + item.variantId;
     const controls = [button(qty === 1 ? '移除' : '－', edit(qty-1)), button('＋', edit(qty+1))];
     body.push({type:'box',layout:'horizontal',spacing:'md',contents:[
       {type:'image',url:item.imageUrl,size:'60px',aspectMode:'fit',flex:0,
         action:weeklyFlex.action('查看商品詳情',detail)},
       {...box([
         line(item.label),
+        line(item.restored && confirming ? '優惠已撤銷，請確認一般售價' : item.revision ? '本週優惠' : '一般售價','xs'),
         ...(confirming ? [line('原購物車單價 ' + money(item.previousMinor),'xs')] : []),
         line(money(item.unitMinor) + ' × ' + qty + ' 件','md'),
       ]),flex:1},
@@ -185,13 +272,13 @@ export function weeklyCartFlex(result: Result) {
       contents: confirming ? [button('移除',edit(0))] : controls });
   }
   body.push(line('商品原價 ' + money(quote.subtotalMinor)),
-    line('本週優惠 −' + money(quote.discountMinor)),
+    ...(quote.discountMinor ? [line('本週優惠 −' + money(quote.discountMinor))] : []),
     {...line('商品小計 ' + money(quote.merchandiseMinor),'lg'),weight:'bold'},
-    weeklyFlex.deadline(quote.expiresAt),
+    ...(quote.expiresAt === null ? [] : [weeklyFlex.deadline(quote.expiresAt)]),
     line('尚未計入運費，未送出訂單。','xs'));
-  if (result.kind === 'confirm') return flex('優惠已更新，請確認新價格', body,
+  if (result.kind === 'confirm') return flex('價格或優惠已更新，請重新確認', body,
     [button('確認更新購物車', result.action, true),browse]);
   if (review) return flex('核對結帳商品',body,[cart,browse]);
-  return flex('本週優惠購物車',body,
+  return flex('購物車',body,
     [button('核對結帳商品','jd=weekly_checkout&v='+version,true),browse]);
 }
