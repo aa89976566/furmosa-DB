@@ -40,3 +40,17 @@ it('rejects early, expired and misaligned campaigns', () => {
   assert.equal(planWeeklyOffers([base],[],start+1,start+1),null);
   assert.equal(plan({}).status,'draft');
 });
+
+it('records all internal rejection reasons without leaking them into picks', () => {
+  const r = plan({floorRequired:true, floor:10000, hqMatches:0, fivePack:true});
+  assert.deepEqual(r.excluded[0].reasons, ['HQ 對應不唯一','五包九折範圍未排除','低於品牌底價']);
+  assert.deepEqual(r.picks, []);
+  assert.deepEqual(planWeeklyOffers([base],['1'],start,start)!.resting,['11']);
+});
+it('keeps the same revision on retry, changing it when price or week changes', () => {
+  const r = plan({});
+  assert.equal(plan({cost:5000}).revision, r.revision);
+  assert.notEqual(plan({price:11000}).revision,r.revision);
+  const next = start + 604800000;
+  assert.notEqual(planWeeklyOffers([base],[],next,next)!.revision,r.revision);
+});

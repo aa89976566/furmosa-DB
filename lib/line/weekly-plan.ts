@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // Internal planning only. Inputs must come from verified server-side records.
 // Prices are integer hundredths of TWD. No checkout or publishing authority.
 export type OfferInput = {
@@ -22,17 +23,26 @@ export function planWeeklyOffers(
       now < startsAt || now >= startsAt + week) return null;
   const counts = new Map<string, number>();
   for (const row of inputs) counts.set(row.variantId, (counts.get(row.variantId) ?? 0) + 1);
+  const excluded: { variantId: string; reasons: string[] }[] = [];
   const eligible = inputs.flatMap(row => {
-    if (!/^\d+$/.test(row.productId) || !/^\d+$/.test(row.variantId) ||
-        counts.get(row.variantId) !== 1 || !row.category?.trim() ||
-        row.active !== true || row.hqMatches !== 1 || row.costVerified !== true ||
-        row.termsVerified !== true || row.blocked !== false || row.fivePack !== false ||
-        !positive(row.stock) || !positive(row.price) || !positive(row.cost) ||
-        !Number.isSafeInteger(row.price * 9) || !Number.isSafeInteger(row.netSales) ||
-        (row.floorRequired !== false && !positive(row.floor)) ||
-        (row.floor !== null && !positive(row.floor))) return [];
+    const reasons: string[] = [];
+    if (!/^\d+$/.test(row.productId) || !/^\d+$/.test(row.variantId) || !row.category?.trim()) reasons.push('商品識別缺漏');
+    if (counts.get(row.variantId) !== 1) reasons.push('規格重複');
+    if (row.active !== true || !positive(row.stock)) reasons.push('未上架或無庫存');
+    if (row.hqMatches !== 1) reasons.push('HQ 對應不唯一');
+    if (row.costVerified !== true || !positive(row.cost)) reasons.push('成本未核');
+    if (row.termsVerified !== true || row.blocked !== false) reasons.push('交易條件或活動待核');
+    if (row.fivePack !== false) reasons.push('五包九折範圍未排除');
+    if (!positive(row.price) || !Number.isSafeInteger(row.price * 9) ||
+        !Number.isSafeInteger(row.netSales)) reasons.push('售價或銷量資料異常');
+    if ((row.floorRequired !== false || row.floor !== null) && !positive(row.floor)) reasons.push('品牌底價未核');
     const sale = Math.floor(row.price * 9 / 10);
-    if (sale < (row.floor ?? 0) || sale - row.cost < 3000) return [];
+    if (sale < (row.floor ?? 0)) reasons.push('低於品牌底價');
+    if (positive(row.cost) && sale - row.cost < 3000) reasons.push('折後價差不足');
+    if (reasons.length) {
+      excluded.push({ variantId: row.variantId, reasons });
+      return [];
+    }
     return [{ ...row, sale }];
   }).sort((a,b) => a.netSales - b.netSales || b.stock - a.stock ||
     a.productId.localeCompare(b.productId) || a.variantId.localeCompare(b.variantId));
@@ -51,6 +61,10 @@ export function planWeeklyOffers(
       }
     }
   }
-  return { startsAt, endsAt: startsAt + week, status: 'draft' as const,
+  // Bind the revision to the customer-facing selection, never to private costs.
+  const revision = createHash('sha256')
+    .update(JSON.stringify(['weekly-v1', startsAt, startsAt + week, picks])).digest('hex');
+  const resting = eligible.filter(row => previous?.includes(row.productId)).map(row => row.variantId);
+  return { revision, excluded, resting, startsAt, endsAt: startsAt + week, status: 'draft' as const,
     missingHistory: previous === null, eligibleVariantIds: eligible.map(x => x.variantId), picks };
 }
