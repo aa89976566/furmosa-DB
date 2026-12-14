@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCrossChannelIntake, type IntakeCreate } from './cross-channel-intake.ts';
+import { createCrossChannelIntake, type IntakeCreate } from '../cross-channel-intake.ts';
 
 const h='a'.repeat(64);
 function input(change:Partial<IntakeCreate>={}):IntakeCreate {
@@ -104,4 +104,139 @@ test('inspect returns a copy and cannot mutate stored review state',()=>{
 test('public results and summaries do not expose raw source identifiers',()=>{
   const s=createCrossChannelIntake(); const result=s.ingest(input()); const summary=s.summary();
   assert.doesNotMatch(JSON.stringify({result,summary}),/1001|demo|evt-1|090/);
+});
+
+for (const change of [{payment:'paid' as const},{currency:'USD'},{totalMinor:100}]) {
+  test('equal version must also agree on '+Object.keys(change)[0],()=>{
+    const s=createCrossChannelIntake(); s.ingest(input());
+    const changed=input({...change,eventId:'other'});
+    assert.equal(s.ingest(changed).disposition,'conflict');
+    assert.equal(s.ingest(changed).disposition,'conflict');
+    assert.equal(s.inspect(input())?.payment,'unpaid');
+  });
+}
+
+// Amounts below are authoritative cumulative minor units, never deltas.
+function payment(change:Record<string,unknown>={}) {
+  const {payment:status,...scope}=input();
+  assert.equal(status,'unpaid');
+  return {...scope,eventId:'receive',topic:'capture',sourceSequence:2,payloadHash:'b'.repeat(64),
+    complete:true,capturedMinor:51000,refundedMinor:0,...change};
+}
+function refund(change:Record<string,unknown>={}) {
+  return payment({eventId:'return',topic:'refund',sourceSequence:3,payloadHash:'c'.repeat(64),
+    refundedMinor:11000,...change});
+}
+for(const source of ['shopify','line'] as const) {
+  test(source+' requires create even for earlier verified capture and refund deliveries',()=>{
+    const s=createCrossChannelIntake();
+    for(const ev of [payment({source}),refund({source})])
+      assert.deepEqual(s.settle(ev),{created:false,disposition:'awaiting-create'});
+    assert.equal(s.inspect(input({source})),null); assert.equal(s.summary().orders,0);
+    assert.equal(s.settle(payment({source,capturedMinor:10})).disposition,'conflict');
+    s.ingest(input({source}));
+    assert.equal(s.settle(payment({source})).disposition,'saved');
+    assert.equal(s.settle(refund({source})).disposition,'saved');
+    assert.equal(s.inspect(input({source}))?.settlement?.paidMinor,40000);
+  });
+  test(source+' partial receipt, full payment and returns remain blocked in NEW',()=>{
+    const s=createCrossChannelIntake(), seed=input({source}); s.ingest(seed);
+    for(const [event,net,flag] of [
+      [payment({source,capturedMinor:6000}),6000,'PAYMENT_PARTIAL'],
+      [payment({source,sourceSequence:3,eventId:'second'}),51000,'ORDER_CHANGED'],
+      [refund({source,sourceSequence:4}),40000,'PAYMENT_PARTIALLY_REFUNDED'],
+      [refund({source,sourceSequence:5,eventId:'rest',refundedMinor:51000}),0,'PAYMENT_REFUNDED'],
+    ] as const) {
+      assert.deepEqual(s.settle(event),{created:false,disposition:'saved'});
+      assert.equal(s.settle(event).disposition,'duplicate');
+      const row=s.inspect(seed);
+      assert.equal(row?.settlement?.paidMinor,net); assert.equal(row?.omsStatus,'NEW');
+      assert.ok(row?.issues.includes(flag)); assert.equal(s.summary().orders,1);
+    }
+  });
+}
+test('another store, order or channel cannot settle a matching display number',()=>{
+  const s=createCrossChannelIntake(); s.ingest(input());
+  for(const scope of [{store:'other'},{sourceOrderId:'2',eventId:'other'},{source:'line'}])
+    assert.equal(s.settle(payment(scope)).disposition,'awaiting-create');
+  assert.equal(s.inspect(input())?.payment,'unpaid');
+});
+test('a refund snapshot may arrive first and cannot be rolled back by older captures',()=>{
+  const s=createCrossChannelIntake(); s.ingest(input());
+  assert.equal(s.settle(refund()).disposition,'saved');
+  assert.equal(s.settle(payment()).disposition,'stale');
+  assert.equal(s.settle(payment()).disposition,'stale');
+  assert.equal(s.settle(payment({sourceSequence:4,eventId:'new'})).disposition,'conflict');
+  assert.equal(s.settle(refund({sourceSequence:5,refundedMinor:500,eventId:'less'})).disposition,'conflict');
+  assert.equal(s.inspect(input())?.settlement?.paidMinor,40000);
+});
+test('source order and settlement revisions share one monotonic sequence',()=>{
+  const s=createCrossChannelIntake(); s.ingest(input());
+  assert.equal(s.settle(payment()).disposition,'saved');
+  assert.equal(s.ingest(input({sourceSequence:3,eventId:'later'})).disposition,'conflict');
+  assert.equal(s.ingest(input({sourceSequence:3,eventId:'same',payment:'paid'})).disposition,'saved');
+  assert.equal(s.inspect(input())?.settlement?.paidMinor,51000);
+  assert.equal(s.settle(refund()).disposition,'conflict');
+});
+test('duplicate snapshots compare money and hash, with no second application',()=>{
+  const s=createCrossChannelIntake(); s.ingest(input());
+  s.settle(refund());
+  assert.equal(s.settle(refund({eventId:'another'})).disposition,'duplicate');
+  for(const change of [{eventId:'changed',refundedMinor:1000},{eventId:'hash',payloadHash:h},
+      {refundedMinor:40000}]) assert.equal(s.settle(refund(change)).disposition,'conflict');
+  assert.equal(s.inspect(input())?.settlement?.refundedMinor,11000);
+});
+test('the same event ID on different topics does not alias create or capture',()=>{
+  const s=createCrossChannelIntake(); s.ingest(input());
+  assert.equal(s.settle(payment({eventId:'evt-1'})).disposition,'saved');
+  assert.equal(s.settle(refund({eventId:'evt-1'})).disposition,'saved');
+  assert.deepEqual(s.summary(),{orders:1,events:3});
+});
+test('amount and currency must match the original before recording receipts',()=>{
+  for(const change of [{totalMinor:null},{totalMinor:50000},{currency:'USD'},{payment:'refunded' as const}]) {
+    const s=createCrossChannelIntake(); s.ingest(input(change));
+    assert.equal(s.settle(payment()).disposition,'conflict');
+    assert.equal(s.inspect(input())?.settlement,undefined);
+  }
+});
+test('unverified, incomplete, unbalanced or malformed input cannot reserve an event',()=>{
+  const s=createCrossChannelIntake(); s.ingest(input());
+  for(const change of [{transportVerified:false},{complete:false},{email:'ignored'},{currency:'EUR'},
+    {topic:'create'},{topic:'refund'},{capturedMinor:0},{capturedMinor:51001},{refundedMinor:-1},
+    {refundedMinor:51001},{refundedMinor:1.5},{refundedMinor:1},{totalMinor:null},
+    {capturedMinor:Number.MAX_SAFE_INTEGER+1},{totalMinor:0},{sourceSequence:-1},{payloadHash:''}])
+    assert.equal(s.settle(payment(change)).disposition,'invalid');
+  assert.equal(s.summary().events,1);
+  assert.equal(s.settle(payment()).disposition,'saved');
+});
+
+test('paid create can receive the missing breakdown at the same source revision',()=>{
+  const s=createCrossChannelIntake();
+  s.ingest(input({payment:'paid',sourceSequence:2,payloadHash:'b'.repeat(64)}));
+  assert.equal(s.settle(payment()).disposition,'saved');
+  assert.equal(s.inspect(input())?.settlement?.paidMinor,51000);
+  assert.equal(s.settle(refund({capturedMinor:20000})).disposition,'conflict');
+  assert.equal(s.settle(refund({eventId:'good'})).disposition,'saved');
+  assert.equal(s.inspect(input())?.settlement?.paidMinor,40000);
+});
+test('a later create cannot silently change the settled currency or charge',()=>{
+  for (const change of [{currency:'USD'},{totalMinor:null},{totalMinor:52000}]) {
+    const s=createCrossChannelIntake(); s.ingest(input()); s.settle(payment());
+    assert.equal(s.ingest(input({sourceSequence:3,eventId:'next',payment:'paid',...change})).disposition,'conflict');
+    assert.equal(s.inspect(input())?.sourceSequence,2);
+  }
+});
+test('partial capture can be fully returned without treating the balance due as a refund',()=>{
+  const s=createCrossChannelIntake(); s.ingest(input());
+  s.settle(payment({capturedMinor:10000}));
+  assert.equal(s.settle(refund({capturedMinor:10000,refundedMinor:10000})).disposition,'saved');
+  const row=s.inspect(input());
+  assert.deepEqual(row?.settlement,{capturedMinor:10000,refundedMinor:10000,paidMinor:0});
+  assert.equal(row?.payment,'refunded');
+  assert.equal(s.settle(payment({eventId:'late',sourceSequence:4})).disposition,'conflict');
+});
+test('drop in cumulative captures is rejected even when total paid stays positive',()=>{
+  const s=createCrossChannelIntake(); s.ingest(input()); s.settle(payment({capturedMinor:35000}));
+  assert.equal(s.settle(refund({capturedMinor:20000})).disposition,'conflict');
+  assert.equal(s.inspect(input())?.settlement?.paidMinor,35000);
 });
