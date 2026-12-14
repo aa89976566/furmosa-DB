@@ -102,6 +102,7 @@ export function parseLineUserText(raw: string): ParsedLineText {
   if (text === '點數折價券' && canonicalIntent === 'points_coupons') return { kind: 'savings' };
   if (text === '申請合作' && canonicalIntent === 'partner_apply') return { kind: 'partner_apply' };
 
+  if (STATUS_RE.test(text)) return { kind: 'status' };
   const bind = text.match(BIND_RE);
   if (bind?.[1]) {
     return { kind: 'bind', identifier: bind[1].trim() };
@@ -152,7 +153,6 @@ export function parseLineUserText(raw: string): ParsedLineText {
   if (/^(?:逛全部|全部商品)$/.test(text)) return { kind: 'shop_category', category: 'all' };
   if (HELP_RE.test(text)) return { kind: 'help' };
   if (GREETING_RE.test(text)) return { kind: 'greeting' };
-  if (STATUS_RE.test(text)) return { kind: 'status' };
 
   const code = normalizeJarCode(text);
   if (code && isValidJarCodeFormat(code)) {

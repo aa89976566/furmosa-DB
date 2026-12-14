@@ -35,7 +35,7 @@ export function guestWelcomePromptMarks(flags: OnboardingPromptFlags): {
 export const LINE_BIND_HELP_TEXT = `開戶 = 把這個 LINE 跟毛孩檔案對起來。
 請點「${LINE_BTN.register}」，依提示填就好。
 
-備援：可傳 綁定 0912345678`;
+已有會員請到「匠子俱樂部」點「聯繫客服」協助核對，不用重複開戶。`;
 
 export const LINE_HELP_TEXT = `【匠寵怎麼玩】
 

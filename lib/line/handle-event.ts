@@ -1,7 +1,6 @@
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { redeemRewardForCustomer } from '@/lib/jar-exchange/redeem-reward';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
-import { bindLineUserToCustomer } from '@/lib/line/bind-customer';
 import { JAR_ENTER_BLOCKED_GUEST } from '@/lib/line/brand-worlds';
 import { clearLineChatSession, getLineChatSession } from '@/lib/line/chat-session';
 import { buildJarLiffCtaMessages } from '@/lib/line/comic-menu';
@@ -177,6 +176,11 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   const parsed = parseLineUserText(msgEvent.message.text);
+  // Never treat chat identifiers as proof of ownership or as input for an active session.
+  if (parsed.kind === 'bind') {
+    await replyLineText(replyToken, '為保護會員資料，聊天室不接受手機或會員編號直接綁定。請點「匠子俱樂部」下方的「聯繫客服」，由客服協助核對。請勿傳送密碼或驗證碼。');
+    return;
+  }
 
   if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
     const messages = await getLineShopCartMessages(lineUserId, parsed.kind === 'shop_home');
@@ -455,21 +459,6 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
         : buildMemberHubMessages(snapshot, {
             refillLiffUrl: getLiffUrlIfConfigured('refill'),
           }),
-    );
-    return;
-  }
-
-  if (parsed.kind === 'bind') {
-    const result = await bindLineUserToCustomer(lineUserId, parsed.identifier);
-    if (!result.ok) {
-      await replyLineText(replyToken, result.error);
-      return;
-    }
-    await replyLineTextWithMenu(
-      replyToken,
-      lineUserId,
-      `開戶對上了！\n${result.customerName}\n\n罐底 8 碼直接傳上來。`,
-      { registered: true },
     );
     return;
   }
