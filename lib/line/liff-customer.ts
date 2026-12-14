@@ -33,6 +33,8 @@ export async function authenticateLineIdToken(idToken: string) {
   const payload = await verifyLineIdToken(idToken);
   return {
     lineUserId: payload.sub,
+    channelId: payload.channelId,
+    verifiedUntil: payload.verifiedUntil,
     lineDisplay: payload.name ?? null,
   };
 }
@@ -76,7 +78,7 @@ export async function completeMissingLineCustomerStore(input: {
 }
 
 export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
-  const { lineUserId, lineDisplay } = await authenticateLineIdToken(input.idToken);
+  const { lineUserId, lineDisplay, channelId, verifiedUntil } = await authenticateLineIdToken(input.idToken);
 
   const pet: ParsedPetFields = {
     petSpecies: input.petSpecies,
@@ -118,6 +120,8 @@ export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
       customerId: existing.id,
       customerCode: existing.customerId,
       lineUserId,
+      channelId,
+      verifiedUntil,
       isNew: false,
     };
   }
@@ -141,6 +145,8 @@ export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
     customerId: created.id,
     customerCode: created.customerId,
     lineUserId,
+    channelId,
+    verifiedUntil,
     isNew: true,
   };
 }

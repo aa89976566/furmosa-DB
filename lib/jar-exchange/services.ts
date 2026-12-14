@@ -54,24 +54,21 @@ export async function syncCustomerServices(db: Db, customerId: string) {
 }
 
 export async function ensureJarExchangeService(db: Db, customerId: string) {
-  const existing = await db.customerService.findUnique({
-    where: { customerId_serviceType: { customerId, serviceType: 'jar_exchange' } },
-  });
-  if (existing) {
-    if (existing.serviceStatus !== 'active') {
-      await db.customerService.update({
-        where: { id: existing.id },
-        data: { serviceStatus: 'active', endedAt: null },
-      });
-    }
-    return existing;
+  const identity = { customerId, serviceType: 'jar_exchange' };
+  const where = { customerId_serviceType: identity };
+  let service = await db.customerService.findUnique({ where });
+  if (!service) {
+    // Another request may enable the same membership between the read and insert.
+    // Rely on the existing unique pair; never swallow other database failures.
+    await db.customerService.createMany({
+      data: [{ ...identity, serviceStatus: 'active', notes: '換罐返航' }],
+      skipDuplicates: true,
+    });
+    service = await db.customerService.findUniqueOrThrow({ where });
   }
-  return db.customerService.create({
-    data: {
-      customerId,
-      serviceType: 'jar_exchange',
-      serviceStatus: 'active',
-      notes: '換罐返航',
-    },
+  if (service.serviceStatus === 'active') return service;
+  return db.customerService.update({
+    where: { id: service.id },
+    data: { serviceStatus: 'active', endedAt: null },
   });
 }

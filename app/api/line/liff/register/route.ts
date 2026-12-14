@@ -84,11 +84,14 @@ export async function POST(req: Request) {
       isNew: result.isNew,
       message: result.isNew ? '註冊完成！之後直接傳 8 位序號就能存罐入帳。' : '資料已更新。',
     });
-    response.cookies.set(
-      REFILL_LINE_SESSION_COOKIE,
-      await createRefillLineSession(idToken, result.lineUserId),
-      refillLineSessionCookieOptions(),
-    );
+    const session = await createRefillLineSession(idToken, result);
+    if (session) {
+      response.cookies.set(
+        REFILL_LINE_SESSION_COOKIE,
+        session.token,
+        refillLineSessionCookieOptions(session.maxAge),
+      );
+    }
     return response;
   } catch (e) {
     if (e instanceof Error && /IdToken expired/i.test(e.message)) {
