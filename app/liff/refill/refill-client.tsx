@@ -7,7 +7,7 @@ import { LiffStatus } from '@/components/liff/liff-status';
 import { Button } from '@/components/ui/button';
 import { REFILL_COPY } from '@/lib/refill/copy';
 
-type Props = { liffId: string; storeId: string | null; orderId: string | null; paidHint: boolean };
+type Props = { liffId: string; storeId: string | null; orderId: string | null; paidHint: boolean; paymentAvailable: boolean };
 type Flavour = { id: string; available: boolean; code: string; name: string; imageUrl: string | null; size: string; description: string; fulfillmentNote: string };
 type Eligibility = {
   registered: boolean; customerName: string; petName: string | null; hasIssuedJar: boolean;
@@ -29,7 +29,7 @@ export function LiffRefillClient(props: Props) {
   );
 }
 
-function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string }) {
+function RefillFlow({ idToken, orderId, paidHint, paymentAvailable }: Props & { idToken: string }) {
   const [step, setStep] = useState<Step>(paidHint || orderId ? 'confirming' : 'load');
   const [error, setError] = useState<string | null>(null);
   const [elig, setElig] = useState<Eligibility | null>(null);
@@ -99,7 +99,7 @@ function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string })
   }, [loadEligibility, loadOrder, orderId]);
 
   async function onConfirmPay() {
-    if (!selectedFlavourId || !selectedOrderType) return;
+    if (!paymentAvailable || !selectedFlavourId || !selectedOrderType) return;
     setBusy(true); setError(null);
     try {
       const createRes = await fetch('/api/refill/orders', {
@@ -135,7 +135,7 @@ function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string })
   }
 
   async function onResumePayment() {
-    if (!order) return;
+    if (!paymentAvailable || !order) return;
     setBusy(true); setError(null);
     try {
       const payRes = await fetch(`/api/refill/orders/${order.id}/payment`, {
@@ -185,7 +185,7 @@ function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string })
   if (step === 'error') return <LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />;
   if (step === 'resume' && order) {
     const canCancel = ['draft', 'payment_failed'].includes(order.status);
-    return <div className="space-y-5 text-[#173f78]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">尚未完成付款</p><h2 className="text-2xl font-black">接著完成這筆預購</h2><dl className="rounded-[24px] border-2 border-[#87b7f4] bg-white p-5 shadow-[6px_6px_0_#ffd447]"><Row label="毛孩" value={order.petName ?? '—'} /><Row label="綁定店家" value={order.merchantName} /><Row label="方式" value={order.orderType === 'exchange' ? '換罐（需帶空罐）' : '第一次買罐'} /><Row label="預購品項" value={order.requestedFlavour?.name ?? '—'} /><Row label="金額" value={`NT$${order.totalAmount}`} /><Row label="訂單編號" value={order.id.slice(0, 8).toUpperCase()} /></dl><p className="rounded-2xl bg-[#eef5ff] p-4 text-sm leading-6">為避免重複訂單，系統已保留原本選擇。繼續付款會沿用同一筆訂單，不會再次建立。</p>{error && <LiffStatus message={error} variant="error" />}<Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy} onClick={onResumePayment}>{busy ? '處理中…' : '繼續線上付款'}</Button>{canCancel ? <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button> : <p className="text-center text-xs text-[#5277a8]">付款已開啟；若長時間沒有結果，請聯絡匠寵協助確認，避免重複付款。</p>}</div>;
+    return <div className="space-y-5 text-[#173f78]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">尚未完成付款</p><h2 className="text-2xl font-black">接著完成這筆預購</h2><dl className="rounded-[24px] border-2 border-[#87b7f4] bg-white p-5 shadow-[6px_6px_0_#ffd447]"><Row label="毛孩" value={order.petName ?? '—'} /><Row label="綁定店家" value={order.merchantName} /><Row label="方式" value={order.orderType === 'exchange' ? '換罐（需帶空罐）' : '第一次買罐'} /><Row label="預購品項" value={order.requestedFlavour?.name ?? '—'} /><Row label="金額" value={`NT$${order.totalAmount}`} /><Row label="訂單編號" value={order.id.slice(0, 8).toUpperCase()} /></dl><p className="rounded-2xl bg-[#eef5ff] p-4 text-sm leading-6">{paymentAvailable ? '為避免重複訂單，系統已保留原本選擇。繼續付款會沿用同一筆訂單，不會再次建立。' : '此環境目前無法線上付款。'}</p>{error && <LiffStatus message={error} variant="error" />}<Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable} onClick={onResumePayment}>{busy ? '處理中…' : '繼續線上付款'}</Button>{canCancel ? <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button> : <p className="text-center text-xs text-[#5277a8]">付款已開啟；若長時間沒有結果，請聯絡匠寵協助確認，避免重複付款。</p>}</div>;
   }
   if (step === 'success' || step === 'view') {
     return <div className="space-y-4"><h2 className="text-xl font-bold text-[#173f78]">{REFILL_COPY.payDone}</h2><dl className="space-y-2 text-sm"><Row label="毛孩" value={order?.petName ?? '—'} /><Row label="綁定店家" value={order?.merchantName ?? '—'} /><Row label="預購品項" value={order?.requestedFlavour?.name ?? '—'} /><Row label="已付款" value={`NT$${order?.totalAmount ?? 0}`} /><Row label="訂單編號" value={order?.id.slice(0, 8).toUpperCase() ?? '—'} /></dl><p className="rounded-2xl bg-[#fff4c4] p-4 text-sm text-[#173f78]">{order?.orderType === 'first' ? '第一罐不用帶空罐，到綁定店家領取即可。' : '續罐記得帶完整空罐，到綁定店家完成換罐。'}</p><p className="rounded-2xl bg-[#eef5ff] p-4 text-sm font-bold text-[#173f78]">領到新罐後，回 LINE 聊天室輸入新罐的 8 位序號，驗證成功才會累積 1 點。</p></div>;
@@ -203,7 +203,7 @@ function RefillFlow({ idToken, orderId, paidHint }: Props & { idToken: string })
   }
   const selected = elig?.flavours.find((flavour) => flavour.id === selectedFlavourId);
   const amount = selectedOrderType === 'exchange' ? 99 : 129;
-  return <div className="space-y-5 text-[#173f78]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">最後確認</p><h2 className="text-2xl font-black">預購資料</h2><dl className="rounded-[24px] border-2 border-[#87b7f4] bg-white p-5 shadow-[6px_6px_0_#ffd447]"><Row label="毛孩" value={elig?.petName ?? '—'} /><Row label="綁定店家" value={elig?.store.name ?? '—'} /><Row label="方式" value={selectedOrderType === 'exchange' ? '換罐（需帶空罐）' : '第一次買罐'} /><Row label="預購品項" value={selected?.name ?? '—'} /><Row label="金額" value={`NT$${amount}`} /></dl><p className="rounded-2xl bg-[#eef5ff] p-4 text-sm leading-6">按下付款後會前往綠界安全付款頁，依頁面顯示選擇已啟用的線上付款方式；付款成功才成立預購。</p>{error && <LiffStatus message={error} variant="error" />}<Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !selectedFlavourId || !selectedOrderType} onClick={onConfirmPay}>{busy ? '處理中…' : REFILL_COPY.confirmPayAmount(amount)}</Button><button type="button" className="w-full text-sm font-bold underline underline-offset-4" onClick={() => setStep('pick')}>回上一頁修改</button></div>;
+  return <div className="space-y-5 text-[#173f78]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">最後確認</p><h2 className="text-2xl font-black">預購資料</h2><dl className="rounded-[24px] border-2 border-[#87b7f4] bg-white p-5 shadow-[6px_6px_0_#ffd447]"><Row label="毛孩" value={elig?.petName ?? '—'} /><Row label="綁定店家" value={elig?.store.name ?? '—'} /><Row label="方式" value={selectedOrderType === 'exchange' ? '換罐（需帶空罐）' : '第一次買罐'} /><Row label="預購品項" value={selected?.name ?? '—'} /><Row label="金額" value={`NT$${amount}`} /></dl><p className="rounded-2xl bg-[#eef5ff] p-4 text-sm leading-6">{paymentAvailable ? '按下付款後會前往綠界安全付款頁，依頁面顯示選擇已啟用的線上付款方式；付款成功才成立預購。' : '此環境目前無法線上付款。'}</p>{error && <LiffStatus message={error} variant="error" />}<Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable || !selectedFlavourId || !selectedOrderType} onClick={onConfirmPay}>{busy ? '處理中…' : REFILL_COPY.confirmPayAmount(amount)}</Button><button type="button" className="w-full text-sm font-bold underline underline-offset-4" onClick={() => setStep('pick')}>回上一頁修改</button></div>;
 }
 
 function Info({ label, value }: { label: string; value: string }) { return <div className="rounded-2xl bg-[#eef5ff] p-3"><p className="text-xs text-[#5277a8]">{label}</p><p className="mt-1 font-bold">{value}</p></div>; }

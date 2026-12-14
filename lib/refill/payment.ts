@@ -23,6 +23,10 @@ function isEcpayExternalEffectsAllowed(): boolean {
   });
 }
 
+export function isRefillPaymentAvailable(): boolean {
+  return isEcpayExternalEffectsAllowed() && isEcpayConfigured();
+}
+
 export function assertRefillPaymentSnapshot(input: {
   orderType: string;
   deliveryMode: string;
