@@ -11,9 +11,10 @@ const TABS: {
   icon: typeof LayoutGrid;
   exact?: boolean;
 }[] = [
-  { href: '/merchants', label: '總覽', icon: LayoutGrid, exact: true },
+  { href: '/merchants', label: '合作店家', icon: LayoutGrid, exact: true },
+  { href: '/merchants/shipments', label: '店家出貨', icon: ScrollText },
   { href: '/merchants/stock', label: '庫存紀錄', icon: ScrollText },
-  { href: '/merchants/settlements', label: '月結紀錄', icon: Receipt },
+  { href: '/merchants/settlements', label: '寄賣結算', icon: Receipt },
 ];
 
 function isTabActive(pathname: string, href: string, exact?: boolean) {
@@ -37,7 +38,7 @@ export function MerchantsHubTabs() {
                 className={cn(
                   'inline-flex items-center gap-1.5 border-b-2 px-3 py-3 text-sm font-medium transition-colors',
                   active
-                    ? 'border-primary text-foreground'
+                    ? 'border-[#ffcf19] font-bold text-foreground'
                     : 'border-transparent text-muted-foreground hover:text-foreground',
                 )}
               >

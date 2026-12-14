@@ -1,9 +1,5 @@
 /* HQ operational chrome shares the global ink-green and semantic tokens. */
 [data-dashboard=true] { background:hsl(var(--canvas)); }
-[data-dashboard=true] > aside { width:178px; border:0; background:hsl(var(--navy)); color:hsl(var(--primary-foreground)); }
-[data-dashboard=true] > aside a,[data-dashboard=true] > aside button,[data-dashboard=true] > aside span,[data-dashboard=true] > aside svg { color:hsl(var(--primary-foreground) / 0.9); }
-[data-dashboard=true] > aside a[href^='/dashboard'] { background:hsl(var(--primary) / 0.78); color:hsl(var(--primary-foreground)); }
-[data-dashboard=true] header.sticky { display:none; }
 [data-dashboard=true] > div > main { background:hsl(var(--canvas)); color:hsl(var(--foreground)); }
 [data-dashboard=true] h1 { font-size:24px; }
 [data-dashboard=true] main > div:has(>div h1) { border-bottom:1px solid hsl(var(--border)); }

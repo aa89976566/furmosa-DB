@@ -1,3 +1,4 @@
+import { OperationTabs } from '@/components/layout/operation-tabs';
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { prisma } from '@/lib/prisma';
@@ -204,6 +205,7 @@ export default async function OrdersPage(
         }
       />
 
+      <OperationTabs section="orders" active="全部訂單" />
       <div className="space-y-4 p-4 sm:p-6">
         <Suspense fallback={<OrdersTotalsFallback />}><OrdersWorkSummary active={activeWork} /></Suspense>
         <div className="flex flex-wrap items-start justify-between gap-2 border-y py-3">

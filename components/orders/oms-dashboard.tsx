@@ -1,3 +1,4 @@
+import { pendingQueueCounts } from '@/lib/orders/pending-queue-counts';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import {
@@ -31,7 +32,7 @@ type WorkRow = {
 export async function OmsDashboard() {
   const today = taiwanToday();
   const { end: endOfToday } = taipeiTodayRange();
-  const [orders, reviewedToday, fulfilledToday, reviewCounts, procurement, jarWeekActivity] = await Promise.all([
+  const [orders, reviewedToday, fulfilledToday, reviewCounts, procurement, jarWeekActivity, queue] = await Promise.all([
     prisma.order.findMany({
       where: { deletedAt: null, omsStatus: { in: ['NEW', 'REVIEW', 'READY', 'FULFILLMENT_PENDING'] } },
       orderBy: [{ orderedAt: 'asc' }, { id: 'asc' }], take: 30,
@@ -47,6 +48,7 @@ export async function OmsDashboard() {
     countReviewInbox(),
     loadDashboardProcurement(),
     loadJarWeekActivity(),
+    pendingQueueCounts(),
   ]);
 
   const { reorderAlerts } = procurement;
@@ -67,7 +69,7 @@ export async function OmsDashboard() {
   const now = rows.filter((row) => row.workState === 'ACTION_REQUIRED');
   const waiting = rows.filter((row) => row.workState === 'WAITING');
   const completedSteps = reviewedToday + fulfilledToday;
-  const reviewActionCount = reviewCounts.ugc + reviewCounts.restock;
+  const reviewActionCount = reviewCounts.ugc + reviewCounts.restock + reviewCounts.shopify_order + (reviewCounts.partner ?? 0);
   const inventoryActionCount = reorderAlerts.orderNow.length + reorderAlerts.stocktake.length;
   const actionCount = now.length + duePurchaseOrderCount + reviewActionCount + inventoryActionCount + procurement.merchantStockCount + procurement.shipmentAudit.missing.length;
   const first = now[0];
@@ -96,7 +98,7 @@ export async function OmsDashboard() {
     : waiting.length
       ? `另有 ${waiting.length} 筆等待外部條件；完成後會自動回到工作流程。`
       : `今天已完成 ${completedSteps} 個處理步驟。`;
-  const shipmentCount = orders.filter((order) => ['READY', 'FULFILLMENT_PENDING'].includes(order.omsStatus ?? '')).length;
+  const shipmentCount = queue.pendingCount;
   const attentionItems = [
     procurement.shipmentAudit.missing.length > 0 ? { href: '#shipment-stock-check', label: `有 ${procurement.shipmentAudit.missing.length} 筆出貨扣庫存紀錄待核對`, tone: 'bg-destructive' } : null,
     inventoryActionCount > 0 ? { href: '/inventory', label: `有 ${inventoryActionCount} 項商品庫存需處理`, tone: 'bg-warning' } : null,
@@ -153,7 +155,7 @@ export async function OmsDashboard() {
         <div>
           <p className="font-semibold">其他待處理</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            UGC {reviewCounts.ugc} · 補貨申請 {reviewCounts.restock}
+            訂單 {reviewCounts.shopify_order} · UGC {reviewCounts.ugc} · 補貨申請 {reviewCounts.restock} · 合作 {reviewCounts.partner ?? 0}
           </p>
         </div>
         <span className="inline-flex items-center gap-1 text-sm font-medium">

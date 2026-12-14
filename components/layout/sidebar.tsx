@@ -2,22 +2,13 @@ import { Suspense } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SidebarNav } from "@/components/layout/sidebar-nav";
 import { ReviewInboxBadge } from "@/components/reviews/review-inbox-badge";
-import { LogOut, PawPrint } from "lucide-react";
+import { LogOut, Dog } from "lucide-react";
 
 export function Sidebar() {
   return (
-    <aside className="hidden h-screen w-[248px] shrink-0 flex-col border-r border-border bg-card md:flex group-data-[product-detail=true]/shell:bg-muted/40 group-data-[inventory=true]/shell:w-[208px]">
+    <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 flex-col border-r border-border bg-card md:flex group-data-[product-detail=true]/shell:bg-muted/40 group-data-[inventory=true]/shell:w-[208px]">
       <div className="flex h-16 items-center gap-3 px-5 group-data-[inventory=true]/shell:h-14">
-        <span className="hidden text-lg font-bold tracking-tight group-data-[inventory=true]/shell:block group-data-[product-detail=true]/shell:block">FURMOSA HQ</span>
-        <div className="group-data-[inventory=true]/shell:hidden group-data-[product-detail=true]/shell:hidden flex h-9 w-9 items-center justify-center rounded-xl bg-foreground text-background">
-          <PawPrint className="h-4 w-4" />
-        </div>
-        <div className="flex flex-col leading-tight group-data-[inventory=true]/shell:hidden group-data-[product-detail=true]/shell:hidden">
-          <span className="text-sm font-semibold tracking-tight text-navy">
-            Furmosa
-          </span>
-          <span className="text-[11px] text-muted-foreground">工作台</span>
-        </div>
+        <a href="/dashboard" className="flex items-center gap-2 text-xl font-black italic"><Dog size={28}/> FURMOSA <b className="rounded bg-[#ffcf19] p-1 text-sm text-black">HQ</b></a>
       </div>
       <ScrollArea className="min-h-0 flex-1 px-3 py-4">
         <Suspense

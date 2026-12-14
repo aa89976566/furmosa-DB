@@ -1,3 +1,4 @@
+import { OperationTabs } from '@/components/layout/operation-tabs';
 import { refillPriceLabel } from '@/lib/refill/constants';
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
@@ -114,7 +115,7 @@ export default async function ProductsPage(
   return (
     <>
       <PageHeader
-        title="產品管理"
+        title="商品管理"
         description={
           q || status
             ? `篩選結果 ${products.length} 筆 · 資料庫共 ${totalAll} 個商品`
@@ -143,6 +144,7 @@ export default async function ProductsPage(
           </>
         }
       />
+      <OperationTabs section="products" active="全部商品" />
       <div className="min-w-0 p-4 sm:p-6">
         <ProductManagementList rows={rows} initialQuery={q} />
       </div>

@@ -247,6 +247,7 @@ function toQueueRow(
     order: s.order
       ? {
           id: s.order.id,
+          source: s.order.source,
           orderNumber: s.order.orderNumber,
           total: Number(s.order.total),
           orderedAt: s.order.orderedAt.toISOString(),
