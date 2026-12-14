@@ -53,6 +53,8 @@ import { listPartnerStoresFromDb } from '@/lib/stores/partner-stores';
 import { prisma } from '@/lib/prisma';
 import {
   addLineShopItem,
+  currentShopHomeMessages,
+  refreshedShopMessages,
   buildLineShopCartMessages,
   changeLineShopCartQuantity,
   getLineShopCartMessages,
@@ -66,7 +68,6 @@ import { findLineShopProduct, type LineShopListing } from '@/lib/line/shop-catal
 import {
   buildShopFallbackMessages,
   CATEGORY_LABELS,
-  buildShopHomeMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
   shopCategoryQuickReplies,
@@ -83,6 +84,10 @@ async function replyShopCategory(
 ) {
   try {
     const products = await listCheckoutReadyLineShopProducts(category);
+    if (category === 'group_buy' && !products.length) {
+      await replyShopCategory(replyToken, 'weekly');
+      return;
+    }
     await replyLineMessage(
       replyToken,
       buildShopProductMessages(category, products, { page }),
@@ -199,7 +204,7 @@ export async function handleLinePostback(
   if (action === 'shop_browse' || action === 'shop_support') {
     await pauseLineShopForNavigation(lineUserId);
     if (action === 'shop_browse') {
-      await replyLineMessage(replyToken, buildShopHomeMessages());
+      await replyLineMessage(replyToken, await currentShopHomeMessages());
     } else {
       await replyLineText(replyToken, '請直接在這裡留言，客服會在這個對話回覆你。要接著下單時，可從購物車繼續結帳。');
     }
@@ -218,13 +223,13 @@ export async function handleLinePostback(
   }
   if (action === 'shop_home') {
     const resume = await getLineShopCartMessages(lineUserId, true);
-    await replyLineMessage(replyToken, [...resume, ...buildShopHomeMessages()]);
+    await replyLineMessage(replyToken, [...resume, ...await currentShopHomeMessages()]);
     return;
   }
   if (action === 'shop_category' || action === 'shop_more') {
     const category = parseShopCategory(params.get('category'));
     if (!category) {
-      await replyLineMessage(replyToken, buildShopHomeMessages());
+      await replyLineMessage(replyToken, await currentShopHomeMessages());
       return;
     }
     const page = action === 'shop_more'
@@ -246,7 +251,7 @@ export async function handleLinePostback(
       await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
     } catch (err) {
       console.error('[line/shop] product detail unavailable', err);
-      await replyLineMessage(replyToken, buildShopHomeMessages());
+      await replyLineMessage(replyToken, await currentShopHomeMessages());
     }
     return;
   }
@@ -276,6 +281,10 @@ export async function handleLinePostback(
     try {
       const result = await addLineShopItem(lineUserId, variantId, category);
       if (!result.ok) {
+        if ('refresh' in result && result.refresh) {
+          await replyLineMessage(replyToken, await refreshedShopMessages());
+          return;
+        }
         await replyLineMessage(replyToken, [{
           type: 'text', text: result.error, quickReply: { items: shopCategoryQuickReplies() },
         }]);

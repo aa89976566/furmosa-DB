@@ -83,10 +83,6 @@ function plainDescription(value?: string) {
 const SHOP_ORIGIN = (process.env.LINE_SHOP_URL?.trim() || 'https://furmosa.com')
   .replace(/\/collections\/.*$/, '')
   .replace(/\/$/, '');
-const CACHE_TTL_MS = 5 * 60 * 1000;
-
-let catalogCache: { expiresAt: number; products: LineShopProduct[] } | null = null;
-
 function firstAvailableVariant(product: ShopifyProductJson) {
   const variants = product.variants ?? [];
   return (
@@ -192,34 +188,38 @@ export function getCollectionUrl(category: LineShopCategory) {
   return `${SHOP_ORIGIN}/search?q=${encodeURIComponent(query)}&type=product`;
 }
 
+// Read each collection on demand. Never treat a partial response as a complete
+// catalog during checkout, even when Shopify repeats a page or times out.
+async function collectionProducts(handle: string) {
+  const signal = AbortSignal.timeout(6000);
+  const seen = new Set<string>();
+  const products: LineShopProduct[] = [];
+  for (let page = 1; page <= 50; page++) {
+    const payload = await fetchStorefrontJson<ShopifyProductsResponse>(
+      `/collections/${encodeURIComponent(handle)}/products.json?limit=100&page=${page}`,
+      signal,
+    );
+    if (!Array.isArray(payload.products)) throw new Error('Shopify 商品清單格式錯誤');
+    const fresh = payload.products.filter(product => {
+      const id = String(product.id);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    if (payload.products.length && !fresh.length) throw new Error('Shopify 商品分頁重複');
+    products.push(...normalizeShopifyProducts({ products: fresh }));
+    if (payload.products.length < 100) return products;
+  }
+  throw new Error('Shopify 商品分頁超過讀取上限');
+}
+
 export async function listLineShopProducts(
   category: LineShopCategory,
   options: { limit?: number; forceRefresh?: boolean } = {},
 ) {
-  const now = Date.now();
-  let products = catalogCache?.products;
-  if (options.forceRefresh || !products || !catalogCache || catalogCache.expiresAt <= now) {
-    const response = await fetch(`${SHOP_ORIGIN}/collections/all/products.json?limit=100`, {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!response.ok) throw new Error(`Shopify 商品讀取失敗 (${response.status})`);
-    products = normalizeShopifyProducts(
-      (await response.json()) as ShopifyProductsResponse,
-    );
-    catalogCache = { products, expiresAt: now + CACHE_TTL_MS };
-  }
-
-  return [...products]
-    .filter(
-      (product) => product.available && productMatchesCategory(product, category),
-    )
-    .sort(() => 0)
+  return (await collectionProducts('all'))
+    .filter(product => product.available && productMatchesCategory(product, category))
     .slice(0, options.limit ?? 8);
-}
-
-export function clearLineShopCatalogCache() {
-  catalogCache = null;
 }
 
 type ShopifyAjaxProduct = {
@@ -236,7 +236,7 @@ type ShopifyAjaxProduct = {
 async function fetchStorefrontJson<T>(path: string, signal = AbortSignal.timeout(4500)): Promise<T> {
   const response = await fetch(SHOP_ORIGIN + path, {
     headers: { Accept: 'application/json' },
-    signal,
+    signal, cache: 'no-store',
   });
   if (!response.ok) throw new Error(`Shopify 商品讀取失敗 (${response.status})`);
   return (await response.json()) as T;
@@ -300,14 +300,11 @@ export async function listLineShopListing(
   { forceRefresh = false } = {},
 ): Promise<LineShopProduct[]> {
   if (category === 'weekly') return weeklyListing();
-  if (!isStoreListing(category)) return listLineShopProducts(category, { limit: 100, forceRefresh });
+  if (!isStoreListing(category)) return listLineShopProducts(category, { limit: Infinity, forceRefresh });
 
   if (Object.hasOwn(STORE_COLLECTIONS, category)) {
     const handle = STORE_COLLECTIONS[category as keyof typeof STORE_COLLECTIONS];
-    const payload = await fetchStorefrontJson<ShopifyProductsResponse>(
-      `/collections/${encodeURIComponent(handle)}/products.json?limit=100`,
-    );
-    return normalizeShopifyProducts(payload)
+    return (await collectionProducts(handle))
       .filter(product => product.available && productMatchesCategory(product, 'all'));
   }
 
