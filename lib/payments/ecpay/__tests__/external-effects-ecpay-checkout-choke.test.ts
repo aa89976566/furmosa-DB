@@ -265,7 +265,7 @@ it('allows opted-in Preview checkout only for the Stage merchant and same-branch
   setEnv('VERCEL_ENV', 'preview');
   setEnv('VERCEL_BRANCH_URL', host);
   installSyntheticEcpayCreds();
-  setEnv('ECPAY_MERCHANT_ID', '2000132');
+  setEnv('ECPAY_MERCHANT_ID', '3002607');
   setEnv('ECPAY_RETURN_URL', `https://${host}/api/payments/ecpay/return`);
   setEnv('ECPAY_ORDER_RESULT_URL', `https://${host}/api/payments/ecpay/callback`);
   assert.equal(isEcpayCheckoutAllowed(), false);

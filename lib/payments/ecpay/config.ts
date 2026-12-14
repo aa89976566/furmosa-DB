@@ -65,7 +65,7 @@ export function isEcpayCheckoutAllowed(): boolean {
     return (
       readEnv('ECPAY_PREVIEW_STAGE_ENABLED') === 'true' &&
       getPreviewEcpayRelayUrl() !== null &&
-      readEnv('ECPAY_MERCHANT_ID') === '2000132' &&
+      readEnv('ECPAY_MERCHANT_ID') === '3002607' &&
       readEnv('ECPAY_PAYMENT_URL') === STAGE_CHECKOUT_URL &&
       readEnv('ECPAY_RETURN_URL') === `${origin}/api/payments/ecpay/return` &&
       readEnv('ECPAY_ORDER_RESULT_URL') === `${origin}/api/payments/ecpay/callback`
