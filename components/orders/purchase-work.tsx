@@ -95,7 +95,7 @@ export async function PurchaseWork({ orderIds, today = false }: { orderIds?: str
     if (!lines.length && !missing.length) return null;
     const open = lines.filter(l => !l.closed);
     return <details className="my-3 rounded-xl border bg-card p-4" open={Boolean(orderIds?.length === 1 || today && lines.length <= 5)}>
-      <summary className="cursor-pointer font-semibold">採購追蹤 · 待處理 {open.length} 項 · 缺商品直連 {open.filter(l => !l.info.url).length} 項{missing.length ? ' · 待核對商品 ' + missing.length + ' 單' : ''}</summary>
+      <summary className="cursor-pointer font-semibold">採購追蹤 · 待處理 {open.length} 項 · LINE 叫貨 {open.filter(l => l.info.isLine).length} 項 · 缺商品直連 {open.filter(l => l.info.missingSource).length} 項{missing.length ? ' · 待核對商品 ' + missing.length + ' 單' : ''}</summary>
       <p className="mt-2 text-sm text-muted-foreground">已付款的 Shopify 待出貨品項。先確認庫存及既有採購單，進度標記不會下單或入庫。</p>
       {missing.map(o => <Link className="block py-2 underline" key={o.id} href={'/orders/' + o.id}>{o.externalOrderName || o.orderNumber} · 核對待審商品對應</Link>)}
       <ul className="mt-2 divide-y">{lines.map(({ item, order, key, revision, state, info }) =>
@@ -107,9 +107,10 @@ export async function PurchaseWork({ orderIds, today = false }: { orderIds?: str
           <p>{info.spec} · {info.vendor} · {info.cost === null ? '成本待確認' : '每規格成本 NT$' + info.cost}</p>
           <div className="flex flex-wrap items-center gap-3">
             {info.url ? <a href={info.url} target="_blank" rel="noopener noreferrer" className="underline">{info.isLine ? '聯絡 LINE' : '前往採購'} ↗</a>
+              : info.isLine ? <strong className="text-emerald-800">LINE 叫貨</strong>
               : <strong className="text-amber-800">缺商品直連</strong>}
-            {info.contact && <a className="underline" href={info.contact} target="_blank" rel="noopener noreferrer">供應商連結 ↗</a>}
-            <Link className="underline" href={'/products/' + item.productId}>{info.url ? '核對商品' : '補貨源'}</Link>
+            {info.contact && <a className="underline" href={info.contact} target="_blank" rel="noopener noreferrer">{info.isLine ? '聯絡 LINE' : '供應商連結'} ↗</a>}
+            <Link className="underline" href={'/products/' + item.productId}>{info.missingSource ? '補貨源' : '核對商品'}</Link>
           </div>
           <PurchaseButtons key={revision} saveAction={change.bind(null, item.id, key)}
             initial={{ revision, state }} orderId={order.id} labels={labels} moves={moves} />

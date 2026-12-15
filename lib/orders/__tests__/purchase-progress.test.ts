@@ -15,6 +15,7 @@ it('does not silently treat vendor contacts as product links', () => {
   const info = purchaseInfo({ ...product, notes: '貨源：javascript:bad' }, 'A');
   assert.equal(info.url, null);
   assert.equal(info.contact, 'https://example.org/catalog');
+  assert.equal(info.missingSource, true);
 });
 it('legacy lines without tier and archived tiers never inherit costs', () => {
   assert.equal(purchaseInfo(product, null).cost, null);
@@ -41,4 +42,23 @@ it('does not reuse progress after quantity or tier changes', () => {
   assert.equal(lineKey(item), lineKey({...item}));
   assert.notEqual(lineKey(item), lineKey({...item,quantity:2}));
   assert.notEqual(lineKey(item), lineKey({...item,variantKey:'b'}));
+});
+
+it('accepts LINE ordering without inventing a URL or overriding product links', () => {
+  const supplier = { ...vendor, notes: '備註\n貨源：LINE' };
+  const item = { ...product, vendor: supplier, notes: null };
+  const info = purchaseInfo(item, 'A');
+  assert.equal(info.isLine, true);
+  assert.equal(info.missingSource, false);
+  assert.equal(info.contact, null);
+  assert.equal(info.url, null);
+  assert.equal(purchaseInfo({ ...product, vendor: supplier }, 'A').isLine, false);
+  assert.equal(purchaseInfo({ ...item, vendor: { ...supplier, status: 'inactive' } }, 'A').missingSource, true);
+});
+
+it('keeps a supplier LINE contact when a product specifies LINE', () => {
+  const info = purchaseInfo({ ...product, notes: '貨源：LINE',
+    vendor: { ...vendor, notes: '貨源：https://lin.ee/example' } }, 'A');
+  assert.equal(info.contact, 'https://lin.ee/example');
+  assert.equal(info.missingSource, false);
 });
