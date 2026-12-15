@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 type Options<Grant extends object> = {
-  path: '/partners/staff/reconciliation' | '/partners/member/share'
+  path: '/partners/staff/reconciliation' | '/partners/member/share' | '/partners/member/earnings'
   grants: readonly Grant[]
   read: (grant: Grant | null) => Promise<Response>
 }
