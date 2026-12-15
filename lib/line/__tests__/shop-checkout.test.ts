@@ -6,6 +6,7 @@ import {
   computeLineShopCartSummary,
   buildLineShopCartMessages,
   lineShopPaymentText,
+  priceLineShopOrderItems,
   revalidateLineShopDraft,
   resolveLineShopShipping,
   shopCartSubtotal,
@@ -58,6 +59,28 @@ test('LINE shop applies five-pack discount inside the native cart', () => {
   assert.match(raw, /−NT\$62/);
   assert.match(raw, /應付總額/);
   assert.match(raw, /NT\$843/);
+});
+
+test('HQ order lines use the same discounted subtotal as the LINE cart', () => {
+  const items = [
+    { productId: 'p1', title: '雞霸', variantId: 'v1', variantTitle: '單一規格', price: 165, quantity: 3, category: 'weekly' as const },
+    { productId: 'p2', title: '鴨脖', variantId: 'v2', variantTitle: '單一規格', price: 75, quantity: 2, category: 'five_pack' as const },
+    { productId: 'p3', title: '玩具', variantId: 'v3', variantTitle: '單一規格', price: 200, quantity: 1, category: 'toys' as const },
+  ];
+  const summary = computeLineShopCartSummary(items);
+  const priced = priceLineShopOrderItems(items);
+
+  assert.deepEqual(priced.map(({ item, unitPrice, subtotal }) => ({
+    variantId: item.variantId,
+    unitPrice,
+    subtotal,
+  })), [
+    { variantId: 'v1', unitPrice: 149, subtotal: 447 },
+    { variantId: 'v2', unitPrice: 68, subtotal: 136 },
+    { variantId: 'v3', unitPrice: 200, subtotal: 200 },
+  ]);
+  assert.equal(priced.reduce((sum, item) => sum + item.subtotal, 0), summary.subtotal);
+  assert.equal(summary.subtotal + summary.shippingFee, summary.total);
 });
 
 test('repeated taps on one weekly item count as five packs without duplicate rows', () => {
