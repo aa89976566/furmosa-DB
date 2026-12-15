@@ -51,17 +51,36 @@ export function purchaseInfo(product: {
     unitQty: number; unit: string; weightGrams: number | null; shopifySku: string | null }[];
 }, variantKey: string | null) {
   const vendor = product.vendor?.status === 'active' ? product.vendor : null;
-  const links = supplyLinks(product.notes, vendor?.notes);
+  const links = supplyLinks(product.notes, vendor?.notes, vendor?.name);
   const tier = product.priceTiers.find(t => t.id === variantKey && t.status === 'active');
   return {
     vendor: vendor?.name || '供應商待確認',
     url: links.direct,
     contact: links.contact === links.direct ? null : links.contact,
-    isLine: links.contactIsLine || (!links.contact && links.line),
+    isLine: links.contactIsLine || (!links.contact && links.byLine),
+    missingSource: !links.direct && !links.lineReady,
+    byLine: links.byLine,
+    lineReady: links.lineReady,
     cost: tier?.cost && tier.cost > 0 ? tier.cost : null,
     spec: tier ? [tier.variantName, tier.shopifySku,
       tier.weightGrams ? tier.weightGrams + ' g' : tier.unitQty + tier.unit].filter(Boolean).join(' · ') : '規格待核對',
   };
+}
+
+// Build the clipboard text on the server from product fields only.
+export function purchaseInquiry(mode: SupplyMode,
+  item: { productName: string; quantity: number; unit: string | null },
+  info: Pick<ReturnType<typeof purchaseInfo>, 'byLine' | 'lineReady' | 'spec'>,
+) {
+  if (mode === 'make' || !info.byLine || !info.lineReady) return null;
+  if (!item.productName.trim() || !Number.isSafeInteger(item.quantity) || item.quantity <= 0) return null;
+  return [
+    '您好，想詢問以下商品：',
+    '品名：' + item.productName.trim(),
+    info.spec === '規格待核對' ? '規格待核對，請協助確認。' : '規格：' + info.spec,
+    '數量：' + item.quantity + (item.unit?.trim() || ''),
+    '請問目前有貨嗎？最快何時可以出貨？謝謝！',
+  ].join('\n');
 }
 
 export function nextStage(previous: { id: string; newStatus: string } | undefined | null, revision: string, next: unknown, mode: SupplyMode = 'unknown') {

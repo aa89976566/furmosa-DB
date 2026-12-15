@@ -10,7 +10,7 @@ import { saveSupply } from './actions';
 
 export type SourceRow = {
   id: string; name: string; sku: string; codes: string; version: string; specs: string[]; draft: boolean;
-  vendor: string; consigned: boolean; mode: SupplyMode; fixed: boolean; hint: string;
+  pendingOrders: number | null; vendor: string; consigned: boolean; mode: SupplyMode; fixed: boolean; hint: string;
   links: ReturnType<typeof supplyLinks>; grams: boolean; balance: string | null;
   counts: { reserved: number; incoming: number; gap: number } | null;
 };
@@ -26,7 +26,7 @@ function SupplyEditor({ row, onClose }: { row: SourceRow; onClose: (saved: boole
       setError('');
       start(async () => {
         try {
-          const message = await saveSupply(row.id, row.version, mode, String(data.get('link')), String(data.get('hint')));
+          const message = await saveSupply(row.id, row.version, mode, String(data.get('link')), String(data.get('hint')), String(data.get('channel')));
           if (message) setError(message);
           else onClose(true);
         } catch { setError('無法確認儲存結果，請重新整理後再核對。'); }
@@ -38,12 +38,19 @@ function SupplyEditor({ row, onClose }: { row: SourceRow; onClose: (saved: boole
         {modes.map(m => <option key={m} value={m}>{modeLabel[m]}</option>)}
       </select>
     </label>
-    <label className="min-w-0 font-semibold sm:col-span-2">商品訂購網址或 LINE 連結
+    <label className="min-w-0 font-semibold">叫貨管道
+      <select aria-label="叫貨管道" name="channel" defaultValue={row.links.channel} className="mt-1 h-11 w-full rounded-lg border bg-card px-2 text-base">
+        <option value="auto">沿用商品或供應商紀錄</option>
+        <option value="line">LINE 叫貨</option>
+        <option value="web">網頁訂購</option>
+      </select>
+    </label>
+    <label className="min-w-0 font-semibold">商品訂購網址或 LINE 連結
       <Input name="link" className="mt-1 h-11 text-base font-normal" type="url" maxLength={2048}
         defaultValue={row.links.direct ?? (row.links.line && row.links.contactIsLine ? row.links.contact ?? '' : '')}
         placeholder="https://…　留空保留原連結" />
     </label>
-    <p className="text-muted-foreground sm:col-span-3">{row.fixed ? '已有現做規則，供貨方式固定。' : instructions[mode]} 更改方式會套用到此商品所有規格，庫存數量與結算設定維持原值。</p>
+    <p className="text-muted-foreground sm:col-span-3">{row.fixed ? '已有現做規則，供貨方式固定。' : instructions[mode]} LINE 叫貨可保留商品頁作參考。設定套用到全部規格，不變更庫存及結算。</p>
     <label className="min-w-0 font-semibold sm:col-span-3">訂貨提醒
       <Input name="hint" maxLength={120} className="mt-1 h-11 text-base font-normal" defaultValue={row.hint}
         placeholder="例如：選 80 抽單包，先問交期。請勿填入密碼或客戶個資。" />
@@ -57,24 +64,26 @@ function SupplyEditor({ row, onClose }: { row: SourceRow; onClose: (saved: boole
   </form>;
 }
 
-const filters = { all: '全部', ...modeLabel, consigned: '供應商寄賣', missing: '缺訂貨資訊' };
+const filters = { all: '全部', ...modeLabel, line: 'LINE 叫貨', consigned: '供應商寄賣', missing: '缺訂貨資訊' };
 type Filter = keyof typeof filters;
 function matches(row: SourceRow, filter: Filter) {
   if (filter === 'all') return true;
   if (filter === 'consigned') return row.consigned;
-  if (filter === 'missing') return row.mode !== 'make' && !row.links.direct && !row.links.contact;
+  if (filter === 'line') return row.mode !== 'make' && row.links.byLine;
+  if (filter === 'missing') return row.mode !== 'make' && row.links.missing;
   return row.mode === filter;
 }
 
 function SourceCard({ row, editable, onSaved }: { row: SourceRow; editable: boolean; onSaved: () => void }) {
   const [editing, setEditing] = useState(false);
-  const { direct, contact, contactIsLine, line } = row.links;
+  const { direct, contact, contactIsLine, byLine, lineReady } = row.links;
   const stock = row.mode === 'stock';
   const needStock = stock || row.mode === 'unknown';
   const query = encodeURIComponent(row.sku);
   return <li className="min-w-0 p-4 text-sm sm:p-5">
     <div className="grid gap-3 [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)_minmax(0,1fr)] lg:gap-6">
       <div className="min-w-0 space-y-1.5">
+        {Boolean(row.pendingOrders) && <span className="inline-block rounded-md bg-[#ffcf19] px-2 py-1 text-xs font-bold text-black">{row.pendingOrders} 單待備貨</span>}
         <h3 className="text-base font-bold">{row.name}{row.draft && <span className="ml-2 text-xs text-muted-foreground">草稿</span>}</h3>
         <p className="text-xs text-muted-foreground">{row.codes}</p>
         <div className="flex flex-wrap items-center gap-2">
@@ -89,6 +98,9 @@ function SourceCard({ row, editable, onSaved }: { row: SourceRow; editable: bool
       <div className="space-y-1.5">
         <span className={'inline-block rounded-md px-2 py-1 font-bold ' + (row.mode === 'unknown' ? 'bg-muted' : 'bg-amber-100 text-black')}>{modeLabel[row.mode]}</span>
         <p>{instructions[row.mode]}</p>
+        {row.mode !== 'make' && byLine && lineReady && <p className="font-semibold">
+          LINE 叫貨{contactIsLine ? '' : ' · 在 LINE 搜尋「' + row.vendor + '」'}
+        </p>}
         {(needStock || row.balance) && <Link className="block py-1 underline underline-offset-2" href={'/inventory?q=' + query} prefetch={false}>{row.balance ?? '尚無主倉紀錄，查庫存'}</Link>}
         {row.counts ? <p>待出貨 {row.counts.reserved}g · 待收 {row.counts.incoming}g<br />
           <strong>到貨後預估仍缺 {row.counts.gap}g</strong></p>
@@ -96,9 +108,10 @@ function SourceCard({ row, editable, onSaved }: { row: SourceRow; editable: bool
         {row.hint && <p className="border-l-4 border-[#ffcf19] pl-2 font-semibold">{row.hint}</p>}
       </div>
       <div className="flex flex-wrap content-start items-center gap-2 lg:justify-end">
-        {direct && <Button asChild className="min-h-11"><a href={direct} target="_blank" rel="noopener noreferrer">開啟訂購頁<ArrowUpRight size={16} aria-hidden /></a></Button>}
+        {Boolean(row.pendingOrders) && <Button asChild className="min-h-11"><Link prefetch={false} href={'/inventory/supply?tab=orders&product=' + encodeURIComponent(row.id)}>查看待備貨訂單</Link></Button>}
+        {direct && <Button asChild variant={byLine || row.pendingOrders ? 'outline' : 'default'} className="min-h-11"><a href={direct} target="_blank" rel="noopener noreferrer">{byLine ? '商品參考頁' : '開啟訂購頁'}<ArrowUpRight size={16} aria-hidden /></a></Button>}
         {contact && contact !== direct && <Button asChild className="min-h-11" variant="outline"><a href={contact} target="_blank" rel="noopener noreferrer">{contactIsLine ? 'LINE 聯絡廠商' : '供應商連結'}<ArrowUpRight size={16} aria-hidden /></a></Button>}
-        {matches(row, 'missing') && <span className="rounded-md bg-amber-50 px-2 py-1 text-amber-950">{line || contactIsLine ? 'LINE 聯絡方式待補' : '訂貨資訊待補'}</span>}
+        {matches(row, 'missing') && <span className="rounded-md bg-amber-50 px-2 py-1 text-amber-950">{byLine ? 'LINE 叫貨對象待補' : '訂貨資訊待補'}</span>}
         {row.fixed && <Button asChild variant="outline" className="min-h-11"><Link href="/dashboard?view=operations#production-demand">查看製作需求</Link></Button>}
         {editable && row.grams && !row.draft && (stock || row.mode === 'order') && <Button asChild variant="outline" className="min-h-11"><Link prefetch={false} href={'/inventory/purchase-orders/new?productId=' + row.id}>新增採購單</Link></Button>}
         {editable && !editing && <Button type="button" variant="outline" className="min-h-11" onClick={() => setEditing(true)}>設定貨源</Button>}
@@ -108,13 +121,17 @@ function SourceCard({ row, editable, onSaved }: { row: SourceRow; editable: bool
   </li>;
 }
 
-export function SourceList({ rows, editable, single }: { rows: SourceRow[]; editable: boolean; single: boolean }) {
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
+export function SourceList({ rows, editable, single, focus, initialQuery = '' }: { rows: SourceRow[]; editable: boolean; single: boolean; focus?: string; initialQuery?: string }) {
+  const [query, setQuery] = useState(initialQuery);
+  const [filter, setFilter] = useState<Filter>(focus === 'line' ? 'line' : 'all');
+  const [pendingOnly, setPendingOnly] = useState(focus === 'pending');
+  const priorityAvailable = rows.every(row => row.pendingOrders !== null);
   const [limit, setLimit] = useState(24);
   const [saved, setSaved] = useState('');
   const needle = query.trim().toLowerCase();
-  const found = needle ? rows.filter(row => [row.name, row.vendor, row.codes, ...row.specs].some(value => value.toLowerCase().includes(needle))) : rows;
+  const searched = needle ? rows.filter(row => [row.name, row.vendor, row.codes, ...row.specs].some(value => value.toLowerCase().includes(needle))) : rows;
+  const waiting = searched.filter(row => (row.pendingOrders ?? 0) > 0);
+  const found = pendingOnly && priorityAvailable ? waiting : searched;
   const visible = found.filter(row => matches(row, filter));
   return <section aria-label="商品貨源" className="rounded-2xl border bg-card">
     {single ? <Link className="block border-b p-4 text-sm font-semibold underline" href="/inventory/supply">← 查全部商品</Link>
@@ -127,6 +144,11 @@ export function SourceList({ rows, editable, single }: { rows: SourceRow[]; edit
           </label>
           <span aria-live="polite" className="text-sm tabular-nums">{visible.length} 項</span>
         </div>
+        {priorityAvailable ? <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm font-bold">
+          <input className="size-5 accent-[#245744]" type="checkbox" checked={pendingOnly}
+            onChange={event => { setPendingOnly(event.target.checked); setLimit(24); setSaved(''); }} />
+          只看待備貨商品（{waiting.length}）
+        </label> : <p role="status" className="text-sm">暫時無法核對待備貨數量，目前顯示完整商品目錄。</p>}
         <div className="flex flex-wrap gap-1.5">
           {(Object.keys(filters) as Filter[]).map(key => <button key={key} type="button" aria-pressed={key === filter}
             onClick={() => { setFilter(key); setLimit(24); setSaved(''); }}
@@ -140,7 +162,7 @@ export function SourceList({ rows, editable, single }: { rows: SourceRow[]; edit
     <ul className="divide-y">
       {visible.slice(0, limit).map(row => <SourceCard key={row.id + row.version} row={row} editable={editable} onSaved={() => setSaved(row.name)} />)}
     </ul>
-    {!visible.length && <p role="status" className="p-6 text-center">{single ? '查無可設定貨源的商品，請確認是否停用或為特殊商品。' : '沒有符合的商品，請調整關鍵字或篩選。'}</p>}
+    {!visible.length && <p role="status" className="p-6 text-center">{single ? '查無可設定貨源的商品，請確認是否停用或為特殊商品。' : pendingOnly && priorityAvailable && !needle && !waiting.length ? '目前沒有已付款、已審核且仍待備貨的一般商品。' : '沒有符合的商品，請調整關鍵字或篩選。'}</p>}
     {limit < visible.length && <div className="border-t p-4 text-center"><Button type="button" variant="outline" onClick={() => setLimit(limit + 24)}>再看 {Math.min(24, visible.length - limit)} 項</Button></div>}
   </section>;
 }

@@ -5,8 +5,8 @@ import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { supplyNotes } from '@/lib/inventory/supply';
 
-export async function saveSupply(id: string, version: string, mode: string, link: string, hint: string) {
-  if (![id, version, mode, link, hint].every(value => typeof value === 'string')) return '請確認輸入資料';
+export async function saveSupply(id: string, version: string, mode: string, link: string, hint: string, channel: string) {
+  if (![id, version, mode, link, hint, channel].every(value => typeof value === 'string')) return '請確認輸入資料';
   const session = await getCurrentUser();
   if (!session?.userId) return '請重新登入 HQ';
   const result = await prisma.$transaction(async tx => {
@@ -20,7 +20,7 @@ export async function saveSupply(id: string, version: string, mode: string, link
     if (!product || product.updatedAt.toISOString() !== version) return retry;
     let notes: string;
     try {
-      notes = supplyNotes(product.sku, product.notes, mode, link, hint);
+      notes = supplyNotes(product.sku, product.notes, mode, link, hint, channel);
     } catch (error) {
       return error instanceof Error ? error.message : '請確認供貨方式與網址';
     }

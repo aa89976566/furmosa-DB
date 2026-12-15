@@ -249,20 +249,27 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     expect((await db.shipment.findUniqueOrThrow({ where: { id: shipments[0].id } })).status).toBe('pending');
   }
   if (entry === 'manual-inbox') {
-    await page.goto('/inventory/supply');
+    await page.goto('/inventory/supply?focus=pending');
     const card = page.getByRole('region', { name: '商品貨源' });
     await card.getByRole('searchbox', { name: '搜尋商品貨源' }).fill(suffix);
     await expect(card.locator('li')).toHaveCount(1);
+    await expect(card.getByRole('checkbox', { name: /只看待備貨商品/ })).toBeChecked();
+    await expect(card.getByText('1 單待備貨', {exact:true})).toBeVisible();
     await card.getByRole('button', { name: '設定貨源' }).click();
+    await card.getByLabel('叫貨管道', { exact: true }).selectOption('line');
     await card.getByLabel('供貨方式', { exact: true }).selectOption('direct');
     await card.getByLabel('商品訂購網址或 LINE 連結').fill('https://lin.ee/test');
     await card.getByLabel('訂貨提醒').fill('先確認可寄日期');
     await card.getByRole('button', { name: '儲存設定' }).click();
     await expect(card).toContainText('已儲存');
     await expect(card.getByRole('link', { name: /LINE 聯絡廠商/ })).toHaveAttribute('href', 'https://lin.ee/test');
-    await page.goto('/inventory/supply?tab=orders');
+    await card.getByRole('button', { name: /^LINE 叫貨/ }).click();
+    await card.getByRole('link', { name: '查看待備貨訂單' }).click();
+    await expect(page.getByRole('link', { name: '查看全部備貨訂單' })).toBeVisible();
     const line = page.getByRole('main').locator('li').filter({ hasText: suffix });
     await expect(line).toContainText('先確認可寄日期');
+    await expect(line).not.toContainText('缺商品直連');
+    await expect(line.getByRole('button', { name: '複製叫貨內容' })).toBeEnabled();
     await expect(line).toContainText('廠商直寄');
     await expect(line.getByRole('button', { name: '標記待採購' })).toHaveCount(0);
     await line.getByRole('button', { name: '標記已通知廠商' }).click();
@@ -275,6 +282,11 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     })).map(row => row.newStatus)).toEqual(['notified', 'dispatched']);
     expect((await db.shipment.findUniqueOrThrow({ where: { id: shipments[0].id } })).status).toBe('pending');
     expect(await db.inventoryBalance.count({ where: { productId: product.id } })).toBe(0);
+    await page.goto('/inventory/supply?focus=pending&q=' + encodeURIComponent(suffix));
+    await expect(card.getByRole('searchbox', { name: '搜尋商品貨源' })).toHaveValue(suffix);
+    await expect(card.locator('li')).toHaveCount(0);
+    await card.getByRole('checkbox', { name: /只看待備貨商品/ }).uncheck();
+    await expect(card.locator('li')).toHaveCount(1);
   }
   if (entry === 'paid-inbox') {
     test.setTimeout(150_000);

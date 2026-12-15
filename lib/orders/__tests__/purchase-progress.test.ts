@@ -1,6 +1,7 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import { lineKey, nextStage, progress, purchaseAccess, purchaseInfo, stage } from '../purchase-progress';
+import { createRequire } from 'node:module';
+import { lineKey, nextStage, progress, purchaseAccess, purchaseInfo, purchaseInquiry, stage } from '../purchase-progress';
 
 const vendor = { name: '供應商', status: 'active', notes: '貨源：https://example.org/catalog' };
 const tier = { id: 'A', variantName: '十支', shopifySku: 'DUCK-10', status: 'active', cost: 250, unit: '隻', unitQty: 10, weightGrams: null };
@@ -15,6 +16,7 @@ it('does not silently treat vendor contacts as product links', () => {
   const info = purchaseInfo({ ...product, notes: '貨源：javascript:bad' }, 'A');
   assert.equal(info.url, null);
   assert.equal(info.contact, 'https://example.org/catalog');
+  assert.equal(info.missingSource, true);
 });
 it('legacy lines without tier and archived tiers never inherit costs', () => {
   assert.equal(purchaseInfo(product, null).cost, null);
@@ -94,4 +96,118 @@ it('reopens incompatible history for review without silently moving to a new wor
   assert.equal(nextStage(old, '1', 'notified', 'direct'), undefined);
   assert.equal(nextStage(old, '1', 'check', 'direct'), 'check');
   assert.equal(nextStage({ id: '2', newStatus: 'notified' }, '2', 'made', 'make'), undefined);
+});
+
+const inquiryItem = {
+  productName: '柳葉魚凍乾', quantity: 2, unit: '包', notes: '內部資料',
+  orderId: 'private-id', orderNumber: '#987654', customerName: '範例顧客',
+};
+
+it('allows named LINE suppliers without a link and copies only item, exact spec and quantity', () => {
+  const fishTier = { ...tier, variantName: '小包裝', shopifySku: 'FISH-40', weightGrams: 40 };
+  const info = purchaseInfo({ ...product, notes: '貨源：LINE\n[HQ訂貨提醒] 機密備註', priceTiers: [fishTier] }, 'A');
+  assert.equal(info.byLine, true);
+  assert.equal(info.lineReady, true);
+  assert.equal(info.isLine, false, 'a vendor webpage is not a LINE contact');
+  assert.equal(info.url, null);
+  assert.equal(purchaseInquiry('order', inquiryItem, info), [
+    '您好，想詢問以下商品：',
+    '品名：柳葉魚凍乾',
+    '規格：小包裝 · FISH-40 · 40 g',
+    '數量：2包',
+    '請問目前有貨嗎？最快何時可以出貨？謝謝！',
+  ].join('\n'));
+});
+
+it('requires a confirmed LINE channel and destination, excludes made-to-order goods and never guesses a tier', () => {
+  const textOnly = { ...product, notes: '貨源：LINE' };
+  for (const inactive of [null, { ...vendor, status: 'inactive' }]) {
+    const info = purchaseInfo({ ...textOnly, vendor: inactive }, 'A');
+    assert.equal(info.byLine, true);
+    assert.equal(info.lineReady, false);
+    assert.equal(purchaseInquiry('direct', inquiryItem, info), null);
+  }
+  assert.equal(purchaseInquiry('order', inquiryItem, purchaseInfo(product, 'A')), null);
+  const line = purchaseInfo({ ...product, notes: '貨源：https://lin.ee/sample', vendor: null }, null);
+  assert.equal(purchaseInquiry('make', inquiryItem, line), null);
+  assert.equal(purchaseInquiry('stock', { ...inquiryItem, quantity: 0 }, line), null);
+  const inquiry = purchaseInquiry('direct', { ...inquiryItem, unit: null }, line);
+  assert.ok(inquiry);
+  assert.match(inquiry, /規格待核對/);
+  assert.match(inquiry, /數量：2\n/);
+  assert.doesNotMatch(inquiry, /DUCK-10|十支|lin\.ee/);
+});
+
+it('respects a LINE supplier even with an item page and honors a product web override', () => {
+  const source = { ...product, vendor: { ...vendor, name: 'Nibo' } };
+  const info = purchaseInfo(source, 'A');
+  assert.equal(info.url, 'https://example.org/item');
+  assert.equal(info.isLine, false);
+  assert.ok(purchaseInquiry('stock', inquiryItem, info));
+  const web = purchaseInfo({ ...source, notes: '[HQ叫貨] web\n' + source.notes }, 'A');
+  assert.equal(purchaseInquiry('order', inquiryItem, web), null);
+});
+
+it('copies only on demand and shows a selectable fallback if clipboard access is denied', async () => {
+  const load = createRequire(import.meta.url);
+  const { JSDOM } = load('jsdom');
+  const dom = new JSDOM('<div id="root"></div>');
+  const React = load('react');
+  const globals = { React, IS_REACT_ACT_ENVIRONMENT: true, window: dom.window,
+    document: dom.window.document, navigator: dom.window.navigator };
+  const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  const copied: string[] = [];
+  let denied = true;
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value: string) => {
+    if (denied) throw new Error('denied');
+    copied.push(value);
+  } } });
+  const { CopyPurchase } = load('../../../components/orders/copy-purchase');
+  const root = load('react-dom/client').createRoot(document.getElementById('root'));
+  const text = '品名：測試商品\n數量：2包';
+  try {
+    await React.act(async () => root.render(React.createElement(CopyPurchase, { text })));
+    const button = document.querySelector('button')!;
+    assert.equal(button.textContent, '複製叫貨內容');
+    assert.equal(button.type, 'button');
+    assert.deepEqual(copied, []);
+    await React.act(async () => button.click());
+    const field = document.querySelector('textarea')!;
+    assert.equal(field.readOnly, true);
+    assert.equal(field.value, text);
+    field.focus();
+    assert.equal(field.selectionEnd - field.selectionStart, text.length);
+    denied = false;
+    await React.act(async () => button.click());
+    assert.deepEqual(copied, [text]);
+    assert.equal(document.querySelector('textarea'), null);
+    assert.match(document.querySelector('[role="status"]')!.textContent!, /已複製/);
+  } finally {
+    await React.act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+it('accepts LINE ordering without inventing a URL or overriding product links', () => {
+  const supplier = { ...vendor, notes: '備註\n貨源：LINE' };
+  const item = { ...product, vendor: supplier, notes: null };
+  const info = purchaseInfo(item, 'A');
+  assert.equal(info.isLine, true);
+  assert.equal(info.missingSource, false);
+  assert.equal(info.contact, null);
+  assert.equal(info.url, null);
+  assert.equal(purchaseInfo({ ...product, vendor: supplier }, 'A').isLine, false);
+  assert.equal(purchaseInfo({ ...item, vendor: { ...supplier, status: 'inactive' } }, 'A').missingSource, true);
+});
+
+it('keeps a supplier LINE contact when a product specifies LINE', () => {
+  const info = purchaseInfo({ ...product, notes: '貨源：LINE',
+    vendor: { ...vendor, notes: '貨源：https://lin.ee/example' } }, 'A');
+  assert.equal(info.contact, 'https://lin.ee/example');
+  assert.equal(info.missingSource, false);
 });

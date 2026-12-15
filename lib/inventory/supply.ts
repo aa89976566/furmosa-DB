@@ -34,25 +34,40 @@ export function supplyHint(notes?: string | null) {
   return (notes ?? '').split(/\r?\n/).find(line => hintLine.test(line))?.match(hintLine)?.[1]?.slice(0, 120) ?? '';
 }
 
-// The product link and the vendor's general contact are independent.
-export function supplyLinks(notes?: string | null, vendorNotes?: string | null) {
+// A channel is independent from physical stock and shipping responsibility.
+const confirmedLineVendors = new Set(['qiqi', 'qiqi天然寵食', '寵物村', 'nibo']);
+const channelLine = /^\[HQ叫貨\] (line|web)$/;
+const recordedLine = /^[ \t]*(?:貨源|採購方式|叫貨方式|訂貨方式|採購管道|叫貨管道)[：:][ \t]*LINE(?:$|[（( \t]|叫貨|訂購|下單)/im;
+export type SupplyChannel = 'auto' | 'line' | 'web';
+
+export function supplyLinks(notes?: string | null, vendorNotes?: string | null, vendorName?: string | null) {
   const product = purchaseSource(notes);
   const vendor = purchaseSource(vendorNotes);
+  const name = vendorName?.trim() ?? '';
+  const channel = ((notes ?? '').split(/\r?\n/).find(l => channelLine.test(l))?.match(channelLine)?.[1] ?? 'auto') as SupplyChannel;
+  const direct = product.isLine ? null : product.url;
+  const contact = product.isLine && product.url ? product.url : vendor.url;
+  const contactIsLine = Boolean(contact && (product.isLine && product.url || vendor.isLine));
+  const byLine = channel === 'line' || (channel !== 'web' && (
+    product.isLine || recordedLine.test(notes ?? '') || confirmedLineVendors.has(name.toLowerCase())
+      || (!direct && (vendor.isLine || recordedLine.test(vendorNotes ?? '')))
+  ));
+  const lineReady = byLine && Boolean(name || contactIsLine);
   return {
-    direct: product.isLine ? null : product.url,
-    line: product.isLine,
-    contact: product.isLine && product.url ? product.url : vendor.url,
-    contactIsLine: product.isLine && product.url ? true : vendor.isLine,
+    direct, contact, contactIsLine, line: product.isLine, channel, byLine, lineReady,
+    missing: byLine ? !lineReady : channel === 'web' ? !direct : !direct && !contact,
   };
 }
 
-export function supplyNotes(sku: string, original: string | null, mode: string, url: string, hint: string) {
+export function supplyNotes(sku: string, original: string | null, mode: string, url: string, hint: string, channel?: string) {
+  if (channel !== undefined && !['auto', 'line', 'web'].includes(channel)) throw new Error('請確認叫貨管道');
   if (!modes.some(value => mode === value)) throw new Error('請選擇供貨方式');
   if (isMadeToOrderHqProduct(sku) && mode !== 'make') throw new Error('已有現做規則，請維持接單製作');
   const memo = hint.trim();
   if (memo.length > 120 || /[\u0000-\u001f\u007f\u2028\u2029]/.test(memo)) throw new Error('提醒限一行，最多 120 字');
-  const parts = (original ?? '').split(/\r?\n/).filter(line => !modeLine.test(line) && !hintLine.test(line));
+  const parts = (original ?? '').split(/\r?\n/).filter(line => !modeLine.test(line) && !hintLine.test(line) && (channel === undefined || !channelLine.test(line)));
   if (parts.some(line => line.startsWith('[HQ供貨]'))) throw new Error('原有供貨設定需先核對');
+  if (channel !== undefined && parts.some(line => line.startsWith('[HQ叫貨]'))) throw new Error('原有叫貨管道需先核對');
   let body = parts.join('\n');
   const link = url.trim();
   if (link) {
@@ -63,7 +78,8 @@ export function supplyNotes(sku: string, original: string | null, mode: string, 
       body = ['貨源連結：' + source.url, body.replace(purchaseSourceLinkLine, '').trim()].filter(Boolean).join('\n');
     }
   }
-  return [mode === 'unknown' ? '' : '[HQ供貨] ' + mode, memo ? '[HQ訂貨提醒] ' + memo : '', body].filter(Boolean).join('\n');
+  if (channel === 'web' && !supplyLinks(body).direct) throw new Error('網頁訂購需填商品訂購網址，不能只填 LINE');
+  return [channel && channel !== 'auto' ? '[HQ叫貨] ' + channel : '', mode === 'unknown' ? '' : '[HQ供貨] ' + mode, memo ? '[HQ訂貨提醒] ' + memo : '', body].filter(Boolean).join('\n');
 }
 
 export function stockGapGrams(onHand: number, reserved: number, incoming: number, verified: boolean) {

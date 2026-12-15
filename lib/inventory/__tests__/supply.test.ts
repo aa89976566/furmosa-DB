@@ -53,3 +53,46 @@ test('可信同單位需求才估算缺口，待收量不再重複採購', () =>
   assert.equal(stockGapGrams(-2, 500, 300, true), null);
   assert.equal(stockGapGrams(200, 500, NaN, true), null);
 });
+
+test('核實的 LINE 供應商依完整名稱比對，既有商品網址保留為參考，不變更備貨方式', () => {
+  for (const name of ['QiQi天然寵食', ' QIQI ', '寵物村', 'Nibo']) {
+    const notes = '貨源連結：https://example.org/ref';
+    const links = supplyLinks(notes, null, name);
+    assert.equal(links.byLine, true);
+    assert.equal(links.lineReady, true);
+    assert.equal(links.missing, false);
+    assert.equal(links.direct, 'https://example.org/ref');
+    assert.equal(links.contact, null);
+    assert.equal(supplyMode('X', notes), 'unknown');
+  }
+  assert.equal(supplyLinks(null, null, 'Nibo 代理').byLine, false);
+  assert.equal(supplyLinks(null, null, 'QiQi天然寵食少量分裝').byLine, false);
+  assert.equal(supplyLinks(null, null, null).missing, true);
+});
+
+test('LINE 文字不需要網址，但缺乏叫貨對象時持續提醒', () => {
+  const missing = supplyLinks('貨源：LINE', '貨源：https://example.org/shop');
+  assert.equal(missing.byLine, true);
+  assert.equal(missing.contactIsLine, false);
+  assert.equal(missing.missing, true);
+  const recorded = supplyLinks(null, '採購管道：LINE 叫貨', '同意的供應商');
+  assert.equal(recorded.lineReady, true);
+  assert.equal(recorded.missing, false);
+  assert.equal(supplyLinks('貨源：LINE', '貨源：https://line.me/R/ti/p/demo').lineReady, true);
+  assert.equal(supplyLinks('貨源：https://example.org/product', '貨源：https://lin.ee/channel').byLine, false);
+});
+
+test('每件商品可以個別更改叫貨管道，不覆寫提醒、商品參考頁或出貨設定', () => {
+  const note = '貨源：https://example.org/item\n原有備註';
+  const link = supplyNotes('X', note, 'direct', '', '先核對', 'line');
+  assert.equal(supplyLinks(link, null, '供應商').byLine, true);
+  assert.equal(supplyLinks(link).missing, true);
+  const web = supplyNotes('X', link, 'direct', '', '先核對', 'web');
+  assert.equal(supplyMode('X', web), 'direct');
+  assert.equal(supplyLinks(web, null, 'Nibo').byLine, false);
+  assert.equal(supplyLinks(web).direct, 'https://example.org/item');
+  assert.equal(supplyHint(web), '先核對');
+  assert.equal(supplyNotes('X', web, 'unknown', '', '', 'auto'), note);
+  assert.throws(() => supplyNotes('X', null, 'order', 'https://lin.ee/sample', '', 'web'));
+  assert.throws(() => supplyNotes('X', null, 'order', '', '', 'invalid'));
+});

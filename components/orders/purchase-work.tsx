@@ -4,22 +4,11 @@ import { revalidatePath } from 'next/cache';
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { getCurrentUser } from '@/lib/auth';
-import { operationalOrderWhere } from '@/lib/orders/test-visibility';
-import { stage, nextStage, lineKey, purchaseInfo, purchaseAccess, progress } from '@/lib/orders/purchase-progress';
+import { entityType, eligible, pending, newest } from '@/lib/inventory/supply-priority';
+import { stage, nextStage, lineKey, purchaseInfo, purchaseInquiry, purchaseAccess, progress } from '@/lib/orders/purchase-progress';
 import { modeLabel, supplyHint, supplyMode, type SupplyMode } from '@/lib/inventory/supply';
 import { PurchaseButtons } from './purchase-buttons';
-
-const entityType = 'hq_purchase_progress';
-const eligible: Prisma.OrderWhereInput = {
-  ...operationalOrderWhere, archivedAt: null, deletedAt: null,
-  externalStore: { not: null }, externalOrderId: { not: null },
-  status: { notIn: ['cancelled', 'completed', 'shipped'] },
-  paymentStatus: 'paid', omsStatus: 'FULFILLMENT_PENDING',
-};
-const pending: Prisma.ShipmentItemWhereInput = {
-  shipment: { status: 'pending', order: { is: eligible } },
-};
-const newest = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies Prisma.StatusAuditLogOrderByWithRelationInput[];
+import { CopyPurchase } from './copy-purchase';
 
 async function actor(db: Pick<Prisma.TransactionClient, 'user'>, userId?: string) {
   if (!userId) return null;
@@ -64,8 +53,8 @@ async function change(itemId: string, key: string, expectedMode: SupplyMode, rev
   return saved;
 }
 
-export async function PurchaseWork({ orderIds, today = false, standalone = false }: {
-  orderIds?: string[]; today?: boolean; standalone?: boolean;
+export async function PurchaseWork({ orderIds, productId, today = false, standalone = false }: {
+  orderIds?: string[]; productId?: string; today?: boolean; standalone?: boolean;
 }) {
   const empty = standalone
     ? <p role="status" className="rounded-xl border bg-card p-5 text-sm">目前沒有待處理的已付款 Shopify 備貨項目。</p>
@@ -82,7 +71,7 @@ export async function PurchaseWork({ orderIds, today = false, standalone = false
       查訂貨方式及登記備貨進度
     </Link>;
     const items = await prisma.shipmentItem.findMany({
-      where: { shipment: { status: 'pending', order: { is: {
+      where: { productId, shipment: { status: 'pending', order: { is: {
         ...eligible, ...(orderIds ? { id: { in: orderIds } } : {}),
       } } } },
       orderBy: [{ shipment: { createdAt: 'asc' } }, { id: 'asc' }],
@@ -110,10 +99,11 @@ export async function PurchaseWork({ orderIds, today = false, standalone = false
       if (today && !standalone && initial.closed) return [];
       const info = purchaseInfo(item.product, item.variantKey);
       const hint = supplyHint(item.product.notes);
-      const needsUrl = !info.url && (mode === 'unknown' || mode === 'order' || (mode === 'stock' && state === 'needed'));
-      return [{ item, order, key, mode, initial, info, hint, needsUrl }];
+      const needsUrl = !info.byLine && info.missingSource && (mode === 'unknown' || mode === 'order' || (mode === 'stock' && state === 'needed'));
+      const inquiry = initial.closed || initial.changed ? null : purchaseInquiry(mode, item, info);
+      return [{ item, order, key, mode, initial, info, hint, needsUrl, inquiry }];
     });
-    const missing = today && admin ? await prisma.order.findMany({
+    const missing = today && admin && !productId ? await prisma.order.findMany({
       where: { ...eligible, omsStatus: { in: ['NEW', 'REVIEW'] },
         omsIssueFlags: { array_contains: [{ code: 'PRODUCT_UNMAPPED' }] } },
       select: { id: true, externalOrderName: true, orderNumber: true },
@@ -121,9 +111,9 @@ export async function PurchaseWork({ orderIds, today = false, standalone = false
     if (!lines.length && !missing.length) return empty;
     const open = lines.filter(l => !l.initial.closed);
     const done = standalone ? lines.filter(l => l.initial.closed) : [];
-    const title = <>待處理 {open.length} 項 · 缺商品直連 {open.filter(l => l.needsUrl).length} 項{missing.length ? ' · 待核對商品 ' + missing.length + ' 單' : ''}</>;
+    const title = <>待處理 {open.length} 項 · LINE 叫貨 {open.filter(l => l.mode !== 'make' && l.info.lineReady).length} 項 · 缺商品直連 {open.filter(l => l.needsUrl).length} 項{missing.length ? ' · 待核對商品 ' + missing.length + ' 單' : ''}</>;
     const renderLines = (rows: typeof lines) =>
-      <ul className="mt-2 divide-y">{rows.map(({ item, order, key, mode, initial, info, hint, needsUrl }) =>
+      <ul className="mt-2 divide-y">{rows.map(({ item, order, key, mode, initial, info, hint, needsUrl, inquiry }) =>
         <li key={key} className="space-y-2 py-4 text-sm [overflow-wrap:anywhere]">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-lg bg-amber-100 px-2 py-1 font-semibold text-black">{modeLabel[mode]}</span>
@@ -131,16 +121,18 @@ export async function PurchaseWork({ orderIds, today = false, standalone = false
             {admin ? <Link className="underline" href={'/orders/' + order.id}>{order.externalOrderName || order.orderNumber}</Link>
               : <span className="text-muted-foreground">{order.externalOrderName || order.orderNumber}</span>}
           </div>
-          <p>{info.spec}{mode !== 'make' && <> · {info.vendor}</>}{admin && <> · {info.cost === null ? '成本待確認' : '每規格成本 NT$' + info.cost}</>}</p>
+          <p>{info.spec}{mode !== 'make' && <> · {info.vendor}
+            {info.byLine && <> · <strong>{info.lineReady ? 'LINE 叫貨' : 'LINE 叫貨對象待補'}</strong></>}
+          </>}{admin && <> · {info.cost === null ? '成本待確認' : '每規格成本 NT$' + info.cost}</>}</p>
           {hint && <p className="whitespace-pre-line text-muted-foreground">備貨提醒　{hint}</p>}
           <div className="flex flex-wrap items-center gap-3">
-            {info.url && <a href={info.url} target="_blank" rel="noopener noreferrer" className="underline">商品訂購連結 ↗</a>}
+            {info.url && <a href={info.url} target="_blank" rel="noopener noreferrer" className="underline">{info.byLine ? '商品參考頁' : '商品訂購連結'} ↗</a>}
             {needsUrl && <strong className="text-amber-800">缺商品直連</strong>}
             {info.contact && <a className="underline" href={info.contact} target="_blank" rel="noopener noreferrer">
               {info.isLine ? 'LINE 聯絡廠商' : '供應商連結'} ↗
             </a>}
-            {!info.contact && info.isLine && <span>LINE 聯絡方式待補</span>}
-            {mode === 'direct' && !info.contact && !info.url && !info.isLine && <span>廠商聯絡方式待補</span>}
+            {inquiry && <CopyPurchase key={inquiry} text={inquiry} />}
+            {mode === 'direct' && !info.contact && !info.url && !info.byLine && <span>廠商聯絡方式待補</span>}
             <Link prefetch={false} className="font-semibold underline" href={'/inventory/supply?product=' + encodeURIComponent(item.productId)}>查訂貨方式</Link>
             {admin && <Link className="underline" href={'/products/' + item.productId}>{needsUrl ? '補貨源' : '核對商品'}</Link>}
           </div>

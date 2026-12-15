@@ -46,7 +46,7 @@ export default async function HealthPage({
     version: p.updatedAt.toISOString(),
     vendor: p.vendor?.status === 'active' ? p.vendor.name : undefined,
     mode: p.productCategory === 'STANDARD' ? supplyMode(p.sku, p.notes) : null,
-    links: supplyLinks(p.notes, p.vendor?.status === 'active' ? p.vendor.notes : null),
+    links: supplyLinks(p.notes, p.vendor?.status === 'active' ? p.vendor.notes : null, p.vendor?.status === 'active' ? p.vendor.name : null),
     simple: p.productCategory === 'STANDARD' && !p.priceTiers.length,
     tiers: p.priceTiers.length
       ? p.priceTiers

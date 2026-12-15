@@ -8,27 +8,31 @@ import { canViewSupply, inventoryUnit } from '@/lib/inventory/workbench';
 import { isMadeToOrderHqProduct } from '@/lib/inventory/shipment-advisory';
 import { supplyMode, supplyHint, supplyLinks, stockGapGrams } from '@/lib/inventory/supply';
 import { incomingHqGrams } from '@/lib/inventory/dashboard-procurement';
+import { loadSupplyPriority } from '@/lib/inventory/supply-priority';
 import { loadOutstandingDemand } from '@/lib/inventory/load-outstanding-demand';
 import { SourceList, type SourceRow } from './source-list';
 
 export const dynamic = 'force-dynamic';
 
 async function productRows(product?: string): Promise<SourceRow[]> {
-  const products = await prisma.product.findMany({
-    where: { id: product, productCategory: 'STANDARD', status: { in: ['active', 'draft'] } },
-    orderBy: [{ name: 'asc' }, { id: 'asc' }],
-    select: {
-      id: true, name: true, sku: true, productId: true, sourceSku: true, notes: true, updatedAt: true,
-      unit: true, category: true, status: true, inventorySourceProductId: true,
-      vendor: { select: { name: true, notes: true, status: true, supplierConsignmentEnabled: true } },
-      priceTiers: { where: { status: 'active' }, select: {
-        variantName: true, sku: true, shopifySku: true, weightGrams: true, unit: true, unitQty: true,
-        inventoryPolicy: true, inventorySourceTierId: true, bundleComponents: { select: { componentProductId: true }, take: 1 },
-      } },
-      inventoryBalances: { where: { warehouse: { code: 'WH-MAIN' } },
-        select: { quantity: true, unit: true, lastCountedAt: true } },
-    },
-  });
+  const [priority, products] = await Promise.all([
+    loadSupplyPriority(prisma).catch(() => null),
+    prisma.product.findMany({
+      where: { id: product, productCategory: 'STANDARD', status: { in: ['active', 'draft'] } },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true, name: true, sku: true, productId: true, sourceSku: true, notes: true, updatedAt: true,
+        unit: true, category: true, status: true, inventorySourceProductId: true,
+        vendor: { select: { name: true, notes: true, status: true, supplierConsignmentEnabled: true } },
+        priceTiers: { where: { status: 'active' }, select: {
+          variantName: true, sku: true, shopifySku: true, weightGrams: true, unit: true, unitQty: true,
+          inventoryPolicy: true, inventorySourceTierId: true, bundleComponents: { select: { componentProductId: true }, take: 1 },
+        } },
+        inventoryBalances: { where: { warehouse: { code: 'WH-MAIN' } },
+          select: { quantity: true, unit: true, lastCountedAt: true } },
+      },
+    }),
+  ]);
   const comparable = products.filter(p => p.status === 'active' && supplyMode(p.sku, p.notes) === 'stock'
     && ['staple_food', 'treats', 'freeze_dried', 'health'].includes(p.category)
     && inventoryUnit(p.unit) === 'g' && inventoryUnit(p.inventoryBalances[0]?.unit) === 'g'
@@ -71,30 +75,33 @@ async function productRows(product?: string): Promise<SourceRow[]> {
       specs: p.priceTiers.map(t => [...new Set([t.variantName, t.sku, t.shopifySku,
         t.weightGrams ? t.weightGrams + 'g' : t.unitQty + t.unit].filter(Boolean))].join(' · ')),
       mode: supplyMode(p.sku, p.notes), fixed: isMadeToOrderHqProduct(p.sku),
-      links: supplyLinks(p.notes, vendor?.notes), hint: supplyHint(p.notes),
+      pendingOrders: priority ? priority.get(p.id) ?? 0 : null,
+      links: supplyLinks(p.notes, vendor?.notes, vendor?.name), hint: supplyHint(p.notes),
       balance: variant ? '依規格查庫存' : p.inventorySourceProductId ? '共用庫存，請核對'
         : balance ? '主倉帳面 ' + balance.quantity + ' ' + balance.unit + (balance.lastCountedAt ? '' : '（待盤點）') : null,
       counts: counts.get(p.id) ?? null, grams: p.unit === 'g',
     };
-  });
+  }).sort((a, b) => (b.pendingOrders ?? 0) - (a.pendingOrders ?? 0) || Number(a.draft) - Number(b.draft));
 }
 
-async function SourceDirectory({ product, editable }: { product?: string; editable: boolean }) {
+async function SourceDirectory({ product, editable, focus, q }: { product?: string; editable: boolean; focus: string; q: string }) {
   try {
     const rows = await productRows(product);
-    return <SourceList key={product ?? 'all'} rows={rows} editable={editable} single={Boolean(product)} />;
+    return <SourceList key={product ?? focus + ':' + q} initialQuery={q} focus={focus} rows={rows} editable={editable} single={Boolean(product)} />;
   } catch {
     return <p role="alert" className="rounded-xl border bg-card p-5">目前無法讀取貨源，請重新整理。已有訂單可切到「訂單備貨」核對。</p>;
   }
 }
 
-export default async function SupplyPage({ searchParams }: { searchParams: Promise<{ tab?: string; product?: string }> }) {
+export default async function SupplyPage({ searchParams }: { searchParams: Promise<{ tab?: string; product?: string; focus?: string; q?: string }> }) {
   const [session, query] = await Promise.all([getCurrentUser(), searchParams]);
   const actor = session?.userId && await prisma.user.findUnique({ where: { id: session.userId }, select: { role: true } });
   if (!actor || !canViewSupply(actor.role)) return <PageHeader title="備貨與貨源" description="請使用有備貨權限的 HQ 帳號登入。" />;
   const editable = actor.role === 'admin' || actor.role === 'warehouse';
   const orders = query.tab === 'orders';
   const product = typeof query.product === 'string' && query.product || undefined;
+  const q = !product && typeof query.q === 'string' ? query.q.trim().slice(0, 120) : '';
+  const focus = !product && (query.focus === 'pending' || query.focus === 'line') ? query.focus : 'all';
   return <div className="mx-auto w-full max-w-[1500px]">
     <OperationTabs section="inventory" active="備貨與貨源" />
     <PageHeader title="備貨與貨源" description="查商品要去哪裡訂，或按訂單登記備貨進度。"
@@ -105,7 +112,8 @@ export default async function SupplyPage({ searchParams }: { searchParams: Promi
           href={i ? '/inventory/supply?tab=orders' : '/inventory/supply'} aria-current={orders === Boolean(i) ? 'page' : undefined}
           className="rounded-lg px-5 py-2.5 font-bold hover:bg-muted aria-[current=page]:bg-[#ffcf19] aria-[current=page]:text-black">{label}</Link>)}
       </nav>
-      {orders ? <PurchaseWork today standalone /> : <SourceDirectory product={product} editable={editable} />}
+      {orders && product && <p className="text-sm">目前只顯示所選商品。<Link href="/inventory/supply?tab=orders" className="ml-2 underline">查看全部備貨訂單</Link></p>}
+      {orders ? <PurchaseWork today standalone productId={product} /> : <SourceDirectory product={product} editable={editable} focus={focus} q={q} />}
     </div>
   </div>;
 }
