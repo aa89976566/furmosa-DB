@@ -247,6 +247,57 @@ test('checkout revalidates variant availability and current Shopify price', () =
   assert.deepEqual(unavailable.unavailableTitles, ['雞霸｜45g']);
 });
 
+
+test('catalog revalidation keeps five-pack discount and HQ totals after a price change', () => {
+  const draft = {
+    items: [{
+      productId: 'p',
+      title: '雞霸',
+      variantId: 'v1',
+      variantTitle: '45g',
+      price: 165,
+      quantity: 5,
+      category: 'weekly' as const,
+    }],
+  };
+  const changed = revalidateLineShopDraft(draft, [{
+    id: 'p',
+    title: '雞霸',
+    handle: 'jiba',
+    productType: '零食',
+    tags: ['本週優惠'],
+    imageUrl: null,
+    variantId: 'v1',
+    variantTitle: '45g',
+    price: 170,
+    available: true,
+    variants: [{ id: 'v1', title: '45g', price: 170, available: true }],
+  }]);
+
+  assert.equal(changed.status, 'changed');
+  assert.equal(changed.draft.items[0]?.category, 'weekly');
+
+  const summary = computeLineShopCartSummary(changed.draft.items);
+  assert.deepEqual(summary, {
+    regularSubtotal: 850,
+    eligibleQuantity: 5,
+    discount: 85,
+    subtotal: 765,
+    shippingMode: '711',
+    shippingFee: 60,
+    shippingLabel: '7-ELEVEN 取貨',
+    freeShippingGap: 434,
+    total: 825,
+  });
+
+  const priced = priceLineShopOrderItems(changed.draft.items);
+  assert.deepEqual(priced.map(({ unitPrice, subtotal }) => ({ unitPrice, subtotal })), [
+    { unitPrice: 153, subtotal: 765 },
+  ]);
+  assert.equal(priced.reduce((sum, item) => sum + item.subtotal, 0), summary.subtotal);
+});
+
+
 test('a reopened LINE cart shows the saved checkout step and a persistent button', () => {
   const [message] = buildLineShopCartMessages({
     items: [{
