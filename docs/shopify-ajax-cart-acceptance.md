@@ -1,0 +1,114 @@
+# Shopify Ajax Cart 免跳轉加購驗收契約
+
+更新日期：2026-12-15  
+適用範圍：匠寵 Shopify 未發布佈景主題草稿  
+關聯：furmosa-DB PR #769
+
+## 目標
+
+顧客從商品頁、首頁快速加購或本週優惠卡片加入商品後，留在原位置繼續選購。畫面顯示「已加入，可繼續選購」，同步購物車數量與抽屜，最後才由顧客主動前往結帳。
+
+## 目前狀態與邊界
+
+- 正式首頁可見本週優惠與快速加購「＋」按鈕。
+- GitHub Theme `main` 落後正式商店；開放 PR #6 也明確禁止整份覆蓋遠端整合主版。
+- Shopify Admin 連線目前要求重新驗證，因此本契約先提交到既有 PR，不修改或發布正式佈景主題。
+- 不改 Shopify 折扣、訂單、付款、會員與正式資料。
+- 正式發佈前必須先從目前未發布的遠端整合主版取回最新檔案，逐檔套用並建立獨立 Theme PR。
+
+## 實作契約
+
+### 原生表單退路
+
+- 保留既有商品表單的 `action`、`method`、variant 與 quantity 欄位。
+- JavaScript 未載入、初始化失敗或瀏覽器不支援時，原生表單仍可正常加入購物車。
+- Ajax 請求送出後若結果不明，不得自動再次送出原生表單，避免商品被加入兩次。
+- 結果不明時保留表單，顯示可操作的「改用一般方式加入」按鈕，由顧客決定是否重試。
+
+### Ajax Cart
+
+- 使用商店 root-aware 的 Shopify Ajax Cart `cart/add.js`。
+- 以現有商品表單資料送出，不從畫面文字重算 variant、數量或價格。
+- 同一表單請求進行中必須鎖定，重複點擊只能產生一個加購請求。
+- Shopify 回傳 4xx 時顯示回傳錯誤，不自動重試。
+- 成功後不得更動 `location`、不得重設商品選項、不得捲到頁首。
+
+### 購物車狀態
+
+- 優先以 bundled section rendering 更新現有購物車抽屜與 cart icon section。
+- 若 section 回傳缺漏，但加購本身已成功，改讀 `cart.js` 更新數量，不得再次加購。
+- 沿用佈景主題既有抽屜事件與元件，不建立第二套購物車狀態。
+- 成功狀態必須顯示「已加入，可繼續選購」。
+- 抽屜可依既有設計開啟；不得導向 `/cart`。
+
+### 無障礙與操作回饋
+
+- 成功與錯誤訊息放在 `role="status"`、`aria-live="polite"`、`aria-atomic="true"` 的區域。
+- 加購中按鈕設為 disabled 與 `aria-busy="true"`，完成後恢復。
+- 成功後焦點留在原按鈕或原商品卡，不強制移入抽屜。
+- 手機與桌機都需保留送出前捲動位置，允許誤差不超過 2 px。
+
+## 可重現驗收矩陣
+
+| 情境 | 操作 | 必須成立 |
+| --- | --- | --- |
+| 商品頁成功 | 加入一個有效規格 | 只呼叫一次 `cart/add.js`；網址不變；捲動誤差 ≤ 2 px；顯示成功文字 |
+| 首頁快速加購 | 點商品卡「＋」 | 原卡片位置不變；購物車數量增加；抽屜或 icon 更新 |
+| 重複點擊 | 連點同一按鈕五次 | 請求進行中只有一次 POST；按鈕恢復後才可再次加購 |
+| 無 JavaScript | 停用 JavaScript 後送出 | 原生 Shopify 表單仍可加入購物車 |
+| Shopify 422 | 加入售罄或無效規格 | 顯示可讀錯誤；不導頁；不自動重試；按鈕恢復 |
+| 網路結果不明 | POST 後中斷回應 | 不自動第二次加購；保留原生表單與手動退路 |
+| Section 缺漏 | 加購成功但抽屜 section 缺失 | 以 `cart.js` 更新數量；不重送商品 |
+| 無障礙 | 使用鍵盤與讀屏加購 | live region 宣告結果；焦點不遺失；按鈕忙碌狀態正確 |
+| 多規格商品 | 切換規格後加購 | 送出當下選中的 variant；不使用舊 variant |
+| 連續選購 | 成功後加入另一商品 | 保持原頁；兩次明確操作各增加一次；最後購物車正確 |
+
+## 金額與跨系統回歸閘門
+
+Theme 不自行計算五包九折；折扣金額以 Shopify 與伺服器端規則為準。每次 Theme 實作後仍須執行 PR #769 的回歸測試：
+
+- 4 包不折扣，5 包開始九折。
+- 九折後商品小計與顯示折抵一致。
+- NT$1,199 免運門檻依折後商品小計判斷。
+- HQ 訂單品項小計、折扣與 LINE 購物車總額一致。
+- 同商品重複點擊合併數量，不產生重複列。
+- 舊 LINE 商品卡會更新為最新本週優惠卡。
+- 未綁 HQ 規格停止建單並列出商品。
+- 可恢復錯誤提供客服退路；非預期內部錯誤維持拋出。
+
+## 發佈前必要證據
+
+- 未發布 Theme 預覽網址與 Theme ID。
+- 變更檔案清單及與遠端整合主版的逐檔差異。
+- 桌機與手機各一輪以上矩陣結果。
+- Network 證據：成功操作沒有 document navigation，且每次操作只有一個 cart add POST。
+- Theme Check／Liquid 驗證通過。
+- PR #769 最新 CI 維持通過。
+- 未經明確批准，不合併、不發布 MAIN Theme。
+
+## Claude evaluator 提示
+
+<goal>
+讓匠寵顧客在 Shopify 商品頁與首頁快速加購後留在原位置，更新購物車狀態並繼續逛，最後才一次結帳。
+</goal>
+
+<current_state>
+LINE 原生購物車與五包九折在 furmosa-DB PR #769，CI 已通過但尚未合併。正式首頁有快速加購按鈕。GitHub Theme 來源落後正式商店，Shopify Admin 目前需要重新驗證，所以尚未修改 Theme。
+</current_state>
+
+<constraints>
+不分享密鑰、顧客、訂單或付款資料。不修改正式資料。不自行合併或發布正式 Theme。必須保留原生表單退路、避免重複加購、保留捲動與焦點，並以可重現測試驗證。
+</constraints>
+
+<acceptance_tests>
+請以本文件「可重現驗收矩陣」與「金額與跨系統回歸閘門」逐項檢查。
+</acceptance_tests>
+
+<questions>
+請回傳：一、阻力排序；二、風險；三、可驗證建議；四、反例；五、最小改動方案。特別檢查 Ajax 已成功但 section 更新失敗時，是否可能因 fallback 再加購一次。
+</questions>
+
+## 依據
+
+- [Shopify：Use the Section Rendering API for dynamic updates](https://shopify.dev/docs/storefronts/themes/best-practices/performance/use-section-rendering-api)
+- Shopify Ajax Cart API 的 bundled section rendering 應與佈景主題既有 drawer/icon section 共用，避免整頁重新載入。
