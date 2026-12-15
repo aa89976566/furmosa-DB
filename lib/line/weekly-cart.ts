@@ -239,8 +239,39 @@ function openCart(ownerKey: string, seen: Map<string,string>, active: () => bool
   };
 }
 
+type CartScope = { title:string; single?:boolean; control:(data:string)=>string };
+
+// Only an accepted weekly add gets an inline receipt. The existing list stays
+// usable. Viewing, editing or repricing always uses the full cart renderer.
+export function weeklyCartReply(result:Result, data:string, scope?:CartScope) {
+  if (result.kind!=='cart' || !data.startsWith('jd=weekly_add&')) return weeklyCartFlex(result,scope);
+  const request=new URLSearchParams(data);
+  const added=result.quote.items.find(item=>item.revision!==null && item.revision===request.get('rev') &&
+    item.productId===request.get('product') && item.variantId===request.get('variant'));
+  if (!added) return weeklyCartFlex(result,scope);
+  const count=result.quote.items.reduce((total,item)=>total+item.quantity,0);
+  const control=(value:string)=>scope ? scope.control(value) : value;
+  const {box,button,action,line,money}=weeklyFlex;
+  const label=scope && !scope.single ? '優惠購物車' : '購物車';
+  const total='商品小計 '+money(result.quote.merchandiseMinor);
+  const compact=(title:string,key:string,primary=false)=>({
+    ...button(title,key,primary),flex:1,paddingStart:'6px',paddingEnd:'6px',
+  });
+  return {
+    type:'flex' as const,altText:'已加入 1 件，'+total,
+    contents:{type:'bubble',body:box([
+      {...line('已加入 1 件','md'),weight:'bold'},
+      line(added.label),
+      line(label+'共 '+count+' 件・'+total),
+    ]),footer:{type:'box',layout:'horizontal',spacing:'sm',contents:[
+      compact('繼續看優惠','jd=shop_weekly',true),compact('查看購物車',control('jd=shop_cart')),
+    ]}},
+    quickReply:{items:[{type:'action',action:action('核對結帳商品',control('jd=weekly_checkout&v='+result.version))}]},
+  };
+}
+
 // Allow-list the display fields. This is a merchandise review, not payment approval.
-export function weeklyCartFlex(result: Result, scope?: { title:string; single?:boolean; control:(data:string)=>string }) {
+export function weeklyCartFlex(result: Result, scope?:CartScope) {
   if (result.kind === 'reply') return result.message;
   const control = (data:string) => scope ? scope.control(data) : data;
   const { box, button, line, money } = weeklyFlex;

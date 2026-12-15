@@ -2,7 +2,7 @@ import type { simulateCartSwitch } from './weekly-switch';
 import { pendingPreview, type PendingSnapshot } from './weekly-pending';
 import { checkoutConversationIntent, normalizeCheckoutText } from './shop-checkout-input';
 import { previewWeeklyLine, weeklyFlex } from './weekly-native';
-import { type simulateWeeklyCart, weeklyCartFlex } from './weekly-cart';
+import { type simulateWeeklyCart, weeklyCartFlex, weeklyCartReply } from './weekly-cart';
 
 type Run = ReturnType<typeof simulateWeeklyCart>;
 type Check = Parameters<Run>[1];
@@ -107,7 +107,7 @@ export async function routeWeekly(input:Input, ctx:Context) {
     if (!Number.isSafeInteger(check.now)) return weeklyCartFlex({kind:'inactive'});
     if (route === 'cart' || route === 'view' || route === 'transfer') {
       const data = route === 'cart' ? input.value : 'jd=shop_cart';
-      return weeklyCartFlex(ctx.run({data,ownerKey:ctx.ownerKey,eventId:ctx.eventId},check));
+      return weeklyCartReply(ctx.run({data,ownerKey:ctx.ownerKey,eventId:ctx.eventId},check),data);
     }
     const result = previewWeeklyLine(route === 'list' ? {type:'text',value:'本週優惠'} : input,
       check.snapshot,check.now);

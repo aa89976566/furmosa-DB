@@ -349,11 +349,17 @@ for(const side of ['regular','weekly'] as const) {
     }
     assert.deepEqual(calls,[]);
     const data=side==='regular'?add:sale;
-    const cart=await send(data,'rebuild');
-    assert.match(cart,side==='regular'?/一般購物車｜確認商品與數量/:/優惠購物車｜確認商品與數量/);
+    const receipt=await send(data,'rebuild');
     assert.equal(auth.mode,side);
     assert.match(await send(data,'rebuild'),/已處理/);
     assert.deepEqual(calls,[side]);
+    if(side==='weekly') {
+      assert.match(receipt,/已加入 1 件.*購物車共 1 件/);
+      assert.doesNotMatch(receipt,/移除|確認商品與數量/);
+    }
+    const cart=side==='weekly'?await send(key(receipt,'查看購物車')):receipt;
+    assert.match(cart,side==='regular'?/一般購物車｜確認商品與數量/:/優惠購物車｜確認商品與數量/);
+    assert.deepEqual(calls,side==='weekly'?[side,side]:[side]);
     const removed=await send(key(cart,'移除'),'last-remove');
     assert.match(removed,/已移除/);assert.match(removed,/購物車目前沒有商品/);
     assert.doesNotMatch(removed,/切換購物車|結帳/);
@@ -361,7 +367,7 @@ for(const side of ['regular','weekly'] as const) {
     assert.match(await send(key(cart,'＋')),/重新確認/);
     assert.equal(auth.mode,'empty');
     assert.match(await send(view),/購物車目前沒有商品/);
-    assert.deepEqual(calls,[side,side]);
+    assert.deepEqual(calls,side==='weekly'?[side,side,side]:[side,side]);
   });
 }
 it('does not treat absent ownership or unknown modes as empty carts',async()=>{
@@ -777,4 +783,28 @@ it('does not offer a blind second add when the same line already needs repricing
   assert.match(changed,/NT\$135/);
   assert.doesNotMatch(changed,/NT\$270/);
   assert.match(await send(key(changed,'確認更新購物車')),/商品小計 NT\$135"/);
+});
+
+it('the compact add acknowledgement opens only the offer cart and consumes sibling actions',async()=>{
+  const {a,b,sale,openRegular}=sharedPair();
+  const ack=await a(sale,'inline-sale');
+  assert.match(ack,/已加入 1 件.*優惠購物車共 2 件.*商品小計 NT\$225"/);
+  assert.doesNotMatch(ack,/一般商品|一般購物車|切換購物車|移除|weekly_qty|weekly_checkout/);
+  const go=key(ack,'查看購物車'),pay=key(ack,'核對結帳商品');
+  assert.match(go,/^jd=weekly_switch/);assert.match(pay,/^jd=weekly_switch/);
+  assert.equal(key(ack,'繼續看優惠'),'jd=shop_weekly');
+  const cart=await b(go);
+  assert.match(cart,/優惠購物車.*商品小計 NT\$225"/);assert.doesNotMatch(cart,/一般商品/);
+  assert.match(await a(pay),/重新確認/);
+  assert.match(await openRegular(),/商品小計 NT\$80"/);
+});
+it('a compact receipt can review the latest offer cart without submitting an order',async()=>{
+  const {send,sale,open}=setup();
+  const ack=await send(sale);
+  const pay=key(ack,'核對結帳商品');
+  const review=await send(pay);
+  assert.match(review,/優惠購物車.*核對結帳商品.*商品小計 NT\$225.*未送出訂單/);
+  assert.doesNotMatch(review,/已加入 1 件|一般商品/);
+  assert.match(await send(pay),/重新確認/);
+  assert.match(await open(normal),/商品小計 NT\$80"/);
 });

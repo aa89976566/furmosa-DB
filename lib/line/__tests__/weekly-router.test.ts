@@ -75,3 +75,38 @@ it('keeps regular adds in an existing weekly cart and rejects price injection',a
   assert.match(await send('jd=shop_add&variant=51&category=all'),/重新確認操作/);
   assert.match(await send('jd=shop_cart'),/NT\$112.50/);
 });
+
+it('acknowledges a weekly add inline and reopens the list without another write',async()=>{
+  const {send,ctx}=setup();
+  const add=action(await send('jd=shop_weekly'),'weekly_add');
+  const ack=await send(add,'postback','one');
+  assert.match(ack,/已加入 1 件.*模擬商品.*共 1 件.*商品小計 NT\$112\.50/);
+  assert.match(ack,/繼續看優惠.*jd=shop_weekly/);
+  assert.match(ack,/查看購物車.*jd=shop_cart/);
+  assert.doesNotMatch(ack,/weekly_qty|weekly_add|商品原價|移除|確認更新購物車/);
+  ctx.weeklyCart=true;
+  const list=await send('jd=shop_weekly');
+  assert.match(list,/carousel/);
+  assert.match(await send(add,'postback','one'),/已處理/);
+  const two=await send(action(list,'weekly_add'));
+  assert.match(two,/已加入 1 件.*共 2 件.*商品小計 NT\$225"/);
+  assert.doesNotMatch(two,/weekly_qty/);
+  const cart=await send('jd=shop_cart');
+  assert.match(cart,/weekly_qty.*商品小計 NT\$225"/);
+  assert.doesNotMatch(cart,/已加入 1 件/);
+  const edited=await send(action(cart,'weekly_qty','&to=1'));
+  assert.match(edited,/商品小計 NT\$112\.50/);
+  assert.doesNotMatch(edited,/已加入 1 件/);
+});
+it('does not acknowledge failed, outdated or repriced adds as successes',async()=>{
+  const {send,check}=setup();
+  const add=action(await send('jd=shop_weekly'),'weekly_add');
+  check.units.set('51',0);
+  assert.doesNotMatch(await send(add),/已加入 1 件/);
+  check.units.set('51',3);check.compatible=false;
+  assert.doesNotMatch(await send(add),/已加入 1 件/);
+  check.compatible=true;check.snapshot=approved(140);
+  const update=await send(add);
+  assert.match(update,/重新確認/);assert.doesNotMatch(update,/已加入 1 件/);
+  assert.match(await send(action(update,'weekly_add')),/已加入 1 件.*NT\$126"/);
+});

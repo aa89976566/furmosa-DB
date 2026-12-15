@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { parseRegularAdd, type simulateWeeklyCart, weeklyCartFlex } from './weekly-cart';
+import { parseRegularAdd, type simulateWeeklyCart, weeklyCartFlex, weeklyCartReply } from './weekly-cart';
 import { weeklyFlex } from './weekly-native';
 import { createCartEventReceipts, type CartReceiptStore } from './weekly-receipts';
 
@@ -218,7 +218,7 @@ function dispatch({ownerKey,regular,weekly,current}:Session,receipts:CartReceipt
       return complete({type:'flex' as const,altText,contents:{type:'bubble',body:box([line(altText)]),
         footer:box([button('購物車',view)])}});
     }
-    return complete(weeklyCartFlex(result,{
+    return complete(weeklyCartReply(result,data,{
       title:side==='regular'?'一般購物車':'優惠購物車',
       single:next.mode!=='both',
       control:data=>issue(side,data,next.version),
