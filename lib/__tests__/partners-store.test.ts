@@ -330,6 +330,12 @@ test('isolated store binds verified member and revision, retains HQ refund histo
         }))
         const currentReport = reports.find(candidate => candidate.preview.asOf === asOf)
         assert.ok(currentReport)
+        // The proof list above pins the synthetic events. Independently
+        // replay them in another order, including refund retries, so even
+        // equal totals cannot conceal a changed line or shifted allocation.
+        const inputs = asOf === cutoff ? [chat,web] : [chat,web,refund,refund]
+        assert.deepEqual(currentReport,rehearseCheckout({tenant,catalog},signer.verify,
+          inputs.map(delivery),asOf))
         const binding = await tx.query(`select subject from attribution join invite using (tenant,code)
           where tenant=$1 and hq=$2`,[authorizedTenant,hq])
         assert.deepEqual(binding.rows,[{subject:member}])
@@ -464,6 +470,40 @@ test('isolated store binds verified member and revision, retains HQ refund histo
         await checkReconciliationBrowser(server.url,staff,{hold:0,ok:1,skip:0},'persisted refund')
         assert.equal(reads,6)
       }
+      // Mutate only a disposable copy. The stored events and both
+      // immutable estimates remain intact for subsequent reads.
+      const damaged = ['owner','version','line','split'] as const
+      for (const kind of damaged) {
+        const copy = structuredClone(report)
+        const row = copy.preview.orders[0]
+        const lines = row.detail!.trial!.rows
+        if (kind === 'owner') {
+          row.partner = otherMember
+          copy.preview.partners[0].partner = otherMember
+        } else if (kind === 'version') row.sourceUpdatedAt = web.evidence.sourceUpdatedAt
+        else if (kind === 'line') lines[0].id = 'wrong-line'
+        else {
+          lines[0].twd++
+          lines[1].twd--
+        }
+        assert.equal(lines.reduce((sum,line) => sum + line.twd,0),26)
+        reports[1] = copy
+        try {
+          for (const response of await Promise.all([
+            request(staff),earningsRequest(ownCredential),earningsRequest(otherCredential),
+          ])) {
+            assert.equal(response.status,503,kind)
+            const body = await response.text()
+            assert.doesNotMatch(body,privateEvidence)
+            assert.doesNotMatch(body,/NT\$|id="amount"|wrong-line/)
+          }
+        } finally { reports[1] = report }
+      }
+      assert.equal(await (await request(staff)).text(),html)
+      assert.match(await (await earningsRequest(ownCredential)).text(),/<span id="amount">26<\/span>/)
+      const beforeDamage = memberReads
+      assert.equal(beforeDamage,4 + damaged.length*2 + 1)
+      console.info('Partners persisted replay: owner/version/line/split held on all three reads; restored 26')
       const readsBeforeDamagedSnapshot = reads
 
       // Preserve round 22's read-side failure case: deliberately simulate
@@ -481,10 +521,10 @@ test('isolated store binds verified member and revision, retains HQ refund histo
         assert.doesNotMatch(body,privateEvidence)
         assert.doesNotMatch(body,/<span id="amount">/)
       }
-      assert.equal(memberReads,6)
+      assert.equal(memberReads,beforeDamage+2)
       memberNow = memberGrant.expiresAt
       assert.equal((await earningsRequest(ownCredential)).status,403)
-      assert.equal(memberReads,6)
+      assert.equal(memberReads,beforeDamage+2)
       assert.deepEqual((await db.query('select amount from estimate order by as_of')).rows,
         [{amount:28},{amount:26}])
       now = grant.expiresAt
