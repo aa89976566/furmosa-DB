@@ -4,35 +4,9 @@ import { readFileSync } from 'node:fs'
 import { memberEarnings } from '../partners/earnings.ts'
 import { reconcileHq, type HqInput } from '../partners/hq.ts'
 
-const day = 86400000
-const t = Date.parse('2026-12-07T10:00:00+08:00')
-const cutoff = t + 17 * day
-const invites = [{ member: 'A', code: 'FUR001', from: 0, until: null }]
-const click = { id: 'one', at: t - 6 * day, buyer: 'buyer-private', code: 'FUR001' }
-const refund = { id: 'r', cents: 2000, parts: [{ lineId: 'a', cents: 2000 }] }
-function sample(id = 'A'): HqInput {
-  return {
-    order: { id, externalStore: 'test.invalid', externalOrderId: 'external-1', source: 'shopify',
-      orderedAt: new Date(t), deletedAt: null, status: 'completed', paymentStatus: 'paid',
-      subtotal: 297, discount: 33, shippingFee: 60, total: 357,
-      items: ['a','b'].map(line => ({ id: line, orderId: id, subtotal: 165, isGift: false })) },
-    evidence: { hqOrder: id, source: 'shopify', orderedAt: t, buyer: click.buyer, clicks: [click],
-      currency: 'TWD', originalPaymentVerified: true, sourceUpdatedAt: t + 3 * day,
-      parcels: [{ id: 'p', customerReceivedAt: t + day }, { id: 'q', customerReceivedAt: t + 3 * day }],
-      basket: { groupBuy: false, merchandisePaid: 29700, discount: 3300, shippingSubsidy: 0,
-        refunds: [], lines: ['a','b'].map(line => ({
-          id: line, category: 'own', gross: 16500, cost: 6500, fees: 100,
-        })) } },
-  }
-}
+import { day, t, cutoff, invites, click, refund, sample, lateRefund } from './hq-fixture.ts'
+
 const run = (...rows: HqInput[]) => reconcileHq(invites, rows, cutoff)
-function lateRefund() {
-  const x = sample()
-  x.order.paymentStatus = 'partial'
-  x.evidence.sourceUpdatedAt = cutoff + day
-  x.evidence.basket.refunds = [refund]
-  return x
-}
 
 test('HQ matches net Shopify and gross LINE independently, excluding buyer freight', () => {
   const line = sample('B')
