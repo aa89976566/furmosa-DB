@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-15T12:50:00Z",
+  "generatedAt": "2026-12-15T16:21:00Z",
   "purpose": "FURMOSA Shopify Ajax Cart unpublished-theme release gate",
   "pullRequest": {
     "repository": "aa89976566/furmosa-DB",
@@ -9,7 +9,8 @@
     "headShaBeforeArtifact": "026212532f924d6a03b7cdeda833df0c9704bd24",
     "baseBranch": "main",
     "baseSha": "4a640f3683318efe54b81b9e9add3307e47d1e9f",
-    "merged": false
+    "merged": false,
+    "headShaBeforeInteractiveGate": "8a9686c0c425c014d9657c39fb904d8683aef297"
   },
   "shopifyTheme": {
     "id": "gid://shopify/OnlineStoreTheme/203888034169",
@@ -42,13 +43,13 @@
     ]
   },
   "sourceAssertions": {
-    "nativeFormFallback": "form.fm-browse-quick keeps POST action to routes.cart_add_url",
+    "nativeFormFallback": "runtime fallback posts to /cart/add, but legacy single-variant card hidden id and quantity are blank",
     "ajaxEndpoint": "root-aware cart/add.js occurs once in shared commerce asset",
     "successMessage": "已加入，可繼續選購",
     "fallbackMessage": "改用一般方式加入",
     "noRedirectOrScrollMutationInQuickAdd": true,
     "localeJsonValid": true,
-    "result": "passed"
+    "result": "failed"
   },
   "automatedEvidence": {
     "themeBehaviorTests": {
@@ -60,7 +61,8 @@
         "ambiguous network outcome waits for explicit native retry",
         "rapid duplicate submit creates one add request",
         "quick-add block has no location or scroll mutation"
-      ]
+      ],
+      "fixtureGap": "tests did not cover blank hidden id/quantity with a canonical same-card ?variant= link"
     },
     "liquidValidation": {
       "passed": 2,
@@ -72,6 +74,25 @@
     },
     "vercelPreview": {
       "state": "success"
+    },
+    "interactivePreview": {
+      "result": "failed",
+      "themePreviewBar": "匠寵｜四欄首頁新版預覽",
+      "product": "菜菜雞｜單支小禮包",
+      "scrollYBefore": 1872,
+      "urlBefore": "/",
+      "urlAfter": "/cart",
+      "successMessageVisible": false,
+      "liveRegionUpdatedInPlace": false,
+      "observedForm": {
+        "action": "/cart/add",
+        "method": "post",
+        "variantId": "",
+        "quantity": "",
+        "sameCardVariantQuery": "65334426239353"
+      },
+      "checkoutOpened": false,
+      "orderCreated": false
     }
   },
   "moneyRegressionGate": {
@@ -95,5 +116,5 @@
     "status": "SUCCESS",
     "pr769NotDeployed": true
   },
-  "nextGate": "Compare all four sha256 values immediately before any approved theme publish, then run interactive mobile and desktop Network/scroll/focus acceptance."
+  "nextGate": "Fill single-variant form id/quantity in Liquid, add a same-card canonical variant recovery guard plus blank-input regression tests, then repeat desktop/mobile/LINE WebView interactive acceptance before any publish."
 }
