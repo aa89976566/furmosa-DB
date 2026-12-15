@@ -56,6 +56,8 @@ const schema = `
     tenant text not null, batch_id text not null, hq text not null, as_of bigint not null, rule text not null,
     proofs jsonb not null check (jsonb_typeof(proofs) = 'array'),
     primary key (tenant,batch_id),
+    -- The same trial version has exactly one accepted evidence batch.
+    constraint estimate_batch_version_key unique (tenant,hq,as_of,rule),
     foreign key (tenant,hq,as_of,rule) references estimate
   );
   create function deny_edit() returns trigger language plpgsql as $$
@@ -190,6 +192,10 @@ test('isolated store binds verified member and revision, retains HQ refund histo
         const match = await tx.query(`
           select 1 from estimate_batch where tenant=$1 and batch_id=$2 and hq=$3
             and as_of=$4 and rule=$5 and proofs=$6::jsonb`, batchArgs)
+        // Either the batch ID or the immutable version key may conflict.
+        // Match every field before accepting a retry; otherwise roll back
+        // even newly inserted checkout proof rows. A new ID at the same
+        // version is not a retry (reuse the original ID).
         if (!match.rows.length) throw new Error('BATCH_CONFLICT')
         return inserted.rows.length ? 'INSERTED' : 'REPLAY'
       })
@@ -203,11 +209,33 @@ test('isolated store binds verified member and revision, retains HQ refund histo
     assert.deepEqual((await db.query('select amount from estimate')).rows, [])
     assert.deepEqual((await db.query('select batch_id from estimate_batch')).rows, [])
     assert.deepEqual((await db.query('select event_id from checkout_proof')).rows, [])
-    await save([web,chat],cutoff)
+    // Two first attempts at the same batch share one committed estimate.
+    assert.deepEqual((await Promise.all([
+      save([web,chat],cutoff),save([chat,web,web],cutoff),
+    ])).sort(),['INSERTED','REPLAY'])
     await save([chat,refund,web,refund],cutoff + day)
     assert.equal(await save([web,refund,chat],cutoff + day), 'REPLAY')
     // Same result does not make a different batch or changed event equivalent.
     await assert.rejects(save([refund,web],cutoff + day), /BATCH_CONFLICT/)
+    // A caller cannot escape same-version evidence comparison by choosing
+    // a new batch ID. Even equal money and a completely valid checkout set
+    // are not enough to replace the first accepted batch identity.
+    assert.equal(rehearseCheckout({tenant,catalog},signer.verify,[refund,web].map(delivery),cutoff+day).preview.totalTwd,26)
+    await assert.rejects(save([refund,web],cutoff+day,'alias-missing-line'), /BATCH_CONFLICT/)
+    await assert.rejects(save([refund,web,chat],cutoff+day,'alias-identical'), /BATCH_CONFLICT/)
+    const extra = {...delivery(web),eventId:'synthetic-extra'}
+    const extraEvents = [web,chat,refund].map(delivery).concat(extra)
+    assert.equal(rehearseCheckout({tenant,catalog},signer.verify,extraEvents,cutoff+day).preview.totalTwd,26)
+    await assert.rejects(save([web,chat,refund],cutoff+day,'alias-extra',extraEvents), /BATCH_CONFLICT/)
+    assert.equal((await db.query('select 1 from checkout_proof where event_id=$1',['synthetic-extra'])).rows.length,0)
+    assert.equal((await db.query('select 1 from estimate_batch')).rows.length,2)
+    const concurrent = await Promise.allSettled([
+      save([chat,refund,web],cutoff+day),
+      save([web,refund],cutoff+day,'alias-concurrent'),
+    ])
+    assert.deepEqual(concurrent[0],{status:'fulfilled',value:'REPLAY'})
+    assert.equal(concurrent[1].status,'rejected')
+    if (concurrent[1].status === 'rejected') assert.match(String(concurrent[1].reason),/BATCH_CONFLICT/)
     await assert.rejects(save([refund,web,chat],cutoff + 2 * day,'batch-' + (cutoff + day)), /BATCH_CONFLICT/)
     const changed = delivery(refund)
     changed.input = structuredClone(changed.input)
@@ -235,6 +263,7 @@ test('isolated store binds verified member and revision, retains HQ refund histo
     db = new PGlite(dir)
     assert.deepEqual((await db.query('select id from sandbox_guard')).rows,[{ id: 'partners-synthetic-1' }])
     assert.equal(await save([refund,web,chat,refund],cutoff + day), 'REPLAY')
+    await assert.rejects(save([refund,web],cutoff+day,'alias-after-restart'), /BATCH_CONFLICT/)
     await assert.rejects(save([moved],cutoff + day), /REFUND_HISTORY_CONFLICT/)
     const history = await db.query('select refunds from estimate order by as_of')
     assert.deepEqual(history.rows, [
@@ -362,13 +391,21 @@ test('isolated store binds verified member and revision, retains HQ refund histo
       assert.equal(repeated.status,200)
       assert.equal(await repeated.text(),html)
       assert.equal(reads,2)
-      // Corrupt only the disposable test fixture by inserting an additional
-      // batch ID at the same version with incomplete channel coverage.
-      // This is not a supported write route; the read must reject even if the
-      // estimate amount and FK are unchanged.
       const rule = report.preview.orders[0].detail!.trial!.version
-      await db.query('insert into estimate_batch values ($1,$2,$3,$4,$5,$6::jsonb)',
+      const unsafeInsert = () => db.query('insert into estimate_batch values ($1,$2,$3,$4,$5,$6::jsonb)',
         [tenant,'unexpected-batch',hq,cutoff+day,rule,JSON.stringify(expectedProofs([web,refund]))])
+      // A raw SQL bypass is now blocked by the database itself.
+      await assert.rejects(unsafeInsert(), /estimate_batch_version_key/)
+      assert.equal((await db.query('select 1 from estimate_batch')).rows.length,2)
+      const afterRejectedWrite = await request(staff)
+      assert.equal(afterRejectedWrite.status,200)
+      assert.equal(await afterRejectedWrite.text(),html)
+      assert.equal(reads,3)
+      // Preserve round 22's read-side failure case: deliberately simulate
+      // a legacy/damaged constraint in this disposable fixture ONLY after
+      // verifying the new write guard. No real migration or writable route.
+      await db.exec('alter table estimate_batch drop constraint estimate_batch_version_key')
+      await unsafeInsert()
       const missing = await request(staff)
       assert.equal(missing.status,503)
       assert.doesNotMatch(await missing.text(),/NT\$26|batch-|synthetic-|digest/)
@@ -376,7 +413,7 @@ test('isolated store binds verified member and revision, retains HQ refund histo
         [{amount:28},{amount:26}])
       now = grant.expiresAt
       assert.equal((await request(staff)).status,403)
-      assert.equal(reads,3)
+      assert.equal(reads,4)
     } finally { await server.close() }
     await assert.rejects(fetch(server.url))
     assert.doesNotMatch(html, /buyer-private|DEMO26|sig=|member-0|https?:/)

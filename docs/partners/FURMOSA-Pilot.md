@@ -85,3 +85,11 @@ node_modules/.bin/tsc --noEmit --strict --module esnext --moduleResolution bundl
 有權員工可經 HTTP 取得既有對帳 HTML，請求時讀取測試庫的兩批三筆來源證據及歷史，確認 28 → 26，並以 JSDOM 驗證頁面互動。若實際測試庫插入同版但漏一通路的額外批次，停止顯示，即使金額仍 26。這個檢查使用已知合成事件集合，並非通用正式批次完整性政策；未解的跨批次新 ID 寫入政策仍待審。測試結束關閉 HTTP 並移除臨時庫。
 
 這是本地可執行驗收入口（無常駐服務或公開網址），不是 HQ 真實登入、Shopify 測試商店或正式 API。
+
+## 隔離庫同版批次寫入防線（第 23 輪）
+
+只在上述臨時 PGlite fixture 增加 `unique (tenant,hq,as_of,rule)`，保留原本 `(tenant,batch_id)` 主鍵及不可變歷史。首次接受的版本固定一個批 ID；重送必須沿用原 ID 且證據集合完全相同，順序及重複通知不影響；改用新 ID 即回 BATCH_CONFLICT（包含等額、漏通路、增加來源或證據相同的別名）。新 ID 即使先插入其他事件證據也整筆回滾。不同截止時間的正常退款版本仍保留原歷史。
+
+同一 PGlite 程序並行重送、重啟、直接 SQL 插入反例及 HTTP 重讀皆測試。為保留第 22 輪讀取側防線，在確認直接插入已被攔截後，**僅在即將銷毀的合成 fixture** 模擬舊庫失去該約束，再注入異常批次，HTTP 仍拒絕顯示；不變更正式 schema 或其他測試庫。單一批次覆蓋是否完整仍需可信來源，第一次缺證據不因此變成完整；別名拒絕只是保守測試策略，跨程序寫入與正式批次政策待審，不上線。
+
+參考 [PostgreSQL 17 唯一約束](https://www.postgresql.org/docs/17/ddl-constraints.html)、[INSERT ON CONFLICT](https://www.postgresql.org/docs/17/sql-insert.html)，實測以 lock 指定 PGlite 0.3.14 為準，不推定正式 PostgreSQL 效能或並行結果。
