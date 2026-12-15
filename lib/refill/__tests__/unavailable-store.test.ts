@@ -7,6 +7,7 @@ import { getRefillEligibility } from '@/lib/refill/service';
 test('換罐預購區分原店已下架、未綁定與店家缺貨', async (t) => {
   let binding: string | null = 'merchant-old';
   let active = false;
+  let periods: Array<{ effectiveFrom: Date; effectiveUntil: Date | null }> = [];
   const merchant = { id: 'merchant-old', merchantId: 'MER-OLD', name: '原合作店', status: 'active' };
 
   // Prisma delegates resolve their methods through a proxy.
@@ -26,6 +27,7 @@ test('換罐預購區分原店已下架、未綁定與店家缺貨', async (t) =
   mock(prisma.refillFlavour, 'findMany', async () => []);
   mock(prisma.merchant, 'findMany', async () => active ? [merchant] : []);
   mock(prisma.merchant, 'findUnique', async () => merchant);
+  mock(prisma.merchantCommercialModule, 'findMany', async () => periods);
   mock(prisma.store, 'findMany', async () => []);
   mock(prisma.store, 'findUnique', async () => ({ slug: 'mer_old', name: '原合作店' }));
   const stock = mock(prisma.merchantRefillStock, 'findMany', async () => []);
@@ -41,6 +43,11 @@ test('換罐預購區分原店已下架、未綁定與店家缺貨', async (t) =
 
   binding = 'merchant-old';
   active = true;
+  periods = [{ effectiveFrom: new Date(0), effectiveUntil: new Date(1) }];
+  await assert.rejects(eligibility, { code: 'STORE_NOT_READY' });
+  assert.equal(stock.mock.callCount(), 0);
+
+  periods.push({ effectiveFrom: new Date(0), effectiveUntil: null });
   const result = await eligibility();
   assert.equal(result.store.merchantId, merchant.id);
   assert.equal(result.flavours.some((flavour) => flavour.available), false);
@@ -64,7 +71,16 @@ test('已下架店家的會員仍保留原店點數、可用折價券與歷史�
 
   const key = randomUUID();
   const merchant = await prisma.merchant.create({
-    data: { merchantId: `ci-closed-${key}`, name: `CI 下架店 ${key}`, status: 'inactive' },
+    data: { merchantId: `ci-closed-${key}`, name: `CI 換罐停用店 ${key}`, status: 'active' },
+  });
+  await prisma.store.create({
+    data: { slug: merchant.merchantId.toLowerCase(), name: merchant.name, secretToken: `ci-${key}` },
+  });
+  await prisma.merchantCommercialModule.create({
+    data: {
+      merchantId: merchant.id, mode: 'jar_exchange',
+      effectiveFrom: new Date('2025-01-01'), effectiveUntil: new Date('2025-01-31'),
+    },
   });
   const customer = await prisma.customer.create({
     data: { customerId: `ci-closed-${key}`, name: 'CI 測試會員', storeName: merchant.name },
