@@ -121,7 +121,7 @@ export default async function SupplyPage({ searchParams }: { searchParams: Promi
           className="rounded-lg px-2 py-2.5 text-sm font-bold hover:bg-muted aria-[current=page]:bg-[#ffcf19] aria-[current=page]:text-black sm:px-5 sm:text-base">{name}</Link>)}
       </nav>
       {orders && product && <p className="text-sm">目前只顯示所選商品。<Link href="/inventory/supply?tab=orders" className="ml-2 underline">查看全部備貨訂單</Link></p>}
-      {vendors ? <VendorDirectory vendorId={vendor} editable={editable} /> : orders ? <PurchaseWork today standalone productId={product} /> : <SourceDirectory product={product} editable={editable} focus={focus} q={q} />}
+      {vendors ? <VendorDirectory q={q} vendorId={vendor} editable={editable} /> : orders ? <PurchaseWork today standalone productId={product} /> : <SourceDirectory product={product} editable={editable} focus={focus} q={q} />}
     </div>
   </div>;
 }

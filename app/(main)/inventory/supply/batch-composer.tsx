@@ -3,25 +3,36 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { describePurchaseRule, purchaseGapUnit, type PurchaseRule } from '@/lib/inventory/purchase-rule';
-import { modeLabel, type SupplyMode } from '@/lib/inventory/supply';
+import { describePurchaseRule, purchaseGapUnit } from '@/lib/inventory/purchase-rule';
+import { canRegister, missingSetup, orderAdvice, type OrderSetup } from '@/lib/inventory/vendor-order-guide';
+import { modeLabel } from '@/lib/inventory/supply';
 import { vendorQuantityIssue, type VendorBatch } from '@/lib/inventory/vendor-batches';
 import { googleSheetUrl } from '@/lib/inventory/vendor-sheets';
 import { registerVendorBatch } from './batch-actions';
 
-export type OrderProduct = {
-  id: string; name: string; sku: string; version: string; mode: SupplyMode; rule: PurchaseRule | null; pending: number;
+export type OrderProduct = OrderSetup & {
+  id: string; name: string; sku: string; version: string; pending: number;
 };
 
 const label = (unit: string) => unit === 'g' ? '克' : unit;
 const clean = (name: string) => name.replace(/\s+/g, ' ').trim();
 
-export function BatchComposer({ vendorId, products, onSaved, onCancel, outstanding }: {
-  vendorId: string; products: OrderProduct[]; onSaved: (batch: VendorBatch) => void; onCancel: () => void; outstanding: Set<string>;
+function OrderingMethod({ product, vendorName }: { product: OrderProduct; vendorName: string }) {
+  const { kind, url } = product.channel;
+  if (kind === 'line' && !url) return <p className="mt-1 font-semibold">在 LINE 搜尋「{vendorName}」叫貨</p>;
+  if (kind === 'sheet') return <p className="mt-1 font-semibold">使用上方訂貨表</p>;
+  if (url) return <a target="_blank" rel="noopener noreferrer" href={url} className="inline-block py-1 font-semibold underline underline-offset-2">
+    {kind === 'line' ? 'LINE 聯絡廠商' : kind === 'web' ? '商品訂購頁' : '廠商聯絡頁 · 先確認叫貨方式'} ↗
+  </a>;
+  return <a target="_blank" rel="noopener noreferrer" href={'/inventory/supply?product=' + encodeURIComponent(product.id)}
+    className="inline-block py-1 font-semibold text-amber-800 underline dark:text-amber-300">確認叫貨管道</a>;
+}
+
+export function BatchComposer({ vendorName, vendorId, products, onSaved, onCancel, outstanding }: {
+  vendorName: string; vendorId: string; products: OrderProduct[]; onSaved: (batch: VendorBatch) => void; onCancel: () => void; outstanding: Set<string>;
 }) {
-  const available = products.filter((p): p is OrderProduct & { rule: PurchaseRule } =>
-    Boolean(p.rule) && ['stock', 'order', 'direct'].includes(p.mode));
-  const missing = products.filter(p => p.mode !== 'make' && (p.mode === 'unknown' || !p.rule));
+  const available = products.filter(canRegister);
+  const missing = products.filter(p => missingSetup(p));
   const directCount = available.filter(p => p.mode === 'direct').length;
   const [direct, setDirect] = useState(directCount > 0 && directCount === available.length);
   const [quantity, setQuantity] = useState<Record<string, string>>({});
@@ -57,7 +68,7 @@ export function BatchComposer({ vendorId, products, onSaved, onCancel, outstandi
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
-      setResult('已複製，請貼到 LINE 核對後送出。');
+      setResult('已複製，尚未送出。');
     } catch { setResult('請選取上方文字，手動複製。'); }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -111,6 +122,7 @@ export function BatchComposer({ vendorId, products, onSaved, onCancel, outstandi
               <h4 className="font-bold">{p.name}</h4>
               <p className="mt-1 text-xs text-muted-foreground">{p.sku} · {modeLabel[p.mode]}{p.pending > 0 && ' · 待處理 ' + p.pending + ' 筆'}</p>
               <p className="mt-1">{describePurchaseRule(p.rule)}</p>
+              <OrderingMethod product={p} vendorName={vendorName} />
               {outstanding.has(p.id) && <p className="mt-1 text-amber-800 dark:text-amber-300">前批尚未完成，請確認是否再訂。</p>}
             </div>
             <div>
@@ -127,10 +139,12 @@ export function BatchComposer({ vendorId, products, onSaved, onCancel, outstandi
           {!visible.length && <li className="py-4 text-center text-muted-foreground">沒有符合的商品。</li>}
         </ul>
       </> : <p>目前沒有可叫貨的商品。請先在商品設定廠商、供貨方式及進貨規格。</p>}
-      {missing.length > 0 && <details>
+      {missing.length > 0 && <details open={!available.length}>
         <summary className="cursor-pointer py-1 font-semibold">待設定供貨方式或進貨規格（{missing.length}）</summary>
+        <p className="pb-2 text-muted-foreground">設定完成後，請重新整理本頁再填叫貨量。</p>
         <ul className="divide-y">{missing.map(p => <li key={p.id} className="py-2">
-          <a target="_blank" rel="noopener noreferrer" className="underline" href={'/inventory/supply?product=' + encodeURIComponent(p.id)}>{p.name} · 前往設定</a>
+          <a target="_blank" rel="noopener noreferrer" className="underline" href={'/inventory/supply?product=' + encodeURIComponent(p.id)}>{p.name} · 補{missingSetup(p)}</a>
+          <OrderingMethod product={p} vendorName={vendorName} />
         </li>)}</ul>
       </details>}
       {available.length > 0 && <>
@@ -138,6 +152,7 @@ export function BatchComposer({ vendorId, products, onSaved, onCancel, outstandi
           <h4 className="font-bold">叫貨內容 · {selected.length} 項</h4>
           {valid ? <p className="select-text whitespace-pre-wrap leading-6">{text}</p> : selected.length > 0 &&
             <p role="alert">{selected.length > 100 ? '單批最多 100 項，請拆批。' : '請先修正上方數量。'}</p>}
+          {selected.length > 0 && <p className="font-semibold">{orderAdvice(selected.map(p => p.channel))}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="outline" className="min-h-11" disabled={!valid} onClick={copy}>複製叫貨內容</Button>
             {result && <p role="status">{result}</p>}
@@ -152,7 +167,7 @@ export function BatchComposer({ vendorId, products, onSaved, onCancel, outstandi
           </label>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-muted-foreground">已在廠商表單或 LINE 送出後再登記。HQ 不會代送、填表或入庫。</p>
+          <p className="text-muted-foreground">向廠商送出後再登記。HQ 不會代送、填表或入庫。</p>
           <Button type="submit" className="min-h-11" disabled={!valid || !number.trim() || busy}>{busy ? '登記中…' : '登記已叫貨'}</Button>
         </div>
         {error && <p role="alert" className="text-destructive">{error}</p>}

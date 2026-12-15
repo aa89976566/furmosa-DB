@@ -450,8 +450,9 @@ test('vendor sheets, combined ordering and partial deliveries stay separate from
     vendorId: vendor.id, productId: `${suffix}-${unit}`, sku: `${suffix}-${unit}`, name, unit, notes,
     productCategory: 'STANDARD', category: 'other', status: 'active', price: 100,
   } });
-  const jerky = await product('隔離肉乾', 'g', '[HQ供貨] order\n[HQ進貨] g 1000 100 -');
-  const rinse = await product('隔離潔牙水', '瓶', '[HQ供貨] stock\n[HQ進貨] 箱 1 1 - 瓶 12');
+  const jerky = await product('隔離肉乾', 'g', '[HQ供貨] order\n[HQ叫貨] line\n[HQ進貨] g 1000 100 -');
+  const rinse = await product('隔離潔牙水', '瓶', '[HQ供貨] stock\n[HQ叫貨] web\n貨源連結：https://example.invalid/rinse\n[HQ進貨] 箱 1 1 - 瓶 12');
+  await product('隔離未設定進貨規格', '包', '[HQ供貨] order');
 
   // Inspect hrefs only. No worksheet is contacted by this test.
   const sheet = gid => `https://docs.google.com/spreadsheets/d/FakeVendorSpreadsheetOnlyForIsolatedTesting/edit#gid=${gid}`;
@@ -467,11 +468,21 @@ test('vendor sheets, combined ordering and partial deliveries stay separate from
   await expect.poll(async () => (await db.vendor.findUniqueOrThrow({ where: { id: vendor.id } })).notes)
     .toContain(sheet(22));
 
-  await page.goto(`/inventory/supply?tab=vendors&vendor=${vendor.id}`);
+  await page.goto('/inventory/supply?tab=vendors');
+  await field('搜尋廠商').fill(vendor.name);
+  const vendorLink = page.getByRole('link').filter({ hasText: vendor.name });
+  for (const text of ['可登記 2 項', '待設定 1 項', 'LINE', '網頁', '訂貨表']) {
+    await expect(vendorLink).toContainText(text);
+  }
+  await vendorLink.click();
+  await expect(page).toHaveURL(`/inventory/supply?tab=vendors&vendor=${vendor.id}`);
   await expect(page.getByRole('link', { name: '開啟訂貨表', exact: true })).toHaveAttribute('href', sheet(11));
   await expect(page.getByRole('link', { name: '開啟寄貨明細表', exact: true })).toHaveAttribute('href', sheet(22));
+  await expect(page.getByRole('link', { name: '商品訂購頁' })).toHaveAttribute('href', 'https://example.invalid/rinse');
+  await expect(page.getByText('在 LINE 搜尋')).toContainText(vendor.name);
   await field(jerky.name + '叫貨量').fill('1000');
   await field(rinse.name + '叫貨量').fill('2');
+  await expect(page.getByText('不同叫貨管道')).toBeVisible();
   await field('叫貨批號').fill(suffix);
   await expect(button('複製叫貨內容')).toBeEnabled();
   await button('登記已叫貨').click();
