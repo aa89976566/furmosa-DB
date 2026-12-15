@@ -46,6 +46,9 @@ test('入口區分通路、換罐與官網，Trello 僅允許一般看板連結'
   assert.equal(links.length, new Set(links.map(item => item[1])).size);
   assert.ok(groups.find(g => g.id === 'stores')?.items.some(item => item[1] === '/merchants'));
   assert.ok(groups.find(g => g.id === 'refill')?.items.some(item => item[1] === '/jar-exchange/stores'));
+  for (const url of ['/inventory/supply', '/inventory/supply?tab=orders']) {
+    assert.ok(groups.find(g => g.id === 'sales')?.items.some(item => item[1] === url && item[2] === 'HQ'));
+  }
   assert.ok(links.some(([, href, target]) => href.endsWith('/content/articles') && target === 'Shopify'));
   assert.ok(links.some(([, href, target]) => href.endsWith('/customers') && target === 'Shopify'));
   assert.deepEqual(links.filter(item => item[2] === 'Trello').map(item => item[1]), ['https://trello.com/b/A1234567', 'https://trello.com/b/a7654321']);

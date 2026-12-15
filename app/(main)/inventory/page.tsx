@@ -5,9 +5,10 @@ import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from '@
 import { prisma } from '@/lib/prisma';
 import { getCurrentUser } from '@/lib/auth';
 
-import { COUNT_ROLES, inventoryUnit, type InventoryRow } from '@/lib/inventory/workbench';
+import { COUNT_ROLES, canViewSupply, inventoryUnit, type InventoryRow } from '@/lib/inventory/workbench';
+import { isNonStock, modeLabel, supplyMode } from '@/lib/inventory/supply';
 import './inventory-overview.css';
-import { InventoryWorkbench } from './inventory-workbench';
+import { InventorySupplyBadge, InventoryWorkbench } from './inventory-workbench';
 export const dynamic = 'force-dynamic';
 export default async function InventoryPage(props: {
     searchParams: Promise<{
@@ -19,7 +20,7 @@ export default async function InventoryPage(props: {
         props.searchParams, getCurrentUser(),
         prisma.product.findMany({
             where: { productCategory: { not: 'JAR_EXCHANGE' } },
-            select: { id: true, productId: true, name: true, sku: true, sourceSku: true, category: true, imageUrl: true,
+            select: { id: true, productId: true, name: true, sku: true, notes: true, sourceSku: true, category: true, imageUrl: true,
                 unit: true, status: true, productCategory: true, vendorId: true, reorderPoint: true,
                 priceTiers: { where: { OR: [{ status: 'active' }, { inventoryPolicy: 'variant' }] }, select: { id: true, weightGrams: true, unit: true, unitQty: true, inventoryPolicy: true, inventoryUnit: true, variantName: true, inventorySourceTier: { select: { variantBalances: { select: { quantity: true, unit: true, warehouse: { select: { name: true, code: true } } } } } }, variantBalances: { select: { quantity: true, unit: true, warehouse: { select: { name: true, code: true } } } } } },
                 merchantStocks: { select: { merchantId: true, quantity: true, tierId: true, merchant: { select: { name: true } } } },
@@ -34,12 +35,18 @@ export default async function InventoryPage(props: {
     ]);
     const variantProducts = products.filter(p => p.priceTiers.some(t => t.inventoryPolicy === 'variant'));
     const variantQuery = (query.q ?? '').trim().toLowerCase();
-    const visibleVariants = variantProducts.filter(p => !variantQuery || [p.name,p.sku,p.sourceSku,...p.priceTiers.map(t=>t.variantName)].some(v=>v?.toLowerCase().includes(variantQuery)));
+    const showSupplyLink = canViewSupply(user?.role);
+    const visibleVariants = variantProducts.filter(p => !variantQuery || [p.name,p.sku,p.sourceSku,modeLabel[supplyMode(p.sku,p.notes)],...p.priceTiers.map(t=>t.variantName)].some(v=>v?.toLowerCase().includes(variantQuery)));
+    const variantProductCell = (p: (typeof products)[number]) => <TableCell>
+        <Link className="underline" href={`/products/${p.id}`}>{p.name}</Link>
+        <InventorySupplyBadge id={p.id} mode={supplyMode(p.sku, p.notes)} canViewSupply={showSupplyLink} />
+    </TableCell>;
     const rows: InventoryRow[] = products.filter(p => !p.priceTiers.some(t => t.inventoryPolicy === 'variant')).map(product => {
         const balance = product.inventoryBalances.find(b => b.warehouse.code === 'WH-MAIN');
         const unit = inventoryUnit(balance?.unit);
+        const mode = supplyMode(product.sku, product.notes);
         return { id: product.id, imageUrl: product.imageUrl, status: product.status, productCategory: product.productCategory, productCode: product.productId, name: product.name,
-            sku: product.sourceSku ?? product.sku, hqSku: product.sku, category: product.category,
+            sku: product.sourceSku ?? product.sku, hqSku: product.sku, category: product.category, supplyMode: mode,
             vendorId: product.vendorId, vendorName: product.vendor?.name ?? '',
             reorderPoint: product.reorderPoint, lastCountedAt: balance?.lastCountedAt?.toISOString() ?? null,
             priceTiers: product.priceTiers,
@@ -48,7 +55,8 @@ export default async function InventoryPage(props: {
                 return { merchantId: stock.merchantId, merchantName: stock.merchant.name, quantity: stock.quantity,
                     tierLabel: tier ? tier.weightGrams ? `${tier.weightGrams}g` : `${tier.unitQty}${tier.unit}` : '舊規格待核對' };
             }),
-            quantity: unit ? balance!.quantity : null, unit, version: balance?.updatedAt.toISOString() ?? null,
+            quantity: balance && (unit || (isNonStock(mode) && balance.quantity !== 0)) ? balance.quantity : null,
+            unit, version: balance?.updatedAt.toISOString() ?? null,
             canCount: !!unit && unit === inventoryUnit(product.unit) && product.status === 'active' && product.productCategory === 'STANDARD',
             countBlockedReason: product.status !== 'active' ? '商品已停用，請先確認商品狀態' : product.productCategory !== 'STANDARD' ? '組合或特殊商品，請盤點實際組成品項' : !inventoryUnit(product.unit) ? '商品尚未設定庫存單位' : product.inventoryBalances.some(b => b.warehouse.code !== 'WH-MAIN' && b.quantity !== 0) && (!balance || unit !== inventoryUnit(product.unit)) ? '其他倉庫有庫存，需一起核對單位' : !balance ? '尚未建立主倉庫存，需先登記首次實盤數量' : unit !== inventoryUnit(product.unit) ? '主倉與商品單位不一致，需先核對' : undefined,
             canConfirmUnit: !!inventoryUnit(product.unit) && product.status === 'active' && product.productCategory === 'STANDARD'
@@ -72,11 +80,11 @@ export default async function InventoryPage(props: {
         <div className="overflow-x-auto"><Table aria-label="香氣庫存總覽">
           <TableHeader><TableRow><TableHead>商品</TableHead><TableHead>香氣</TableHead><TableHead>倉庫</TableHead><TableHead className="text-right">數量</TableHead></TableRow></TableHeader>
           <TableBody>{visibleVariants.flatMap(p=>p.priceTiers.filter(t=>t.inventoryPolicy==='variant').flatMap(t=>
-            (t.inventorySourceTier?.variantBalances ?? t.variantBalances).length ? (t.inventorySourceTier?.variantBalances ?? t.variantBalances).map((b,i)=><TableRow key={t.id+i}><TableCell><Link className="underline" href={`/products/${p.id}`}>{p.name}</Link></TableCell><TableCell>{t.variantName ?? t.id}{t.inventorySourceTier ? '（共用）' : ''}</TableCell><TableCell>{b.warehouse.name}</TableCell><TableCell className="text-right">{b.quantity} {b.unit}</TableCell></TableRow>)
-            : [<TableRow key={t.id}><TableCell><Link className="underline" href={`/products/${p.id}`}>{p.name}</Link></TableCell><TableCell>{t.variantName ?? t.id}{t.inventorySourceTier ? '（共用）' : ''}</TableCell><TableCell colSpan={2}>尚未開帳</TableCell></TableRow>]
+            (t.inventorySourceTier?.variantBalances ?? t.variantBalances).length ? (t.inventorySourceTier?.variantBalances ?? t.variantBalances).map((b,i)=><TableRow key={t.id+i}>{variantProductCell(p)}<TableCell>{t.variantName ?? t.id}{t.inventorySourceTier ? '（共用）' : ''}</TableCell><TableCell>{b.warehouse.name}</TableCell><TableCell className="text-right">{b.quantity} {b.unit}</TableCell></TableRow>)
+            : [<TableRow key={t.id}>{variantProductCell(p)}<TableCell>{t.variantName ?? t.id}{t.inventorySourceTier ? '（共用）' : ''}</TableCell><TableCell colSpan={2}>尚未開帳</TableCell></TableRow>]
           ))}</TableBody>
         </Table></div>
       </SectionCard></div> : null}
-      <InventoryWorkbench rows={rows} settingsView={query.view === 'settings'} canEdit={canEdit} canVerifyUnits={canEdit} initialQuery={query.q} pendingCount={pendingCount} purchaseAlerts={alerts.slice(0,5)} />
+      <InventoryWorkbench rows={rows} settingsView={query.view === 'settings'} canEdit={canEdit} canVerifyUnits={canEdit} canViewSupply={showSupplyLink} initialQuery={query.q} pendingCount={pendingCount} purchaseAlerts={alerts.slice(0,5)} />
     </div>;
 }

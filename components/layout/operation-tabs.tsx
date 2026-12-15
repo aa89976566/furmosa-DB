@@ -2,6 +2,7 @@ import Link from 'next/link';
 const tabs = {
   inventory: [
     ['庫存總覽', '/inventory'],
+    ['備貨與貨源', '/inventory/supply'],
     ['今日製作', '/dashboard?view=operations#production-demand'],
     ['採購進貨', '/inventory/purchases'],
     ['補貨申請', '/restock-requests'],

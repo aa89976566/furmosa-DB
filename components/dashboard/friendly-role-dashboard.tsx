@@ -27,6 +27,7 @@ const plans: Record<RoleKey, RolePlan> = {
     title: 'CC｜庫存、食品製作與業務',
     intro: '核對庫存與今天要製作的品項，再跟進店家開發與補貨。',
     priorities: [
+      { title: '查貨源與備貨', href: '/inventory/supply', icon: ClipboardList },
       { title: '庫存與盤點', href: '/inventory', icon: PackageCheck },
       { title: '食品製作需求', href: '/dashboard?view=operations#production-demand', icon: Factory },
       { title: '業務與店家追蹤', href: '/merchants', icon: Store },

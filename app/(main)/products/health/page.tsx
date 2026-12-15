@@ -1,7 +1,7 @@
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { redirect } from 'next/navigation';
-import { resolvePurchaseSource } from '@/lib/products/purchase-source';
+import { supplyLinks, supplyMode } from '@/lib/inventory/supply';
 import { OperationTabs } from '@/components/layout/operation-tabs';
 import { HealthList } from './workspace';
 
@@ -20,6 +20,7 @@ export default async function HealthPage({
       select: {
         id: true,
         productId: true,
+        sku: true,
         name: true,
         updatedAt: true,
         price: true,
@@ -27,7 +28,7 @@ export default async function HealthPage({
         imageUrl: true,
         notes: true,
         productCategory: true,
-        vendor: { select: { name: true, notes: true } },
+        vendor: { select: { name: true, notes: true, status: true } },
         priceTiers: { select: { variantName: true, sku: true, status: true, cost: true, price: true } },
       },
     }),
@@ -43,8 +44,9 @@ export default async function HealthPage({
     name: p.name,
     image: p.imageUrl,
     version: p.updatedAt.toISOString(),
-    vendor: p.vendor?.name,
-    url: resolvePurchaseSource(p.notes, p.vendor?.notes).url,
+    vendor: p.vendor?.status === 'active' ? p.vendor.name : undefined,
+    mode: p.productCategory === 'STANDARD' ? supplyMode(p.sku, p.notes) : null,
+    links: supplyLinks(p.notes, p.vendor?.status === 'active' ? p.vendor.notes : null),
     simple: p.productCategory === 'STANDARD' && !p.priceTiers.length,
     tiers: p.priceTiers.length
       ? p.priceTiers

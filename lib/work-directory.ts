@@ -35,6 +35,8 @@ export function workDirectory(boards: string[]): WorkGroup[] {
       ['查店家核銷報表', '/admin/store-report', 'HQ'],
     ] },
     { id: 'sales', title: '商品與訂單', items: [
+      ['查貨源、訂購連結與供應商', '/inventory/supply', 'HQ'],
+      ['登記訂單備貨進度', '/inventory/supply?tab=orders', 'HQ'],
       ['檢查商品貨源與成本', '/products/health', 'HQ'],
       ['查庫存與盤點', '/inventory', 'HQ'],
       ['查全部訂單', '/orders?work=all', 'HQ'],

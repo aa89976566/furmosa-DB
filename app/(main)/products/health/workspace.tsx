@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { saveHealth } from './save';
+import { modeLabel, type SupplyMode, type supplyLinks } from '@/lib/inventory/supply';
 
 type Row = {
   id: string;
@@ -10,7 +11,8 @@ type Row = {
   image: string | null;
   version: string;
   vendor?: string;
-  url: string | null;
+  links: ReturnType<typeof supplyLinks>;
+  mode: SupplyMode | null;
   simple: boolean;
   tiers: { name: string; price: number; cost: number | null }[];
 };
@@ -32,9 +34,10 @@ export function HealthList({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const filters: Record<string, (r: Row) => boolean> = {
-    缺貨源: (r) => !r.url,
+    缺貨源: (r) => r.mode !== 'make' && !r.links.direct && !r.links.contact,
+    缺商品直連: (r) => r.mode === 'order' && !r.links.direct,
     缺成本: (r) => r.tiers.some((t) => !t.cost),
-    缺供應商: (r) => !r.vendor,
+    缺供應商: (r) => r.mode !== 'make' && !r.vendor,
     全部: () => true,
   };
   const matches = rows.filter((r) =>
@@ -113,7 +116,7 @@ export function HealthList({
                 <small className="block font-normal">{r.code}</small>
               </span>
               <span className="text-xs">
-                {margin ? r.tiers.length + ' 規格' : !r.url ? '缺連結' : '已有貨源'}
+                {margin ? r.tiers.length + ' 規格' : r.mode === 'make' ? '接單製作' : r.links.direct ? '有商品連結' : r.links.contact ? '有聯絡方式' : '缺連結'}
               </span>
             </button>
           ))}
@@ -128,11 +131,13 @@ export function HealthList({
             <Link className="inline-block underline" href={'/products/' + row.id}>
               完整商品與規格
             </Link>
-            {row.url && (
-              <a href={row.url} target="_blank" rel="noreferrer" className="ml-4 underline">
-                查看貨源 ↗
-              </a>
-            )}
+            {row.mode && editable && <Link className="ml-4 inline-block underline" prefetch={false} href={'/inventory/supply?product=' + encodeURIComponent(row.id)}>
+              供貨方式 · {modeLabel[row.mode]}
+            </Link>}
+            {row.links.direct && <a href={row.links.direct} target="_blank" rel="noreferrer" className="ml-4 underline">商品訂購頁 ↗</a>}
+            {row.links.contact && row.links.contact !== row.links.direct && <a href={row.links.contact} target="_blank" rel="noreferrer" className="ml-4 underline">
+              {row.links.contactIsLine ? 'LINE 聯絡廠商' : '供應商連結'} ↗
+            </a>}
             <p className="text-xs">規格／成本／售價／商品毛利率（未扣運費與折扣）</p>
             {row.tiers.map((t, i) => (
               <div className="flex flex-wrap justify-between gap-2 border-b pb-2 text-sm" key={i}>

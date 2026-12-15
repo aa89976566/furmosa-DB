@@ -1,4 +1,5 @@
 import { operationalOrderWhere } from '@/lib/orders/test-visibility';
+import { isNonStock, supplyMode } from '@/lib/inventory/supply';
 import { unstable_cache } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { withDbRetry } from '@/lib/prisma-retry';
@@ -116,6 +117,7 @@ async function loadDashboardData() {
           name: true,
           reorderPoint: true,
           sku: true,
+          notes: true,
           cost: true,
         },
       }),
@@ -208,6 +210,7 @@ async function loadDashboardData() {
       name: string;
       reorderPoint: number;
       sku: string;
+      notes: string | null;
       cost: number;
     }[],
     number,
@@ -268,13 +271,12 @@ async function loadDashboardData() {
       );
     }
   }
+  // 供貨方式只影響主倉提醒，帳面餘量仍須計入庫存總值。
+  const nonStockIds = new Set(products
+    .filter((p) => isNonStock(supplyMode(p.sku, p.notes)))
+    .map((p) => p.id));
   const lowStockProducts = products
-    .map((p) => ({
-      ...p,
-      onHand: mainWarehouseTotals.get(p.id) ?? 0,
-    }))
-    .filter((p) => p.onHand <= p.reorderPoint)
-    .sort((a, b) => a.onHand - b.onHand)
+    .filter((p) => !nonStockIds.has(p.id) && (mainWarehouseTotals.get(p.id) ?? 0) <= p.reorderPoint)
     .slice(0, 8);
 
   // 30 天營收趨勢（台北日曆日）
@@ -363,6 +365,7 @@ async function loadDashboardData() {
     .filter(
       (b) =>
         b.product != null &&
+        !nonStockIds.has(b.productId) &&
         b.warehouse?.code === 'WH-MAIN' &&
         b.quantity <= b.product.reorderPoint,
     )

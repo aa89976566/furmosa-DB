@@ -43,5 +43,6 @@ export async function saveHealth(form: FormData) {
   revalidatePath('/products/' + id);
   revalidatePath('/products/health');
   revalidatePath('/vendors');
+  revalidatePath('/inventory/supply');
   return null;
 }
