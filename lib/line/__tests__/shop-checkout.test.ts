@@ -21,6 +21,9 @@ test('LINE shop cart summary reports shipping threshold boundary', () => {
     price, quantity: 1,
   });
   assert.deepEqual(computeLineShopCartSummary([item(1198)]), {
+    regularSubtotal: 1198,
+    eligibleQuantity: 0,
+    discount: 0,
     subtotal: 1198,
     shippingMode: '711',
     shippingFee: 60,
@@ -31,6 +34,38 @@ test('LINE shop cart summary reports shipping threshold boundary', () => {
   assert.equal(computeLineShopCartSummary([item(1199)]).shippingMode, 'home');
   assert.equal(computeLineShopCartSummary([item(1199)]).freeShippingGap, 0);
   assert.equal(computeLineShopCartSummary([item(1200)]).shippingFee, 0);
+});
+
+test('LINE shop applies five-pack discount inside the native cart', () => {
+  const items = [
+    { productId: 'p1', title: '雞霸', variantId: 'v1', variantTitle: '單一規格', price: 165, quantity: 3, category: 'weekly' as const },
+    { productId: 'p2', title: '鴨脖', variantId: 'v2', variantTitle: '單一規格', price: 75, quantity: 2, category: 'five_pack' as const },
+    { productId: 'p3', title: '玩具', variantId: 'v3', variantTitle: '單一規格', price: 200, quantity: 1, category: 'toys' as const },
+  ];
+  assert.deepEqual(computeLineShopCartSummary(items), {
+    regularSubtotal: 845,
+    eligibleQuantity: 5,
+    discount: 62,
+    subtotal: 783,
+    shippingMode: '711',
+    shippingFee: 60,
+    shippingLabel: '7-ELEVEN 取貨',
+    freeShippingGap: 416,
+    total: 843,
+  });
+  const raw = JSON.stringify(buildLineShopCartMessages({ items }));
+  assert.match(raw, /任選 5 包 9 折/);
+  assert.match(raw, /−NT\$62/);
+  assert.match(raw, /應付總額/);
+  assert.match(raw, /NT\$843/);
+});
+
+test('LINE shop shows how many promotional packs remain before discount', () => {
+  const raw = JSON.stringify(buildLineShopCartMessages({
+    items: [{ productId: 'p', title: '雞霸', variantId: 'v', variantTitle: '單一規格', price: 165, quantity: 3, category: 'weekly' }],
+  }));
+  assert.match(raw, /再選 2 包本週優惠商品/);
+  assert.doesNotMatch(raw, /−NT\$/);
 });
 
 test('LINE shop cart reply keeps shipping and fee together with postback actions', () => {
