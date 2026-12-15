@@ -60,6 +60,26 @@ test('LINE shop applies five-pack discount inside the native cart', () => {
   assert.match(raw, /NT\$843/);
 });
 
+test('repeated taps on one weekly item count as five packs without duplicate rows', () => {
+  const items = [{
+    productId: 'p1',
+    title: '雞霸',
+    variantId: 'v1',
+    variantTitle: '單一規格',
+    price: 165,
+    quantity: 5,
+    category: 'weekly' as const,
+  }];
+  const summary = computeLineShopCartSummary(items);
+
+  assert.equal(items.length, 1);
+  assert.equal(summary.eligibleQuantity, 5);
+  assert.equal(summary.regularSubtotal, 825);
+  assert.equal(summary.discount, 80);
+  assert.equal(summary.subtotal, 745);
+  assert.equal(summary.total, 805);
+});
+
 test('LINE shop shows how many promotional packs remain before discount', () => {
   const raw = JSON.stringify(buildLineShopCartMessages({
     items: [{ productId: 'p', title: '雞霸', variantId: 'v', variantTitle: '單一規格', price: 165, quantity: 3, category: 'weekly' }],
