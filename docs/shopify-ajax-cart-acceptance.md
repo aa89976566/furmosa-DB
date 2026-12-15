@@ -212,3 +212,13 @@ LINE 原生購物車與五包九折在 furmosa-DB PR #769，CI 已通過但尚�
 - Theme 編輯來源的 `assets/fm-commerce.js` 含 `form.fm-browse-quick` 文件層 submit 委派；但該預覽實際下載的 CDN 資產 `v=54635974095449434561796354219` 不含此處理器。
 - 判定：此輪不是 Ajax resolver 邏輯失敗，而是保存版本預覽仍提供舊 CDN 資產。瀏覽器 console 沒有主題腳本例外。
 - 發布閘門維持關閉。下一步先重新保存單一資產，確認新 CDN hash 內含事件委派，再重做桌機點擊；成功後才進手機與 LINE WebView。
+
+## CDN 強制重存重驗（2026-12-15 19:25 UTC）
+
+- Shopify MAIN Theme 已另存未發布歷史版本 `5bcb2e448372127e894b29e29de6afca66bdc312`；沒有發布正式佈景主題。
+- Theme 來源 `assets/fm-commerce.js` 已加入 `shell.dataset.ajaxCart = 'ready'` 執行標記，來源雜湊為 `e839eb3f…d7b0be7`。
+- 精確預覽網址顯示正確 Theme 預覽列，但瀏覽器仍載入舊資產 `fm-commerce.js?v=54635974095449434561796354219`。
+- 頁面 `#fm-commerce.dataset.ajaxCart` 實測為空，證明新版來源未在預覽執行；瀏覽器未觀察到 Theme JavaScript 錯誤。
+- 因 stale asset 已在點擊前成立，本輪沒有再加入商品、沒有進入結帳、沒有建立訂單。
+- 發布閘門維持關閉。下一個最小修補是建立獨立版本化資產檔名，僅改保存中的 snippet 引用；先確認實際載入該檔名，再重跑一次桌機加購。
+
