@@ -156,10 +156,10 @@ Theme 不自行計算五包九折；折扣金額以 Shopify 與伺服器端規�
 
 ## 舊卡動態快速加購修補（2026-12-15）
 
-- Theme 歷史版本：\`99ab9d5cc78884771eb0f74bd3d79a00395ed0b5\`，仍為 \`awaitingPublish\`，沒有呼叫 publish。
-- 本輪只改 \`assets/fm-commerce.js\`；既有 Liquid 已正確輸出 \`variant.id\` 與 \`quantity=1\`，不重寫商品卡。
+- Theme 歷史版本：`99ab9d5cc78884771eb0f74bd3d79a00395ed0b5`，仍為 `awaitingPublish`，沒有呼叫 publish。
+- 本輪只改 `assets/fm-commerce.js`；既有 Liquid 已正確輸出 `variant.id` 與 `quantity=1`，不重寫商品卡。
 - 快速加購改用文件層 submit 事件委派，涵蓋資產初始化後才插入的舊商品卡。
-- 若 hidden id／quantity 變空，只接受同一張 \`.fm-browse-menu-card\` 唯一、純數字的 canonical \`?variant=\`；缺失、非數字、歧義或非 1 數量時，在 \`preventDefault\` 前退出，保留 Shopify 原生表單退路。
+- 若 hidden id／quantity 變空，只接受同一張 `.fm-browse-menu-card` 唯一、純數字的 canonical `?variant=`；缺失、非數字、歧義或非 1 數量時，在 `preventDefault` 前退出，保留 Shopify 原生表單退路。
 - exact Theme asset 已通過 Node 語法檢查；解析器回歸 9/9、靜態退路順序 2/2。
 - Theme 待發布版本桌機 1440 px、手機 390 px 均可渲染；未觀察到本次 JavaScript 修補造成的版面退化。
 - Chrome 連線本輪不可用，無法取得登入中的 Claude 或互動式 Theme Network 證據；未假裝完成外部審查。
@@ -202,3 +202,13 @@ LINE 原生購物車與五包九折在 furmosa-DB PR #769，CI 已通過但尚�
 
 - [Shopify：Use the Section Rendering API for dynamic updates](https://shopify.dev/docs/storefronts/themes/best-practices/performance/use-section-rendering-api)
 - Shopify Ajax Cart API 的 bundled section rendering 應與佈景主題既有 drawer/icon section 共用，避免整頁重新載入。
+
+
+## 保存版本 CDN 實測（2026-12-15 18:22 UTC）
+
+- 預覽網址帶入 Theme ID 與版本 ID `99ab9d5cc78884771eb0f74bd3d79a00395ed0b5`；預覽列確認為「匠寵｜四欄首頁新版預覽」。
+- 測試商品：「菜菜雞｜單支小禮包」。只點擊一次；購物車件數 6 → 7、該商品數量 2 → 3，未進結帳、未建立訂單。
+- 操作後仍由首頁導向 `/cart`，沒有原頁抽屜更新，也沒有「已加入，可繼續選購」live region；互動驗收未通過。
+- Theme 編輯來源的 `assets/fm-commerce.js` 含 `form.fm-browse-quick` 文件層 submit 委派；但該預覽實際下載的 CDN 資產 `v=54635974095449434561796354219` 不含此處理器。
+- 判定：此輪不是 Ajax resolver 邏輯失敗，而是保存版本預覽仍提供舊 CDN 資產。瀏覽器 console 沒有主題腳本例外。
+- 發布閘門維持關閉。下一步先重新保存單一資產，確認新 CDN hash 內含事件委派，再重做桌機點擊；成功後才進手機與 LINE WebView。
