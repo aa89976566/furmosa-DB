@@ -245,6 +245,7 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     await line.getByRole('button', { name: '標記待採購', exact: true }).click();
     await expect(line.getByRole('button', { name: '標記已採購', exact: true })).toBeVisible();
     await line.getByRole('link', { name: '查訂貨方式', exact: true }).click();
+    await expect(page).toHaveURL(`/inventory/supply?product=${product.id}`);
     const card = page.getByRole('region', { name: '商品貨源' });
     await expect(card).toContainText(suffix);
     await expect(card.getByRole('button', { name: '設定貨源' })).toHaveCount(0);
@@ -275,6 +276,7 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     await expect(card.getByRole('link', { name: /LINE 聯絡廠商/ })).toHaveAttribute('href', 'https://lin.ee/test');
     await card.getByRole('button', { name: /^LINE 叫貨/ }).click();
     await card.getByRole('link', { name: '查看待備貨訂單' }).click();
+    await expect(page).toHaveURL(`/inventory/supply?tab=orders&product=${product.id}`);
     await expect(page.getByRole('link', { name: '查看全部備貨訂單' })).toBeVisible();
     const line = page.getByRole('main').locator('li').filter({ hasText: suffix });
     await expect(line).toContainText('先確認可寄日期');

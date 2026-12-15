@@ -133,7 +133,8 @@ export async function PurchaseWork({ orderIds, productId, today = false, standal
               {info.isLine ? 'LINE 聯絡廠商' : '供應商連結'} ↗
             </a>}
             {mode === 'direct' && !info.contact && !info.url && !info.byLine && <span>廠商聯絡方式待補</span>}
-            <Link prefetch={false} className="font-semibold underline" href={'/inventory/supply?product=' + encodeURIComponent(item.productId)}>查訂貨方式</Link>
+            {/* Progress saves revalidate this same route. A document navigation cannot be cancelled by its pending RSC refresh. */}
+            <a className="font-semibold underline" href={'/inventory/supply?product=' + encodeURIComponent(item.productId)}>查訂貨方式</a>
             {admin && <Link className="underline" href={'/products/' + item.productId}>{needsUrl ? '補貨源' : '核對商品'}</Link>}
           </div>
           <PurchaseButtons key={mode + ':' + initial.revision} saveAction={change.bind(null, item.id, key, mode)}

@@ -67,7 +67,7 @@ function SourceCard({ row, editable, onSaved }: { row: SourceRow; editable: bool
         {row.hint && <p className="border-l-4 border-[#ffcf19] pl-2 font-semibold">{row.hint}</p>}
       </div>
       <div className="flex flex-wrap content-start items-center gap-2 lg:justify-end">
-        {Boolean(row.pendingOrders) && <Button asChild className="min-h-11"><Link prefetch={false} href={'/inventory/supply?tab=orders&product=' + encodeURIComponent(row.id)}>查看待備貨訂單</Link></Button>}
+        {Boolean(row.pendingOrders) && <Button asChild className="min-h-11"><a href={'/inventory/supply?tab=orders&product=' + encodeURIComponent(row.id)}>查看待備貨訂單</a></Button>}
         {direct && <Button asChild variant={byLine || row.pendingOrders ? 'outline' : 'default'} className="min-h-11"><a href={direct} target="_blank" rel="noopener noreferrer">{byLine ? '商品參考頁' : '開啟訂購頁'}<ArrowUpRight size={16} aria-hidden /></a></Button>}
         {contact && contact !== direct && <Button asChild className="min-h-11" variant="outline"><a href={contact} target="_blank" rel="noopener noreferrer">{contactIsLine ? 'LINE 聯絡廠商' : '供應商連結'}<ArrowUpRight size={16} aria-hidden /></a></Button>}
         {matches(row, 'missing') && <span className="rounded-md bg-amber-50 px-2 py-1 text-amber-950">{byLine ? 'LINE 叫貨對象待補' : '訂貨資訊待補'}</span>}
