@@ -116,3 +116,12 @@ test('invalid input fails closed without throwing', () => {
     assert.ok(result.blockers.includes('MANIFEST_INVALID'));
   }
 });
+
+
+test('duplicate approval IDs are rejected so one decision cannot be counted twice', () => {
+  const value = manifest();
+  value.approvals.push({ ...value.approvals[0] });
+  const result = evaluateMemberReleaseGate(value);
+  assert.equal(result.decision, 'blocked');
+  assert.ok(result.blockers.includes('APPROVAL_DUPLICATE'));
+});

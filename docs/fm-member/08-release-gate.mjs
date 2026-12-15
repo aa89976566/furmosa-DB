@@ -65,6 +65,11 @@ export function evaluateMemberReleaseGate(input) {
     if (item.status === 'failed') blockers.add('EVIDENCE_FAILED');
     if (item.status === 'unverified') blockers.add('EVIDENCE_UNVERIFIED');
   }
+  const approvalIds = new Set();
+  for (const item of manifest.approvals) {
+    if (approvalIds.has(item.id)) blockers.add('APPROVAL_DUPLICATE');
+    approvalIds.add(item.id);
+  }
   for (const category of requiredCategories) {
     const categoryEvidence = manifest.evidence.filter(item => item.category === category);
     if (!categoryEvidence.length || !categoryEvidence.some(item => item.status === 'passed'))
