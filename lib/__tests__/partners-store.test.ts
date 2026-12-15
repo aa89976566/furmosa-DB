@@ -34,7 +34,9 @@ const schema = `
   );
   create table estimate (
     tenant text not null, hq text not null, as_of bigint not null, rule text not null,
-    amount integer not null check (amount >= 0), primary key (tenant, hq, as_of, rule),
+    amount integer not null check (amount >= 0),
+    refunds jsonb not null check (jsonb_typeof(refunds) = 'object'),
+    primary key (tenant, hq, as_of, rule),
     foreign key (tenant, hq) references attribution
   );
   create function deny_edit() returns trigger language plpgsql as $$
@@ -95,19 +97,62 @@ test('isolated store binds verified member and revision, retains HQ refund histo
       assert.equal(order.partner, member)
       const view = memberEarnings({ scope: 'partners:read-own', subject: member, expiresAt: asOf + 1 },report,asOf)
       assert.ok(view && order.detail?.trial)
-      const args = [tenant,hq,asOf,order.detail.trial.version,view.estimateTwd]
-      await db.query('insert into estimate values ($1,$2,$3,$4,$5) on conflict do nothing', args)
-      const stored = await db.query('select amount from estimate where tenant=$1 and hq=$2 and as_of=$3 and rule=$4',args.slice(0,4))
-      assert.deepEqual(stored.rows, [{ amount: view.estimateTwd }])
+      assert.equal(report.preview.orders.length, 1)
+      assert.equal(report.blocked.length, 0)
+      assert.ok(rows.every(row => row.order.id === hq && row.order.externalStore === externalStore &&
+        row.order.externalOrderId === externalOrderId))
+      // The replay engine validated the cumulative snapshots. Keep the latest
+      // refund evidence, never buyer identities, URLs or the raw checkout.
+      const latest = rows.reduce((a,b) =>
+        a.evidence.sourceUpdatedAt! > b.evidence.sourceUpdatedAt! ? a : b)
+      const refunds = latest.evidence.basket.refunds
+      assert.ok(refunds)
+      // Scalar signatures make JSONB containment exact per ID, even for splits.
+      const evidence = Object.fromEntries(refunds.map(r => [r.id, JSON.stringify([
+        r.cents, r.parts.map(p => JSON.stringify([p.lineId,p.cents])).sort(),
+      ])]))
+      const args = [tenant,hq,asOf,order.detail.trial.version,view.estimateTwd,JSON.stringify(evidence)]
+      return db.transaction(async tx => {
+        const inserted = await tx.query(`
+          insert into estimate values ($1,$2,$3,$4,$5,$6::jsonb)
+          on conflict do nothing returning hq`, args)
+        // Check both neighbours (including late backfill) and exact retries.
+        // Throwing also rolls back a newly inserted inconsistent snapshot.
+        const conflicts = await tx.query(`
+          select 1 from estimate where tenant=$1 and hq=$2 and rule=$4 and (
+            (as_of = $3 and (amount <> $5 or refunds <> $6::jsonb)) or
+            (as_of < $3 and not (refunds <@ $6::jsonb)) or
+            (as_of > $3 and not (refunds @> $6::jsonb))
+          ) limit 1`, args)
+        if (conflicts.rows.length) throw new Error('REFUND_HISTORY_CONFLICT')
+        return inserted.rows.length ? 'INSERTED' : 'REPLAY'
+      })
     }
     await save([web,chat],cutoff)
     await save([chat,refund,web,refund],cutoff + day)
-    await save([web,refund,chat],cutoff + day)
+    assert.equal(await save([web,refund,chat],cutoff + day), 'REPLAY')
+    const moved = structuredClone(refund)
+    moved.evidence.basket.refunds = [{ id: 'r', cents: 2000, parts: [{ lineId: 'b', cents: 2000 }] }]
+    assert.equal(reconcileHq(catalog.invites,[moved],cutoff + day).preview.totalTwd,26)
+    await assert.rejects(save([moved],cutoff + day), /REFUND_HISTORY_CONFLICT/)
+    await assert.rejects(save([moved],cutoff + 2 * day), /REFUND_HISTORY_CONFLICT/)
+    await assert.rejects(save([web],cutoff + 2 * day), /REFUND_HISTORY_CONFLICT/)
+    const backfill = structuredClone(moved)
+    backfill.evidence.sourceUpdatedAt = cutoff + 1
+    await assert.rejects(save([backfill],cutoff + 1), /REFUND_HISTORY_CONFLICT/)
+    await assert.rejects(db.exec("update estimate set refunds='{}'"), /immutable preview/)
+    await assert.rejects(db.exec('truncate estimate'), /immutable preview/)
     await assert.rejects(db.exec('update invite set subject=subject'), /immutable preview/)
     await assert.rejects(db.exec('delete from estimate'), /immutable preview/)
     await db.close()
     db = new PGlite(dir)
     assert.deepEqual((await db.query('select id from sandbox_guard')).rows,[{ id: 'partners-synthetic-1' }])
+    assert.equal(await save([refund,web,chat,refund],cutoff + day), 'REPLAY')
+    await assert.rejects(save([moved],cutoff + day), /REFUND_HISTORY_CONFLICT/)
+    const history = await db.query('select refunds from estimate order by as_of')
+    assert.deepEqual(history.rows, [
+      { refunds: {} }, { refunds: { r: JSON.stringify([2000,[JSON.stringify(['a',2000])]]) } },
+    ])
     const read = (subject: string) => db.query(`
       select amount, amount - lag(amount) over (partition by tenant,hq,rule order by as_of) as delta
       from estimate join attribution using (tenant,hq) join invite using (tenant,code)
