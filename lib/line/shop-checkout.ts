@@ -143,6 +143,15 @@ export function computeLineShopCartSummary(items: LineShopCartItem[]) {
   };
 }
 
+export function priceLineShopOrderItems(items: LineShopCartItem[]) {
+  const summary = computeLineShopCartSummary(items);
+  return items.map((item) => {
+    const unitPrice = summary.discount && isFivePackItem(item)
+      ? fivePackUnitPrice(item.price) : item.price;
+    return { item, unitPrice, subtotal: unitPrice * item.quantity };
+  });
+}
+
 function resetDraftAfterCatalogChange(draft: LineShopDraft, items: LineShopCartItem[]): LineShopDraft {
   const next: LineShopDraft = { ...draft, items };
   delete next.checkoutHintStep;
@@ -804,10 +813,8 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
         cvsStoreName: shipping.mode === '711' ? draft.addressOrStore : null,
         note,
         items: {
-          create: draft.items.map((item) => {
+          create: priceLineShopOrderItems(draft.items).map(({ item, unitPrice, subtotal: itemSubtotal }) => {
             const tier = byVariant.get(item.variantId)!;
-            const unitPrice = summary.discount && isFivePackItem(item)
-              ? fivePackUnitPrice(item.price) : item.price;
             return {
               variantKey: tier.variantKey || tier.sku || null,
               productId: tier.productId,
@@ -815,7 +822,7 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
               sku: tier.sku || tier.shopifySku || `SHOPIFY-${item.variantId}`,
               quantity: item.quantity,
               unitPrice,
-              subtotal: unitPrice * item.quantity,
+              subtotal: itemSubtotal,
               weightGrams: tier.weightGrams,
               unit: tier.unit,
             };
