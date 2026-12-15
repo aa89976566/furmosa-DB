@@ -5,6 +5,7 @@ import { validatePetFieldsConsistency, type ParsedPetFields } from '@/lib/custom
 import { storeBindingFromSlug, resolvePartnerStoreBySlug } from '@/lib/stores/partner-stores';
 import {
   assertCustomerLineBindingAvailable,
+  assertNewCustomerLineBindingAvailable,
   mapCustomerLineBindingWriteError,
 } from '@/lib/customers/line-binding-guard';
 
@@ -193,6 +194,23 @@ export async function createCustomerRecord(
   input: CustomerCreateInput,
 ): Promise<CreatedCustomerOption> {
   const f = await normalizeCustomerInput(input);
+  const customerId = await nextCustomerId();
+
+  try {
+    return await prisma.$transaction(
+      (tx) => createCustomerRecordTx(tx, customerId, f),
+      { isolationLevel: 'Serializable' },
+    );
+  } catch (error) {
+    throw mapCustomerLineBindingWriteError(error);
+  }
+}
+
+async function createCustomerRecordTx(
+  tx: Prisma.TransactionClient,
+  customerId: string,
+  f: NormalizedCustomerFields,
+): Promise<CreatedCustomerOption> {
   const {
     name,
     type,
@@ -208,8 +226,9 @@ export async function createCustomerRecord(
     pet,
   } = f;
 
-  const customerId = await nextCustomerId();
-  return prisma.customer.create({
+  await assertNewCustomerLineBindingAvailable(tx, lineUserId);
+
+  return tx.customer.create({
     data: {
       customerId,
       name,
