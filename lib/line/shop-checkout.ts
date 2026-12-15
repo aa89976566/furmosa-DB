@@ -109,7 +109,7 @@ function fivePackUnitPrice(price: number) {
   return Math.round(price * (100 - LINE_SHOP_FIVE_PACK_DISCOUNT_RATE) / 100);
 }
 
-function mergedCartCategory(previous: LineShopListing | undefined, incoming: LineShopListing) {
+export function mergedCartCategory(previous: LineShopListing | undefined, incoming: LineShopListing) {
   if (previous === 'weekly' || incoming === 'weekly') return 'weekly';
   if (previous === 'five_pack' || incoming === 'five_pack') return 'five_pack';
   return incoming;
