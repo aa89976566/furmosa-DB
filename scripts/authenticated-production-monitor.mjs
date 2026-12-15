@@ -103,13 +103,13 @@ export async function runAuthenticatedMonitor({ chromium, credentials, origin = 
         await page.getByLabel('密碼', { exact: true }).fill(credentials[`${role}Password`]);
         loginOpen = true;
         await page.getByRole('button', { name: '登入', exact: true }).click();
-        await page.getByRole('heading', { name: role === 'hq' ? '營運首頁' : '店內商品', exact: true }).waitFor({ state: 'visible' });
+        await page.getByRole('heading', { name: role === 'hq' ? '今日營運' : '店內商品', exact: true }).waitFor({ state: 'visible' });
         loginOpen = false;
         if (!loginUsed) throw new Error('LOGIN_NOT_VERIFIED');
         await healthy();
         report.results.push({ check: current, status: 'pass' });
         if (role === 'hq') {
-          for (const [path, heading] of [['/orders', '訂單'], ['/reviews', '待審核'], ['/products', '產品管理'], ['/inventory', '庫存總覽'], ['/restock-requests', '補貨申請']]) {
+          for (const [path, heading] of [['/orders', '訂單'], ['/reviews', '待審核'], ['/products', '商品管理'], ['/inventory', '庫存總覽'], ['/restock-requests', '補貨申請']]) {
             await visit(path, heading);
             if (path === '/orders') {
               const stages = page.getByRole('navigation', { name: '訂單工作階段' });
