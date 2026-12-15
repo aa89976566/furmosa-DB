@@ -1,18 +1,18 @@
 // Private handoff to the legacy whole-NT$ calculator. Never use a LINE label,
 // entry point, displayed price or previous draft to establish rule membership.
 // Only a trusted server loader may attest to a complete, current rule snapshot.
-type CartLine = {productId:string;variantId:string;quantity:number;price:number;category?:string};
-type Fact = {
+export type CartLine = {productId:string;variantId:string;quantity:number;price:number;category?:string};
+export type Fact = {
   productId:string;variantId:string;priceMinor:number;available:number;
   fivePack:boolean;weekly:boolean;verified:boolean;
 };
-type Rule = {
+export type Rule = {
   id:string;revision:string;verified:boolean;complete:boolean;compatible:boolean;
   currency:string;startsAt:number;endsAt:number;minimum:number;percent:number;
   variants:readonly Fact[];
 };
-type PricingLine = Omit<CartLine,'category'> & {category:'all'|'five_pack'};
-type Decision =
+export type PricingLine = Omit<CartLine,'category'> & {category:'all'|'five_pack'};
+export type Decision =
   | {kind:'hold'}
   | {kind:'weekly-review';eligibleQuantity:number}
   | {kind:'ready';eligibleQuantity:number;items:PricingLine[]};
@@ -65,3 +65,4 @@ export function prepareFivePackPricing(
   // a regular-price line. The weekly engine must verify its own approval first.
   return weekly ? {kind:'weekly-review',eligibleQuantity} : {kind:'ready',eligibleQuantity,items};
 }
+
