@@ -39,6 +39,26 @@ test('LINE shop cart summary reports shipping threshold boundary', () => {
   assert.equal(computeLineShopCartSummary([item(1200)]).shippingFee, 0);
 });
 
+test('five-pack discount is applied before the free-shipping threshold', () => {
+  const summary = computeLineShopCartSummary([{
+    productId: 'p1',
+    title: '雞霸',
+    variantId: 'v1',
+    variantTitle: '單一規格',
+    price: 165,
+    quantity: 8,
+    category: 'weekly',
+  }]);
+
+  assert.equal(summary.regularSubtotal, 1320);
+  assert.equal(summary.discount, 128);
+  assert.equal(summary.subtotal, 1192);
+  assert.equal(summary.shippingMode, '711');
+  assert.equal(summary.shippingFee, 60);
+  assert.equal(summary.freeShippingGap, 7);
+  assert.equal(summary.total, 1252);
+});
+
 test('LINE shop applies five-pack discount inside the native cart', () => {
   const items = [
     { productId: 'p1', title: '雞霸', variantId: 'v1', variantTitle: '單一規格', price: 165, quantity: 3, category: 'weekly' as const },
