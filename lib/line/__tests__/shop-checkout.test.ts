@@ -9,6 +9,7 @@ import {
   lineShopOrderCreationErrorText,
   priceLineShopOrderItems,
   revalidateLineShopDraft,
+  refreshedShopMessages,
   resolveLineShopShipping,
   shopCartSubtotal,
 } from '@/lib/line/shop-checkout';
@@ -94,6 +95,32 @@ test('an unlinked HQ variant stops order creation with a recoverable customer me
     '以下商品尚未完成 HQ 規格對應，訂單沒有建立：未知商品。請聯絡客服協助。',
   );
   assert.equal(lineShopOrderCreationErrorText(new Error('DATABASE_TIMEOUT')), null);
+});
+
+test('a stale product card is replaced with the latest weekly cards', async () => {
+  const requested: string[] = [];
+  const messages = await refreshedShopMessages(async (category) => {
+    requested.push(category);
+    return category === 'weekly' ? [{
+      id: 'new-product',
+      title: '最新雞霸',
+      handle: 'new-jiba',
+      productType: '寵物零食',
+      tags: ['本週優惠'],
+      imageUrl: 'https://cdn.example.com/new-jiba.jpg',
+      variantId: 'new-variant',
+      variantTitle: '單一規格',
+      price: 165,
+      available: true,
+    }] : [];
+  });
+  const raw = JSON.stringify(messages);
+
+  assert.deepEqual(requested, ['weekly']);
+  assert.match(raw, /這張商品卡已更新，目前無法加入購物車/);
+  assert.match(raw, /最新雞霸/);
+  assert.match(raw, /jd=shop_add&variant=new-variant&category=weekly/);
+  assert.match(raw, /jd=shop_cart/);
 });
 
 test('repeated taps on one weekly item count as five packs without duplicate rows', () => {
