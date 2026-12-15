@@ -7,7 +7,7 @@
 - 父分支：`feat/fm-member-01-hq-binding-conflict`
 - 父提交：`34d84a4ea0b75b6517dfc566c33be7c63b26a759`
 - 實作提交：`411ba853a663e77cfaf037ffea0f38321eb5c6dd`
-- 草稿 PR：待建立；應以 HQ 防誤綁分支為 base，避免與 #785 重複檔案
+- 草稿 PR：#787（base：`feat/fm-member-01-hq-binding-conflict`，避免與 #785 重複檔案）
 - 未修改：`schema.prisma`、migration、正式資料、環境、權限與部署設定
 
 ## Claude 狀態
@@ -51,7 +51,7 @@
 - `npm test -- --runInBand`：exit 0；合計 2,127 tests、2,117 pass、10 skip、0 fail。
 - 10 項略過皆為既有隔離資料庫條件；本輪未提供或讀取正式資料庫憑證。
 - `git diff --check`：通過。
-- 父 PR #785 GitHub CI run #1723：success；本分支 CI 待草稿 PR 建立後核對。
+- 父 PR #785 GitHub CI run #1723：success；本分支 CI 待 GitHub 排程完成後核對。
 
 ## 未驗證與阻塞
 
