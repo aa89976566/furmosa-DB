@@ -8,6 +8,8 @@ type Target = Parameters<VerifyLink>[1]
 
 export type PreviewCheckout = {
   eventId: string
+  // Only a trusted complete history can establish the absence of a click.
+  historyComplete?: boolean
   input: Omit<HqInput, 'evidence'> & { evidence: Omit<HqInput['evidence'], 'clicks'> }
   touch: { id: string; buyer: string; at: number; target: Target; url: string } | null
 }
@@ -40,11 +42,12 @@ export function rehearseCheckout(directory: Directory, verifyLink: VerifyLink,
   }
 
   const inputs: HqInput[] = []
-  for (const { input, touch } of distinct.values()) {
+  for (const { input, touch, historyComplete } of distinct.values()) {
     if (blocked.get(input.order.id)?.has('CHECKOUT_EVENT_CONFLICT')) continue
     const { order, evidence } = input
-    if (!touch) {
-      inputs.push({ order, evidence: { ...evidence, clicks: [] } })
+    if (!touch || historyComplete === false) {
+      const empty = touch === null && historyComplete === true
+      inputs.push({ order, evidence: { ...evidence, clicks: empty ? [] : null } })
       continue
     }
     if (!evidence.buyer || touch.buyer !== evidence.buyer) {
