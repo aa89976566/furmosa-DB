@@ -222,3 +222,15 @@ LINE 原生購物車與五包九折在 furmosa-DB PR #769，CI 已通過但尚�
 - 因 stale asset 已在點擊前成立，本輪沒有再加入商品、沒有進入結帳、沒有建立訂單。
 - 發布閘門維持關閉。下一個最小修補是建立獨立版本化資產檔名，僅改保存中的 snippet 引用；先確認實際載入該檔名，再重跑一次桌機加購。
 
+
+
+## 版本化資產檔名重驗（2026-12-15 20:26 UTC）
+
+- Shopify MAIN Theme 已保存未發布歷史版本 `866614adbe5354a9293e6869c7fd99806f02ae8e`；沒有發布正式佈景主題。
+- 只新增 `assets/fm-commerce-ajax-v2.js`，內容與 `assets/fm-commerce.js` 完全相同，並將 `layout/theme.liquid` 的單一引用改為新檔名。
+- 新舊資產皆為 22,763 bytes，SHA-256 皆為 `e839eb3f81511fe45bc82170fed931b0c5f4f2c103d969b6795f89e7ed7b0be7`。
+- Liquid 驗證通過；新資產來源含 `shell.dataset.ajaxCart = 'ready'` 與文件層 `form.fm-browse-quick` submit 委派。
+- 精確版本預覽仍實際載入 `fm-commerce.js?v=54635974095449434561796354219`，沒有載入 `fm-commerce-ajax-v2.js`；執行標記仍為空。
+- 因 stale asset 在點擊前即可證明，本輪沒有加入商品、沒有開啟結帳、沒有建立訂單。
+- 判定：問題已縮小為保存歷史版本預覽沒有套用 `layout/theme.liquid` 與新資產檔名，而不是 Ajax Cart 程式邏輯本身。
+- 發布閘門維持關閉。下一個最小任務是建立獨立的未發布 Theme 副本，逐檔套用相同兩項修改；先證明該副本載入 `fm-commerce-ajax-v2.js`，再做一次桌機加購。
