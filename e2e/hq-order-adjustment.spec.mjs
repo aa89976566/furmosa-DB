@@ -266,7 +266,10 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     await expect(line).toContainText('廠商直寄');
     await expect(line.getByRole('button', { name: '標記待採購' })).toHaveCount(0);
     await line.getByRole('button', { name: '標記已通知廠商' }).click();
-    await line.getByRole('button', { name: '標記廠商已寄出' }).click();
+    const dispatched = line.getByRole('button', { name: '標記廠商已寄出' });
+    await expect(dispatched).toBeEnabled();
+    await expect(line.getByText('儲存中…')).toHaveCount(0);
+    await dispatched.click();
     await expect.poll(async () => (await db.statusAuditLog.findMany({
       where: { entityType: 'hq_purchase_progress', metadataJson: { contains: order.id } }, orderBy: { createdAt: 'asc' },
     })).map(row => row.newStatus)).toEqual(['notified', 'dispatched']);
