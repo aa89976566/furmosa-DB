@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-15T16:21:00Z",
+  "generatedAt": "2026-12-15T17:27:17Z",
   "purpose": "FURMOSA Shopify Ajax Cart unpublished-theme release gate",
   "pullRequest": {
     "repository": "aa89976566/furmosa-DB",
     "number": 769,
     "branch": "fix/line-five-pack-native-cart-1214",
-    "headShaBeforeArtifact": "026212532f924d6a03b7cdeda833df0c9704bd24",
+    "headShaBeforeArtifact": "1b5a057ebc46904b18e9a40319515cf4828a3f7e",
     "baseBranch": "main",
-    "baseSha": "4a640f3683318efe54b81b9e9add3307e47d1e9f",
+    "baseSha": "d35e7dbb477c2f5d5e227bd27919dd00ee348d54",
     "merged": false,
     "headShaBeforeInteractiveGate": "8a9686c0c425c014d9657c39fb904d8683aef297"
   },
@@ -16,14 +16,14 @@
     "id": "gid://shopify/OnlineStoreTheme/203888034169",
     "name": "匠寵｜四欄首頁新版預覽",
     "role": "MAIN",
-    "savedHistoryVersion": "7c23354534c90ed861e93ee2aff5694924c98778",
+    "savedHistoryVersion": "99ab9d5cc78884771eb0f74bd3d79a00395ed0b5",
     "publishedByAutomation": false,
     "pendingEdits": [],
     "files": [
       {
         "path": "assets/fm-commerce.js",
-        "bytes": 21473,
-        "sha256": "5b6156047a392b41ad1f79109d84f6f1a63ad243c8d34394cd31a77cd4cbc9df"
+        "bytes": 22728,
+        "sha256": "0f15f9517ac00455856902f9d0cb0ce107282ba15428babdfb77c5021f10b2c1"
       },
       {
         "path": "snippets/fm-commerce-shell.liquid",
@@ -43,13 +43,13 @@
     ]
   },
   "sourceAssertions": {
-    "nativeFormFallback": "runtime fallback posts to /cart/add, but legacy single-variant card hidden id and quantity are blank",
+    "nativeFormFallback": "Liquid keeps valid id/quantity; runtime now repairs blank legacy fields only from one numeric same-card canonical variant and otherwise exits before preventDefault",
     "ajaxEndpoint": "root-aware cart/add.js occurs once in shared commerce asset",
     "successMessage": "已加入，可繼續選購",
     "fallbackMessage": "改用一般方式加入",
     "noRedirectOrScrollMutationInQuickAdd": true,
     "localeJsonValid": true,
-    "result": "failed"
+    "result": "static_pass_interactive_pending"
   },
   "automatedEvidence": {
     "themeBehaviorTests": {
@@ -69,8 +69,9 @@
       "failed": 0
     },
     "githubActions": {
-      "runNumber": 1708,
-      "conclusion": "success"
+      "runNumber": 1730,
+      "conclusion": "success",
+      "headSha": "1b5a057ebc46904b18e9a40319515cf4828a3f7e"
     },
     "vercelPreview": {
       "state": "success"
@@ -93,6 +94,35 @@
       },
       "checkoutOpened": false,
       "orderCreated": false
+    },
+    "legacyCardRegression": {
+      "resolverPassed": 9,
+      "staticSafetyPassed": 2,
+      "exactAssetSyntax": "passed",
+      "cases": [
+        "existing id and quantity remain valid",
+        "blank id and quantity recover one same-card numeric variant",
+        "missing canonical link preserves native fallback",
+        "non-numeric variant preserves native fallback",
+        "ambiguous same-card variants preserve native fallback",
+        "unexpected quantity preserves native fallback",
+        "delegated submit covers cards inserted after asset initialization",
+        "fallback exits before preventDefault",
+        "static one-time form binding removed"
+      ]
+    },
+    "pendingThemeRender": {
+      "desktop": true,
+      "mobile": true,
+      "layoutRegressionObserved": false
+    },
+    "remediation": {
+      "savedHistoryVersion": "99ab9d5cc78884771eb0f74bd3d79a00395ed0b5",
+      "filesChanged": [
+        "assets/fm-commerce.js"
+      ],
+      "published": false,
+      "interactiveRetest": "pending"
     }
   },
   "moneyRegressionGate": {
@@ -112,9 +142,9 @@
     "platform": "railway",
     "service": "furmosa-hq",
     "sourceBranch": "main",
-    "deployedSha": "4a640f3683318efe54b81b9e9add3307e47d1e9f",
+    "deployedSha": "d35e7dbb477c2f5d5e227bd27919dd00ee348d54",
     "status": "SUCCESS",
     "pr769NotDeployed": true
   },
-  "nextGate": "Fill single-variant form id/quantity in Liquid, add a same-card canonical variant recovery guard plus blank-input regression tests, then repeat desktop/mobile/LINE WebView interactive acceptance before any publish."
+  "nextGate": "Repeat desktop/mobile/LINE WebView interactive acceptance on saved Theme version 99ab9d5 before any publish; require no navigation, stable scroll, one POST, cart count/drawer update, and the success live region."
 }
