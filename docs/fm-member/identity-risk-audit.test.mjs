@@ -108,6 +108,7 @@ test('malformed digest keys, unknown sources and duplicate row identities fail c
     [{ ...valid, source: 'phone' }],
     [valid, { ...valid }],
     [{ ...valid, lineSubjectKey: undefined }],
+    [{ ...valid, email: 'person@example.test' }],
   ];
   for (const records of cases)
     assert.equal(identityAudit.auditIdentitySnapshot(snapshot(records)), null);
