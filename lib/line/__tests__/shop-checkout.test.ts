@@ -7,6 +7,7 @@ import {
   buildLineShopCartMessages,
   lineShopPaymentText,
   lineShopOrderCreationErrorText,
+  mergedCartCategory,
   priceLineShopOrderItems,
   revalidateLineShopDraft,
   refreshedShopMessages,
@@ -162,6 +163,31 @@ test('repeated taps on one weekly item count as five packs without duplicate row
   assert.equal(summary.subtotal, 745);
   assert.equal(summary.total, 805);
 });
+
+
+test('adding the same weekly variant from another category keeps five-pack eligibility', () => {
+  const category = mergedCartCategory('weekly', 'all');
+  const summary = computeLineShopCartSummary([{
+    productId: 'p1',
+    title: '雞霸',
+    variantId: 'v1',
+    variantTitle: '單一規格',
+    price: 165,
+    quantity: 5,
+    category,
+  }]);
+
+  assert.equal(category, 'weekly');
+  assert.equal(summary.eligibleQuantity, 5);
+  assert.equal(summary.discount, 80);
+  assert.equal(summary.subtotal, 745);
+  assert.equal(summary.total, 805);
+
+  assert.equal(mergedCartCategory('all', 'five_pack'), 'five_pack');
+  assert.equal(mergedCartCategory('five_pack', 'snacks'), 'five_pack');
+  assert.equal(mergedCartCategory('toys', 'snacks'), 'snacks');
+});
+
 
 test('LINE shop shows how many promotional packs remain before discount', () => {
   const raw = JSON.stringify(buildLineShopCartMessages({
