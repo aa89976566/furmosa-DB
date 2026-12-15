@@ -11,6 +11,7 @@ import { Suspense } from 'react';
 import { Plus } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { Button } from '@/components/ui/button';
+import { PurchaseWork } from '@/components/orders/purchase-work';
 import { OmsDashboard } from '@/components/orders/oms-dashboard';
 import { getTaskAssignees, getTodayTasksForDashboard } from '@/lib/dashboard-tasks';
 import { getDashboardData } from '@/features/dashboard/queries';
@@ -53,7 +54,11 @@ export default async function DashboardPage(props: DashboardPageProps) {
         ? <Suspense fallback={<DashboardBodyFallback />}><DashboardBodySection /></Suspense>
         : workbench
           ? <><RoleSwitcher activeRole={searchParams.role} /><WorkbenchEntry initialRole={searchParams.role} initialTasks={todayTasks} assignees={assignees} kpis={dashboardData?.kpis ?? null} /></>
-          : role ? null : <Suspense fallback={<DashboardTasksFallback />}><OmsDashboard /></Suspense>}
+          : role ? null : <>
+              <Suspense fallback={null}><PurchaseWork today /></Suspense>
+              <Suspense fallback={<DashboardTasksFallback />}><OmsDashboard /></Suspense>
+            </>}
+      {workbench && <Suspense fallback={null}><PurchaseWork today /></Suspense>}
     </main>
   </>;
 }

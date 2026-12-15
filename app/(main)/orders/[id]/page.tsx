@@ -1,3 +1,5 @@
+import { Suspense } from 'react';
+import { PurchaseWork } from '@/components/orders/purchase-work';
 import { legacyOrderCompletedByShipments } from '@/lib/order-list';
 import { HqOrderHistory } from '@/components/orders/hq-order-history';
 import { adjustedSnapshot } from '@/lib/orders/hq-adjustment';
@@ -395,6 +397,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
           </div>
         </section>
 
+      <Suspense fallback={null}><PurchaseWork orderIds={[order.id]} /></Suspense>
         <div className="mt-5"><HqOrderHistory orderId={order.id} /></div>
         <details id="system-history" className="group mt-5 rounded-xl border bg-card">
           <summary className="cursor-pointer list-none px-5 py-4 font-semibold sm:px-6">系統與歷程 <span className="ml-2 text-xs font-normal text-muted-foreground">訂單來源、系統狀態與管理工具</span></summary>

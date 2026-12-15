@@ -1,6 +1,6 @@
 import { buildLineShopCardPaymentMessage } from '@/lib/line/shop-card-payment';
 import { acceptsLineShopCardPayments, lineShopPaymentUrl, registerLineShopPayment } from '@/lib/line/shop-card-payment-service';
-import { shopCategoryQuickReplies, shoppingNavigationRows } from '@/lib/line/shop-flex';
+import { buildShopHomeMessages, buildShopProductMessages, buildShopFallbackMessages, shopCategoryQuickReplies, shoppingNavigationRows } from '@/lib/line/shop-flex';
 import { randomUUID } from 'node:crypto';
 import { SEVEN_ELEVEN_STORE_FINDER_URL } from '@/lib/campaigns/jiba-two-piece/store-search';
 import {
@@ -340,7 +340,31 @@ export async function listCheckoutReadyLineShopProducts(category: LineShopListin
   const products = await listLineShopListing(category);
   if (!products.length) return products;
   const ready = await checkoutReadyVariantIds(products.map(product => product.variantId));
+  if (category === 'weekly') return products.map(product => ({
+    ...product, websiteOnly: !ready.has(product.variantId),
+  }));
   return products.filter(product => ready.has(product.variantId));
+}
+
+export async function currentShopHomeMessages(load = listCheckoutReadyLineShopProducts) {
+  const groups = await load('group_buy').catch(() => []);
+  return buildShopHomeMessages(groups.length > 0);
+}
+
+export async function refreshedShopMessages(load = listCheckoutReadyLineShopProducts): Promise<LineReplyMessage[]> {
+  const notice: LineReplyMessage = { type: 'text', text: '這張商品卡已更新，目前無法加入購物車。' };
+  try {
+    const weekly = await load('weekly');
+    if (weekly.length) return [notice, ...buildShopProductMessages('weekly', weekly)];
+  } catch {
+    // An unavailable promotion feed must not strand the customer.
+  }
+  try {
+    const products = await load('all');
+    return [notice, ...buildShopProductMessages('all', products)];
+  } catch {
+    return [notice, ...buildShopFallbackMessages('all')];
+  }
 }
 
 export async function isLineShopVariantCheckoutReady(variantId: string) {
@@ -356,9 +380,9 @@ export async function addLineShopItem(
     return { ok: false as const, error: '你有一筆待付款訂單。輸入「繼續結帳」即可接回原訂單。' };
   }
   const product = await findLineShopProduct(variantId, category, true);
-  if (!product) return { ok: false as const, error: '這項商品目前無法加入，請重新開啟商品列表。' };
+  if (!product) return { ok: false as const, refresh: true as const, error: '這張商品卡已更新，目前無法加入購物車。' };
   if (!await isLineShopVariantCheckoutReady(variantId)) {
-    return { ok: false as const, error: '這張商品卡已更新。請從下方分類重新選購。' };
+    return { ok: false as const, refresh: true as const, error: '這張商品卡已更新，目前無法加入購物車。' };
   }
   const current = await currentShop(lineUserId);
   const draft: LineShopDraft = current?.draft ?? { items: [] };
@@ -457,7 +481,7 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
   }
   let catalog: LineShopProduct[];
   try {
-    catalog = await listLineShopProducts('all', { limit: 100, forceRefresh: true });
+    catalog = await listLineShopProducts('all', { limit: Infinity, forceRefresh: true });
   } catch (error) {
     console.error('[line/shop] checkout catalog refresh failed', error);
     await replyLineText(replyToken, '目前無法確認最新商品資料，訂單尚未建立。請稍後再試。');
@@ -653,7 +677,7 @@ async function showCheckoutConfirmation(replyToken: string, lineUserId: string, 
   await save(lineUserId, 'CONFIRM_ORDER', draft);
   let catalog: LineShopProduct[];
   try {
-    catalog = await listLineShopProducts('all', { limit: 100, forceRefresh: true });
+    catalog = await listLineShopProducts('all', { limit: Infinity, forceRefresh: true });
   } catch {
     await replyLineText(replyToken, '目前無法核對最新商品價格，請輸入「繼續結帳」再試。');
     return;

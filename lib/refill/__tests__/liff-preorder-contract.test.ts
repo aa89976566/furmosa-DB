@@ -27,10 +27,14 @@ describe('LINE 換罐預購流程契約', () => {
     assert.match(clientSource, /selectedFlavourId/);
     assert.match(clientSource, /requestedFlavourId/);
     assert.match(clientSource, /綁定店家/);
-    assert.match(clientSource, /flavour\.fulfillmentNote/);
-    assert.match(clientSource, /三款皆為預訂製作/);
-    assert.match(clientSource, /依合作店供應/);
-    assert.match(refillServiceSource, /fulfillmentNote: productDetails\.get\(flavour\.name\)\?\.fulfillmentNote/);
+  });
+
+  it('以本店庫存限制可選口味，送出時缺貨可回到口味選擇', () => {
+    assert.match(clientSource, /disabled=\{!flavour\.available\}/);
+    assert.match(clientSource, /本店暫無庫存/);
+    assert.match(clientSource, /created\.code === 'FLAVOUR_OUT_OF_STOCK'[\s\S]*?await loadEligibility\(\)[\s\S]*?setStep\('pick'\)/);
+    assert.match(refillServiceSource, /available: availableFlavourIds\.has\(flavour\.id\)/);
+    assert.match(refillServiceSource, /tx\.merchantRefillStock\.findFirst\([\s\S]*?quantity: \{ gt: 0 \}[\s\S]*?'FLAVOUR_OUT_OF_STOCK'[\s\S]*?tx\.refillOrder\.create/);
   });
 
   it('已註冊但缺店家時導向補店流程，完成後回到預購', () => {

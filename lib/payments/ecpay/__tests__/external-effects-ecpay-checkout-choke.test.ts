@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { isEcpayCheckoutAllowed } from '@/lib/payments/ecpay/config';
 import { buildEcpayAioCheckout } from '@/lib/payments/ecpay/create';
 
 const SYNTHETIC_MERCHANT_ID = 'synthetic-merchant-DO-NOT-LEAK';
@@ -15,6 +16,10 @@ const SYNTHETIC_ITEM = 'synthetic-item-DO-NOT-LEAK';
 
 const TOUCHED_ENV_KEYS = [
   'APP_ENV',
+  'VERCEL_ENV',
+  'VERCEL_BRANCH_URL',
+  'ECPAY_PREVIEW_STAGE_ENABLED',
+  'ECPAY_PREVIEW_STAGE_RELAY_URL',
   'EXTERNAL_EFFECTS_MODE',
   'ECPAY_MERCHANT_ID',
   'ECPAY_HASH_KEY',
@@ -263,4 +268,30 @@ describe('ECPay checkout choke (initiateRefillPayment before DB)', () => {
       ).$transaction = originalTransaction;
     }
   });
+});
+
+
+it('allows opted-in Preview checkout only for the Stage merchant and same-branch returns', () => {
+  const host = 'furmosa-preview.vercel.app';
+  setEnv('APP_ENV', 'preview');
+  setEnv('VERCEL_ENV', 'preview');
+  setEnv('VERCEL_BRANCH_URL', host);
+  installSyntheticEcpayCreds();
+  setEnv('ECPAY_MERCHANT_ID', '3002607');
+  setEnv('ECPAY_RETURN_URL', `https://${host}/api/payments/ecpay/return`);
+  setEnv('ECPAY_ORDER_RESULT_URL', `https://${host}/api/payments/ecpay/callback`);
+  assert.equal(isEcpayCheckoutAllowed(), false);
+  setEnv('ECPAY_PREVIEW_STAGE_ENABLED', 'true');
+  assert.equal(isEcpayCheckoutAllowed(), false);
+  setEnv('ECPAY_PREVIEW_STAGE_RELAY_URL', 'https://test-relay.trycloudflare.com/' + 'a'.repeat(48));
+  assert.equal(isEcpayCheckoutAllowed(), true);
+  assert.equal(buildEcpayAioCheckout({ merchantTradeNo: SYNTHETIC_TRADE_NO, amount: 129, itemName: SYNTHETIC_ITEM }).fields.ReturnURL, 'https://test-relay.trycloudflare.com/' + 'a'.repeat(48));
+  assert.throws(() => buildEcpayAioCheckout({
+    merchantTradeNo: SYNTHETIC_TRADE_NO, amount: 129, itemName: SYNTHETIC_ITEM, channel: 'line-shop',
+  }), /外部副作用已停用/);
+  setEnv('ECPAY_ORDER_RESULT_URL', 'https://other.example/api/payments/ecpay/callback');
+  assert.equal(isEcpayCheckoutAllowed(), false);
+  setEnv('ECPAY_ORDER_RESULT_URL', `https://${host}/api/payments/ecpay/callback`);
+  setEnv('ECPAY_PAYMENT_URL', 'https://payment.ecpay.com.tw/Cashier/AioCheckOut/V5');
+  assert.equal(isEcpayCheckoutAllowed(), false);
 });

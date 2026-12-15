@@ -1,6 +1,8 @@
 import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import Link from 'next/link';
 import { headers } from 'next/headers';
+import { Suspense } from 'react';
+import { PurchaseWork } from '@/components/orders/purchase-work';
 import { prisma } from '@/lib/prisma';
 import { ShipmentQueueWorkspace } from '@/components/shipments/shipment-queue-workspace';
 import type { ShipmentQueueRow } from '@/components/shipments/shipment-queue-table';
@@ -543,6 +545,7 @@ export async function ShipmentsQueueBody({
         </p>
       ) : null}
 
+      {status === 'pending' && <Suspense fallback={null}><PurchaseWork orderIds={[...new Set(rawShipments.flatMap(s => s.orderId ? [s.orderId] : []))]} /></Suspense>}
       <ShipmentQueueWorkspace
         sections={workspaceSections}
         statusFilter={status}

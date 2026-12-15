@@ -14,7 +14,7 @@ const CHRISTMAS_ID = 16021756707193;
 const FEATURED_PRODUCTS = {
   christmas: [CHRISTMAS_HANDLE],
   chicken: ['chicken-fillet'],
-  weekly: ['bundle-06-04-2026', '毛孩海陸三鮮凍乾組-各30g'],
+  weekly: [] as string[],
 };
 
 type StoreListing = keyof typeof STORE_COLLECTIONS | keyof typeof FEATURED_PRODUCTS;
@@ -36,6 +36,7 @@ export type LineShopProduct = {
   price: number;
   available: boolean;
   description?: string;
+  websiteOnly?: boolean;
   variants?: LineShopVariant[];
 };
 
@@ -82,10 +83,6 @@ function plainDescription(value?: string) {
 const SHOP_ORIGIN = (process.env.LINE_SHOP_URL?.trim() || 'https://furmosa.com')
   .replace(/\/collections\/.*$/, '')
   .replace(/\/$/, '');
-const CACHE_TTL_MS = 5 * 60 * 1000;
-
-let catalogCache: { expiresAt: number; products: LineShopProduct[] } | null = null;
-
 function firstAvailableVariant(product: ShopifyProductJson) {
   const variants = product.variants ?? [];
   return (
@@ -191,34 +188,38 @@ export function getCollectionUrl(category: LineShopCategory) {
   return `${SHOP_ORIGIN}/search?q=${encodeURIComponent(query)}&type=product`;
 }
 
+// Read each collection on demand. Never treat a partial response as a complete
+// catalog during checkout, even when Shopify repeats a page or times out.
+async function collectionProducts(handle: string) {
+  const signal = AbortSignal.timeout(6000);
+  const seen = new Set<string>();
+  const products: LineShopProduct[] = [];
+  for (let page = 1; page <= 50; page++) {
+    const payload = await fetchStorefrontJson<ShopifyProductsResponse>(
+      `/collections/${encodeURIComponent(handle)}/products.json?limit=100&page=${page}`,
+      signal,
+    );
+    if (!Array.isArray(payload.products)) throw new Error('Shopify 商品清單格式錯誤');
+    const fresh = payload.products.filter(product => {
+      const id = String(product.id);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    if (payload.products.length && !fresh.length) throw new Error('Shopify 商品分頁重複');
+    products.push(...normalizeShopifyProducts({ products: fresh }));
+    if (payload.products.length < 100) return products;
+  }
+  throw new Error('Shopify 商品分頁超過讀取上限');
+}
+
 export async function listLineShopProducts(
   category: LineShopCategory,
   options: { limit?: number; forceRefresh?: boolean } = {},
 ) {
-  const now = Date.now();
-  let products = catalogCache?.products;
-  if (options.forceRefresh || !products || !catalogCache || catalogCache.expiresAt <= now) {
-    const response = await fetch(`${SHOP_ORIGIN}/collections/all/products.json?limit=100`, {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!response.ok) throw new Error(`Shopify 商品讀取失敗 (${response.status})`);
-    products = normalizeShopifyProducts(
-      (await response.json()) as ShopifyProductsResponse,
-    );
-    catalogCache = { products, expiresAt: now + CACHE_TTL_MS };
-  }
-
-  return [...products]
-    .filter(
-      (product) => product.available && productMatchesCategory(product, category),
-    )
-    .sort(() => 0)
+  return (await collectionProducts('all'))
+    .filter(product => product.available && productMatchesCategory(product, category))
     .slice(0, options.limit ?? 8);
-}
-
-export function clearLineShopCatalogCache() {
-  catalogCache = null;
 }
 
 type ShopifyAjaxProduct = {
@@ -235,7 +236,7 @@ type ShopifyAjaxProduct = {
 async function fetchStorefrontJson<T>(path: string, signal = AbortSignal.timeout(4500)): Promise<T> {
   const response = await fetch(SHOP_ORIGIN + path, {
     headers: { Accept: 'application/json' },
-    signal,
+    signal, cache: 'no-store',
   });
   if (!response.ok) throw new Error(`Shopify 商品讀取失敗 (${response.status})`);
   return (await response.json()) as T;
@@ -261,18 +262,49 @@ async function featuredProduct(handle: string) {
   throw new Error('找不到指定的聖誕禮盒');
 }
 
+type WeeklyFeed = ShopifyProductsResponse & {
+  version: number; currency: string; label: string; ends: string; rate: number;
+};
+
+export function weeklyProducts(feed: WeeklyFeed, now = Date.now()): LineShopProduct[] {
+  if (feed.version !== 1 || feed.currency !== 'TWD' || !feed.label || !Array.isArray(feed.products)) {
+    throw new Error('本週優惠資料格式錯誤');
+  }
+  if (feed.ends !== '' && !(Date.parse(feed.ends) > now)) return [];
+  const until = feed.ends ? ' 至 ' + new Date(feed.ends).toLocaleString('zh-TW', {
+    timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+  }) : '';
+  const seen = new Set<string>();
+  return normalizeShopifyProducts(feed).flatMap(product => {
+    if (!/^\d+$/.test(product.id) || !/^\d+$/.test(product.variantId) || seen.has(product.id) ||
+        !product.available || !product.imageUrl?.startsWith('https://') || product.price <= 0 ||
+        !productMatchesCategory(product, 'all')) return [];
+    seen.add(product.id);
+    const estimate = feed.rate > 0 && feed.rate < 100
+      ? '，約 NT$' + Math.round(product.price * (100 - feed.rate) / 100) + '／件' : '';
+    const spec = product.variantTitle === 'Default Title' ? '' : product.variantTitle + '｜';
+    return [{ ...product, description: spec + '官網' + feed.label + estimate + until }];
+  });
+}
+
+async function weeklyListing() {
+  const response = await fetch(SHOP_ORIGIN + '/pages/weekly-deals?view=fm-week-feed', {
+    headers: { Accept: 'text/html' }, cache: 'no-store', signal: AbortSignal.timeout(6000),
+  });
+  if (!response.ok) throw new Error('無法取得本週優惠');
+  return weeklyProducts(await response.json());
+}
+
 export async function listLineShopListing(
   category: LineShopListing,
   { forceRefresh = false } = {},
 ): Promise<LineShopProduct[]> {
-  if (!isStoreListing(category)) return listLineShopProducts(category, { limit: 100, forceRefresh });
+  if (category === 'weekly') return weeklyListing();
+  if (!isStoreListing(category)) return listLineShopProducts(category, { limit: Infinity, forceRefresh });
 
   if (Object.hasOwn(STORE_COLLECTIONS, category)) {
     const handle = STORE_COLLECTIONS[category as keyof typeof STORE_COLLECTIONS];
-    const payload = await fetchStorefrontJson<ShopifyProductsResponse>(
-      `/collections/${encodeURIComponent(handle)}/products.json?limit=100`,
-    );
-    return normalizeShopifyProducts(payload)
+    return (await collectionProducts(handle))
       .filter(product => product.available && productMatchesCategory(product, 'all'));
   }
 

@@ -65,10 +65,9 @@ import { prisma } from '@/lib/prisma';
 import { SESSION_BYPASS_KINDS } from '@/lib/line/session-leave';
 import {
   buildShopFallbackMessages,
-  buildShopHomeMessages,
   buildShopProductMessages,
 } from '@/lib/line/shop-flex';
-import { getLineShopCartMessages, handleLineShopMessage, listCheckoutReadyLineShopProducts, pauseLineShopForNavigation } from '@/lib/line/shop-checkout';
+import { currentShopHomeMessages, getLineShopCartMessages, handleLineShopMessage, listCheckoutReadyLineShopProducts, pauseLineShopForNavigation } from '@/lib/line/shop-checkout';
 
 type LineMessageEvent = {
   type: 'message';
@@ -180,7 +179,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
   if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
     const messages = await getLineShopCartMessages(lineUserId, parsed.kind === 'shop_home');
-    await replyLineMessage(replyToken, [...messages, ...(parsed.kind === 'shop_home' ? buildShopHomeMessages() : [])], { lineUserId });
+    await replyLineMessage(replyToken, [...messages, ...(parsed.kind === 'shop_home' ? await currentShopHomeMessages() : [])], { lineUserId });
     return;
   }
 
@@ -385,12 +384,11 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   const registered = Boolean(customer);
   if (parsed.kind === 'jar_start') {
     if (member.state === 'member_missing_store') {
-      await replyLineTextWithMenu(
-        replyToken,
-        lineUserId,
-        '會員資料已找到，但合作店家尚未補齊。請聯絡原店或匠寵 HQ 協助補登後再預購。',
-        { registered: true },
-      );
+      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+        mode: 'complete_store',
+        registerLiffUrl: getLiffUrlIfConfigured('register'),
+        returnIntent: 'refill',
+      }));
       return;
     }
     await replyLineMessage(
@@ -442,20 +440,26 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
   if (parsed.kind === 'status' || parsed.kind === 'savings') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST, {
+      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
         returnIntent: 'profile',
+        reason: parsed.kind === 'savings' ? 'savings' : 'profile',
       }));
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);
-    await replyLineMessage(
-      replyToken,
-      parsed.kind === 'savings'
+    const messages = parsed.kind === 'savings'
         ? buildPointsCouponsMessages(snapshot)
         : buildMemberHubMessages(snapshot, {
             refillLiffUrl: getLiffUrlIfConfigured('refill'),
-          }),
-    );
+          });
+    if (member.state === 'member_missing_store') {
+      messages.push(...buildRegisterGateMessages(undefined, {
+        mode: 'complete_store',
+        registerLiffUrl: getLiffUrlIfConfigured('register'),
+        returnIntent: 'profile',
+      }));
+    }
+    await replyLineMessage(replyToken, messages);
     return;
   }
 

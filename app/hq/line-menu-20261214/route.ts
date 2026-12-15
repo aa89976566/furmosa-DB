@@ -23,7 +23,7 @@ export async function GET() {
   if (!await allowed()) return denied();
   try {
     const previous = await inspectMenu();
-    return new Response(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>匠寵 LINE 選單</title><h1>匠寵 LINE 選單</h1><p>@furmosa 目前預設選單 ${previous}</p><p>驗證購物、訪客、會員及換罐四張選單後，將購物頁設為預設。保留舊版，不推播訊息。</p><form method="post"><input type="hidden" name="previous" value="${previous}"><button name="publish" value="20261214">驗證並套用 2026 年 12 月版</button></form></html>`, {headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
+    return new Response(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>匠寵 LINE 選單</title><h1>匠寵 LINE 選單</h1><p>@furmosa 目前預設選單 ${previous}</p><p>驗證購物、訪客、會員及換罐四張選單後，將本週優惠改為 LINE 商品卡，並更新購物分頁及預設選單。保留舊版，不推播訊息。</p><form method="post"><input type="hidden" name="previous" value="${previous}"><button name="publish" value="20261214">驗證並套用 2026 年 12 月版</button></form></html>`, {headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
   } catch (e) { return failed(e); }
 }
 export async function POST(req: Request) {
