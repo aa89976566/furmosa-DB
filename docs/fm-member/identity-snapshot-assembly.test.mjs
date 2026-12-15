@@ -16,10 +16,10 @@ const sourceFields = {
   refill: 'refillMemberKey',
 };
 const revisions = {
-  hq: 'hq-revision-1',
-  shopify: 'shopify-revision-1',
-  line: 'line-revision-1',
-  refill: 'refill-revision-1',
+  hq: '1'.repeat(64),
+  shopify: '2'.repeat(64),
+  line: '3'.repeat(64),
+  refill: '4'.repeat(64),
 };
 
 function identityRecord(source, name, changes = {}) {
@@ -102,6 +102,22 @@ test('fails closed when source revisions do not match the audit receipt', () => 
   assert.equal(assemble?.(wrongBatch, receipt()), null);
   assert.equal(assemble?.(batches(), wrongReceipt), null);
   assert.equal(assemble?.(batches(), receipt({ sourceRevisions: { ...revisions, hq: '' } })), null);
+});
+
+test('rejects raw or noncanonical revisions even when batch and receipt match', () => {
+  for (const unsafeRevision of [
+    'line-revision-raw',
+    'A'.repeat(64),
+    ` ${'a'.repeat(64)}`,
+  ]) {
+    const unsafeBatches = batches();
+    unsafeBatches[0].revision = unsafeRevision;
+    const unsafeReceipt = receipt({
+      sourceRevisions: { ...revisions, line: unsafeRevision },
+    });
+
+    assert.equal(assemble?.(unsafeBatches, unsafeReceipt), null);
+  }
 });
 
 test('fails closed when capture evidence falls outside the declared window', () => {
