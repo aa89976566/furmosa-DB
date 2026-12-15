@@ -10,7 +10,7 @@
 - 本機 `fix/line-five-pack-native-cart` 有三個未提交檔案，未切換、未修改、未覆蓋。
 - Shopify theme `main` 未找到 `AGENTS.md`；最新提交仍為 `6f6e52368662154713d620b4b7fe93d35f093e73`。
 - Theme 開啟的草稿 PR #7–#11 與本輪文件型 Stage 03 工作無重疊。
-- `furmosa-DB` PR #779 保持 Draft、Open、可合併；未合併、未部署。
+- `furmosa-DB` PR #779 保持 Draft、Open；最新查核 `mergeable=false`，未合併、未部署，待平台重算或後續確認差異。
 
 ## 分支與提交
 
@@ -68,7 +68,7 @@
 
 ## CI
 
-- `9e00823226970fcf8d0f4fd0094b12c32a2d5d88`：Vercel Preview `pending`（2026-12-15 10:33 UTC 查核）。
+- `9e00823226970fcf8d0f4fd0094b12c32a2d5d88` 與交接提交 `e6e0f98c89493e39dad011a3977908c22afe42e8`：Vercel Preview 均為 `pending`（2026-12-15 10:34 UTC 查核）。
 - 上一輪提交的 Vercel Preview 已成功；本輪仍待新提交結果，不視為已部署。
 
 ## 未驗證與阻塞
