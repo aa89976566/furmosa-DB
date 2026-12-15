@@ -183,7 +183,7 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
 
   return <section aria-label="庫存工作台" data-detail={!!detail} className="inventory-reference space-y-5">
     <div className="inventory-heading flex flex-wrap items-start justify-between gap-3"><Link href="/dashboard" onClick={navigateAway} className="inventory-back">‹ 返回</Link>
-      <h1 className="font-semibold tracking-tight">庫存管理</h1>
+      <h1 className="font-semibold tracking-tight">{detail ? '庫存管理' : '庫存總覽'}</h1>
       <details className="inventory-mobile-more"><summary>更多</summary><div><button type="button" onClick={exportInventory}>匯出庫存</button>{canEdit ? <Link href="/inventory/new" onClick={navigateAway}>新增入庫</Link> : null}<Link href="/inventory/purchases" onClick={navigateAway}>進貨與收貨</Link></div></details><div className="inventory-actions flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={exportInventory} className="min-h-11">匯出</Button>{canEdit && !editing ? <Button onClick={() => begin(detail?.id)} disabled={blocked} variant="outline" className="stock-count min-h-11"><ClipboardCheck className="mr-2 h-4 w-4"/>{detail ? '開始盤點' : '盤點庫存'}</Button> : null}{canEdit ? <Button asChild className="min-h-11 bg-[#245744] text-white hover:bg-[#1b4435]"><Link href="/inventory/new" onClick={navigateAway}><Plus className="mr-2 h-4 w-4"/>新增進貨</Link></Button> : null}</div>
     </div>
     <div className="flex flex-wrap gap-1 rounded-xl border bg-card p-1" aria-label="庫存摘要">
