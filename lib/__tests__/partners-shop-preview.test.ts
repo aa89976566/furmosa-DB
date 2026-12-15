@@ -139,6 +139,18 @@ test('staff review counts unique orders, separates missing evidence and shows on
   assert.equal(response.status,200)
   const dynamic = await response.text()
   assert.equal(dynamic,html)
+  if (process.env.PARTNERS_BROWSER_ACCEPTANCE === '1') {
+    const { startSyntheticStaffPreview } = await import('../partners/staff-preview-http.ts')
+    const { checkReconciliationBrowser } = await import('./partners-browser-check.ts')
+    const server = await startSyntheticStaffPreview({ tenant: directory.tenant,
+      now: () => cutoff + day, grants: [grant], template: html,
+      load: async tenant => ({tenant,report,history}),
+    })
+    try {
+      await checkReconciliationBrowser(server.url,server.credentials[0],{hold:4,ok:1,skip:1},'six-row')
+    } finally { await server.close() }
+  }
+
   const staticDocument = new (createRequire(import.meta.url)('jsdom').JSDOM)(html)
   try {
     const staticCards: NodeListOf<HTMLElement> = staticDocument.window.document.querySelectorAll('details')

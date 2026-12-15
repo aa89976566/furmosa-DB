@@ -401,6 +401,15 @@ test('isolated store binds verified member and revision, retains HQ refund histo
       assert.equal(afterRejectedWrite.status,200)
       assert.equal(await afterRejectedWrite.text(),html)
       assert.equal(reads,3)
+      // Explicit CI Chromium mode exercises the actual read-only PGlite HTTP
+      // response, not the static HTML. Each viewport opens a fresh context.
+      if (process.env.PARTNERS_BROWSER_ACCEPTANCE === '1') {
+        const { checkReconciliationBrowser } = await import('./partners-browser-check.ts')
+        await checkReconciliationBrowser(server.url,staff,{hold:0,ok:1,skip:0},'persisted refund')
+        assert.equal(reads,6)
+      }
+      const readsBeforeDamagedSnapshot = reads
+
       // Preserve round 22's read-side failure case: deliberately simulate
       // a legacy/damaged constraint in this disposable fixture ONLY after
       // verifying the new write guard. No real migration or writable route.
@@ -413,7 +422,7 @@ test('isolated store binds verified member and revision, retains HQ refund histo
         [{amount:28},{amount:26}])
       now = grant.expiresAt
       assert.equal((await request(staff)).status,403)
-      assert.equal(reads,4)
+      assert.equal(reads,readsBeforeDamagedSnapshot+1)
     } finally { await server.close() }
     await assert.rejects(fetch(server.url))
     assert.doesNotMatch(html, /buyer-private|DEMO26|sig=|member-0|https?:/)
