@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>匠寵｜插畫委託媒合預覽</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#24211b;background:#f7f5ef;font:16px/1.6 system-ui,sans-serif}
+main{width:min(92%,860px);margin:clamp(16px,5vh,52px) auto}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header b{font:1000 23px Arial;letter-spacing:-1px}
+.tag{border:1px solid;padding:3px 10px;border-radius:20px;font-size:12px}
+h1{font-size:clamp(27px,6vw,36px);margin:24px 0 16px;letter-spacing:-1px}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+button{color:inherit;background:white;border:1px solid #d6d1c6;border-radius:13px;font:700 15px system-ui;min-height:48px;cursor:pointer;padding:7px}
+button[aria-pressed=true]{background:#24211b;color:white;border-color:#24211b}
+button:focus-visible{outline:3px solid #947100;outline-offset:3px}
+section{margin:18px 0;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+article{background:white;border:1px solid #e6e1d7;border-radius:22px;overflow:hidden;padding:22px}
+h2{font-size:18px;margin:0}h3{font-size:22px;margin:0}
+p,footer{color:#5a554a}p{margin:12px 0 0}
+#stage{background:#ffda35;padding:3px 10px;border-radius:30px;font-size:14px}
+#submission{padding:18px 0;margin-top:16px;border-block:1px dashed #c9c4b8;font-weight:700}
+#empty,.art{min-height:162px;display:grid;place-items:center;border-radius:15px;margin-top:16px}
+#empty{border:1px dashed #c9c4b8;background:#f7f5ef;padding:16px;color:#686256}
+.art{background:#ffda35;margin-bottom:12px}
+svg{width:205px;max-width:100%}footer{font-size:14px}
+[hidden]{display:none!important}
+@media(max-width:640px){section{grid-template-columns:1fr;gap:10px;margin:12px 0}article{padding:16px}nav{grid-template-columns:repeat(2,1fr)}
+header b{font-size:20px}button{font-size:14px}#submission{padding:10px 0;margin-top:10px}#empty,.art{min-height:110px}svg{width:170px}}
+label{display:block;font-weight:700;margin:16px 0}
+select{appearance:auto;width:100%;margin-top:5px;padding:12px;border:1px solid #c9c4b8;border-radius:12px;background:#fff;color:inherit;font:inherit}
+#action{width:100%;margin-top:16px;background:#ffda35;border-color:#efc928}
+button:disabled{opacity:.55;cursor:default}
+#result{min-height:3em;font-weight:700;margin:10px 0}
+nav{grid-template-columns:repeat(3,1fr)}
+@media(max-width:640px){nav{grid-template-columns:repeat(2,1fr)}label{margin:8px 0}select{padding:9px}}
+</style>
+</head>
+<body>
+<main>
+<header><b>FURMOSA 匠寵</b><span class="tag">離線示範</span></header>
+<h1>替毛孩找插畫師</h1>
+<section>
+<article>
+<h2>想畫一張什麼樣的肖像？</h2>
+<label>主角<select id="pet"><option>兔</option><option>貓</option></select></label>
+<label>預算上限<select id="budget"><option value="800">NT$800</option><option value="880" selected>NT$880</option><option value="980">NT$980</option></select></label>
+<label>最長交期<select id="days"><option value="5">5 天</option><option value="7" selected>7 天</option><option value="10">10 天</option></select></label>
+<p>切換條件會從第一版重新模擬，只比對本頁的範例服務。</p>
+</article>
+<article aria-live="polite">
+<div class="row"><h2>媒合結果</h2><strong id="stage"></strong></div>
+<div id="empty" hidden></div>
+<div id="card">
+<div class="art">
+<svg role="img" aria-label="奶油色小兔的肖像示意" viewBox="0 0 220 160">
+<g stroke="#24211b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+<ellipse cx="106" cy="142" rx="72" ry="8" fill="#edb826" stroke="none"/>
+<path fill="#fff5d5" d="M75 74C12 0 70 -18 98 62L120 61C129 -15 183 0 143 70C199 103 163 145 108 143C52 144 25 106 75 74Z"/>
+<path stroke="#f3a295" stroke-width="9" fill="none" d="M66 31L82 57M142 29L135 55"/>
+<path d="M79 97v5m58-5v5m-35 9h11l-5 5zM108 116q-9 13-16 3m16-3q9 13 16 3" fill="#24211b"/>
+<path stroke="#ed9986" d="M63 113l4-5m3 6l4-5m68 5l4-5m3 5l4-5"/>
+</g></svg>
+</div>
+<h3>兔兔小像</h3>
+<div id="terms"></div>
+</div>
+<p id="result"></p>
+<button id="action">模擬送出意向</button>
+</article>
+</section>
+<nav aria-label="模擬服務異動">
+<button id="edit">改價送審</button>
+<button id="review">新版通過並展示</button>
+<button id="remove">撤下服務</button>
+<button id="cancel">飼主取消</button>
+<button id="decline">插畫師婉拒</button>
+<button id="reset">重新模擬</button>
+</nav>
+<p>試試送出意向後改價。若想看新版，先選 NT$980 的預算，再走一次流程。</p>
+<footer>合成案例。價格與交期僅供測試。按鈕不會聯絡插畫師、成立訂單或收款。</footer>
+</main>
+<script>
+const service = {"title":"兔兔小像","style":"色鉛筆","pet":"兔","priceTwd":880,"days":7}
+const revised = 980
+const el = id => document.getElementById(id)
+let phase, price, state, invalidated
+function render() {
+  const listed = phase === '展示中'
+  const reasons = []
+  if (service.pet !== el('pet').value) reasons.push('這款只畫兔子')
+  if (price > Number(el('budget').value)) reasons.push('超出預算')
+  if (service.days > Number(el('days').value)) reasons.push('交期超過需求')
+  const visible = listed && !reasons.length
+  el('stage').textContent = phase
+  el('card').hidden = !visible
+  el('empty').hidden = visible
+  el('empty').textContent = listed ? reasons.join('、') : '目前沒有可媒合的版本'
+  el('terms').textContent = visible ? service.style + ' ｜ NT$' + price + ' ｜ ' + service.days + ' 天' : ''
+  el('result').textContent = state || (invalidated ? '舊意向已失效，新版須重新送出意向。' :
+    visible ? '符合三項條件。' : '未產生媒合。')
+  el('action').textContent = state === '待插畫師確認' ? '模擬插畫師確認' : state ? '本次模擬已結束' : '模擬送出意向'
+  el('action').disabled = !visible || !!state && state !== '待插畫師確認'
+  el('edit').disabled = !listed || price === revised
+  el('review').disabled = phase !== '待重審'
+  el('remove').disabled = phase === '已撤下'
+  el('cancel').disabled = el('decline').disabled = state !== '待插畫師確認'
+}
+function reset(){
+  phase = '展示中'
+  price = service.priceTwd
+  state = ''
+  invalidated = false
+  render()
+}
+function change(next){
+  if (state === '待插畫師確認') {
+    state = ''
+    invalidated = true
+  }
+  phase = next
+  render()
+}
+el('edit').onclick = () => { price = revised; change('待重審') }
+el('review').onclick = () => change('展示中')
+el('remove').onclick = () => change('已撤下')
+el('action').onclick = () => {
+  state = state === '待插畫師確認' ? '雙方已確認意向，紀錄保留 NT$' + price + '。' : '待插畫師確認'
+  render()
+}
+el('cancel').onclick = () => { state = '飼主已取消。'; render() }
+el('decline').onclick = () => { state = '插畫師已婉拒。'; render() }
+el('reset').onclick = reset
+for (const id of ['pet','budget','days']) el(id).onchange = reset
+reset()
+</script>
+</body>
+</html>
