@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { memberEarnings } from '../partners/earnings.ts'
 import { reconcileHq, type HqInput } from '../partners/hq.ts'
 
 const day = 86400000
@@ -148,4 +150,125 @@ test('same purchase on one line gives 27 after a merchandise refund or 29 with f
   row.evidence.basket.refunds = []
   row.evidence.basket.shippingSubsidy = 2000
   assert.equal(run(row).preview.totalTwd, 29)
+})
+
+const viewer = { scope: 'partners:read-own', subject: 'A', expiresAt: cutoff + 2 * day } as const
+const expected = { kind: 'ESTIMATE_ONLY', asOfTaipei: '2026-12-24', estimateTwd: 28 }
+
+test('member preview requires a current server grant even for historical results', () => {
+  const report = run(sample())
+  assert.equal(memberEarnings(null, report, cutoff), null)
+  for (const subject of ['', ' ', ' A', 'A '])
+    assert.equal(memberEarnings({ ...viewer, subject }, report, cutoff), null)
+  for (const expiresAt of [NaN, cutoff, cutoff - 1])
+    assert.equal(memberEarnings({ ...viewer, expiresAt }, report, cutoff), null)
+  assert.equal(memberEarnings(viewer, report, cutoff - 1), null)
+  assert.equal(memberEarnings(viewer, report, viewer.expiresAt), null)
+  assert.equal(memberEarnings(viewer, report, NaN), null)
+  // @ts-expect-error a different permission must not expose a preview at runtime either
+  assert.equal(memberEarnings({ ...viewer, scope: 'hq' }, report, cutoff), null)
+})
+
+test('member view ignores target overrides, other partners, HQ exceptions and extra fields', () => {
+  const other = sample('internal-hq-B')
+  other.order.externalOrderId = 'other-private'
+  other.evidence.clicks = [{ ...click, id: 'B-event', code: 'FUR002' }]
+  other.evidence.basket.refunds = [refund]
+  const dirty = sample('blocked-private')
+  dirty.order.externalOrderId = 'dirty-private'
+  dirty.order.total = 0
+  const report = reconcileHq([...invites, { ...invites[0], member: 'B', code: 'FUR002' }],
+    [sample('internal-hq-A'), dirty, other], cutoff)
+  assert.equal(report.preview.totalTwd, 54)
+  assert.equal(report.blocked.length, 1)
+  Object.assign(report.preview.partners[0], { extra: 'sensitive' })
+  const before = structuredClone(report)
+  const access = { ...viewer, target: 'B', partner: 'B' }
+  assert.deepEqual(memberEarnings(access, report, cutoff), expected)
+  assert.deepEqual(memberEarnings({ ...viewer, subject: 'B' }, report, cutoff), { ...expected, estimateTwd: 26 })
+  assert.deepEqual(memberEarnings({ ...viewer, subject: 'C' }, report, cutoff), { ...expected, estimateTwd: 0 })
+  assert.deepEqual(report, before)
+})
+
+test('missing evidence, self, organic and uncertain ownership are indistinguishable from no counted reward', () => {
+  const empty = memberEarnings(viewer, run(), cutoff)
+  assert.deepEqual(empty, { ...expected, estimateTwd: 0 })
+  const row = sample()
+  for (const clicks of [null, [], [{ ...click, buyer: null }], [{ ...click, buyer: 'A' }]]) {
+    row.evidence.clicks = clicks
+    row.evidence.buyer = clicks?.[0]?.buyer ?? null
+    assert.deepEqual(memberEarnings(viewer, run(row), cutoff), empty)
+  }
+  const unknown = sample()
+  unknown.evidence.basket.refunds = null
+  assert.deepEqual(memberEarnings(viewer, run(unknown), cutoff), empty)
+  assert.deepEqual(memberEarnings(viewer, run(sample(), sample('competing')), cutoff), empty)
+})
+
+test('duplicate, blocked, inconsistent and unsafe member totals never reach the display', () => {
+  type Result = ReturnType<typeof run>
+  const edits: ((r: Result) => void)[] = [
+    r => { r.preview.orders.push(r.preview.orders[0]) },
+    r => {
+      const row = r.preview.orders[0]
+      assert.ok(row.detail)
+      r.preview.orders.push({ ...row, partner: 'B' })
+    },
+    r => { r.preview.partners.push(r.preview.partners[0]) },
+    r => { r.preview.partners.length = 0 },
+    r => { r.preview.partners[0].totalTwd++ },
+    r => { r.preview.orders[0].reason = 'WAIT' },
+    r => { r.preview.orders[0].totalTwd = -1 },
+    r => { r.preview.partners[0].totalTwd = Number.MAX_SAFE_INTEGER + 1 },
+    r => { r.blocked.push({ hqOrder: 'A', reasons: ['HOLD_PAYMENT'] }) },
+  ]
+  for (const edit of edits) {
+    const report = run(sample())
+    edit(report)
+    assert.equal(memberEarnings(viewer, report, cutoff), null)
+  }
+})
+
+test('Taipei date switches at local midnight independent of runtime zone', () => {
+  const midnight = Date.parse('2026-12-24T16:00:00Z')
+  for (const now of [midnight - 1, midnight]) {
+    const report = reconcileHq(invites, [sample()], now)
+    assert.equal(memberEarnings(viewer, report, now)?.asOfTaipei, now === midnight ? '2026-12-25' : '2026-12-24')
+  }
+})
+
+test('offline member demo matches HQ waiting, mature and late refund snapshots without accumulating them', () => {
+  const html = readFileSync('docs/partners/FURMOSA-Earnings.html', 'utf8')
+  const rows = [...html.matchAll(/data-day="([^"]+)" data-twd="(\d+)"/g)]
+  const before = reconcileHq(invites, [sample()], cutoff - day)
+  const mature = run(sample(), sample())
+  const after = reconcileHq(invites, [lateRefund(), sample(), lateRefund()], cutoff + day)
+  const scenarios = [before, mature, after].map(report => memberEarnings(viewer, report, cutoff + day))
+  assert.deepEqual(scenarios, [
+    { ...expected, asOfTaipei: '2026-12-23', estimateTwd: 0 }, expected,
+    { ...expected, asOfTaipei: '2026-12-25', estimateTwd: 26 },
+  ])
+  assert.deepEqual(rows.map(([,asOfTaipei,amount]) =>
+    ({ kind: 'ESTIMATE_ONLY', asOfTaipei, estimateTwd: Number(amount) })), scenarios)
+  assert.doesNotMatch(html, /buyer-private|FUR001|external-1|localStorage|fetch\(|https?:\/\//)
+})
+
+test('30 synthetic viewers each see only their own reconciled amount despite retries', () => {
+  const members = Array.from({ length: 30 }, (_, i) => ({
+    member: 'member-' + i, code: 'DEMO' + String(i).padStart(2, '0'), from: 0, until: null,
+  }))
+  const rows = members.map(({ code }, i) => {
+    const row = sample('hq-' + i)
+    row.order.externalOrderId = 'external-' + i
+    row.evidence.clicks = [{ ...click, code, id: 'touch-' + i }]
+    row.evidence.basket.refunds = i % 2 ? [refund] : []
+    return row
+  })
+  const report = reconcileHq(members, [...rows, ...rows.slice().reverse()], cutoff)
+  assert.equal(report.preview.orders.length, 30)
+  assert.equal(report.preview.totalTwd, 810)
+  for (const [i, member] of members.entries()) {
+    const result = memberEarnings({ ...viewer, subject: member.member }, report, cutoff)
+    assert.deepEqual(result, { ...expected, estimateTwd: i % 2 ? 26 : 28 })
+  }
 })
