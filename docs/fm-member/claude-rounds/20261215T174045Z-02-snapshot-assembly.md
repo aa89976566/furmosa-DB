@@ -7,6 +7,7 @@
 - parent：`6e2727c773991dd32a7341423360354a220dd5f2`（`origin/feat/fm-member-02-extractor-contract`）
 - 實作 commit：`0fa9865bd78fd4b33a64caf5aa03f50b9e69e2ef`
 - 雲端 connector 實作／測試／briefing head：`173029bd64ee1b1c2fde278d81216348e689ad92`
+- Draft PR：[#789](https://github.com/aa89976566/furmosa-DB/pull/789)，open／draft／mergeable。
 - 備註：執行環境無 Git HTTPS credential，改用已授權 GitHub connector 逐檔提交；內容以 hash 核對，不宣稱雲端 commit 與本機 commit 相同。
 - 正式資料、schema、migration、部署、通知：皆未接觸
 
@@ -58,7 +59,7 @@
 
 ## CI 與未驗證項目
 
-- 本地驗證完成；本分支尚未建立草稿 PR，因此新分支 CI 待 GitHub 建立後核對。
+- 本地驗證完成；PR #789 無 GitHub Actions workflow，Vercel Preview 建置中，未視為正式部署。
 - 未驗證正式 HQ／Shopify／LINE／換罐資料結構與資料量。
 - 未驗證正式 digest key 管理、revision 來源、時間 receipt 與跨系統一致性。
 - 未把組裝器接到分類器或任何正式 pipeline；這是刻意保留的安全邊界。
@@ -66,7 +67,7 @@
 
 ## 回滾
 
-- 關閉本輪草稿 PR，或 revert 本輪兩個提交即可。
+- 關閉本輪草稿 PR，或 revert PR #789 的新檔提交即可。
 - 本輪只有新檔，不需資料修復、migration 或部署回滾。
 
 ## 下一個小任務
