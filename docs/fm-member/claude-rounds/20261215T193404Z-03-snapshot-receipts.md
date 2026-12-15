@@ -6,7 +6,7 @@
 - 階段：02 匿名 snapshot 到 03 schema 提案的唯讀收據橋接。
 - 分支：`feat/fm-member-03-snapshot-receipts`
 - parent：`origin/feat/fm-member-03-revision-digest@e05781bd25c838d3cb0af6aaae92c245459d86cd`
-- 實作 commit：`b0674f1c52fb9f0905e5ea6c9eb27a9871141ba5`
+- 實作 commit（遠端）：`4cd851ac719c14d49c555ad8ec90a6689abe49db`
 - Claude 能力：`CLAUDE_BLOCKED`；雲端環境沒有 `claude` 指令，未送出資料，也未冒充 Claude 回覆。
 - Claude 模型：無法取得。
 - briefing：`docs/fm-member/claude-rounds/briefings/20261215T192840Z-03-snapshot-receipts.md`
@@ -77,7 +77,7 @@ Stage 02 snapshot 已有四來源匿名 revision 與逐筆 digest，但不保存
 ## CI、未驗證與阻塞
 
 - parent PR #790：Vercel Preview 成功；無 GitHub workflow run。
-- 本分支 CI：建立草稿 PR 後再核對，交接提交時尚未產生。
+- 草稿 PR #791：open／draft／mergeable；Vercel Preview 核對時仍為 pending，GitHub Actions 無 workflow run。
 - 未驗證：本橋接分支尚未與 Stage 03 PR #779 正式組合，只以其精確收據契約核對。
 - 未驗證：正式 HQ／Shopify／LINE／換罐 audit evidence；未使用真人資料。
 - 阻塞：`CLAUDE_BLOCKED`；不阻塞本輪低風險、可回滾的純函式與合成測試。
