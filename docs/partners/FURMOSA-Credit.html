@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>購物金獨立帳本｜FURMOSA 匠寵</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#24211b;background:#f7f5ef;font:16px/1.6 system-ui,sans-serif}
+main{width:min(92%,580px);margin:clamp(18px,5vh,54px) auto}
+header,.line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header b{font:1000 23px Arial;letter-spacing:-1px}
+.tag{border:1px solid;padding:3px 10px;border-radius:20px;font-size:12px}
+h1{font-size:clamp(27px,6vw,36px);margin:26px 0 14px;letter-spacing:-1px}
+article{border:1px solid #e6e1d7;border-radius:24px;overflow:hidden;background:white}
+section{padding:clamp(18px,5vw,28px)}
+.hero{background:#ffda35;position:relative}
+nav{display:grid;grid-template-columns:repeat(3,1fr)}
+.entry{display:grid;grid-template-columns:1fr auto;align-items:center;padding:12px 0;border-bottom:1px solid #edeae2}
+.entry:last-child{border:0;padding-bottom:0}
+.entry small{display:block;color:#716b5d}
+.entry span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#amount[data-hold=true]{font:900 36px/1.6 system-ui;letter-spacing:0}
+#notice{font-size:14px}
+#history[hidden]{display:none}
+.amount{font:900 clamp(60px,16vw,84px)/1.2 Arial;letter-spacing:-3px;margin:6px 0 12px}
+.amount small{font-size:.4em;letter-spacing:-1px;margin-right:8px}
+.line{font-size:13px;border-top:1px dashed #75641e;padding-top:12px;flex-wrap:wrap}
+h2{font-size:19px;margin:0 0 6px}
+p{margin:0;color:#5a554a}
+nav{margin:12px 0 14px}
+button{flex:1;background:#fff;color:inherit;min-height:48px;border:1px solid #d6d1c6;border-radius:14px;font:700 15px system-ui;cursor:pointer;padding:9px 2px}
+button[aria-pressed=true]{background:#24211b;color:white;border-color:#24211b}
+button:focus-visible,summary:focus-visible{outline:3px solid #947100;outline-offset:3px}
+details{border-top:1px solid #dad5c9;padding:16px 2px;margin-top:22px}
+summary{font-weight:bold;cursor:pointer}
+details p{font-size:14px;margin-top:9px}
+footer{color:#686256;font-size:13px}
+@media(max-width:380px){header b{font-size:20px}button{font-size:14px}nav{gap:5px}}
+</style>
+</head>
+<body>
+<main>
+<header><b>FURMOSA 匠寵</b><span class="tag">模擬資料</span></header>
+<h1>購物金獨立帳本</h1>
+<p>切換範例，查看折抵與退回怎麼影響餘額。</p>
+<nav aria-label="試算情境">
+<button data-case="2026-12-13,grant,10000,10000|2026-12-14,redeem,-6000,4000" aria-pressed="false">折抵後</button>
+<button data-case="2026-12-13,grant,10000,10000|2026-12-14,redeem,-6000,4000|2026-12-14,restore,2000,6000" aria-pressed="true">部分退回</button>
+<button data-case="2026-12-13,grant,10000,10000|2026-12-14,redeem,-6000,4000|2026-12-14,restore,2000,6000|2026-12-14,restore,4000,10000" aria-pressed="false">全數退回</button>
+<button data-case="EXCESS_RESTORE" aria-pressed="false">超額退回</button>
+<button data-case="INSUFFICIENT" aria-pressed="false">餘額不足</button>
+</nav>
+<article aria-live="polite" aria-atomic="true">
+<section class="hero">
+<b>模擬餘額</b>
+<div class="amount"><small id="unit">NT$</small><span id="amount">—</span></div>
+<div class="line"><b>截至 2026/12/14・台北時間</b><span>僅供預覽，無法使用</span></div>
+</section>
+<section>
+<h2 id="title">部分退回</h2>
+<p id="notice"></p>
+<div id="history"></div>
+</section>
+</article>
+<details><summary>購物金和推薦收益有什麼不同？</summary>
+<p>這份帳本只計入模擬發放、折抵和退回。推薦收益、作者分帳試算與媒合意向都不會自動轉成購物金。</p>
+<p>退回金額要對應原本的折抵。若資料有衝突，整份餘額和明細會先隱藏，等核對完成再顯示。</p></details>
+<footer>FURMOSA Partners　／　離線範例，沒有實際發放或扣款。</footer>
+</main>
+<script>
+const byId = id => document.getElementById(id)
+const buttons = [...document.querySelectorAll('button')]
+const labels = {grant:'模擬發放',redeem:'購物折抵',restore:'購物金退回'}
+const notes = [
+  '發放 100 元，折抵 60 元後剩下 40 元。',
+  '退回 20 元。同一筆退回通知收到兩次，餘額只增加一次。',
+  '分兩次退回 20 元和 40 元，剛好用完原折抵的 60 元額度。',
+  '合計退回 60.01 元，超過原折抵 0.01 元。暫停顯示，等待核對。',
+  '嘗試折抵 100.01 元，超過餘額 0.01 元。暫停顯示，等待核對。'
+]
+function show(button) {
+  buttons.forEach(b => b.setAttribute('aria-pressed',String(b === button)))
+  const data = button.dataset.case
+  const hold = data === 'EXCESS_RESTORE' || data === 'INSUFFICIENT'
+  const history = byId('history')
+  history.replaceChildren()
+  history.hidden = hold
+  byId('title').textContent = button.textContent
+  byId('notice').textContent = notes[buttons.indexOf(button)]
+  byId('unit').hidden = hold
+  byId('amount').dataset.hold = String(hold)
+  byId('amount').textContent = '待核對'
+  if (hold) return
+  for (const row of data.split('|')) {
+    const [day,kind,delta,balance] = row.split(',')
+    const entry = document.createElement('div')
+    entry.className = 'entry'
+    const label = document.createElement('span')
+    const value = document.createElement('span')
+    label.textContent = labels[kind]
+    value.textContent = (Number(delta)>0?'+':'−') + ' NT$' + Math.abs(Number(delta))/100
+    const date = document.createElement('small')
+    date.textContent = day.replaceAll('-','/')
+    const after = document.createElement('small')
+    after.textContent = '餘額 NT$' + Number(balance)/100
+    label.append(date)
+    value.append(after)
+    entry.append(label,value)
+    history.append(entry)
+    byId('amount').textContent = String(Number(balance)/100)
+  }
+}
+buttons.forEach(b => b.addEventListener('click',() => show(b)))
+show(buttons[1])
+</script>
+</body>
+</html>
