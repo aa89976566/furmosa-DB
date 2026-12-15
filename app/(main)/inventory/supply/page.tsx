@@ -5,6 +5,8 @@ import { OperationTabs } from '@/components/layout/operation-tabs';
 import { PageHeader } from '@/components/shared/page-header';
 import { PurchaseWork } from '@/components/orders/purchase-work';
 import { canViewSupply, inventoryUnit } from '@/lib/inventory/workbench';
+import { VendorDirectory } from './vendor-directory';
+import { readVendorSheets } from '@/lib/inventory/vendor-sheets';
 import { supplySettings } from '@/lib/inventory/supply-settings';
 import { supplyMode, stockGapGrams } from '@/lib/inventory/supply';
 import { incomingHqGrams } from '@/lib/inventory/dashboard-procurement';
@@ -23,7 +25,7 @@ async function productRows(product?: string): Promise<SourceRow[]> {
       select: {
         id: true, name: true, sku: true, productId: true, sourceSku: true, notes: true, updatedAt: true,
         unit: true, category: true, status: true, inventorySourceProductId: true,
-        vendor: { select: { name: true, notes: true, status: true, supplierConsignmentEnabled: true } },
+        vendor: { select: { id: true, name: true, notes: true, status: true, supplierConsignmentEnabled: true } },
         priceTiers: { where: { status: 'active' }, select: {
           variantName: true, sku: true, shopifySku: true, weightGrams: true, unit: true, unitQty: true,
           inventoryPolicy: true, inventorySourceTierId: true, bundleComponents: { select: { componentProductId: true }, take: 1 },
@@ -71,6 +73,7 @@ async function productRows(product?: string): Promise<SourceRow[]> {
     return {
       ...supplySettings(p), name: p.name, sku: p.sku, codes: [...new Set([p.sku, p.sourceSku, p.productId].filter(Boolean))].join(' · '),
       draft: p.status === 'draft',
+      vendorId: vendor?.id, sheets: vendor ? readVendorSheets(vendor.notes) : undefined,
       vendor: vendor?.name ?? (p.vendor ? '供應商已停用' : ''), consigned: Boolean(vendor?.supplierConsignmentEnabled),
       specs: p.priceTiers.map(t => [...new Set([t.variantName, t.sku, t.shopifySku,
         t.weightGrams ? t.weightGrams + 'g' : t.unitQty + t.unit].filter(Boolean))].join(' · ')),
@@ -91,12 +94,19 @@ async function SourceDirectory({ product, editable, focus, q }: { product?: stri
   }
 }
 
-export default async function SupplyPage({ searchParams }: { searchParams: Promise<{ tab?: string; product?: string; focus?: string; q?: string }> }) {
+export default async function SupplyPage({ searchParams }: { searchParams: Promise<{ tab?: string; vendor?: string; product?: string; focus?: string; q?: string }> }) {
   const [session, query] = await Promise.all([getCurrentUser(), searchParams]);
   const actor = session?.userId && await prisma.user.findUnique({ where: { id: session.userId }, select: { role: true } });
   if (!actor || !canViewSupply(actor.role)) return <PageHeader title="備貨與貨源" description="請使用有備貨權限的 HQ 帳號登入。" />;
   const editable = actor.role === 'admin' || actor.role === 'warehouse';
   const orders = query.tab === 'orders';
+  const vendors = query.tab === 'vendors';
+  const vendor = typeof query.vendor === 'string' && query.vendor || undefined;
+  const tabs = [
+    { name: '查貨源', href: '/inventory/supply', active: !orders && !vendors },
+    { name: '訂單備貨', href: '/inventory/supply?tab=orders', active: orders },
+    { name: '合併叫貨', href: '/inventory/supply?tab=vendors', active: vendors },
+  ];
   const product = typeof query.product === 'string' && query.product || undefined;
   const q = !product && typeof query.q === 'string' ? query.q.trim().slice(0, 120) : '';
   const focus = !product && (query.focus === 'pending' || query.focus === 'line') ? query.focus : 'all';
@@ -105,13 +115,13 @@ export default async function SupplyPage({ searchParams }: { searchParams: Promi
     <PageHeader title="備貨與貨源" description="查商品要去哪裡訂，或按訂單登記備貨進度。"
       actions={editable && <Link className="rounded-lg border px-4 py-2 text-sm font-medium hover:bg-muted" href="/inventory/purchases?view=pending">查待收貨</Link>} />
     <div className="space-y-4 p-4 sm:p-6">
-      <nav aria-label="備貨操作" className="inline-flex gap-1 rounded-xl border bg-card p-1">
-        {['查貨源', '訂單備貨'].map((label, i) => <Link key={label} prefetch={false}
-          href={i ? '/inventory/supply?tab=orders' : '/inventory/supply'} aria-current={orders === Boolean(i) ? 'page' : undefined}
-          className="rounded-lg px-5 py-2.5 font-bold hover:bg-muted aria-[current=page]:bg-[#ffcf19] aria-[current=page]:text-black">{label}</Link>)}
+      <nav aria-label="備貨操作" className="inline-flex max-w-full flex-wrap gap-1 rounded-xl border bg-card p-1">
+        {tabs.map(({ name, href, active }) => <Link key={name} prefetch={false}
+          href={href} aria-current={active ? 'page' : undefined}
+          className="rounded-lg px-2 py-2.5 text-sm font-bold hover:bg-muted aria-[current=page]:bg-[#ffcf19] aria-[current=page]:text-black sm:px-5 sm:text-base">{name}</Link>)}
       </nav>
       {orders && product && <p className="text-sm">目前只顯示所選商品。<Link href="/inventory/supply?tab=orders" className="ml-2 underline">查看全部備貨訂單</Link></p>}
-      {orders ? <PurchaseWork today standalone productId={product} /> : <SourceDirectory product={product} editable={editable} focus={focus} q={q} />}
+      {vendors ? <VendorDirectory vendorId={vendor} editable={editable} /> : orders ? <PurchaseWork today standalone productId={product} /> : <SourceDirectory product={product} editable={editable} focus={focus} q={q} />}
     </div>
   </div>;
 }

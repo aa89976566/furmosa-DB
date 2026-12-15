@@ -12,6 +12,8 @@ import { VendorProductsSection } from '@/components/vendors/vendor-products-sect
 import { updateVendor, deleteVendor } from '../actions';
 import { VendorSettlementSection } from '@/components/vendors/vendor-settlement-section';
 import { currentTaipeiMonth } from '@/lib/vendor-settlement-period';
+import { readVendorSheets, visibleVendorNotes } from '@/lib/inventory/vendor-sheets';
+import { vendorSheetAccess } from './sheet-access';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,7 +32,7 @@ export default async function VendorDetailPage(props: { params: Promise<{ id: st
   });
   if (!vendor) notFound();
 
-  const [linkableProducts] = await Promise.all([
+  const [linkableProducts, access] = await Promise.all([
     prisma.product.findMany({
       where: {
         OR: [{ vendorId: null }, { vendorId: { not: vendor.id } }],
@@ -44,6 +46,7 @@ export default async function VendorDetailPage(props: { params: Promise<{ id: st
       },
       take: 200,
     }),
+    vendorSheetAccess(),
   ]);
 
   const productRows = vendor.products.map((p) => ({
@@ -81,8 +84,12 @@ export default async function VendorDetailPage(props: { params: Promise<{ id: st
       <div className="grid gap-6 p-6 lg:grid-cols-3">
         <SectionCard title="基本資料" className="lg:col-span-1">
           <VendorForm
+            key={vendor.id + vendor.updatedAt.toISOString()}
+            sheets={access.view ? readVendorSheets(vendor.notes) : undefined}
+            editSheets={access.edit}
             vendor={{
               id: vendor.id,
+              version: vendor.updatedAt.toISOString(),
               vendorId: vendor.vendorId,
               name: vendor.name,
               contactName: vendor.contactName,
@@ -90,7 +97,7 @@ export default async function VendorDetailPage(props: { params: Promise<{ id: st
               email: vendor.email,
               address: vendor.address,
               paymentTerms: vendor.paymentTerms,
-              notes: vendor.notes,
+              notes: visibleVendorNotes(vendor.notes),
               status: vendor.status,
               supplierConsignmentEnabled: vendor.supplierConsignmentEnabled,
               furmosaShareBps: vendor.furmosaShareBps,

@@ -436,3 +436,86 @@ test('standalone scent displays the same stock pool as its chicken bundle', asyn
   // Disposable CI fixtures only; the shared pool is intentionally not duplicated.
   expect(actor.role).toBe('admin');
 });
+
+test('vendor sheets, combined ordering and partial deliveries stay separate from inventory', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const suffix = `batch-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${suffix}@example.invalid`;
+  const password = randomUUID();
+  await db.user.create({ data: { email, name: '叫貨批次隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const vendor = await db.vendor.create({ data: {
+    vendorId: suffix, name: `隔離廠商-${suffix}`, status: 'active', notes: '保留原廠商備註',
+  } });
+  const product = (name, unit, notes) => db.product.create({ data: {
+    vendorId: vendor.id, productId: `${suffix}-${unit}`, sku: `${suffix}-${unit}`, name, unit, notes,
+    productCategory: 'STANDARD', category: 'other', status: 'active', price: 100,
+  } });
+  const jerky = await product('隔離肉乾', 'g', '[HQ供貨] order\n[HQ進貨] g 1000 100 -');
+  const rinse = await product('隔離潔牙水', '瓶', '[HQ供貨] stock\n[HQ進貨] 箱 1 1 - 瓶 12');
+
+  // Inspect hrefs only. No worksheet is contacted by this test.
+  const sheet = gid => `https://docs.google.com/spreadsheets/d/FakeVendorSpreadsheetOnlyForIsolatedTesting/edit#gid=${gid}`;
+  await page.goto(`/login?next=${encodeURIComponent('/vendors/' + vendor.id + '#vendor-sheets')}`);
+  const field = name => page.getByLabel(name, { exact: true });
+  const button = name => page.getByRole('button', { name, exact: true });
+  await field('Email').fill(email);
+  await field('密碼').fill(password);
+  await button('登入').click();
+  await field('訂貨表連結').fill(sheet(11));
+  await field('寄貨明細表連結').fill(sheet(22));
+  await button('儲存變更').click();
+  await expect.poll(async () => (await db.vendor.findUniqueOrThrow({ where: { id: vendor.id } })).notes)
+    .toContain(sheet(22));
+
+  await page.goto(`/inventory/supply?tab=vendors&vendor=${vendor.id}`);
+  await expect(page.getByRole('link', { name: '開啟訂貨表', exact: true })).toHaveAttribute('href', sheet(11));
+  await expect(page.getByRole('link', { name: '開啟寄貨明細表', exact: true })).toHaveAttribute('href', sheet(22));
+  await field(jerky.name + '叫貨量').fill('1000');
+  await field(rinse.name + '叫貨量').fill('2');
+  await field('叫貨批號').fill(suffix);
+  await expect(button('複製叫貨內容')).toBeEnabled();
+  await button('登記已叫貨').click();
+
+  const batch = page.getByRole('region', { name: '叫貨批次 ' + suffix, exact: true });
+  const batchField = name => batch.getByLabel(name, { exact: true });
+  const batchButton = name => batch.getByRole('button', { name, exact: true });
+  await batchButton('登記寄出／實收').click();
+  await batchField('單據編號').fill('CI-SHIP-01');
+  await batchField('本次寄貨單連結').fill(sheet(33));
+  await batchField(jerky.name + '本次寄出').fill('1000');
+  await batchField(jerky.name + '本次實收').fill('800');
+  await batchField(rinse.name + '本次寄出').fill('24');
+  await batchField(rinse.name + '本次實收').fill('20');
+  await batchButton('儲存本次紀錄').click();
+  await expect(batch).toContainText('未收 200 克');
+  await expect(batch).toContainText('未收 4 瓶');
+  await page.reload();
+  await expect(batch).toContainText('未收 200 克');
+  await expect(batch).toContainText('未收 4 瓶');
+  await batch.locator('summary').filter({ hasText: '單據紀錄' }).click();
+  await expect(batch.getByText('CI-SHIP-01', { exact: false })).toBeVisible();
+  await expect(batch.getByRole('link', { name: '開啟本次寄貨單', exact: true })).toHaveAttribute('href', sheet(33));
+
+  // Receive the balance, without counting the same supplier dispatch twice.
+  await batchButton('登記寄出／實收').click();
+  await batchField('單據編號').fill('ci-ship-01');
+  await batchField(jerky.name + '本次實收').fill('200');
+  await batchField(rinse.name + '本次實收').fill('4');
+  await batchButton('儲存本次紀錄').click();
+  await expect(batch.getByRole('alert')).toContainText('本批已登記這個單號');
+  await batchField('單據編號').fill('CI-RECEIVE-02');
+  await batchButton('儲存本次紀錄').click();
+  const journal = { entityType: 'hq_vendor_batch', entityId: vendor.id };
+  await expect.poll(() => db.statusAuditLog.count({ where: journal })).toBe(3);
+  const second = await db.statusAuditLog.findFirstOrThrow({ where: { ...journal, metadataJson: { contains: 'CI-RECEIVE-02' } } });
+  expect(second.newStatus).toBe('received');
+  expect(JSON.parse(second.metadataJson).lines).toEqual(expect.arrayContaining([
+    { productId: jerky.id, shipped: 0, received: 200 }, { productId: rinse.id, shipped: 0, received: 4 },
+  ]));
+  const savedVendor = await db.vendor.findUniqueOrThrow({ where: { id: vendor.id } });
+  expect(savedVendor.notes).toContain('保留原廠商備註');
+  expect(savedVendor.notes).toContain(sheet(22));
+  expect(savedVendor.notes).not.toContain(sheet(33));
+  expect(await db.inventoryBalance.count({ where: { productId: { in: [jerky.id, rinse.id] } } })).toBe(0);
+  expect(await db.purchaseOrder.count({ where: { vendorId: vendor.id } })).toBe(0);
+});

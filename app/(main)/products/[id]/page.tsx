@@ -27,6 +27,7 @@ import { OperatorProductStock } from './operator-product-stock';
 import { ProductDetailLayout, ProductDetailSave } from './product-detail-layout';
 import { purchaseSource, resolvePurchaseSource } from '@/lib/products/purchase-source';
 import { SupplyEditor } from '@/components/products/supply-editor';
+import { visibleVendorNotes } from '@/lib/inventory/vendor-sheets';
 import { supplySettings, visibleProductNotes } from '@/lib/inventory/supply-settings';
 import { describePurchaseRule } from '@/lib/inventory/purchase-rule';
 
@@ -190,6 +191,7 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
             <span>供應商　{product.vendor?.status === 'active' ? product.vendor.name : '請先於商品資訊選擇供應商'}</span>
+            {product.vendor?.status === 'active' && <a className="font-semibold underline" href={'/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(product.vendor.id)}>廠商表單與合併叫貨</a>}
             {settings.rule && <span>{describePurchaseRule(settings.rule)}</span>}
           </div>
           <SupplyEditor row={settings} />
@@ -301,7 +303,7 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
                   email: product.vendor.email,
                   address: product.vendor.address,
                   paymentTerms: product.vendor.paymentTerms,
-                  notes: product.vendor.notes,
+                  notes: visibleVendorNotes(product.vendor.notes),
                   status: product.vendor.status,
                 }}
               />

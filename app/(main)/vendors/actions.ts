@@ -7,6 +7,8 @@ import { parseVendorConsignmentSettings } from '@/lib/vendor-consignment-setting
 import { createVendorSettlementDraft } from '@/lib/vendor-settlement-service';
 import { parseTaipeiSettlementMonth } from '@/lib/vendor-settlement-period';
 import { getCurrentUser } from '@/lib/auth';
+import { vendorNotesForSave, visibleVendorNotes } from '@/lib/inventory/vendor-sheets';
+import { vendorSheetAccess } from './[id]/sheet-access';
 
 const pad = (n: number, width = 4) => String(n).padStart(width, '0');
 
@@ -30,6 +32,8 @@ export async function createVendor(formData: FormData) {
   if (!name) {
     throw new Error('廠商名稱為必填');
   }
+  const access = await vendorSheetAccess();
+  const notes = vendorNotesForSave(formData, null, access.edit);
   const vendorId = await nextVendorId();
   const supplierTerms = parseVendorConsignmentSettings({
     enabled: formData.has('supplierConsignmentEnabled'),
@@ -45,13 +49,14 @@ export async function createVendor(formData: FormData) {
       email: toNullableString(formData.get('email')),
       address: toNullableString(formData.get('address')),
       paymentTerms: toNullableString(formData.get('paymentTerms')),
-      notes: toNullableString(formData.get('notes')),
+      notes,
       status: formData.has('statusActive') ? 'active' : 'inactive',
       ...supplierTerms,
     },
   });
 
   revalidatePath('/vendors');
+  revalidatePath('/inventory/supply');
   revalidatePath('/products');
   redirect(`/vendors/${created.id}`);
 }
@@ -67,8 +72,15 @@ export async function updateVendor(formData: FormData) {
     furmosaSharePercent: String(formData.get('furmosaSharePercent') ?? ''),
   });
 
-  await prisma.vendor.update({
-    where: { id },
+  const [current, access] = await Promise.all([
+    prisma.vendor.findUnique({ where: { id }, select: { updatedAt: true, notes: true } }),
+    vendorSheetAccess(),
+  ]);
+  const conflict = '廠商資料已更新，請重新整理後再核對';
+  if (!current || formData.get('vendorVersion') !== current.updatedAt.toISOString()) throw new Error(conflict);
+  const notes = vendorNotesForSave(formData, current.notes, access.edit);
+  const changed = await prisma.vendor.updateMany({
+    where: { id, updatedAt: current.updatedAt },
     data: {
       name,
       contactName: toNullableString(formData.get('contactName')),
@@ -76,14 +88,16 @@ export async function updateVendor(formData: FormData) {
       email: toNullableString(formData.get('email')),
       address: toNullableString(formData.get('address')),
       paymentTerms: toNullableString(formData.get('paymentTerms')),
-      notes: toNullableString(formData.get('notes')),
+      notes,
       status: formData.has('statusActive') ? 'active' : 'inactive',
       ...supplierTerms,
     },
   });
 
+  if (changed.count !== 1) throw new Error(conflict);
   revalidatePath('/vendors');
   revalidatePath(`/vendors/${id}`);
+  revalidatePath('/inventory/supply');
   revalidatePath('/products');
 }
 
@@ -274,7 +288,7 @@ export async function fetchVendorPanel(vendorId: string): Promise<VendorPanelDat
     email: vendor.email,
     address: vendor.address,
     paymentTerms: vendor.paymentTerms,
-    notes: vendor.notes,
+    notes: visibleVendorNotes(vendor.notes),
     status: vendor.status,
     createdAt: vendor.createdAt.toISOString(),
     products: vendor.products.map((product) => ({

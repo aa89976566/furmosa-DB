@@ -9,9 +9,11 @@ import { modeLabel, instructions } from '@/lib/inventory/supply';
 import { PurchaseTrial } from '@/components/products/purchase-trial';
 import { SupplyEditor } from '@/components/products/supply-editor';
 import { describePurchaseRule } from '@/lib/inventory/purchase-rule';
+import type { VendorSheets } from '@/lib/inventory/vendor-sheets';
 import type { SupplySettings } from '@/lib/inventory/supply-settings';
 
 export type SourceRow = SupplySettings & {
+  vendorId?: string; sheets?: VendorSheets;
   name: string; sku: string; codes: string; specs: string[]; draft: boolean;
   pendingOrders: number | null; vendor: string; consigned: boolean;
   grams: boolean; balance: string | null;
@@ -24,7 +26,7 @@ function matches(row: SourceRow, filter: Filter) {
   if (filter === 'all') return true;
   if (filter === 'consigned') return row.consigned;
   if (filter === 'line') return row.mode !== 'make' && row.links.byLine;
-  if (filter === 'missing') return row.mode !== 'make' && row.links.missing;
+  if (filter === 'missing') return row.mode !== 'make' && !row.sheets?.order && row.links.missing;
   return row.mode === filter;
 }
 
@@ -68,6 +70,11 @@ function SourceCard({ row, editable, onSaved }: { row: SourceRow; editable: bool
       </div>
       <div className="flex flex-wrap content-start items-center gap-2 lg:justify-end">
         {Boolean(row.pendingOrders) && <Button asChild className="min-h-11"><a href={'/inventory/supply?tab=orders&product=' + encodeURIComponent(row.id)}>查看待備貨訂單</a></Button>}
+        {row.vendorId && row.mode !== 'make' && !row.draft && <Button asChild variant="outline" className="min-h-11">
+          <a href={'/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(row.vendorId)}>合併叫貨</a>
+        </Button>}
+        {row.mode !== 'make' && row.sheets?.order && <a href={row.sheets.order} target="_blank" rel="noopener noreferrer" className="p-2 font-semibold underline">訂貨表 ↗</a>}
+        {row.mode !== 'make' && row.sheets?.dispatch && <a href={row.sheets.dispatch} target="_blank" rel="noopener noreferrer" className="p-2 font-semibold underline">寄貨明細 ↗</a>}
         {direct && <Button asChild variant={byLine || row.pendingOrders ? 'outline' : 'default'} className="min-h-11"><a href={direct} target="_blank" rel="noopener noreferrer">{byLine ? '商品參考頁' : '開啟訂購頁'}<ArrowUpRight size={16} aria-hidden /></a></Button>}
         {contact && contact !== direct && <Button asChild className="min-h-11" variant="outline"><a href={contact} target="_blank" rel="noopener noreferrer">{contactIsLine ? 'LINE 聯絡廠商' : '供應商連結'}<ArrowUpRight size={16} aria-hidden /></a></Button>}
         {matches(row, 'missing') && <span className="rounded-md bg-amber-50 px-2 py-1 text-amber-950">{byLine ? 'LINE 叫貨對象待補' : '訂貨資訊待補'}</span>}
