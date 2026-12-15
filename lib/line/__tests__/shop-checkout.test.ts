@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { LineShopDraft } from '@/lib/line/chat-session';
 import {
   LINE_SHOP_711_FEE,
   LINE_SHOP_FREE_SHIPPING_THRESHOLD,
@@ -7,11 +8,13 @@ import {
   buildLineShopCartMessages,
   lineShopPaymentText,
   lineShopOrderCreationErrorText,
+  isLineSessionUniqueConflict,
   mergedCartCategory,
   priceLineShopOrderItems,
   revalidateLineShopDraft,
   refreshedShopMessages,
   resolveLineShopShipping,
+  runLineCartCas,
   shopCartSubtotal,
 } from '@/lib/line/shop-checkout';
 
@@ -163,6 +166,181 @@ test('repeated taps on one weekly item count as five packs without duplicate row
   assert.equal(summary.subtotal, 745);
   assert.equal(summary.total, 805);
 });
+
+test('four weekly packs stay full price immediately below the discount threshold', () => {
+  const summary = computeLineShopCartSummary([{
+    productId: 'p1', title: '雞霸', variantId: 'v1', variantTitle: '單一規格',
+    price: 165, quantity: 4, category: 'weekly',
+  }]);
+
+  assert.equal(summary.eligibleQuantity, 4);
+  assert.equal(summary.regularSubtotal, 660);
+  assert.equal(summary.discount, 0);
+  assert.equal(summary.subtotal, 660);
+  assert.equal(summary.shippingFee, 60);
+  assert.equal(summary.total, 720);
+});
+
+type FakeCartSnapshot = { version: number } | null;
+
+function cloneCart<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function cartAddMutation(payload: LineShopDraft) {
+  const existing = payload.items.find(item => item.variantId === 'v1');
+  if (existing) existing.quantity += 1;
+  else payload.items.push({
+    productId: 'p1', title: '雞霸', variantId: 'v1', variantTitle: '單一規格',
+    price: 165, quantity: 1, category: 'weekly',
+  });
+  return { status: 'write' as const, payload };
+}
+
+function twoPartyBarrier() {
+  let arrivals = 0;
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  return async () => {
+    arrivals += 1;
+    if (arrivals === 2) release();
+    await ready;
+  };
+}
+
+function fakeCartStore(initialQuantity: number | null, barrier = false) {
+  let state: { version: number; payload: LineShopDraft } | null = initialQuantity === null ? null : {
+    version: 1,
+    payload: { items: [{
+      productId: 'p1', title: '雞霸', variantId: 'v1', variantTitle: '單一規格',
+      price: 165, quantity: initialQuantity, category: 'weekly' as const,
+    }] },
+  };
+  let initialLoads = 0;
+  const waitForBoth = twoPartyBarrier();
+  return {
+    load: async () => {
+      const snapshot: FakeCartSnapshot = state ? { version: state.version } : null;
+      const payload = cloneCart(state?.payload ?? { items: [] });
+      initialLoads += 1;
+      if (barrier && initialLoads <= 2) await waitForBoth();
+      return { snapshot, payload };
+    },
+    commit: async (snapshot: FakeCartSnapshot, payload: LineShopDraft) => {
+      if (!snapshot) {
+        if (state) {
+          const uniqueConflict = { code: 'P2002' };
+          if (isLineSessionUniqueConflict(uniqueConflict)) return 'conflict' as const;
+          throw uniqueConflict;
+        }
+        state = { version: 1, payload: cloneCart(payload) };
+        return 'ok' as const;
+      }
+      if (!state || state.version !== snapshot.version) return 'conflict' as const;
+      state = { version: state.version + 1, payload: cloneCart(payload) };
+      return 'ok' as const;
+    },
+    read: () => cloneCart(state),
+  };
+}
+
+test('LINE cart CAS creates the first cart item once', async () => {
+  const store = fakeCartStore(null);
+  const result = await runLineCartCas({
+    load: store.load,
+    mutate: cartAddMutation,
+    commit: store.commit,
+    sleep: async () => {},
+  });
+
+  assert.equal(result.status, 'committed');
+  assert.equal(result.attempts, 1);
+  assert.equal(store.read()?.payload.items[0]?.quantity, 1);
+});
+
+test('LINE cart CAS retries concurrent first-item creates without losing an add', async () => {
+  const store = fakeCartStore(null, true);
+  const add = () => runLineCartCas({
+    load: store.load,
+    mutate: cartAddMutation,
+    commit: store.commit,
+    sleep: async () => {},
+  });
+  const results = await Promise.all([add(), add()]);
+
+  assert.deepEqual(results.map(result => result.attempts).sort(), [1, 2]);
+  assert.equal(store.read()?.payload.items.length, 1);
+  assert.equal(store.read()?.payload.items[0]?.quantity, 2);
+});
+
+test('LINE cart CAS keeps both concurrent adds across the five-pack threshold', async () => {
+  const store = fakeCartStore(3, true);
+  const add = () => runLineCartCas({
+    load: store.load,
+    mutate: cartAddMutation,
+    commit: store.commit,
+    sleep: async () => {},
+  });
+  const results = await Promise.all([add(), add()]);
+  const saved = store.read();
+
+  assert.deepEqual(results.map(result => result.attempts).sort(), [1, 2]);
+  assert.equal(saved?.payload.items.length, 1);
+  assert.equal(saved?.payload.items[0]?.quantity, 5);
+  assert.equal(computeLineShopCartSummary(saved?.payload.items ?? []).discount, 80);
+});
+
+test('LINE cart CAS stops after three write conflicts without changing state', async () => {
+  const original = { items: [{
+    productId: 'p1', title: '雞霸', variantId: 'v1', variantTitle: '單一規格',
+    price: 165, quantity: 3, category: 'weekly' as const,
+  }] };
+  let commits = 0;
+  const result = await runLineCartCas({
+    load: async () => ({ snapshot: { version: 1 }, payload: cloneCart(original) }),
+    mutate: cartAddMutation,
+    commit: async () => { commits += 1; return 'conflict'; },
+    sleep: async () => {},
+  });
+
+  assert.deepEqual(result, { status: 'conflict_exhausted', attempts: 3 });
+  assert.equal(commits, 3);
+  assert.equal(original.items[0]?.quantity, 3);
+});
+
+test('LINE cart CAS rethrows unexpected commit errors', async () => {
+  const expected = new Error('DATABASE_TIMEOUT');
+  await assert.rejects(runLineCartCas({
+    load: async () => ({ snapshot: null, payload: { items: [] } }),
+    mutate: cartAddMutation,
+    commit: async () => { throw expected; },
+    sleep: async () => {},
+  }), error => error === expected);
+});
+
+test('LINE cart CAS returns rejected mutations without committing', async () => {
+  let commits = 0;
+  const result = await runLineCartCas({
+    load: async () => ({ snapshot: null, payload: { items: [] } }),
+    mutate: () => ({ status: 'rejected' as const, result: 'stale-card' }),
+    commit: async () => { commits += 1; return 'ok'; },
+    sleep: async () => {},
+  });
+
+  assert.deepEqual(result, { status: 'rejected', result: 'stale-card', attempts: 1 });
+  assert.equal(commits, 0);
+});
+
+test('LINE session unique-conflict classifier only accepts P2002', () => {
+  assert.equal(isLineSessionUniqueConflict({ code: 'P2002' }), true);
+  assert.equal(isLineSessionUniqueConflict({ code: 'P2025' }), false);
+  assert.equal(isLineSessionUniqueConflict(null), false);
+  assert.equal(isLineSessionUniqueConflict(new Error('P2002')), false);
+});
+
+test('KNOWN LIMITATION: same webhookEventId redelivered across processes is not deduplicated', {
+  todo: 'durable idempotency is a separate follow-up task',
+}, () => {});
 
 
 test('adding the same weekly variant from another category keeps five-pack eligibility', () => {
