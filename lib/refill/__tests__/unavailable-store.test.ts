@@ -35,7 +35,7 @@ test('換罐預購區分原店已下架、未綁定與店家缺貨', async (t) =
 
   await assert.rejects(eligibility, {
     code: 'STORE_NOT_READY',
-    message: /聯絡匠寵總部（HQ）協助更換合作店家/,
+    message: /聯絡匠寵協助更換合作店家/,
   });
   binding = null;
   await assert.rejects(eligibility, { code: 'STORE_NOT_BOUND' });
@@ -111,6 +111,6 @@ test('已下架店家的會員仍保留原店點數、可用折價券與歷史�
   const before = await memberData();
   await assert.rejects(() => getRefillEligibility({
     customerId: customer.id, customerName: customer.name,
-  }), { code: 'STORE_NOT_READY', message: /聯絡匠寵總部（HQ）協助更換合作店家/ });
+  }), { code: 'STORE_NOT_READY', message: /聯絡匠寵協助更換合作店家/ });
   assert.deepEqual(await memberData(), before);
 });
