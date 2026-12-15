@@ -3,20 +3,17 @@
 import { useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { instructions, modeLabel, modes, type SupplyMode, type supplyLinks } from '@/lib/inventory/supply';
-import { describePurchaseRule, parsePurchaseRule, purchaseEstimate, purchaseUnits, type PurchaseRule } from '@/lib/inventory/purchase-rule';
+import { parsePurchaseRule, purchaseUnits, type PurchaseRule } from '@/lib/inventory/purchase-rule';
+import { PurchaseTrial } from './purchase-trial';
 
 type Defaults = {
   mode: SupplyMode; fixed: boolean; hint: string; links: ReturnType<typeof supplyLinks>; rule: PurchaseRule | null;
 };
 const control = 'mt-1 h-11 w-full min-w-0 rounded-lg border bg-card px-2 text-base font-normal';
 
-function estimate(values: Record<string, string>, gap: string) {
+function previewRule(values: Record<string, string>) {
   try {
-    const rule = parsePurchaseRule({ get: key => values[key] ?? null });
-    if (!rule) return '';
-    if (!gap) return describePurchaseRule(rule);
-    if (!/^\d+$/.test(gap)) return '請輸入完整克數';
-    return purchaseEstimate(rule, Number(gap)).message;
+    return parsePurchaseRule({ get: key => values[key] ?? null });
   } catch (e) {
     return e instanceof Error ? e.message : '請確認進貨設定';
   }
@@ -27,13 +24,17 @@ export function PurchaseFields({ initial, newProduct = false }: { initial?: Defa
   const [unit, setUnit] = useState(initial?.rule?.unit ?? '');
   const [minimum, setMinimum] = useState(String(initial?.rule?.minimum ?? ''));
   const [step, setStep] = useState(String(initial?.rule?.step ?? ''));
-  const [grams, setGrams] = useState(String(initial?.rule?.packGrams ?? ''));
-  const [gap, setGap] = useState('');
+  const [inner, setInner] = useState(initial?.rule?.packGrams ? 'g' : initial?.rule?.contents?.unit ?? '');
+  const [size, setSize] = useState(String(initial?.rule?.packGrams ?? initial?.rule?.contents?.quantity ?? ''));
   const [channel, setChannel] = useState(initial?.links.channel ?? 'auto');
   const [url, setUrl] = useState(initial?.links.direct ?? (initial?.links.line && initial.links.contactIsLine ? initial.links.contact ?? '' : ''));
   const [hint, setHint] = useState(initial?.hint ?? '');
   const measure = unit === 'g' ? '克' : unit;
-  const summary = estimate({ purchaseUnit: unit, purchaseMinimum: minimum, purchaseStep: step, purchasePackGrams: grams }, gap);
+  const byWeight = inner === 'g';
+  const preview = previewRule({
+    purchaseUnit: unit, purchaseMinimum: minimum, purchaseStep: step, purchaseContentUnit: inner,
+    purchasePackGrams: byWeight ? size : '', purchaseContentQuantity: byWeight ? '' : size,
+  });
   return <div className="min-w-0 space-y-4 text-sm">
     <input type="hidden" name="purchaseFields" value="1" />
     <div className="grid gap-3 sm:grid-cols-2">
@@ -74,7 +75,7 @@ export function PurchaseFields({ initial, newProduct = false }: { initial?: Defa
           <select aria-label="進貨單位" name="purchaseUnit" className={control} value={unit}
             onChange={e => {
               setUnit(e.target.value);
-              setMinimum(''); setStep(''); setGrams(''); setGap('');
+              setMinimum(''); setStep(''); setInner(''); setSize('');
             }}>
             <option value="">尚未設定</option>
             {purchaseUnits.map(u => <option key={u} value={u}>{u === 'g' ? '克（g）' : u}</option>)}
@@ -89,21 +90,31 @@ export function PurchaseFields({ initial, newProduct = false }: { initial?: Defa
             <Input aria-label="每次加訂量" name="purchaseStep" type="number" inputMode="numeric" min="1" max="2147483647" step="1"
               className={control} value={step} onChange={e => setStep(e.target.value)} placeholder="不確定可留空" />
           </label>
-          {unit !== 'g' && <label className="min-w-0 font-semibold">每{unit}重量（克）
-            <Input aria-label="每單位克數" name="purchasePackGrams" type="number" inputMode="numeric" min="1" max="2147483647" step="1"
-              className={control} value={grams} onChange={e => setGrams(e.target.value)} placeholder="可分裝才填寫" />
-          </label>}
+          {unit !== 'g' && <>
+            <label className="min-w-0 font-semibold">換算單位
+              <select aria-label="換算單位" name="purchaseContentUnit" className={control} value={inner}
+                onChange={event => { setInner(event.target.value); setSize(''); }}>
+                <option value="">直接按{unit}計算</option>
+                {purchaseUnits.filter(u => u !== unit).map(u => <option key={u} value={u}>
+                  {u === 'g' ? '克（可分裝）' : u}
+                </option>)}
+              </select>
+            </label>
+            {inner && <label className="min-w-0 font-semibold">每{unit}{byWeight ? '重量（克）' : '數量（' + inner + '）'}
+              <Input aria-label={byWeight ? '每單位克數' : '每' + unit + '數量'}
+                name={byWeight ? 'purchasePackGrams' : 'purchaseContentQuantity'}
+                type="number" inputMode="numeric" min="1" max="2147483647" step="1" required
+                className={control} value={size} onChange={event => setSize(event.target.value)}
+                placeholder={byWeight ? '可分裝的淨重' : '每' + unit + '有幾' + inner} />
+            </label>}
+          </>}
         </>}
       </div>
-      {unit ? <p className="text-muted-foreground">{unit === 'g' ? '1 公斤請填 1000 克。若最低 1000 克、每次加訂 100 克，可訂 1000、1100、1200 克。' : '數量依供應商的進貨單位填寫。只有能按重量分裝時才換算克數。'}</p>
+      {unit ? <p className="text-muted-foreground">{unit === 'g' ? '1 公斤請填 1000 克。若最低 1000 克、每次加訂 100 克，可訂 1000、1100、1200 克。' : '最低量和加訂量都按進貨單位填寫。若一箱有 12 瓶，換算單位選「瓶」，每箱數量填 12。'}</p>
         : <p className="text-muted-foreground">{initial?.rule ? '儲存後會清除這項商品的進貨規格，叫貨管道不受影響。' : '可先記錄叫貨管道，確認最低量後再補進貨規格。'}</p>}
-      {unit && <div className="flex flex-wrap items-end gap-3 rounded-xl bg-muted/60 p-3">
-        {(unit === 'g' || grams) && <label className="min-w-0 font-semibold">試算缺口（克）
-          <Input aria-label="試算缺口（克）" className={control + ' sm:max-w-44'} type="text" inputMode="numeric" maxLength={10} value={gap}
-            onChange={e => setGap(e.target.value)} placeholder="扣除現貨和在途量後" />
-        </label>}
-        <output aria-live="polite" className="min-w-0 flex-1 basis-52 py-2 font-semibold">{summary}</output>
-      </div>}
+      {typeof preview === 'string'
+        ? <p role="alert" className="text-sm text-destructive">{preview}</p>
+        : preview && <PurchaseTrial key={[mode, unit, inner, size].join('/')} rule={preview} direct={mode === 'direct'} />}
     </div>
   </div>;
 }

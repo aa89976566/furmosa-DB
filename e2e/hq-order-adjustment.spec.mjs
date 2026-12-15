@@ -180,7 +180,9 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
   const password = randomUUID();
   const email = `${suffix}@example.invalid`;
   await db.user.create({ data: { email, name: '一鍵審核驗收', role: reviewer ? 'inventory_reviewer' : 'admin', passwordHash: await bcrypt.hash(password, 10) } });
-  const product = await db.product.create({ data: { productId: suffix, sku: suffix, name: suffix, category: 'toys', productCategory: 'STANDARD', status: 'active', price: 100, unit: '件', defaultTemperature: 'ambient', priceTiers: { create: { unit: '件', unitQty: 1, price: 100, sku: suffix, shopifySku: suffix, status: 'active' } } } });
+  const product = await db.product.create({ data: { productId: suffix, sku: suffix, name: suffix, category: 'toys', productCategory: 'STANDARD', status: 'active', price: 100, unit: '件', defaultTemperature: 'ambient',
+    notes: reviewer ? '[HQ進貨] 箱 2 2 - 件 12' : null,
+    priceTiers: { create: { unit: '件', unitQty: 1, price: 100, sku: suffix, shopifySku: suffix, status: 'active' } } } });
   const timestamp = new Date();
   const order = await db.order.create({ data: { orderNumber: suffix, source: 'shopify', status: 'pending_review', paymentStatus: manualPayment ? 'unpaid' : 'paid', fulfillmentStatus: 'pending', subtotal: 100, total: 100, externalStore: `${suffix}.myshopify.com`, externalOrderId: suffix, omsStatus: 'NEW', shopifySourceUpdatedAt: timestamp,
     shopifySnapshot: { schemaVersion: 1, promotionCaptureVersion: 1, order: { id: suffix, name: suffix, currency: 'TWD', updated_at: timestamp.toISOString(), financial_status: manualPayment ? 'pending' : 'paid', subtotal_price: '100.00', total_price: '100.00', total_discounts: '0.00', total_shipping_price_set: { shop_money: { amount: '0.00' } }, shipping_address: { name: '測試', phone: '0900000000', address1: '隔離測試禁止寄送' }, shipping_lines: [{ title: '黑貓宅配' }], line_items: [{ title: product.name, sku: product.sku, quantity: 1, price: '100.00', requires_shipping: true }] } },
@@ -246,6 +248,10 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     const card = page.getByRole('region', { name: '商品貨源' });
     await expect(card).toContainText(suffix);
     await expect(card.getByRole('button', { name: '設定貨源' })).toHaveCount(0);
+    await card.getByText('試算叫貨量', { exact: true }).click();
+    await card.getByLabel('試算缺口（件）', { exact: true }).fill('25');
+    await expect(card).toContainText('最低可訂 4 箱（共 48 件），預計剩餘 23 件');
+    expect((await db.product.findUniqueOrThrow({ where: { id: product.id } })).notes).toBe(product.notes);
     expect((await db.shipment.findUniqueOrThrow({ where: { id: shipments[0].id } })).status).toBe('pending');
   }
   if (entry === 'manual-inbox') {
@@ -315,6 +321,48 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     await page.goto(`/inventory/supply?product=${product.id}`);
     await expect(card).toContainText(/1,?000\s*克/);
     await expect(card.getByRole('link', { name: /LINE 聯絡廠商/ })).toHaveAttribute('href', 'https://lin.ee/test');
+
+    // Count shortages can be filled in supplier units or converted to whole cases.
+    await page.goto(`/products/${product.id}`);
+    await settingsTab.click();
+    const field = name => settings.getByLabel(name, { exact: true });
+    await field('進貨單位').selectOption('瓶');
+    await field('最低叫貨量').fill('6');
+    await field('每次加訂量').fill('6');
+    await field('試算缺口（瓶）').fill('2');
+    await expect(settings).toContainText('最低可訂 6 瓶');
+    await expect(settings).toContainText('剩餘 4 瓶');
+    await field('試算缺口（瓶）').press('Enter');
+    await expect(settings.getByRole('button', { name: '儲存設定', exact: true })).toBeEnabled();
+    await expect(settings).not.toContainText('已儲存');
+    await field('供貨方式').selectOption('stock');
+    await expect(field('試算缺口（瓶）')).toHaveValue('');
+    await field('供貨方式').selectOption('direct');
+
+    await field('進貨單位').selectOption('箱');
+    await field('最低叫貨量').fill('1');
+    await field('每次加訂量').fill('1');
+    await field('換算單位').selectOption('瓶');
+    await field('每箱數量').fill('12');
+    await field('試算缺口（瓶）').fill('13');
+    await expect(settings).toContainText('最低可訂 2 箱');
+    await expect(settings).toContainText('剩餘 11 瓶');
+    await settings.getByRole('button', { name: '儲存設定', exact: true }).click();
+    await expect(settings).toContainText('已儲存');
+    await page.reload();
+    await settingsTab.click();
+    await expect(field('進貨單位')).toHaveValue('箱');
+    await expect(field('換算單位')).toHaveValue('瓶');
+    await expect(field('每箱數量')).toHaveValue('12');
+    await expect(field('試算缺口（瓶）')).toHaveValue('');
+
+    await page.goto(`/inventory/supply?product=${product.id}`);
+    await card.getByText('試算叫貨量', { exact: true }).click();
+    await card.getByLabel('試算缺口（瓶）', { exact: true }).fill('13');
+    await expect(card).toContainText('最低可訂 2 箱');
+    await expect(card).toContainText('剩餘 11 瓶');
+    await expect(card.getByRole('link', { name: /LINE 聯絡廠商/ })).toHaveAttribute('href', 'https://lin.ee/test');
+    expect(await db.inventoryBalance.count({ where: { productId: product.id } })).toBe(0);
     expect((await db.product.findUniqueOrThrow({ where: { id: product.id } })).unit).toBe('件');
   }
   if (entry === 'paid-inbox') {

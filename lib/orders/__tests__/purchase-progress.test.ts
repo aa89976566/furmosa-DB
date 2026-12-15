@@ -109,7 +109,8 @@ it('keeps product-specific incoming units distinct from sales packs and private 
   const fishTier = { ...tier, variantName: '小包裝', shopifySku: 'FISH-40', weightGrams: 40 };
   const gram = { unit: 'g', minimum: 1000, step: null, packGrams: null };
   const pack = { unit: '包', minimum: 5, step: 2, packGrams: 60 };
-  for (const rule of [gram, pack]) {
+  const carton = { unit: '箱', minimum: 1, step: 1, packGrams: null, contents: { unit: '袋', quantity: 12 } };
+  for (const rule of [gram, pack, carton]) {
     const notes = withPurchaseRule('[HQ訂貨提醒] 主倉餘量 123 克', rule);
     const info = purchaseInfo({ notes, vendor: supplier, priceTiers: [fishTier] }, 'A');
     assert.match(info.spec, /40 g/);

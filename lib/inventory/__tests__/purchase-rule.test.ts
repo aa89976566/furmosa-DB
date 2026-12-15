@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  describePurchaseRule, parsePurchaseRule, purchaseEstimate, purchaseUnits,
+  describePurchaseRule, parsePurchaseRule, purchaseEstimate, purchaseUnits, purchaseGapUnit, estimatePurchaseGap,
   readPurchaseRule, withPurchaseRule, type PurchaseRule,
 } from '../purchase-rule';
 import { supplyLinks, supplyMode, supplyNotes } from '../supply';
@@ -100,4 +100,66 @@ test('以已設定的原包規格換算，缺少克數或級距時不推估', ()
   for (const n of [NaN, Infinity, -1, 0.1, 2147483647, 2147483648]) {
     assert.equal(purchaseEstimate(pack, n).quantity, null);
   }
+});
+
+test('按瓶、件等進貨單位試算，零缺口、最低量與未知加訂量分開處理', () => {
+  for (const unit of purchaseUnits.filter(unit => unit !== 'g')) {
+    const rule = parse(unit, '6', '6')!;
+    assert.equal(purchaseGapUnit(rule), unit);
+    assert.equal(estimatePurchaseGap(rule, 0, unit).quantity, 0);
+    const short = estimatePurchaseGap(rule, 2, unit);
+    assert.equal(short.quantity, 6);
+    assert.equal(short.surplus, 4);
+    assert.equal(short.message, '最低可訂 6 ' + unit + '，預計剩餘 4 ' + unit);
+    assert.equal(estimatePurchaseGap(rule, 6, unit).surplus, 0);
+    assert.equal(estimatePurchaseGap(rule, 7, unit).quantity, 12);
+    assert.equal(estimatePurchaseGap(rule, 7, 'g').quantity, null);
+    assert.equal(purchaseEstimate(rule, 7).quantity, null);
+  }
+  assert.equal(estimatePurchaseGap(parse('件', '1', '1')!, 3, '件').quantity, 3);
+  assert.equal(estimatePurchaseGap(parse('瓶', '6')!, 2, '瓶').quantity, 6);
+  assert.match(estimatePurchaseGap(parse('瓶', '6')!, 7, '瓶').message, /確認加訂/);
+  assert.equal(estimatePurchaseGap(parse('瓶')!, 2, '瓶').quantity, null);
+});
+
+function cases(unit: string, count: string, grams = '') {
+  const values: Record<string, string> = { purchaseUnit: '箱', purchaseMinimum: '1', purchaseStep: '1',
+    purchaseContentUnit: unit, purchaseContentQuantity: count, purchasePackGrams: grams };
+  return parsePurchaseRule({ get: key => values[key] ?? null })!;
+}
+
+test('一箱十二瓶，先換整箱再從最低量加訂，餘量仍按瓶顯示', () => {
+  const rule = cases('瓶', '12');
+  assert.equal(purchaseGapUnit(rule), '瓶');
+  assert.equal(describePurchaseRule(rule), '每箱 12 瓶 · 最低 1 箱 · 每次加訂 1 箱');
+  const saved = withPurchaseRule('其他備註', rule);
+  assert.deepEqual(readPurchaseRule(saved), rule);
+  assert.equal(withPurchaseRule(saved, null), '其他備註');
+  assert.equal(estimatePurchaseGap(rule, 13, '瓶').message, '最低可訂 2 箱（共 24 瓶），預計剩餘 11 瓶');
+  assert.equal(estimatePurchaseGap(rule, 12, '瓶').quantity, 1);
+  assert.equal(estimatePurchaseGap(rule, 12, '瓶').surplus, 0);
+  assert.equal(estimatePurchaseGap(rule, 13, '罐').quantity, null);
+  assert.equal(estimatePurchaseGap(rule, 13, 'g').quantity, null);
+  const larger = { ...rule, minimum: 2, step: 2 };
+  assert.equal(estimatePurchaseGap(larger, 25, '瓶').quantity, 4);
+  assert.equal(estimatePurchaseGap(larger, 25, '瓶').surplus, 23);
+  assert.equal(estimatePurchaseGap({ ...rule, step: null }, 13, '瓶').quantity, null);
+  assert.equal(estimatePurchaseGap({ ...rule, step: null }, 11, '瓶').quantity, 1);
+  for (const n of [-1, 0.1, NaN, Infinity, 2147483647, 2147483648]) {
+    assert.equal(estimatePurchaseGap(rule, n, '瓶').quantity, null);
+  }
+});
+
+test('拒絕不完整、重複、混合重量與數量的換算設定', () => {
+  for (const [unit, qty, grams] of [['瓶',''],['','12'],['箱','12'],['g','12'],['瓶','12','10'],['瓶','0'],['瓶','1.5'],['箱組','12'],['g','']]) {
+    assert.throws(() => cases(unit, qty, grams));
+  }
+  for (const line of ['[HQ進貨] 箱 1 1 - 瓶', '[HQ進貨] 箱 1 1 100 瓶 2', '[HQ進貨] 箱 1 1 - 瓶 0', '[HQ進貨] g 1 1 - 瓶 12']) {
+    assert.equal(readPurchaseRule(line), null);
+    assert.throws(() => withPurchaseRule(line, kilo));
+  }
+  assert.throws(() => withPurchaseRule(null, { ...cases('瓶','12'), minimum: 2147483647 }));
+  assert.equal(purchaseGapUnit(pack), 'g');
+  assert.equal(estimatePurchaseGap(pack, 130, 'g').surplus, 50);
+  assert.deepEqual(cases('g', '', '600'), parse('箱','1','1','600'));
 });

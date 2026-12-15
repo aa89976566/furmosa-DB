@@ -54,3 +54,24 @@ test('新商品不預設一公斤。有缺欄或錯誤資料時不儲存', () =>
   assert.throws(() => applySupplySettings(product.sku, original, form({purchaseStep:'-5'})));
   assert.throws(() => applySupplySettings(product.sku, original, form({channel:'x'})));
 });
+
+test('換算設定與試算隔離，舊表單或重複欄位不能誤清箱內規格', () => {
+  const box = form({ purchaseUnit: '箱', purchaseMinimum: '2', purchaseStep: '1',
+    purchaseContentUnit: '瓶', purchaseContentQuantity: '12', gap: '9999' });
+  const notes = applySupplySettings(product.sku, original, box);
+  assert.doesNotMatch(notes, /9999/);
+  const saved = supplySettings({ ...product, notes });
+  assert.deepEqual(saved.rule?.contents, { unit: '瓶', quantity: 12 });
+  assert.equal(saved.links.contact, 'https://lin.ee/sample');
+  assert.equal(saved.links.direct, 'https://example.org/item');
+  const edit = preserveSupplySettings(notes, '備註重填');
+  assert.deepEqual(supplySettings({ ...product, notes: edit }).rule, saved.rule);
+  box.append('purchaseContentQuantity', '30');
+  assert.throws(() => applySupplySettings(product.sku, notes, box));
+  box.delete('purchaseContentQuantity');
+  box.delete('purchaseContentUnit');
+  assert.throws(() => applySupplySettings(product.sku, notes, box));
+  box.set('purchaseContentUnit', '');
+  const whole = applySupplySettings(product.sku, notes, box);
+  assert.deepEqual(supplySettings({ ...product, notes: whole }).rule, { unit: '箱', minimum: 2, step: 1, packGrams: null });
+});

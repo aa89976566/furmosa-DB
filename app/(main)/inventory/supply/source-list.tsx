@@ -6,6 +6,7 @@ import { ArrowUpRight, Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { modeLabel, instructions } from '@/lib/inventory/supply';
+import { PurchaseTrial } from '@/components/products/purchase-trial';
 import { SupplyEditor } from '@/components/products/supply-editor';
 import { describePurchaseRule } from '@/lib/inventory/purchase-rule';
 import type { SupplySettings } from '@/lib/inventory/supply-settings';
@@ -59,6 +60,10 @@ function SourceCard({ row, editable, onSaved }: { row: SourceRow; editable: bool
         {row.counts ? <p>預估需求 {row.counts.reserved}g · 待收 {row.counts.incoming}g<br />
           <strong>到貨後預估仍缺 {row.counts.gap}g</strong><br />需求可能含未付款項目，請核對後再試算。</p>
           : stock && <p className="text-muted-foreground">請核對實盤、規格與在途量後再補貨。</p>}
+        {row.rule && !editing && row.mode !== 'make' && <details>
+          <summary className="cursor-pointer py-2 font-semibold underline underline-offset-2">試算叫貨量</summary>
+          <PurchaseTrial rule={row.rule} direct={row.mode === 'direct'} />
+        </details>}
         {row.hint && <p className="border-l-4 border-[#ffcf19] pl-2 font-semibold">{row.hint}</p>}
       </div>
       <div className="flex flex-wrap content-start items-center gap-2 lg:justify-end">

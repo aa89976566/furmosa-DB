@@ -24,7 +24,14 @@ export function applySupplySettings(sku: string, original: string | null, form: 
     return value;
   }
   if (field('purchaseFields') !== '1') throw new Error('請重新載入進貨設定');
-  field('purchaseUnit');
+  const unit = field('purchaseUnit');
+  for (const key of ['purchaseContentUnit', 'purchaseContentQuantity', 'purchasePackGrams', 'purchaseMinimum', 'purchaseStep']) {
+    if (form.has(key)) field(key);
+  }
+  const prior = readPurchaseRule(original);
+  if (prior?.contents && prior.unit === unit && !form.has('purchaseContentUnit')) {
+    throw new Error('請重新載入商品，核對進貨換算單位');
+  }
   const rule = parsePurchaseRule(form);
   const updated = supplyNotes(sku, original, field('mode'), field('link'), field('hint'), field('channel'));
   return withPurchaseRule(updated, rule);
