@@ -9,6 +9,8 @@ const orderStates = new Set(['open', 'cancelled']);
 const paymentStates = new Set([
   'pending', 'voided', 'paid', 'partially_paid', 'partially_refunded', 'refunded',
 ]);
+const petSpecies = new Set(['dog', 'cat', 'other']);
+const activityStates = new Set(['registered', 'attended', 'cancelled']);
 const identityKeys = ['shop', 'member', 'subject', 'generation', 'session'];
 
 function identity(value, now) {
@@ -117,6 +119,73 @@ function publicOrder(order) {
   };
 }
 
+function projectProfileBatch(batch, owner, revision, type) {
+  if (!batch || batch.complete !== true || batch.errorFree !== true || batch.verified !== true ||
+      batch.shop !== owner.shop || batch.member !== owner.member || batch.revision !== revision ||
+      !Array.isArray(batch.rows)) return null;
+  const keys = new Set(), output = [];
+  for (const row of batch.rows) {
+    const key = type === 'pet' ? row?.petKey : row?.activityKey;
+    if (!digest(key) || keys.has(key)) return null;
+    keys.add(key);
+    if (type === 'pet') {
+      if (!text(row.name) || !petSpecies.has(row.species) || !validImage(row.imageUrl)) return null;
+      output.push({ name: row.name, species: row.species, imageUrl: row.imageUrl });
+    } else {
+      if (!text(row.title) || !natural(row.startsAt) || !activityStates.has(row.status)) return null;
+      output.push({ title: row.title, startsAt: row.startsAt, status: row.status });
+    }
+  }
+  return output;
+}
+
+export async function prepareMemberProfile(source) {
+  const hidden = () => null;
+  try {
+    if (!source || typeof source.now !== 'function' || typeof source.current !== 'function' ||
+        typeof source.petRevision !== 'function' || typeof source.activityRevision !== 'function' ||
+        typeof source.readPets !== 'function' || typeof source.readActivities !== 'function')
+      return hidden;
+    const start = source.now(), intent = Object.freeze({ ...source.intent });
+    if (!sameIdentity(intent, source.current(), start)) return hidden;
+    const owner = Object.freeze({ shop: intent.shop, member: intent.member });
+    const petRevision = source.petRevision(owner);
+    const activityRevision = source.activityRevision(owner);
+    if (!text(petRevision) || !text(activityRevision)) return hidden;
+
+    const petBatch = await source.readPets(owner);
+    const afterPets = source.now();
+    if (!sameIdentity(intent, source.current(), afterPets) || afterPets < start ||
+        source.petRevision(owner) !== petRevision ||
+        source.activityRevision(owner) !== activityRevision) return hidden;
+    const pets = projectProfileBatch(petBatch, owner, petRevision, 'pet');
+    if (!pets) return hidden;
+
+    const activityBatch = await source.readActivities(owner);
+    const afterActivities = source.now();
+    if (!sameIdentity(intent, source.current(), afterActivities) || afterActivities < afterPets ||
+        source.petRevision(owner) !== petRevision ||
+        source.activityRevision(owner) !== activityRevision) return hidden;
+    const activities = projectProfileBatch(activityBatch, owner, activityRevision, 'activity');
+    if (!activities) return hidden;
+
+    let profile = { pets, activities };
+    return () => {
+      try {
+        const now = source.now();
+        if (!profile || !sameIdentity(intent, source.current(), now) || now < afterActivities ||
+            source.petRevision(owner) !== petRevision ||
+            source.activityRevision(owner) !== activityRevision)
+          throw Error('stale member profile');
+        return structuredClone(profile);
+      } catch {
+        profile = null;
+        return null;
+      }
+    };
+  } catch { return hidden; }
+}
+
 export async function prepareMemberPurchases(source) {
   const hidden = () => null;
   try {
@@ -195,3 +264,4 @@ export async function prepareMemberPurchases(source) {
     };
   } catch { return hidden; }
 }
+
