@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-15T18:24:00Z",
+  "generatedAt": "2026-12-15T20:27:00Z",
   "purpose": "FURMOSA Shopify Ajax Cart unpublished-theme release gate",
   "pullRequest": {
     "repository": "aa89976566/furmosa-DB",
@@ -10,13 +10,14 @@
     "baseBranch": "main",
     "baseSha": "d35e7dbb477c2f5d5e227bd27919dd00ee348d54",
     "merged": false,
-    "headShaBeforeInteractiveGate": "260159fe1204628feda1c1c240323f1628baaba4"
+    "headShaBeforeInteractiveGate": "260159fe1204628feda1c1c240323f1628baaba4",
+    "headShaBeforeVersionedAssetGate": "e54f0538f80de4370161d9d6f6fb286e9bd8e2e2"
   },
   "shopifyTheme": {
     "id": "gid://shopify/OnlineStoreTheme/203888034169",
     "name": "匠寵｜四欄首頁新版預覽",
     "role": "MAIN",
-    "savedHistoryVersion": "5bcb2e448372127e894b29e29de6afca66bdc312",
+    "savedHistoryVersion": "866614adbe5354a9293e6869c7fd99806f02ae8e",
     "publishedByAutomation": false,
     "pendingEdits": [],
     "files": [
@@ -39,6 +40,11 @@
         "path": "locales/en.default.json",
         "bytes": 29059,
         "sha256": "357b6cffdc61dfd8a3b1eba3a3fd2c910c2b36acbded72a5f1495d1f4cda7c72"
+      },
+      {
+        "path": "assets/fm-commerce-ajax-v2.js",
+        "bytes": 22763,
+        "sha256": "e839eb3f81511fe45bc82170fed931b0c5f4f2c103d969b6795f89e7ed7b0be7"
       }
     ]
   },
@@ -49,7 +55,7 @@
     "fallbackMessage": "改用一般方式加入",
     "noRedirectOrScrollMutationInQuickAdd": true,
     "localeJsonValid": true,
-    "result": "blocked_preview_serves_stale_asset_after_forced_resave"
+    "result": "blocked_versioned_asset_preview_still_serves_old_layout_and_asset"
   },
   "automatedEvidence": {
     "themeBehaviorTests": {
@@ -156,6 +162,34 @@
       "orderCreated": false,
       "clickSkipped": true,
       "diagnosis": "A new saved Theme history version still served the same older CDN asset before any add-to-cart click."
+    },
+    "versionedAssetPreview": {
+      "result": "failed_cdn_stale_before_click",
+      "previewVersion": "866614adbe5354a9293e6869c7fd99806f02ae8e",
+      "previewUrl": "/?preview_version_id=866614adbe5354a9293e6869c7fd99806f02ae8e",
+      "intendedAsset": "assets/fm-commerce-ajax-v2.js",
+      "sourceMarker": "shell.dataset.ajaxCart = 'ready'",
+      "runtimeMarkerObserved": null,
+      "servedAsset": "fm-commerce.js?v=54635974095449434561796354219",
+      "intendedAssetLoaded": false,
+      "formAction": "/cart/add",
+      "clickSkipped": true,
+      "checkoutOpened": false,
+      "orderCreated": false,
+      "themeConsoleErrorObserved": false,
+      "diagnosis": "The exact saved Theme history preview still rendered the older layout reference and CDN asset before any add-to-cart action."
+    },
+    "versionedAssetSource": {
+      "savedHistoryVersion": "866614adbe5354a9293e6869c7fd99806f02ae8e",
+      "filesChanged": [
+        "assets/fm-commerce-ajax-v2.js",
+        "layout/theme.liquid"
+      ],
+      "assetBytes": 22763,
+      "assetSha256": "e839eb3f81511fe45bc82170fed931b0c5f4f2c103d969b6795f89e7ed7b0be7",
+      "liquidValidation": "passed",
+      "pendingEditsAfterSave": [],
+      "published": false
     }
   },
   "moneyRegressionGate": {
@@ -179,5 +213,5 @@
     "status": "SUCCESS",
     "pr769NotDeployed": true
   },
-  "nextGate": "Create a separately named versioned Ajax asset and update only the saved Theme snippet reference, then verify the preview loads that exact filename before repeating one desktop click."
+  "nextGate": "Create a separate unpublished Theme copy, apply only assets/fm-commerce-ajax-v2.js and the layout/theme.liquid reference, then verify that copy loads the exact new filename before performing one desktop add-to-cart click."
 }
