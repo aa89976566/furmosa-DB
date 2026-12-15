@@ -93,3 +93,9 @@ node_modules/.bin/tsc --noEmit --strict --module esnext --moduleResolution bundl
 同一 PGlite 程序並行重送、重啟、直接 SQL 插入反例及 HTTP 重讀皆測試。為保留第 22 輪讀取側防線，在確認直接插入已被攔截後，**僅在即將銷毀的合成 fixture** 模擬舊庫失去該約束，再注入異常批次，HTTP 仍拒絕顯示；不變更正式 schema 或其他測試庫。單一批次覆蓋是否完整仍需可信來源，第一次缺證據不因此變成完整；別名拒絕只是保守測試策略，跨程序寫入與正式批次政策待審，不上線。
 
 參考 [PostgreSQL 17 唯一約束](https://www.postgresql.org/docs/17/ddl-constraints.html)、[INSERT ON CONFLICT](https://www.postgresql.org/docs/17/sql-insert.html)，實測以 lock 指定 PGlite 0.3.14 為準，不推定正式 PostgreSQL 效能或並行結果。
+
+## HQ 與會員共用退款紀錄驗收
+
+`partners-store.test.ts` 在 PGlite 重啟後，讓 HQ 和會員的隔離 HTTP 預覽使用同一份唯讀交易快照。快照核對合成來源證據、推薦會員歸屬，以及資料庫兩版金額與重播的計算時間、規則和金額。保留原始試算 NT$28，部分退款後為 NT$26；另一名會員在兩個截止時間各看到 NT$0。
+
+合成資料庫出現同版重複批次且少一個通路時，兩種預覽均回 503 且不顯示試算。員工授權無法查會員收益，會員無法在網址指定別人，授權到期也不查庫。這項驗收使用已知合成事件重播與隔離庫的核對，不從資料庫重建原始訂單，也未涉及正式會員或購物金入帳。

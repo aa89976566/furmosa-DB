@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { request as httpRequest } from 'node:http'
 import { type StaffEstimateHistory } from '../partners/staff-reconciliation.ts'
 import { startSyntheticStaffPreview } from '../partners/staff-preview-http.ts'
+import { startSyntheticMemberEarningsPreview } from '../partners/member-earnings-preview.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -289,14 +290,17 @@ test('isolated store binds verified member and revision, retains HQ refund histo
       where tenant=$1 and subject=$2 order by as_of`,[tenant,subject])
     assert.deepEqual((await read(member)).rows,[{amount:28,delta:null},{amount:26,delta:-2}])
     assert.deepEqual((await read('member-1')).rows,[])
-    const report = rehearseCheckout({tenant,catalog},signer.verify,[web,refund,chat].map(delivery),cutoff + day)
+    const reports = [
+      rehearseCheckout({tenant,catalog},signer.verify,[web,chat].map(delivery),cutoff),
+      rehearseCheckout({tenant,catalog},signer.verify,[web,refund,chat].map(delivery),cutoff + day),
+    ]
+    const report = reports[1]
     const template = readFileSync('docs/partners/FURMOSA-Reconciliation.html','utf8')
     const grant = { tenant, subject: 'staff-demo', scope: 'partners:staff-preview', expiresAt: cutoff + day + 1 }
     let reads = 0
     let now = cutoff + day
     const expectedBatch = expectedProofs([web,chat,refund])
-    const load = async (authorizedTenant: string) => {
-      reads++
+    const loadSnapshot = async (authorizedTenant: string, asOf: number) => {
       assert.equal(authorizedTenant,tenant)
       // Read the complete synthetic evidence inside one snapshot. The
       // request cannot supply a batch ID, a tenant or an amount.
@@ -321,20 +325,38 @@ test('isolated store binds verified member and revision, retains HQ refund histo
         }>(`select tenant,hq as "hqOrder",as_of::text as "asOf",
          source_at::text as "sourceUpdatedAt",rule,amount from estimate where tenant=$1 and hq=$2
          order by as_of`,[authorizedTenant,hq])
-        assert.equal(rows.rows.length,2)
-        return { tenant: authorizedTenant,report,history: rows.rows.map(h => ({
+        const history = rows.rows.map(h => ({
           ...h, asOf: Number(h.asOf), sourceUpdatedAt: Number(h.sourceUpdatedAt),
-        })) }
+        }))
+        const currentReport = reports.find(candidate => candidate.preview.asOf === asOf)
+        assert.ok(currentReport)
+        const binding = await tx.query(`select subject from attribution join invite using (tenant,code)
+          where tenant=$1 and hq=$2`,[authorizedTenant,hq])
+        assert.deepEqual(binding.rows,[{subject:member}])
+        assert.deepEqual(history,reports.map(({preview}) => {
+          const [order] = preview.orders
+          assert.equal(order.partner,member)
+          return {
+            tenant: authorizedTenant, hqOrder: order.hqOrder, asOf: preview.asOf,
+            sourceUpdatedAt: order.sourceUpdatedAt, rule: order.detail!.trial!.version, amount: order.totalTwd,
+          }
+        }))
+        return { tenant: authorizedTenant, report: currentReport, history: history.filter(h => h.asOf <= asOf) }
       })
     }
     const server = await startSyntheticStaffPreview({
-      tenant, now: () => now, load, template,
+      tenant, now: () => now, template,
+      load: authorizedTenant => {
+        reads++
+        return loadSnapshot(authorizedTenant,now)
+      },
       // Credentials are generated in memory, never accepted from query, body,
       // or role/tenant headers. The four grants have synthetic identities.
       grants: [grant,{...grant,scope:'partners:read-own'},
         {...grant,tenant:'other'},{...grant,expiresAt:now}],
     })
     let html: string
+    let memberServer: Awaited<ReturnType<typeof startSyntheticMemberEarningsPreview>> | undefined
     try {
       const [staff,memberAuth,foreign,expired] = server.credentials
       const request = (authorization?: string, init?: RequestInit, suffix = '') =>
@@ -391,6 +413,40 @@ test('isolated store binds verified member and revision, retains HQ refund histo
       assert.equal(repeated.status,200)
       assert.equal(await repeated.text(),html)
       assert.equal(reads,2)
+      const otherMember = catalog.invites[1].member
+      let memberNow = cutoff
+      let memberReads = 0
+      const memberGrant = { tenant, subject: member, scope: 'partners:read-own', expiresAt: grant.expiresAt }
+      const earningsServer = await startSyntheticMemberEarningsPreview({
+        tenant, now: () => memberNow,
+        grants: [memberGrant, {...memberGrant,subject:otherMember}, grant],
+        template: readFileSync('docs/partners/FURMOSA-Earnings-ReadOnly.html','utf8'),
+        load: authorizedTenant => {
+          memberReads++
+          return loadSnapshot(authorizedTenant,memberNow)
+        },
+      })
+      memberServer = earningsServer
+      const [ownCredential,otherCredential,staffCredential] = earningsServer.credentials
+      const earningsRequest = (authorization: string, query = '') =>
+        fetch(earningsServer.url+query,{headers:{Authorization:authorization}})
+      const privateEvidence = /buyer-private|external-1|member-0|member-1|DEMO26|PARTNER1|synthetic-|batch-|sig=/
+      assert.equal((await earningsRequest(staffCredential)).status,403)
+      assert.equal((await earningsRequest(ownCredential,'?subject='+otherMember)).status,404)
+      assert.equal(memberReads,0)
+      for (const [asOf,amount,date] of [[cutoff,28,'2026-12-24'],[cutoff+day,26,'2026-12-25']] as const) {
+        memberNow = asOf
+        for (const [credential,expected] of [[ownCredential,amount],[otherCredential,0]] as const) {
+          const earnings = await earningsRequest(credential)
+          assert.equal(earnings.status,200)
+          assert.equal(earnings.headers.get('cache-control'),'no-store')
+          const body = await earnings.text()
+          assert.match(body,new RegExp('<span id="amount">'+expected+'</span>'))
+          assert.match(body,new RegExp('<time id="day">'+date+'</time>'))
+          assert.doesNotMatch(body,privateEvidence)
+        }
+      }
+      assert.equal(memberReads,4)
       const rule = report.preview.orders[0].detail!.trial!.version
       const unsafeInsert = () => db.query('insert into estimate_batch values ($1,$2,$3,$4,$5,$6::jsonb)',
         [tenant,'unexpected-batch',hq,cutoff+day,rule,JSON.stringify(expectedProofs([web,refund]))])
@@ -418,12 +474,25 @@ test('isolated store binds verified member and revision, retains HQ refund histo
       const missing = await request(staff)
       assert.equal(missing.status,503)
       assert.doesNotMatch(await missing.text(),/NT\$26|batch-|synthetic-|digest/)
+      for (const credential of [ownCredential,otherCredential]) {
+        const unavailable = await earningsRequest(credential)
+        assert.equal(unavailable.status,503)
+        const body = await unavailable.text()
+        assert.doesNotMatch(body,privateEvidence)
+        assert.doesNotMatch(body,/<span id="amount">/)
+      }
+      assert.equal(memberReads,6)
+      memberNow = memberGrant.expiresAt
+      assert.equal((await earningsRequest(ownCredential)).status,403)
+      assert.equal(memberReads,6)
       assert.deepEqual((await db.query('select amount from estimate order by as_of')).rows,
         [{amount:28},{amount:26}])
       now = grant.expiresAt
       assert.equal((await request(staff)).status,403)
       assert.equal(reads,readsBeforeDamagedSnapshot+1)
-    } finally { await server.close() }
+    } finally {
+      try { await memberServer?.close() } finally { await server.close() }
+    }
     await assert.rejects(fetch(server.url))
     assert.doesNotMatch(html, /buyer-private|DEMO26|sig=|member-0|https?:/)
     const { JSDOM } = createRequire(import.meta.url)('jsdom')
