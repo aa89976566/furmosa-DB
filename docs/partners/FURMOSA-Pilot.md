@@ -105,3 +105,5 @@ node_modules/.bin/tsc --noEmit --strict --module esnext --moduleResolution bundl
 以合成商品「慢慢散步袋」測試店家送審。僅在商品目前已核准、版本相符，且商品管理人員的店家權限有效時，組出含已審價格、圖片指紋與版本的 `DRAFT` 資料。商品從 NT$390 改成 NT$410，或換圖後，須重新核准。另一店家即使用相同商品 ID 也不能沿用核准，退回、撤回與已展示版本也不會組出新的草稿資料。
 
 從 Repo 根目錄執行 `TZ=Asia/Taipei node --test lib/__tests__/partners-product-review.test.ts`。這一步使用合成審核事件，產出的資料只供核對。[Shopify 的 DRAFT 定義](https://shopify.dev/docs/api/admin-graphql/latest/enums/ProductStatus)。實際建檔仍須在隔離店驗證版本重讀、遠端商品綁定、防重與草稿可見性。
+
+[員工唯讀預覽](FURMOSA-Staff-Review.html) 分開顯示審核與草稿狀態。合成範例包含仍待審、送出待確認、已核對為未公開草稿，以及多份草稿待人工核對。當送出回應遺失時，測試會先查原草稿。重啟後暫時查不到也不重送建立，查到後只接受同一個草稿編號。預覽頁的操作限篩選和查看明細。

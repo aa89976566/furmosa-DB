@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { previewDraft, type DraftSandbox, type DraftEvidence } from '../partners/draft-preview.ts'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 import { approvedShare, currentShareMatches, reviewDigest } from '../partners/catalog.ts'
 import { replayProducts, type ProductDraft, type ProductEvent } from '../partners/product-review.ts'
@@ -217,7 +218,7 @@ test('all eight offline demo steps match the merchant state and storefront proje
   assert.doesNotMatch(page, /fetch\(|https?:\/\/|localStorage|vendor-a|shop-a/)
 })
 
-test('staff review preview matches the latest simulated versions and preserves prior approval', () => {
+test('staff review shows simulated draft outcomes separately from approval without a write action', async () => {
   const page = readFileSync('docs/partners/FURMOSA-Staff-Review.html', 'utf8')
   const fixtures = page.match(/<script type="application\/json" id="review-fixtures">([\s\S]+?)<\/script>/)
   assert.ok(fixtures)
@@ -226,26 +227,65 @@ test('staff review preview matches the latest simulated versions and preserves p
   const original = run(bag).history[0].digest
   const mat: ProductEvent = { ...submit, id: 'sniff-mat', at: t + 3,
     draft: { ...draft, title: '嗅聞找找墊', path: '/products/嗅聞找找墊', priceTwd: 280 } }
+  const bowl: ProductEvent = { ...submit, id: 'slow-bowl', at: t + 5,
+    draft: { ...draft, title: '慢食碗', path: '/products/慢食碗', priceTwd: 350 } }
+  const pouch: ProductEvent = { ...submit, id: 'waste-pouch', at: t + 7,
+    draft: { ...draft, title: '散步拾便包', path: '/products/散步拾便包', priceTwd: 190 } }
   const events: ProductEvent[] = [
     bag,
     { ...approve, id: bag.id, expected: original },
     { ...bag, at: t + 2, expected: original, draft: { ...draft, priceTwd: 410 } },
-    mat,
-    { ...approve, id: mat.id, at: t + 4, expected: run(mat).history[0].digest },
+    ...[mat, bowl, pouch].flatMap(item => [
+      item,
+      { ...approve, id: item.id, at: item.at + 1, expected: run(item).history[0].digest },
+    ]),
   ]
   const replayed = run(...events)
   assert.deepEqual(replayed.decisions, events.map(() => 'ACCEPTED'))
   assert.deepEqual(replayed.showcase(target.tenant), [])
-  const rows = replayed.records.map(record => {
+  const rows = await Promise.all(replayed.records.map(async record => {
     const history = replayed.history.filter(entry => entry.record.id === record.id)
+    const current = history.at(-1)!
     const prior = history.filter(entry => entry.stage === 'approved' && entry.record.revision < record.revision).at(-1)
     const { title, priceTwd } = JSON.parse(record.content)
-    return { id: record.id, merchant: '測試店家 A', title, stage: history.at(-1)?.stage,
+    const remote = sandbox()
+    remote.io.current = () => ({ events, asOf: t + 50, grant: curator })
+    if (record.id === mat.id) remote.io.lookup = async () => []
+    if (record.id === pouch.id) {
+      const save = remote.io.create
+      remote.io.create = async copy => { await save(copy); await save(copy) }
+    }
+    const result = await previewDraft(remote.io, record, current.digest)
+    return { id: record.id, merchant: '測試店家 A', title, stage: current.stage,
       revision: record.revision, priceTwd, approvedRevision: prior?.record.revision ?? null,
-      approvedPriceTwd: prior ? JSON.parse(prior.record.content).priceTwd : null }
-  })
+      approvedPriceTwd: prior ? JSON.parse(prior.record.content).priceTwd : null,
+      draftState: result.code }
+  }))
+  assert.deepEqual(rows.map(row => row.draftState), ['WRONG_STAGE', 'PENDING', 'VERIFIED', 'CONFLICT'])
   assert.deepEqual(JSON.parse(fixtures[1]), rows)
   assert.doesNotMatch(page, /fetch\(|https?:\/\/|localStorage|XMLHttpRequest|<form|vendor-a|shop-a/)
+  const { JSDOM } = createRequire(import.meta.url)('jsdom')
+  const dom = new JSDOM(page, { runScripts: 'outside-only' })
+  try {
+    const doc: Document = dom.window.document
+    const byId = (id: string) => doc.getElementById(id)!
+    dom.window.eval(doc.querySelector('script:not([type])')!.textContent!)
+    const labels = ['等待審核', '待確認', '已確認未公開', '需人工核對']
+    const buttons = [...doc.querySelectorAll<HTMLButtonElement>('#submissions button')]
+    assert.equal(buttons.length, labels.length)
+    for (const [index, label] of labels.entries()) {
+      assert.match(buttons[index].textContent!, new RegExp(label))
+      buttons[index].click()
+      assert.equal(byId('draft-status').textContent, label)
+      assert.equal(byId('status').textContent, index === 0 ? '待審' : '已核准')
+      assert.deepEqual([...byId('detail').querySelectorAll('button, a, form')].map(e => e.id), ['back'])
+      assert.doesNotMatch(byId('detail').textContent!, /\bd1\b|shop-a/)
+      byId('back').click()
+      assert.equal(doc.activeElement, buttons[index])
+    }
+    doc.querySelector<HTMLButtonElement>('.filters button[data-stage="approved"]')!.click()
+    assert.equal(doc.querySelectorAll('#submissions button').length, 3)
+  } finally { dom.window.close() }
 })
 
 function sandbox() {
