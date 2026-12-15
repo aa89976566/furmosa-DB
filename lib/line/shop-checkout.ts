@@ -742,6 +742,13 @@ function validLast5(text: string) {
   return match?.[1] ?? null;
 }
 
+export function lineShopOrderCreationErrorText(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!message.startsWith('SHOP_VARIANT_NOT_LINKED:')) return null;
+  const titles = message.split(':').slice(1).join(':').trim();
+  return `以下商品尚未完成 HQ 規格對應，訂單沒有建立：${titles || '未知商品'}。請聯絡客服協助。`;
+}
+
 async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
   if (!draft.checkoutKey) throw new Error('SHOP_CHECKOUT_KEY_MISSING');
   const summary = computeLineShopCartSummary(draft.items);
@@ -843,9 +850,9 @@ async function createAndReplyLineShopPayment(replyToken: string, lineUserId: str
     await save(lineUserId, 'ASK_LAST5', draft);
     await replyLineShopPayment(replyToken, draft, order.externalOrderId !== draft.checkoutKey);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (!message.startsWith('SHOP_VARIANT_NOT_LINKED:')) throw error;
-    await replyLineText(replyToken, `以下商品尚未完成 HQ 規格對應，訂單沒有建立：${message.split(':').slice(1).join(':')}。請聯絡客服協助。`);
+    const customerMessage = lineShopOrderCreationErrorText(error);
+    if (!customerMessage) throw error;
+    await replyLineText(replyToken, customerMessage);
   }
 }
 
