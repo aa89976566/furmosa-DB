@@ -37,7 +37,7 @@ dialog{padding:24px;width:min(94%,470px);border:0;border-radius:24px;color:inher
 </g></svg></div>
 <section><small id="meta"></small><h2 id="title"></h2><p id="desc"></p>
 <button class="yellow" id="open">分享給朋友 ↗</button></section></article>
-<p class="note">示範會員 · DEMO26<br>這是操作預覽。測試連結不會開啟商城、記錄點擊或產生分潤。</p>
+<p class="note" id="preview-note">示範會員 · DEMO26<br>這是操作預覽。測試連結不會開啟商城、記錄點擊或產生分潤。</p>
 </main>
 <dialog id="panel" aria-labelledby="heading"><header><h2 id="heading">分享給朋友</h2><button aria-label="關閉" id="close">×</button></header>
 <p id="selection"></p><label for="link">我的推薦連結</label><input id="link" readonly>
@@ -49,6 +49,7 @@ const cards = [
   ['匠寵自製　／　50 g','豪大大雞霸','NT$165 · 雞胸肉低溫烘烤','/products/chicken','6938b861efe4f09da8a0d589d212fc6c6882bd3fe1bf1ec402d834c261237928'],
   ['匠子閱寵　／　文章示例','陪老狗散步，今天讓牠選路','以前牠拉著我跑，現在我們在巷口的樹下，慢慢聞完每一片葉子。','/blogs/pet/senior','e35229fd935d87a91014091c20700fe0c238a864e074a6b7bf92661b2f44098e']
 ]
+const shareLinks = cards.map(card => 'https://furmosa.invalid'+card[3]+'?ref=DEMO26&fm_rev='+card[4]) // demo-only
 const panel = el('panel')
 let index = 0
 function choose(i) {
@@ -69,7 +70,7 @@ el('open').onclick=()=>{
   session++
   ready(false)
   el('selection').textContent=cards[index][1]
-  el('link').value='https://furmosa.invalid'+cards[index][3]+'?ref=DEMO26&fm_rev='+cards[index][4]
+  el('link').value=shareLinks[index]
   el('status').textContent=''
   panel.showModal()
 }

@@ -111,7 +111,7 @@ jobs:
             -e CI=true -e NODE_ENV=test -e PARTNERS_BROWSER_ACCEPTANCE=1 \
             -v "$PWD:/work:ro" -w /work \
             mcr.microsoft.com/playwright:v1.56.1-noble \
-            node --import tsx --test lib/__tests__/partners-store.test.ts lib/__tests__/partners-shop-preview.test.ts
+            node --import tsx --test lib/__tests__/partners-store.test.ts lib/__tests__/partners-shop-preview.test.ts lib/__tests__/partners-member-share-preview.test.ts
 
   production_probe:
     name: Public production checks (read-only)
