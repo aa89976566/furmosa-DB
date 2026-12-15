@@ -330,7 +330,7 @@ export async function listRefillBookings(input: {
 
 function unavailableRefillStore() {
   return new RefillError(
-    '原綁定店家目前無法提供換罐預購，請聯絡匠寵總部（HQ）協助更換合作店家。',
+    '原綁定店家目前無法提供換罐預購，請聯絡匠寵協助更換合作店家。',
     'STORE_NOT_READY',
     409,
   );
