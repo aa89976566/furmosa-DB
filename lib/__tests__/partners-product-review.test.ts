@@ -1,0 +1,167 @@
+import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { approvedShare, currentShareMatches, reviewDigest } from '../partners/catalog.ts'
+import { replayProducts, type ProductDraft, type ProductEvent } from '../partners/product-review.ts'
+
+const t = Date.parse('2026-12-15T10:00:00+08:00')
+const draft: ProductDraft = {
+  title: '慢慢散步袋', priceTwd: 390, path: '/products/慢慢散步袋', imageDigest: 'a'.repeat(64),
+}
+const target = { tenant: 'shop-a', id: 'item-1' }
+const vendor = { tenant: 'shop-a', subject: 'vendor-a', scope: 'submit', expiresAt: t + 100 } as const
+const reviewer = { ...vendor, subject: 'reviewer', scope: 'review' } as const
+const curator = { ...vendor, subject: 'curator', scope: 'curate' } as const
+const submit: ProductEvent = { ...target, action: 'submit', expected: null, draft, grant: vendor, at: t }
+const run = (...events: ProductEvent[]) => replayProducts(events, t + 50)
+const v1 = run(submit).history[0].digest
+const approve: ProductEvent = { ...target, action: 'approve', expected: v1, grant: reviewer, at: t + 1 }
+const display: ProductEvent = { ...target, action: 'display', expected: v1, grant: curator, at: t + 2 }
+const live: ProductEvent[] = [submit, approve, display]
+const withdraw: ProductEvent = { ...display, action: 'withdraw', at: t + 3 }
+const catalog = (events: ProductEvent[]) => ({
+  records: run(...events).records, owner: 'owner',
+  invites: [{ member: 'member', code: 'FUR001', from: 0, until: null }],
+})
+const product = { ...target, kind: 'product' as const }
+const link = (events: ProductEvent[]) => approvedShare(catalog(events), product, 'member', t + 50).url
+
+test('only an explicitly displayed approved version reaches the showcase and share preview', () => {
+  for (const events of [[submit], [submit, approve], [submit, display]]) {
+    assert.deepEqual(run(...events).showcase(target.tenant), [])
+    assert.equal(link(events), null)
+  }
+  const r = run(...live)
+  assert.deepEqual(r.decisions, ['ACCEPTED', 'ACCEPTED', 'ACCEPTED'])
+  assert.deepEqual(r.history.map(h => h.stage), ['pending', 'approved', 'displayed'])
+  assert.equal(r.records[0].publication?.digest, v1)
+  assert.equal(reviewDigest(r.records[0]), v1)
+  assert.deepEqual(r.showcase(target.tenant), [draft])
+  assert.deepEqual(r.showcase('shop-b'), [])
+  assert.ok(link(live))
+})
+
+test('submit copies the reviewed fields, ignores extra claims and freezes historical records', () => {
+  const input = { ...draft, tenant: 'shop-b', approval: true, cost: 1, reviewer: 'private' }
+  const r = run({ ...submit, draft: input }, approve, display)
+  input.title = 'changed'
+  r.showcase(target.tenant)[0].priceTwd = 1
+  assert.deepEqual(r.showcase(target.tenant), [draft])
+  assert.equal(r.history[0].record.approval, null)
+  assert.equal(r.history[1].record.publication, null)
+  assert.ok(Object.isFrozen(r.history) && Object.isFrozen(r.records[0]))
+  assert.ok(Object.isFrozen(r.records[0].approval) && Object.isFrozen(r.records[0].publication))
+  assert.doesNotMatch(JSON.stringify(r.showcase(target.tenant)), /private|shop-a|vendor|reviewer|cost/)
+})
+
+test('price, title or image changes hide v1 immediately, reject stale decisions and require fresh review', () => {
+  const original = link(live)!
+  for (const patch of [{ priceTwd: 410 }, { title: '散步袋二代' }, { imageDigest: 'b'.repeat(64) }]) {
+    const next = { ...draft, ...patch }
+    const edit: ProductEvent = { ...submit, draft: next, expected: v1, at: t + 3 }
+    const events: ProductEvent[] = [...live, edit]
+    const pending = run(...events)
+    const v2 = pending.history[3].digest
+    assert.notEqual(v1, v2)
+    assert.equal(pending.records[0].revision, 2)
+    assert.equal(pending.records[0].approval, null)
+    assert.equal(pending.records[0].publication, null)
+    assert.deepEqual(pending.showcase(target.tenant), [])
+    assert.equal(link(events), null)
+    const stale = run(...events, { ...approve, at: t + 4 }, { ...display, at: t + 5 }, edit)
+    assert.deepEqual(stale.decisions.slice(-3), ['STALE_VERSION','STALE_VERSION','STALE_VERSION'])
+    const reviewed: ProductEvent[] = [...events, { ...approve, expected: v2, at: t + 4 }]
+    assert.equal(link(reviewed), null)
+    const relisted: ProductEvent[] = [...reviewed, { ...display, expected: v2, at: t + 5 }]
+    assert.deepEqual(run(...relisted).showcase(target.tenant), [next])
+    assert.equal(currentShareMatches(catalog(relisted), product, 'member', t + 9, original), false)
+    assert.ok(link(relisted))
+    assert.equal(run(...relisted).history[2].record.publication?.digest, v1)
+  }
+})
+
+test('tenant, role and principal checks run on every action including rejection and withdrawal', () => {
+  const events: ProductEvent[] = [...live, withdraw]
+  events.forEach((event, i) => {
+    const prefix = events.slice(0, i)
+    for (const grant of [null, { ...event.grant!, tenant: 'shop-b' }, { ...event.grant!, subject: ' ' },
+      { ...event.grant!, expiresAt: event.at }, i === 0 ? curator : vendor]) {
+      const result = run(...prefix, { ...event, grant })
+      assert.equal(result.decisions.at(-1), 'DENIED')
+      assert.deepEqual(result.history, run(...prefix).history)
+    }
+  })
+  for (const action of ['approve', 'reject'] as const) {
+    const self: ProductEvent = { ...approve, action, grant: { ...reviewer, subject: vendor.subject } }
+    assert.equal(run(submit, self).decisions[1], 'SELF_REVIEW')
+  }
+  const other = { ...submit, tenant: 'shop-b', grant: { ...vendor, tenant: 'shop-b', subject: 'b' } }
+  assert.equal(run(submit, other, { ...approve, tenant: 'shop-b',
+    grant: { ...reviewer, tenant: 'shop-b' } }).decisions[2], 'STALE_VERSION')
+})
+
+test('a rejected version cannot be approved by retry, but a corrected resubmission can', () => {
+  const reject = { ...approve, action: 'reject' as const }
+  const edit: ProductEvent = { ...submit, expected: v1, draft: { ...draft, priceTwd: 380 }, at: t + 3 }
+  const r = run(submit, reject, approve, display, edit)
+  assert.deepEqual(r.decisions.slice(2), ['WRONG_STAGE', 'WRONG_STAGE', 'ACCEPTED'])
+  assert.deepEqual(r.history.map(h => h.stage), ['pending', 'rejected', 'pending'])
+  const expected = r.history[2].digest
+  assert.ok(link([submit, reject, edit, { ...approve, expected, at: t + 4 }, { ...display, expected, at: t + 5 }]))
+})
+
+test('retries and withdrawal cannot publish twice, including under another local ID', () => {
+  const r = run(...live, display, withdraw, { ...display, at: t + 4 },
+    { ...submit, at: t + 5, expected: v1 },
+    { ...submit, at: t + 6, id: 'copy', draft: { ...draft, path: '/products/copy' } })
+  assert.deepEqual(r.decisions.slice(3), ['WRONG_STAGE','ACCEPTED','WRONG_STAGE','UNCHANGED','ALREADY_DISPLAYED'])
+  assert.equal(r.history.filter(h => h.stage === 'displayed').length, 1)
+  assert.deepEqual(r.showcase(target.tenant), [])
+  assert.equal(link([...live, withdraw]), null)
+})
+
+test('two pre-approved copies and two shops with the same path cannot create duplicate cards', () => {
+  for (const same of [true, false]) {
+    const tenant = same ? target.tenant : 'shop-b'
+    const second = { tenant, id: 'second' }
+    const twin = { ...submit, ...second, grant: { ...vendor, tenant },
+      draft: same ? { ...draft, path: '/products/other' } : { ...draft, title: '另一款' } }
+    const expected = run(twin).history[0].digest
+    const r = run(submit, twin, approve, { ...approve, ...second, grant: { ...reviewer, tenant }, expected },
+      display, { ...display, ...second, grant: { ...curator, tenant }, expected })
+    assert.equal(r.decisions.at(-1), same ? 'ALREADY_DISPLAYED' : 'PATH_CONFLICT')
+    assert.deepEqual(r.showcase(target.tenant), [draft])
+    assert.deepEqual(r.showcase('shop-b'), [])
+  }
+})
+
+test('invalid product payloads, future events, backdating and invalid cutoffs fail closed', () => {
+  for (const patch of [{ path: '/blogs/official' }, { path: '/products/x?ref=abc' },
+    { priceTwd: 1.5 }, { priceTwd: 0 }, { priceTwd: NaN }, { title: ' ' }, { imageDigest: 'url' }]) {
+    assert.equal(run({ ...submit, draft: { ...draft, ...patch } }).decisions[0], 'INVALID_DRAFT')
+  }
+  assert.deepEqual(replayProducts(live, t).decisions, ['ACCEPTED','INVALID_TIME','INVALID_TIME'])
+  assert.equal(run(...live, { ...withdraw, at: t }).decisions.at(-1), 'INVALID_TIME')
+  assert.throws(() => replayProducts([], NaN), /cutoff/)
+})
+
+test('all eight offline demo steps match the merchant state and storefront projection', () => {
+  const page = readFileSync('docs/partners/FURMOSA-Showcase.html', 'utf8')
+  const steps = [...page.matchAll(/data-step="([^"]+)"/g)].map(m => m[1])
+  const edit: ProductEvent = { ...submit, draft: { ...draft, priceTwd: 410 }, expected: v1, at: t + 3 }
+  const expected = run(...live, edit).history[3].digest
+  const events: ProductEvent[] = [...live, edit, { ...approve, expected, at: t + 4 },
+    { ...display, expected, at: t + 5 }, { ...withdraw, expected, at: t + 6 },
+    { ...display, expected, at: t + 7 }]
+  const states = events.map((_, i) => {
+    const result = run(...events.slice(0, i + 1))
+    assert.equal(result.decisions.at(-1), i === 7 ? 'WRONG_STAGE' : 'ACCEPTED')
+    const { stage, record } = result.history.at(-1)!
+    const cards = result.showcase(target.tenant)
+    const { priceTwd } = JSON.parse(record.content)
+    if (cards.length) assert.deepEqual(cards, [{ ...draft, priceTwd }])
+    return [stage, record.revision, priceTwd, cards.length].join(',')
+  })
+  assert.deepEqual(steps, states)
+  assert.doesNotMatch(page, /fetch\(|https?:\/\/|localStorage|vendor-a|shop-a/)
+})
