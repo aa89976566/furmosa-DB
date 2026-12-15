@@ -5,8 +5,8 @@ import { OperationTabs } from '@/components/layout/operation-tabs';
 import { PageHeader } from '@/components/shared/page-header';
 import { PurchaseWork } from '@/components/orders/purchase-work';
 import { canViewSupply, inventoryUnit } from '@/lib/inventory/workbench';
-import { isMadeToOrderHqProduct } from '@/lib/inventory/shipment-advisory';
-import { supplyMode, supplyHint, supplyLinks, stockGapGrams } from '@/lib/inventory/supply';
+import { supplySettings } from '@/lib/inventory/supply-settings';
+import { supplyMode, stockGapGrams } from '@/lib/inventory/supply';
 import { incomingHqGrams } from '@/lib/inventory/dashboard-procurement';
 import { loadSupplyPriority } from '@/lib/inventory/supply-priority';
 import { loadOutstandingDemand } from '@/lib/inventory/load-outstanding-demand';
@@ -69,14 +69,12 @@ async function productRows(product?: string): Promise<SourceRow[]> {
     const balance = p.inventoryBalances[0];
     const variant = p.priceTiers.some(t => t.inventoryPolicy === 'variant' || t.inventorySourceTierId);
     return {
-      id: p.id, name: p.name, sku: p.sku, codes: [...new Set([p.sku, p.sourceSku, p.productId].filter(Boolean))].join(' · '),
-      version: p.updatedAt.toISOString(), draft: p.status === 'draft',
+      ...supplySettings(p), name: p.name, sku: p.sku, codes: [...new Set([p.sku, p.sourceSku, p.productId].filter(Boolean))].join(' · '),
+      draft: p.status === 'draft',
       vendor: vendor?.name ?? (p.vendor ? '供應商已停用' : ''), consigned: Boolean(vendor?.supplierConsignmentEnabled),
       specs: p.priceTiers.map(t => [...new Set([t.variantName, t.sku, t.shopifySku,
         t.weightGrams ? t.weightGrams + 'g' : t.unitQty + t.unit].filter(Boolean))].join(' · ')),
-      mode: supplyMode(p.sku, p.notes), fixed: isMadeToOrderHqProduct(p.sku),
       pendingOrders: priority ? priority.get(p.id) ?? 0 : null,
-      links: supplyLinks(p.notes, vendor?.notes, vendor?.name), hint: supplyHint(p.notes),
       balance: variant ? '依規格查庫存' : p.inventorySourceProductId ? '共用庫存，請核對'
         : balance ? '主倉帳面 ' + balance.quantity + ' ' + balance.unit + (balance.lastCountedAt ? '' : '（待盤點）') : null,
       counts: counts.get(p.id) ?? null, grams: p.unit === 'g',

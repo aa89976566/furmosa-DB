@@ -1,0 +1,109 @@
+'use client';
+
+import { useState } from 'react';
+import { Input } from '@/components/ui/input';
+import { instructions, modeLabel, modes, type SupplyMode, type supplyLinks } from '@/lib/inventory/supply';
+import { describePurchaseRule, parsePurchaseRule, purchaseEstimate, purchaseUnits, type PurchaseRule } from '@/lib/inventory/purchase-rule';
+
+type Defaults = {
+  mode: SupplyMode; fixed: boolean; hint: string; links: ReturnType<typeof supplyLinks>; rule: PurchaseRule | null;
+};
+const control = 'mt-1 h-11 w-full min-w-0 rounded-lg border bg-card px-2 text-base font-normal';
+
+function estimate(values: Record<string, string>, gap: string) {
+  try {
+    const rule = parsePurchaseRule({ get: key => values[key] ?? null });
+    if (!rule) return '';
+    if (!gap) return describePurchaseRule(rule);
+    if (!/^\d+$/.test(gap)) return '請輸入完整克數';
+    return purchaseEstimate(rule, Number(gap)).message;
+  } catch (e) {
+    return e instanceof Error ? e.message : '請確認進貨設定';
+  }
+}
+
+export function PurchaseFields({ initial, newProduct = false }: { initial?: Defaults; newProduct?: boolean }) {
+  const [mode, setMode] = useState(initial?.mode ?? 'unknown');
+  const [unit, setUnit] = useState(initial?.rule?.unit ?? '');
+  const [minimum, setMinimum] = useState(String(initial?.rule?.minimum ?? ''));
+  const [step, setStep] = useState(String(initial?.rule?.step ?? ''));
+  const [grams, setGrams] = useState(String(initial?.rule?.packGrams ?? ''));
+  const [gap, setGap] = useState('');
+  const [channel, setChannel] = useState(initial?.links.channel ?? 'auto');
+  const [url, setUrl] = useState(initial?.links.direct ?? (initial?.links.line && initial.links.contactIsLine ? initial.links.contact ?? '' : ''));
+  const [hint, setHint] = useState(initial?.hint ?? '');
+  const measure = unit === 'g' ? '克' : unit;
+  const summary = estimate({ purchaseUnit: unit, purchaseMinimum: minimum, purchaseStep: step, purchasePackGrams: grams }, gap);
+  return <div className="min-w-0 space-y-4 text-sm">
+    <input type="hidden" name="purchaseFields" value="1" />
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className="min-w-0 font-semibold">供貨方式
+        <select aria-label="供貨方式" name="mode" className={control} value={mode}
+          disabled={initial?.fixed} onChange={event => setMode(event.target.value as SupplyMode)}>
+          {modes.map(m => <option key={m} value={m}>{modeLabel[m]}</option>)}
+        </select>
+        {initial?.fixed && <input type="hidden" name="mode" value={mode} />}
+      </label>
+      <label className="min-w-0 font-semibold">叫貨管道
+        <select aria-label="叫貨管道" name="channel" value={channel} onChange={e => setChannel(e.target.value as typeof channel)} className={control}>
+          <option value="auto">沿用商品或供應商紀錄</option>
+          <option value="line">LINE 叫貨</option>
+          <option value="web">網頁訂購（蝦皮、官網等）</option>
+        </select>
+      </label>
+      <div className="text-muted-foreground sm:col-span-2">
+        {initial?.fixed ? '此商品已有現做規則。' : instructions[mode]}
+        {mode === 'direct' && ' 此設定只標記備貨分工，出貨前仍要核對主倉扣帳。'}
+        {channel === 'line' && ' 可直接用既有 LINE 對話叫貨，原商品網址保留作參考。'}
+      </div>
+      <label className="min-w-0 font-semibold">商品訂購網址或 LINE 連結
+        <Input aria-label="商品訂購網址或 LINE 連結" name="link" className={control} type="url" maxLength={2048}
+          value={url} onChange={e => setUrl(e.target.value)} placeholder={newProduct ? 'https://…' : '留空保留原連結'} />
+      </label>
+      <label className="min-w-0 font-semibold">訂貨提醒
+        <Input aria-label="訂貨提醒" name="hint" maxLength={120} className={control} value={hint} onChange={e => setHint(e.target.value)}
+          placeholder="例如先問交期、指定口味或外箱規格" />
+      </label>
+    </div>
+    <div className="space-y-3 border-t pt-4">
+      <div><h3 className="text-base font-bold">進貨規格</h3>
+        <p className="mt-1 text-muted-foreground">這項商品的各個銷售規格共用。設定不會改動售價、庫存、寄賣結算或自動下單。</p>
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <label className="min-w-0 font-semibold">進貨單位
+          <select aria-label="進貨單位" name="purchaseUnit" className={control} value={unit}
+            onChange={e => {
+              setUnit(e.target.value);
+              setMinimum(''); setStep(''); setGrams(''); setGap('');
+            }}>
+            <option value="">尚未設定</option>
+            {purchaseUnits.map(u => <option key={u} value={u}>{u === 'g' ? '克（g）' : u}</option>)}
+          </select>
+        </label>
+        {unit && <>
+          <label className="min-w-0 font-semibold">最低叫貨量（{measure}）
+            <Input aria-label="最低叫貨量" name="purchaseMinimum" type="number" inputMode="numeric" min="1" max="2147483647" step="1"
+              className={control} value={minimum} onChange={e => setMinimum(e.target.value)} placeholder={unit === 'g' ? '例如 1000' : '依供應商規定'} />
+          </label>
+          <label className="min-w-0 font-semibold">每次加訂量（{measure}）
+            <Input aria-label="每次加訂量" name="purchaseStep" type="number" inputMode="numeric" min="1" max="2147483647" step="1"
+              className={control} value={step} onChange={e => setStep(e.target.value)} placeholder="不確定可留空" />
+          </label>
+          {unit !== 'g' && <label className="min-w-0 font-semibold">每{unit}重量（克）
+            <Input aria-label="每單位克數" name="purchasePackGrams" type="number" inputMode="numeric" min="1" max="2147483647" step="1"
+              className={control} value={grams} onChange={e => setGrams(e.target.value)} placeholder="可分裝才填寫" />
+          </label>}
+        </>}
+      </div>
+      {unit ? <p className="text-muted-foreground">{unit === 'g' ? '1 公斤請填 1000 克。若最低 1000 克、每次加訂 100 克，可訂 1000、1100、1200 克。' : '數量依供應商的進貨單位填寫。只有能按重量分裝時才換算克數。'}</p>
+        : <p className="text-muted-foreground">{initial?.rule ? '儲存後會清除這項商品的進貨規格，叫貨管道不受影響。' : '可先記錄叫貨管道，確認最低量後再補進貨規格。'}</p>}
+      {unit && <div className="flex flex-wrap items-end gap-3 rounded-xl bg-muted/60 p-3">
+        {(unit === 'g' || grams) && <label className="min-w-0 font-semibold">試算缺口（克）
+          <Input aria-label="試算缺口（克）" className={control + ' sm:max-w-44'} type="text" inputMode="numeric" maxLength={10} value={gap}
+            onChange={e => setGap(e.target.value)} placeholder="扣除現貨和在途量後" />
+        </label>}
+        <output aria-live="polite" className="min-w-0 flex-1 basis-52 py-2 font-semibold">{summary}</output>
+      </div>}
+    </div>
+  </div>;
+}

@@ -2,6 +2,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { lineKey, nextStage, progress, purchaseAccess, purchaseInfo, purchaseInquiry, stage } from '../purchase-progress';
+import { describePurchaseRule, withPurchaseRule } from '../../inventory/purchase-rule';
 
 const vendor = { name: '供應商', status: 'active', notes: '貨源：https://example.org/catalog' };
 const tier = { id: 'A', variantName: '十支', shopifySku: 'DUCK-10', status: 'active', cost: 250, unit: '隻', unitQty: 10, weightGrams: null };
@@ -103,6 +104,41 @@ const inquiryItem = {
   orderId: 'private-id', orderNumber: '#987654', customerName: '範例顧客',
 };
 
+it('keeps product-specific incoming units distinct from sales packs and private notes', () => {
+  const supplier = { ...vendor, name: 'Nibo' };
+  const fishTier = { ...tier, variantName: '小包裝', shopifySku: 'FISH-40', weightGrams: 40 };
+  const gram = { unit: 'g', minimum: 1000, step: null, packGrams: null };
+  const pack = { unit: '包', minimum: 5, step: 2, packGrams: 60 };
+  for (const rule of [gram, pack]) {
+    const notes = withPurchaseRule('[HQ訂貨提醒] 主倉餘量 123 克', rule);
+    const info = purchaseInfo({ notes, vendor: supplier, priceTiers: [fishTier] }, 'A');
+    assert.match(info.spec, /40 g/);
+    assert.equal(info.purchaseSpec, describePurchaseRule(rule));
+    const message = purchaseInquiry('order', inquiryItem, info);
+    assert.ok(message);
+    assert.ok(message.includes(describePurchaseRule(rule)));
+    assert.match(message, /僅詢貨/);
+    assert.match(message, /最低訂購量和最快出貨日/);
+    assert.doesNotMatch(message, /2 份|小包裝|FISH-40|40 g|內部資料|範例顧客|private-id|#987654|250|123|主倉/);
+    assert.equal(purchaseInquiry('stock', { ...inquiryItem, quantity: 9 }, info), message);
+  }
+  const legacy = purchaseInfo({ ...product, vendor: supplier }, 'A');
+  assert.equal(legacy.purchaseSpec, null);
+  const malformed = purchaseInfo({ ...product, vendor: supplier, notes: '[HQ進貨] g invalid' }, 'A');
+  assert.equal(malformed.invalidRule, true);
+  assert.equal(purchaseInquiry('order', inquiryItem, malformed), null);
+});
+
+it('permits inquiries only while checking or preparing an unplaced purchase', () => {
+  for (const mode of ['stock', 'order', 'unknown'] as const) {
+    for (const state of ['check', 'needed'] as const) assert.equal(progress(mode, state).canInquire, true);
+    for (const state of ['bought', 'received', 'skip', 'notified'] as const) assert.equal(progress(mode, state).canInquire, false);
+  }
+  assert.equal(progress('direct', 'check').canInquire, true);
+  for (const state of ['notified', 'dispatched', 'needed'] as const) assert.equal(progress('direct', state).canInquire, false);
+  assert.equal(progress('make', 'check').canInquire, false);
+});
+
 it('allows named LINE suppliers without a link and copies only item, exact spec and quantity', () => {
   const fishTier = { ...tier, variantName: '小包裝', shopifySku: 'FISH-40', weightGrams: 40 };
   const info = purchaseInfo({ ...product, notes: '貨源：LINE\n[HQ訂貨提醒] 機密備註', priceTiers: [fishTier] }, 'A');
@@ -183,6 +219,24 @@ it('copies only on demand and shows a selectable fallback if clipboard access is
     assert.deepEqual(copied, [text]);
     assert.equal(document.querySelector('textarea'), null);
     assert.match(document.querySelector('[role="status"]')!.textContent!, /已複製/);
+
+    // Hide the copy action as soon as the server confirms the change, even while
+    // the surrounding page still carries its old props.
+    const { PurchaseButtons } = load('../../../components/orders/purchase-buttons');
+    const action = (name: string) => Array.from(document.querySelectorAll('button')).find(b => b.textContent === name);
+    for (const [mode, before, after, label] of [
+      ['order', 'needed', 'bought', '標記已採購'],
+      ['direct', 'check', 'notified', '標記已通知廠商'],
+    ] as const) {
+      await React.act(async () => root.render(React.createElement(PurchaseButtons, {
+        key: mode, initial: { ...progress(mode, before), revision: '' }, orderId: 'order',
+        inquiry: text, saveAction: async () => ({ ...progress(mode, after), revision: 'new' }),
+      })));
+      assert.ok(action('複製叫貨內容'));
+      await React.act(async () => action(label)!.click());
+      assert.equal(action('複製叫貨內容'), undefined);
+      assert.deepEqual(copied, [text]);
+    }
   } finally {
     await React.act(async () => root.unmount());
     dom.window.close();

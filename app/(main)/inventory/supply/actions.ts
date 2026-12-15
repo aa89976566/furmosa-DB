@@ -3,10 +3,10 @@
 import { revalidatePath } from 'next/cache';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { supplyNotes, supplyMode, supplyLinks, supplyHint } from '@/lib/inventory/supply';
+import { applySupplySettings, supplySettings } from '@/lib/inventory/supply-settings';
 
-export async function saveSupply(id: string, version: string, mode: string, link: string, hint: string, channel: string) {
-  if (![id, version, mode, link, hint, channel].every(value => typeof value === 'string')) return '請確認輸入資料';
+export async function saveSupply(id: string, version: string, data: FormData) {
+  if (![id, version].every(value => typeof value === 'string') || !(data instanceof FormData)) return '請確認輸入資料';
   const session = await getCurrentUser();
   if (!session?.userId) return '請重新登入 HQ';
   const result = await prisma.$transaction(async tx => {
@@ -20,7 +20,7 @@ export async function saveSupply(id: string, version: string, mode: string, link
     if (!product || product.updatedAt.toISOString() !== version) return retry;
     let notes: string;
     try {
-      notes = supplyNotes(product.sku, product.notes, mode, link, hint, channel);
+      notes = applySupplySettings(product.sku, product.notes, data);
     } catch (error) {
       return error instanceof Error ? error.message : '請確認供貨方式與網址';
     }
@@ -29,16 +29,10 @@ export async function saveSupply(id: string, version: string, mode: string, link
     // Return only the public fields for this card, never raw notes or vendor data.
     const saved = await tx.product.findUniqueOrThrow({
       where: { id },
-      select: { sku: true, notes: true, updatedAt: true, vendor: { select: { status: true, name: true, notes: true } } },
+      select: { id: true, sku: true, notes: true, updatedAt: true, vendor: { select: { status: true, name: true, notes: true } } },
     });
     if (saved.notes !== notes) throw new Error('貨源設定與儲存結果不符');
-    const vendor = saved.vendor?.status === 'active' ? saved.vendor : null;
-    return {
-      version: saved.updatedAt.toISOString(),
-      mode: supplyMode(saved.sku, saved.notes),
-      links: supplyLinks(saved.notes, vendor?.notes, vendor?.name),
-      hint: supplyHint(saved.notes),
-    };
+    return supplySettings(saved);
   });
   if (typeof result !== 'string') {
     for (const path of ['/inventory/supply', '/inventory', '/dashboard', '/products/health', '/products/' + id, '/shipments']) {

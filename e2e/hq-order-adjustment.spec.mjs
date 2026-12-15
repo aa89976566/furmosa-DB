@@ -277,6 +277,7 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     await expect(line).toContainText('廠商直寄');
     await expect(line.getByRole('button', { name: '標記待採購' })).toHaveCount(0);
     await line.getByRole('button', { name: '標記已通知廠商' }).click();
+    await expect(line.getByRole('button', { name: '複製叫貨內容' })).toHaveCount(0);
     const dispatched = line.getByRole('button', { name: '標記廠商已寄出' });
     await expect(dispatched).toBeEnabled();
     await expect(line.getByText('儲存中…')).toHaveCount(0);
@@ -291,6 +292,30 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     await expect(card.locator('li')).toHaveCount(0);
     await card.getByRole('checkbox', { name: /只看待備貨商品/ }).uncheck();
     await expect(card.locator('li')).toHaveCount(1);
+
+    // Purchasing units are independent of this item's sales unit and dispatch route.
+    await page.goto(`/products/${product.id}`);
+    const settingsTab = page.getByRole('button', { name: '進貨設定', exact: true });
+    const settings = page.getByRole('region', { name: '商品進貨設定', exact: true });
+    await settingsTab.click();
+    await settings.getByLabel('進貨單位', { exact: true }).selectOption('g');
+    await settings.getByLabel('最低叫貨量', { exact: true }).fill('1000');
+    await settings.getByLabel('每次加訂量', { exact: true }).fill('100');
+    await settings.getByLabel('試算缺口（克）', { exact: true }).fill('40');
+    await expect(settings).toContainText('960');
+    await settings.getByRole('button', { name: '儲存設定', exact: true }).click();
+    await expect(settings).toContainText('已儲存');
+    await page.reload();
+    await settingsTab.click();
+    await expect(settings.getByLabel('進貨單位', { exact: true })).toHaveValue('g');
+    await expect(settings.getByLabel('最低叫貨量', { exact: true })).toHaveValue('1000');
+    await expect(settings.getByLabel('每次加訂量', { exact: true })).toHaveValue('100');
+    await expect(settings.getByLabel('供貨方式', { exact: true })).toHaveValue('direct');
+    await expect(settings.getByLabel('叫貨管道', { exact: true })).toHaveValue('line');
+    await page.goto(`/inventory/supply?product=${product.id}`);
+    await expect(card).toContainText(/1,?000\s*克/);
+    await expect(card.getByRole('link', { name: /LINE 聯絡廠商/ })).toHaveAttribute('href', 'https://lin.ee/test');
+    expect((await db.product.findUniqueOrThrow({ where: { id: product.id } })).unit).toBe('件');
   }
   if (entry === 'paid-inbox') {
     test.setTimeout(150_000);

@@ -31,3 +31,18 @@ test('舊訂單不依賴 OMS，待審或庫存問題仍要核對', () => {
   assert.equal(needsShipmentCheck({ order: { ...order, paymentStatus: 'unpaid' } }), true);
   assert.equal(needsShipmentCheck({ order: null }), true);
 });
+
+test('換網頁時保留原 LINE，更新 LINE 時也保留網頁與進貨設定', () => {
+  const form = new FormData();
+  form.set('url', 'https://example.org/new');
+  const notes = '[HQ叫貨] line\n[HQ進貨] g 1000 - -\n貨源連結：https://lin.ee/sample\n採購連結：https://example.org/ref\n其他備註';
+  const page = healthEdit(form, notes, false).notes!;
+  assert.match(page, /lin\.ee\/sample/);
+  assert.doesNotMatch(page, /example\.org\/ref/);
+  form.set('url', 'https://lin.ee/new');
+  const line = healthEdit(form, page, false).notes!;
+  assert.doesNotMatch(line, /lin\.ee\/sample/);
+  assert.match(line, /example\.org\/new/);
+  assert.match(line, /\[HQ進貨\] g 1000 - -/);
+  assert.match(line, /其他備註/);
+});

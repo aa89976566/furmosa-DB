@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { supplyLinks, type SupplyMode } from '../inventory/supply';
+import { describePurchaseRule, readPurchaseRule } from '../inventory/purchase-rule';
 
 export function purchaseAccess(role?: string | null) {
   if (role === 'admin') return 'manager';
@@ -34,7 +35,8 @@ export function progress(mode: SupplyMode, state: Stage) {
     const undo = !allowed || closed || value === 'check' || (state === 'bought' && value === 'needed');
     return { value, label: (undo ? '退回' : '標記') + labels[value] };
   });
-  return { label: labels[state], actions, closed, changed: !allowed };
+  const canInquire = Boolean(allowed && mode !== 'make' && (state === 'check' || state === 'needed'));
+  return { label: labels[state], actions, closed, changed: !allowed, canInquire };
 }
 
 export function stage(value?: string | null): Stage {
@@ -53,8 +55,11 @@ export function purchaseInfo(product: {
   const vendor = product.vendor?.status === 'active' ? product.vendor : null;
   const links = supplyLinks(product.notes, vendor?.notes, vendor?.name);
   const tier = product.priceTiers.find(t => t.id === variantKey && t.status === 'active');
+  const rule = readPurchaseRule(product.notes);
   return {
     vendor: vendor?.name || '供應商待確認',
+    purchaseSpec: rule ? describePurchaseRule(rule) : null,
+    invalidRule: !rule && /^[ \t]*\[HQ進貨\]/m.test(product.notes ?? ''),
     url: links.direct,
     contact: links.contact === links.direct ? null : links.contact,
     isLine: links.contactIsLine || (!links.contact && links.byLine),
@@ -70,10 +75,16 @@ export function purchaseInfo(product: {
 // Build the clipboard text on the server from product fields only.
 export function purchaseInquiry(mode: SupplyMode,
   item: { productName: string; quantity: number; unit?: string | null },
-  info: Pick<ReturnType<typeof purchaseInfo>, 'byLine' | 'lineReady' | 'spec'>,
+  info: Pick<ReturnType<typeof purchaseInfo>, 'byLine' | 'lineReady' | 'spec' | 'purchaseSpec' | 'invalidRule'>,
 ) {
-  if (mode === 'make' || !info.byLine || !info.lineReady) return null;
+  if (mode === 'make' || !info.byLine || !info.lineReady || info.invalidRule) return null;
   if (!item.productName.trim() || !Number.isSafeInteger(item.quantity) || item.quantity <= 0) return null;
+  // The sales tier and quantity may be repacked from a very different supplier lot.
+  if (info.purchaseSpec) return [
+    '您好，想先詢問「' + item.productName.trim() + '」的供貨條件，這次僅詢貨。',
+    '我們記錄的進貨規格為「' + info.purchaseSpec + '」。',
+    '麻煩確認目前的包裝規格、最低訂購量和最快出貨日，謝謝！',
+  ].join('\n');
   return [
     '您好，想詢問以下商品：',
     '品名：' + item.productName.trim(),

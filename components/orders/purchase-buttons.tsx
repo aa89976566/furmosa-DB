@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { CopyPurchase } from './copy-purchase';
 import type { progress, Stage } from '@/lib/orders/purchase-progress';
 
 type Progress = { revision: string } & ReturnType<typeof progress>;
 
-export function PurchaseButtons({ saveAction, initial, orderId }: {
+export function PurchaseButtons({ saveAction, initial, orderId, inquiry }: {
   saveAction: (revision: string, orderId: string, next: Stage) => Promise<Progress | null>;
-  initial: Progress; orderId: string;
+  initial: Progress; orderId: string; inquiry: string | null;
 }) {
   const [ready, setReady] = useState(false);
   // Route revalidation can still be pending after the server acknowledged this line.
@@ -16,7 +17,7 @@ export function PurchaseButtons({ saveAction, initial, orderId }: {
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [{ label, revision, changed, actions }, setProgress] = useState(initial);
+  const [{ label, revision, changed, actions, canInquire }, setProgress] = useState(initial);
   useEffect(() => { setReady(true); }, []);
   async function submit(next: Stage) {
     if (!ready || saving.current) return;
@@ -38,6 +39,7 @@ export function PurchaseButtons({ saveAction, initial, orderId }: {
   return <div className="flex flex-wrap items-center gap-2" aria-busy={busy}>
     <span className="rounded-full bg-muted px-3 py-1" aria-live="polite">{label}</span>
     {changed && <span className="text-sm text-destructive">供貨方式已變更，請先核對原進度。</span>}
+    {canInquire && inquiry && !busy && !message && <CopyPurchase key={inquiry} text={inquiry} />}
     {actions.map(action => <Button key={action.value} type="button" disabled={!ready || busy}
       variant="outline" size="sm" className="min-h-11" onClick={() => submit(action.value)}>{action.label}</Button>)}
     {busy && <span role="status">儲存中…</span>}

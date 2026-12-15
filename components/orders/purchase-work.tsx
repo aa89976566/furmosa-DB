@@ -8,7 +8,6 @@ import { entityType, eligible, pending, newest } from '@/lib/inventory/supply-pr
 import { stage, nextStage, lineKey, purchaseInfo, purchaseInquiry, purchaseAccess, progress } from '@/lib/orders/purchase-progress';
 import { modeLabel, supplyHint, supplyMode, type SupplyMode } from '@/lib/inventory/supply';
 import { PurchaseButtons } from './purchase-buttons';
-import { CopyPurchase } from './copy-purchase';
 
 async function actor(db: Pick<Prisma.TransactionClient, 'user'>, userId?: string) {
   if (!userId) return null;
@@ -100,7 +99,7 @@ export async function PurchaseWork({ orderIds, productId, today = false, standal
       const info = purchaseInfo(item.product, item.variantKey);
       const hint = supplyHint(item.product.notes);
       const needsUrl = !info.byLine && info.missingSource && (mode === 'unknown' || mode === 'order' || (mode === 'stock' && state === 'needed'));
-      const inquiry = initial.closed || initial.changed ? null : purchaseInquiry(mode, item, info);
+      const inquiry = initial.canInquire ? purchaseInquiry(mode, item, info) : null;
       return [{ item, order, key, mode, initial, info, hint, needsUrl, inquiry }];
     });
     const missing = today && admin && !productId ? await prisma.order.findMany({
@@ -111,7 +110,7 @@ export async function PurchaseWork({ orderIds, productId, today = false, standal
     if (!lines.length && !missing.length) return empty;
     const open = lines.filter(l => !l.initial.closed);
     const done = standalone ? lines.filter(l => l.initial.closed) : [];
-    const title = <>待處理 {open.length} 項 · LINE 叫貨 {open.filter(l => l.mode !== 'make' && l.info.lineReady).length} 項 · 缺商品直連 {open.filter(l => l.needsUrl).length} 項{missing.length ? ' · 待核對商品 ' + missing.length + ' 單' : ''}</>;
+    const title = <>待處理 {open.length} 項 · 可用 LINE 詢貨 {open.filter(l => l.inquiry).length} 項 · 缺商品直連 {open.filter(l => l.needsUrl).length} 項{missing.length ? ' · 待核對商品 ' + missing.length + ' 單' : ''}</>;
     const renderLines = (rows: typeof lines) =>
       <ul className="mt-2 divide-y">{rows.map(({ item, order, key, mode, initial, info, hint, needsUrl, inquiry }) =>
         <li key={key} className="space-y-2 py-4 text-sm [overflow-wrap:anywhere]">
@@ -121,9 +120,11 @@ export async function PurchaseWork({ orderIds, productId, today = false, standal
             {admin ? <Link className="underline" href={'/orders/' + order.id}>{order.externalOrderName || order.orderNumber}</Link>
               : <span className="text-muted-foreground">{order.externalOrderName || order.orderNumber}</span>}
           </div>
-          <p>{info.spec}{mode !== 'make' && <> · {info.vendor}
+          <p>客訂規格　{info.spec}{mode !== 'make' && <> · {info.vendor}
             {info.byLine && <> · <strong>{info.lineReady ? 'LINE 叫貨' : 'LINE 叫貨對象待補'}</strong></>}
           </>}{admin && <> · {info.cost === null ? '成本待確認' : '每規格成本 NT$' + info.cost}</>}</p>
+          {mode !== 'make' && info.purchaseSpec && <p className="font-semibold">進貨規格　{info.purchaseSpec}</p>}
+          {mode !== 'make' && info.invalidRule && <p className="font-semibold text-amber-800">進貨設定異常，請先核對商品規格。</p>}
           {hint && <p className="whitespace-pre-line text-muted-foreground">備貨提醒　{hint}</p>}
           <div className="flex flex-wrap items-center gap-3">
             {info.url && <a href={info.url} target="_blank" rel="noopener noreferrer" className="underline">{info.byLine ? '商品參考頁' : '商品訂購連結'} ↗</a>}
@@ -131,13 +132,12 @@ export async function PurchaseWork({ orderIds, productId, today = false, standal
             {info.contact && <a className="underline" href={info.contact} target="_blank" rel="noopener noreferrer">
               {info.isLine ? 'LINE 聯絡廠商' : '供應商連結'} ↗
             </a>}
-            {inquiry && <CopyPurchase key={inquiry} text={inquiry} />}
             {mode === 'direct' && !info.contact && !info.url && !info.byLine && <span>廠商聯絡方式待補</span>}
             <Link prefetch={false} className="font-semibold underline" href={'/inventory/supply?product=' + encodeURIComponent(item.productId)}>查訂貨方式</Link>
             {admin && <Link className="underline" href={'/products/' + item.productId}>{needsUrl ? '補貨源' : '核對商品'}</Link>}
           </div>
           <PurchaseButtons key={mode + ':' + initial.revision} saveAction={change.bind(null, item.id, key, mode)}
-            initial={initial} orderId={order.id} />
+            initial={initial} orderId={order.id} inquiry={inquiry} />
         </li>)}</ul>;
     const body = <>
       <p className="mt-2 text-sm text-muted-foreground">每份按訂單規格計算，例如五支裝 × 2 份共十支。詢貨前請先扣除可用現貨及在途採購。登記進度不會代為下單、通知廠商、入庫或正式出貨。</p>
