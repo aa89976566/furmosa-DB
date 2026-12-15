@@ -145,7 +145,9 @@ function dispatch({ownerKey,regular,weekly,current}:Session,receipts:CartReceipt
       if (ticket===screen.ticket) advance();
       return uncertain();
     };
+    let committed=false;
     const complete=<T>(card:T):T|ReturnType<typeof uncertain>=>{
+      if (committed) return card;
       try {
         if (receipts.finish(token)===true) return card;
       } catch { /* The result of the write is unknown. */ }
@@ -197,8 +199,24 @@ function dispatch({ownerKey,regular,weekly,current}:Session,receipts:CartReceipt
     const run=side==='regular'?regular:weekly;
     let result:ReturnType<Run>, next:ReturnType<typeof snapshot>;
     try {
-      result=run({ownerKey,eventId,data},check);
-      next=snapshot();
+      if (receipts.commitWithCart) {
+        // The lock may have waited behind a different write or a rebind.
+        // Read both the binding and cart revision again inside the transaction.
+        const applied=receipts.commitWithCart(token,()=>{
+          if (ticket!==screen.ticket || snapshot()?.version!==version)
+            throw Error('stale cart reservation');
+          const value=run({ownerKey,eventId,data},check);
+          const updated=snapshot();
+          if (!updated) throw Error('cart session no longer active');
+          return {value,updated};
+        });
+        committed=true;
+        result=applied.value;
+        next=applied.updated;
+      } else {
+        result=run({ownerKey,eventId,data},check);
+        next=snapshot();
+      }
     } catch {
       // The write may have committed. Keep the receipt; never reissue the command.
       return unknown();

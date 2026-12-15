@@ -808,3 +808,43 @@ it('a compact receipt can review the latest offer cart without submitting an ord
   assert.match(await send(pay),/重新確認/);
   assert.match(await open(normal),/商品小計 NT\$80"/);
 });
+
+for (const mode of ['ok','before-lock','revoked','changed','after-commit'] as const) {
+  it('transaction receipt protects weekly adds: '+mode,async()=>{
+    const {auth,ctx,sale,regular,weekly}=setup();
+    const receipts=createCartEventReceipts();
+    let writes=0, transactions=0, separateFinishes=0;
+    const port:CartReceiptStore={
+      ...receipts,
+      finish(token){separateFinishes++;return receipts.finish(token);},
+      commitWithCart(token,apply){
+        transactions++;
+        if (mode==='before-lock') throw Error('private-storage-error');
+        if (mode==='revoked') auth.verified=false;
+        if (mode==='changed') auth.revision='private-new-binding';
+        if (!receipts.pending(token)) throw Error('not live');
+        const result=apply();
+        assert.equal(receipts.finish(token),true);
+        if (mode==='after-commit') throw Error('private-ack-lost');
+        return result;
+      },
+    };
+    const switchCart=createCartSessions(port)({ownerKey,regular,current:()=>auth,
+      weekly:(event,check)=>{writes++;return weekly(event,check);}});
+    const run=()=>routeWeekly({type:'postback',value:sale},{...ctx,switchCart,eventId:'same-event'});
+    const response=JSON.stringify(await run());
+    const saved=mode==='ok'||mode==='after-commit';
+    assert.equal(transactions,1);
+    assert.equal(writes,saved?1:0);
+    assert.equal(separateFinishes,0);
+    assert.doesNotMatch(response,/private-|internal-only/);
+    if (mode==='ok') assert.match(response,/已加入 1 件/);
+    else assert.match(response,/勿重複操作/);
+    assert.deepEqual(receipts.summary(),{done:saved?1:0,pending:0,uncertain:saved?0:1});
+    auth.verified=true;
+    const retry=JSON.stringify(await run());
+    assert.match(retry,saved?/這次操作已處理/:/勿重複操作/);
+    assert.equal(transactions,1);
+    assert.equal(writes,saved?1:0);
+  });
+}

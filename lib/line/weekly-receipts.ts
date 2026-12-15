@@ -13,12 +13,22 @@ export interface CartReceiptStore {
   pending(token:string):boolean;
   finish(token:string):boolean;
   markUncertain(token:string):boolean;
+  // Optional for the in-memory simulation only. A durable implementation must
+  // lock the pending receipt, run apply once synchronously in the same cart
+  // transaction, mark it done and commit before returning. Roll back on throw.
+  commitWithCart?<T>(token:string,apply:()=>T):T;
 }
 
 const valid = (value:string)=>typeof value==='string' && value.length>0 && value.trim()===value;
 const digest = (value:string)=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
 const hash = (value:string)=>createHash('sha256').update(value).digest('hex');
 export const cartReceiptCheckpointHead = (encoded:string)=>hash(encoded);
+
+// Shared key format for the in-memory simulation and the isolated worker test.
+export function cartReceiptIdentity(ownerKey:string,eventId:string,request:string) {
+  if (!valid(ownerKey) || !valid(eventId) || !valid(request) || request.length>400) return null;
+  return {receipt:hash(eventId),signature:hash(JSON.stringify([ownerKey,request]))};
+}
 
 function open(seed:Row[],restored=false) {
   const rows=new Map<string,Row>(), tokens=new Map<string,string>();
@@ -35,9 +45,9 @@ function open(seed:Row[],restored=false) {
   }
   function reserve(ownerKey:string,eventId:string,request:string):Reservation {
     if (closed) return {kind:'unavailable'};
-    if (!valid(ownerKey) || !valid(eventId) || !valid(request) || request.length>400)
-      return {kind:'unavailable'};
-    const receipt=hash(eventId), signature=hash(JSON.stringify([ownerKey,request]));
+    const identity=cartReceiptIdentity(ownerKey,eventId,request);
+    if (!identity) return {kind:'unavailable'};
+    const {receipt,signature}=identity;
     const prior=rows.get(receipt);
     if (prior) {
       if (prior.signature!==signature) return {kind:'conflict'};
