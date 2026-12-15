@@ -17,3 +17,15 @@
 - 沒有修改 schema.prisma、migration、正式會員、訂單、折扣、點數、環境、權限或發送訊息。回復只需撤回本輪三個檔案。
 
 下一輪先用既有隔離測試產出第一份 manifest：已通過、失敗、未驗證、待核准逐項列出；手機版只做私有 Preview 的 320／390／430 px 視覺核對，不用真人 LINE。所有技術分類通過後，才整理正式啟用前清單與人工核准項目。
+
+## 2026-12-15｜第一份私有預覽證據 manifest
+
+承接會員 `18b6fe0`、每週優惠 `4469a46`、W3 `a7cc8ae`、DB main `a20e331` 與主題 main `6f6e523`。兩條隔離分支的 Vercel Preview 均成功；#763 已合併，主題根目錄仍無 AGENTS.md。本輪未介入 MIN-9、夥伴平台、其他 PR 或正式環境。
+
+- 新增 `08-first-manifest.mjs`，固定記錄本輪實際證據。八個必要分類各有隔離通過項；付款回呼、跨節點原子收據及 LINE 真機安全區仍明列未驗證，不能由 Chromium 模擬推定完成。
+- 目前技術證據為通過 8、失敗 0、未驗證 3；另有退款後點數回補、歷史訪客加入禮資格、活動併用及退款商品回購顯示 4 項待核准。待核商業規則不改成技術失敗，也不自行決定。
+- 私有 Chromium 已涵蓋 320／390／430 px，因此只支持「瀏覽器版面通過」；真實 LINE renderer、safe area、字級縮放與付款仍未驗。manifest 會被 `EVIDENCE_UNVERIFIED` 阻擋，`productionAllowed` 固定為 false。
+- 新增 5 項 manifest 測試；連同既有閘門共 23 項通過、0 失敗、0 跳過。即使把三項未驗證改成通過，也只能到 private-preview-ready，不會允許正式發布。
+- 無 schema、migration、正式會員、訂單、點數、折扣、環境或訊息異動。回復僅撤本次 manifest、測試及本節文件。
+
+下一輪交替回 W2：先取得獲准的當期 Shopify 佈景隔離副本，核對 `weekly-inline-add.patch` 與現行 `fm-commerce.js`、兩種表單、購物車抽屜及 LINE 內建瀏覽器預覽；若仍缺佈景存取，改接 07 活動與多寵私有卡片，不碰正式資料。
