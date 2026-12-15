@@ -1,3 +1,8 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PGlite } from '@electric-sql/pglite'
+import { previewDraft, type DraftSandbox, type DraftEvidence } from '../partners/draft-preview.ts'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
@@ -243,3 +248,112 @@ test('staff review preview matches the latest simulated versions and preserves p
   assert.doesNotMatch(page, /fetch\(|https?:\/\/|localStorage|XMLHttpRequest|<form|vendor-a|shop-a/)
 })
 
+function sandbox() {
+  const claimed = new Set<string>()
+  const rows: DraftEvidence[] = []
+  const events: ProductEvent[] = [submit, approve]
+  const io: DraftSandbox = {
+    current: () => ({ events, asOf: t + 50, grant: curator }),
+    async reserve(key) {
+      if (claimed.has(key)) return false
+      claimed.add(key)
+      return true
+    },
+    async bind(key, ref) { return key === rows[0].key && ref === 'd1' },
+    async lookup(key) { return rows.filter(row => row.key === key) },
+    async create(copy) { rows.push({ ...copy, ref: 'd1' }) },
+  }
+  return { io, rows, events, attempt: () => previewDraft(io, target, v1) }
+}
+
+test('lost response binds only exact DRAFT readback, never creates again', async () => {
+  const { io, rows, attempt } = sandbox()
+  const save = io.create
+  io.create = async copy => { await save(copy); throw Error('lost') }
+  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1' })
+  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1' })
+  assert.equal(rows.length, 1)
+  const [original] = rows
+  for (const bad of [{ status: 'ACTIVE' }, { key: 'other' }, { revision: 2 },
+    { approvalDigest: 'other' }, { draft: { ...draft, priceTwd: 410 } }, { ref: ' ' }]) {
+    io.lookup = async () => [{ ...original, ...bad }]
+    assert.deepEqual(await attempt(), { code: 'CONFLICT' })
+  }
+  io.lookup = async () => [original, original]
+  assert.deepEqual(await attempt(), { code: 'CONFLICT' })
+  io.lookup = async () => []
+  assert.deepEqual(await attempt(), { code: 'PENDING' })
+  assert.equal(rows.length, 1)
+})
+
+test('authority and price are checked again across async boundaries', async () => {
+  const { io, rows, events, attempt } = sandbox()
+  io.lookup = async () => {
+    events.push({ ...submit, draft: { ...draft, priceTwd: 410 }, expected: v1, at: t + 2 })
+    return []
+  }
+  assert.deepEqual(await attempt(), { code: 'STALE_VERSION' })
+  assert.equal(rows.length, 0)
+  const second = sandbox()
+  const save = second.io.create
+  second.io.create = async copy => {
+    await save(copy)
+    second.io.current = () => ({ events: second.events, asOf: t + 100, grant: curator })
+  }
+  assert.deepEqual(await second.attempt(), { code: 'DENIED' })
+  assert.deepEqual(await second.attempt(), { code: 'DENIED' })
+  assert.equal(second.rows.length, 1)
+})
+
+test('PGlite reservations survive races, timeout and restart before delayed readback', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'partners-draft-'))
+  let db = new PGlite(dir)
+  try {
+    await db.exec(`
+      create table reservation (k text primary key, checked_at bigint not null);
+      create table binding (k text primary key references reservation(k), ref text unique not null);
+    `)
+    const { io, rows, attempt } = sandbox()
+    io.reserve = async (key, at) => (await db.query(
+      'insert into reservation values ($1,$2) on conflict do nothing returning k', [key, at]
+    )).rows.length === 1
+    io.bind = async (key, ref) => {
+      await db.query('insert into binding values ($1,$2) on conflict do nothing', [key, ref])
+      return (await db.query('select 1 from binding where k=$1 and ref=$2', [key, ref])).rows.length === 1
+    }
+    const save = io.create
+    io.create = async copy => { await save(copy); throw Error('timeout') }
+    const lookup = io.lookup
+    io.lookup = async () => []
+    assert.deepEqual(await Promise.all([attempt(), attempt()]), [{ code: 'PENDING' }, { code: 'PENDING' }])
+    await db.close()
+    db = new PGlite(dir)
+    const tomorrow = t + 86_400_000
+    io.current = () => ({ events: [submit, approve], asOf: tomorrow, grant: { ...curator, expiresAt: tomorrow + 1 } })
+    assert.deepEqual(await attempt(), { code: 'PENDING' })
+    assert.equal(rows.length, 1)
+    io.lookup = lookup
+    assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1' })
+    rows[0].ref = 'replaced'
+    assert.deepEqual(await attempt(), { code: 'CONFLICT' })
+    assert.deepEqual((await db.query('select ref from binding')).rows, [{ ref: 'd1' }])
+    assert.equal(rows.length, 1)
+  } finally {
+    await db.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('same item in another tenant cannot adopt a foreign receipt', async () => {
+  const { io, rows, attempt } = sandbox()
+  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1' })
+  const other = { ...target, tenant: 'shop-b' }
+  const offered = { ...submit, ...other, grant: { ...vendor, tenant: other.tenant } }
+  const digest = run(offered).history[0].digest
+  const reviewed = { ...approve, ...other, expected: digest, grant: { ...reviewer, tenant: other.tenant } }
+  assert.deepEqual(await previewDraft(io, other, digest), { code: 'DENIED' })
+  io.current = () => ({ events: [offered, reviewed], asOf: t + 50, grant: { ...curator, tenant: other.tenant } })
+  io.lookup = async () => rows
+  assert.deepEqual(await previewDraft(io, other, digest), { code: 'CONFLICT' })
+  assert.equal(rows.length, 1)
+})
