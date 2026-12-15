@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { readStaffPreview, type StaffEstimateHistory } from '../partners/staff-reconciliation.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -255,6 +258,35 @@ test('isolated store binds verified member and revision, retains HQ refund histo
       where tenant=$1 and subject=$2 order by as_of`,[tenant,subject])
     assert.deepEqual((await read(member)).rows,[{amount:28,delta:null},{amount:26,delta:-2}])
     assert.deepEqual((await read('member-1')).rows,[])
+    const report = rehearseCheckout({tenant,catalog},signer.verify,[web,refund,chat].map(delivery),cutoff + day)
+    const template = readFileSync('docs/partners/FURMOSA-Reconciliation.html','utf8')
+    const grant = { tenant, subject: 'staff-demo', scope: 'partners:staff-preview', expiresAt: cutoff + day + 1 }
+    const page = await readStaffPreview(grant,tenant,cutoff + day,async authorizedTenant => {
+      const rows = await db.query<Omit<StaffEstimateHistory,'asOf'|'sourceUpdatedAt'> & {
+        asOf: string; sourceUpdatedAt: string
+      }>(`select tenant,hq as "hqOrder",as_of::text as "asOf",
+         source_at::text as "sourceUpdatedAt",rule,amount from estimate where tenant=$1 and hq=$2
+         order by as_of`,[authorizedTenant,hq])
+      return { tenant: authorizedTenant,report,history: rows.rows.map(h => ({
+        ...h, asOf: Number(h.asOf), sourceUpdatedAt: Number(h.sourceUpdatedAt),
+      })) }
+    },template)
+    assert.equal(page.status,200)
+    const html = await page.text()
+    assert.doesNotMatch(html, /buyer-private|DEMO26|sig=|member-0|https?:/)
+    const { JSDOM } = createRequire(import.meta.url)('jsdom')
+    const dom = new JSDOM(html, {runScripts:'outside-only'})
+    try {
+      const doc: Document = dom.window.document
+      dom.window.eval(doc.querySelector('script')!.textContent!)
+      assert.equal(doc.querySelector('#total')!.textContent,'NT$26')
+      const row = doc.querySelector('details')!
+      row.querySelector('summary')!.click()
+      assert.equal(row.open,true)
+      assert.match(row.textContent!,/NT\$28/)
+      assert.match(row.textContent!,/NT\$26（差額 −2）|NT\$26（差額 -2）/)
+      assert.equal(doc.querySelectorAll('details').length,1)
+    } finally { dom.window.close() }
   } finally {
     await db.close()
     await rm(dir, { recursive: true, force: true })

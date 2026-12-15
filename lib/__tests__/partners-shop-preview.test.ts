@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
+import { readStaffPreview, type StaffPreviewSnapshot } from '../partners/staff-reconciliation.ts'
 import { createPreviewSigner } from '../partners/signed-share.ts'
 import { rehearseCheckout, type PreviewCheckout } from '../partners/shop-preview.ts'
 import { catalog, member } from './share-fixture.ts'
@@ -94,7 +95,7 @@ test('missing history on one channel holds a signed order, explicit empty histor
   assert.equal(rehearse([web, other]).preview.totalTwd, 56)
 })
 
-test('staff review counts unique orders, separates missing evidence and shows only current money', () => {
+test('staff review counts unique orders, separates missing evidence and shows only current money', async () => {
   function row(id: string) {
     const x = delivery(id, sample(id))
     x.input.order.externalOrderId = 'synthetic-' + id
@@ -127,8 +128,29 @@ test('staff review counts unique orders, separates missing evidence and shows on
   ])
   const html = readFileSync('docs/partners/FURMOSA-Reconciliation.html','utf8')
   assert.doesNotMatch(html, /buyer-private|DEMO26|sig=|https?:|<form|fetch\(/)
+  const grant = { tenant: directory.tenant, subject: 'staff-demo', scope: 'partners:staff-preview', expiresAt: cutoff + day + 1 }
+  const history = [rehearse([first]),report].map(r => {
+    const order = r.preview.orders.find(o=>o.hqOrder === 'F')!
+    return { tenant: directory.tenant, hqOrder: 'F', asOf:r.preview.asOf,
+      sourceUpdatedAt: order.sourceUpdatedAt!,rule:order.detail!.trial!.version,amount:order.totalTwd }
+  })
+  const response = await readStaffPreview(grant,directory.tenant,cutoff + day,
+    async tenant => ({tenant,report,history}),html)
+  assert.equal(response.status,200)
+  const dynamic = await response.text()
+  assert.equal(dynamic,html)
+  const staticDocument = new (createRequire(import.meta.url)('jsdom').JSDOM)(html)
+  try {
+    const staticCards: NodeListOf<HTMLElement> = staticDocument.window.document.querySelectorAll('details')
+    assert.equal(staticCards.length,6)
+    for (const card of staticCards) {
+      const rowId = card.querySelector('summary')!.textContent!.split(' ')[1][0]
+      assert.deepEqual([card.dataset.reason,card.dataset.state,card.getAttribute('data-twd')],expected.get(rowId))
+    }
+  } finally { staticDocument.window.close() }
+  assert.doesNotMatch(dynamic, /buyer-private|DEMO26|sig=|member-0|https?:|<form|fetch\(/)
   const { JSDOM } = createRequire(import.meta.url)('jsdom')
-  const dom = new JSDOM(html, { runScripts: 'outside-only' })
+  const dom = new JSDOM(dynamic, { runScripts: 'outside-only' })
   try {
     const doc: Document = dom.window.document
     dom.window.eval(doc.querySelector('script')!.textContent!)
@@ -150,4 +172,77 @@ test('staff review counts unique orders, separates missing evidence and shows on
     cards[0].querySelector('summary')!.click()
     assert.equal(cards[0].open, true)
   } finally { dom.window.close() }
+})
+
+test('staff read boundary denies before loading and renders partial estimates without hiding unresolved lines', async () => {
+  const grant = { tenant: directory.tenant, subject: 'staff-demo', scope: 'partners:staff-preview', expiresAt: cutoff + 1 }
+  const first = delivery('partial')
+  first.input.evidence.basket.lines = first.input.evidence.basket.lines.map((l,i) =>
+    i ? { ...l, cost: null } : l)
+  const report = rehearse([first])
+  assert.equal(report.preview.orders[0].reason, 'TRIAL')
+  assert.equal(report.preview.totalTwd, 14)
+  const snapshot: StaffPreviewSnapshot = { tenant: directory.tenant, report, history: [] }
+  const template = readFileSync('docs/partners/FURMOSA-Reconciliation.html','utf8')
+  let reads = 0
+  const load = async (tenant: string) => {
+    reads++
+    assert.equal(tenant,directory.tenant)
+    return structuredClone(snapshot)
+  }
+  for (const access of [null, { ...grant, scope: 'partners:read-own' },
+    { ...grant, scope: 'review' }, { ...grant, tenant: 'another-test-tenant' },
+    { ...grant, expiresAt: cutoff }, { ...grant, subject: '' }]) {
+    const blocked = await readStaffPreview(access,directory.tenant,cutoff,load,template)
+    assert.equal(blocked.status,403)
+    assert.doesNotMatch(await blocked.text(), /測試單|NT\$14/)
+  }
+  assert.equal(reads,0)
+  const response = await readStaffPreview(grant,directory.tenant,cutoff,load,template)
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.equal(reads,1)
+  const html = await response.text()
+  assert.doesNotMatch(html, /buyer-private|DEMO26|sig=|member-0|https?:|<form|fetch\(/)
+  const { JSDOM } = createRequire(import.meta.url)('jsdom')
+  const dom = new JSDOM(html, { runScripts: 'outside-only' })
+  try {
+    const doc: Document = dom.window.document
+    dom.window.eval(doc.querySelector('script')!.textContent!)
+    const card = doc.querySelector('details')!
+    assert.equal(doc.querySelectorAll('details').length,1)
+    assert.equal(card.dataset.state,'hold')
+    assert.equal(card.dataset.reason,'HOLD_DATA TRIAL')
+    assert.equal(card.dataset.twd,'14')
+    assert.equal(doc.querySelector('#total')!.textContent,'NT$14')
+    assert.match(card.textContent!,/HOLD_DATA/)
+    assert.equal(doc.querySelector('#stats')!.textContent,'待查核 1 筆　已試算 0 筆　略過 0 筆')
+    doc.querySelector<HTMLButtonElement>('[data-filter=ok]')!.click()
+    assert.equal(card.hidden,true)
+    doc.querySelector<HTMLButtonElement>('[data-filter=hold]')!.click()
+    assert.equal(card.hidden,false)
+    card.querySelector('summary')!.click()
+    assert.equal(card.open,true)
+  } finally { dom.window.close() }
+  const wrongTenant = { ...snapshot, tenant: 'other' }
+  const wrongTotal = structuredClone(snapshot)
+  wrongTotal.report.preview.totalTwd++
+  const duplicate = structuredClone(snapshot)
+  duplicate.report.preview.orders.push(duplicate.report.preview.orders[0])
+  const unsafe = structuredClone(snapshot)
+  unsafe.report.preview.orders[0].hqOrder = '<img src=x onerror=alert(1)>'
+  const wrongHistory = { ...snapshot, history: [{
+    tenant: 'other', hqOrder: 'A', asOf: cutoff, sourceUpdatedAt: cutoff,
+    rule: report.preview.orders[0].detail!.trial!.version, amount: 14,
+  }] }
+  for (const bad of [wrongTenant, wrongTotal, duplicate, unsafe, wrongHistory]) {
+    const refused = await readStaffPreview(grant,directory.tenant,cutoff,async () => bad,template)
+    assert.equal(refused.status,409)
+    assert.doesNotMatch(await refused.text(), /測試單|NT\$14|<img/)
+  }
+  const unavailable = await readStaffPreview(grant,directory.tenant,cutoff,async () => {
+    throw new Error('test-private-reader-error')
+  },template)
+  assert.equal(unavailable.status,503)
+  assert.doesNotMatch(await unavailable.text(), /test-private-reader-error/)
 })
