@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-15T17:27:17Z",
+  "generatedAt": "2026-12-15T18:24:00Z",
   "purpose": "FURMOSA Shopify Ajax Cart unpublished-theme release gate",
   "pullRequest": {
     "repository": "aa89976566/furmosa-DB",
@@ -10,7 +10,7 @@
     "baseBranch": "main",
     "baseSha": "d35e7dbb477c2f5d5e227bd27919dd00ee348d54",
     "merged": false,
-    "headShaBeforeInteractiveGate": "8a9686c0c425c014d9657c39fb904d8683aef297"
+    "headShaBeforeInteractiveGate": "260159fe1204628feda1c1c240323f1628baaba4"
   },
   "shopifyTheme": {
     "id": "gid://shopify/OnlineStoreTheme/203888034169",
@@ -49,7 +49,7 @@
     "fallbackMessage": "改用一般方式加入",
     "noRedirectOrScrollMutationInQuickAdd": true,
     "localeJsonValid": true,
-    "result": "static_pass_interactive_pending"
+    "result": "blocked_preview_serves_stale_asset"
   },
   "automatedEvidence": {
     "themeBehaviorTests": {
@@ -69,12 +69,13 @@
       "failed": 0
     },
     "githubActions": {
-      "runNumber": 1730,
+      "runNumber": 1737,
       "conclusion": "success",
-      "headSha": "1b5a057ebc46904b18e9a40319515cf4828a3f7e"
+      "headSha": "260159fe1204628feda1c1c240323f1628baaba4"
     },
     "vercelPreview": {
-      "state": "success"
+      "state": "READY",
+      "deploymentId": "dpl_AL5khurtWWZ8Es1tS8KhAthTJhJo"
     },
     "interactivePreview": {
       "result": "failed",
@@ -122,7 +123,27 @@
         "assets/fm-commerce.js"
       ],
       "published": false,
-      "interactiveRetest": "pending"
+      "interactiveRetest": "failed_cdn_stale"
+    },
+    "interactiveRetestVersion99ab": {
+      "result": "failed_cdn_stale",
+      "previewVersion": "99ab9d5cc78884771eb0f74bd3d79a00395ed0b5",
+      "previewBar": "匠寵｜四欄首頁新版預覽",
+      "product": "菜菜雞｜單支小禮包",
+      "cartItemCountBefore": 6,
+      "cartItemCountAfter": 7,
+      "productQuantityBefore": 2,
+      "productQuantityAfter": 3,
+      "urlBefore": "/?preview_version_id=99ab9d5cc78884771eb0f74bd3d79a00395ed0b5",
+      "urlAfter": "/cart",
+      "successMessageVisible": false,
+      "checkoutOpened": false,
+      "orderCreated": false,
+      "themeSourceHasDelegatedQuickAdd": true,
+      "servedAssetVersion": "54635974095449434561796354219",
+      "servedAssetHasDelegatedQuickAdd": false,
+      "themeConsoleErrorObserved": false,
+      "diagnosis": "Saved Theme preview served an older CDN asset than the committed theme source."
     }
   },
   "moneyRegressionGate": {
@@ -146,5 +167,5 @@
     "status": "SUCCESS",
     "pr769NotDeployed": true
   },
-  "nextGate": "Repeat desktop/mobile/LINE WebView interactive acceptance on saved Theme version 99ab9d5 before any publish; require no navigation, stable scroll, one POST, cart count/drawer update, and the success live region."
+  "nextGate": "Re-save assets/fm-commerce.js as a new Theme history version, verify the preview CDN asset itself contains the delegated form.fm-browse-quick handler, then repeat desktop click acceptance before mobile and LINE WebView."
 }
