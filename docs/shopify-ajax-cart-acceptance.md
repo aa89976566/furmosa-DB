@@ -126,6 +126,34 @@ Theme 不自行計算五包九折；折扣金額以 Shopify 與伺服器端規�
 - 自動行為測試：5/5 通過（成功不導頁、422 退路、網路不明退路、重複點擊鎖定、無 location/scroll 變更）。
 - 手機 390 px 未發布 Theme 渲染完成，首頁快速加購按鈕與版面正常；互動 Network 證據仍須在發布前預覽驗收。
 
+
+## 未發布 Theme 互動驗收阻擋（2026-12-15）
+
+測試頁：未發布 Theme 預覽首頁 `/`（預覽列顯示「匠寵｜四欄首頁新版預覽」）  
+測試商品：「菜菜雞｜單支小禮包」；操作前 `scrollY=1872`，只點擊一次，未進入結帳、未建立訂單。
+
+| 檢查項目 | 實測結果 | 判定 |
+| --- | --- | --- |
+| 保留首頁 | URL 由 `/` 變為 `/cart` | 未通過 |
+| 保留捲動位置 | `scrollY` 由 1872 歸零 | 未通過 |
+| 指定成功文案 | 未顯示「已加入，可繼續選購」 | 未通過 |
+| live region／抽屜 | 因整頁導向，未在原頁更新 | 未通過 |
+| 單次操作 | 商品只增加 1 件，沒有第二次送出跡象 | 通過 |
+| 原生表單 | POST `/cart/add` 可加入商品，但會整頁導向 | 僅退路可用 |
+
+實際 DOM 根因：`form.fm-browse-quick` 的 `action=/cart/add` 與 `method=post` 還在，但隱藏欄位 `name=id`、`name=quantity` 的值都是空字串；同一卡片的商品連結仍帶有有效 `?variant=65334426239353`。既有 Ajax 攔截器沒有有效 variant 可送，因此未攔截原生 submit。
+
+最小修補規格：
+
+1. Liquid 必須為單一可售規格卡輸出有效 variant ID 與 `quantity=1`，確保無 JavaScript 時原生退路也完整。
+2. Ajax 攔截器送出前若表單 ID 為空，只能從同一張 `.fm-browse-menu-card` 的 canonical 商品連結讀取純數字 `variant`；不得從商品文字、價格或其他卡片猜測。
+3. 找不到唯一有效 variant 時不得 `preventDefault`，保留原生導頁退路；多規格卡仍走「選擇規格」。
+4. 新增執行期回歸案例：空白 hidden input＋同卡有效 variant 連結必須只送出一次 Ajax；缺連結／非數字 variant 必須不攔截。
+5. 修補後重跑桌機、手機與 LINE WebView：URL、scrollY、購物車數量／抽屜、成功 live region、連點鎖定與無 JavaScript 退路。
+
+此結果推翻「未發布 Theme 首頁 Ajax Cart 已可發布」的判定；在以上修補與互動重驗通過前，Theme 發布閘門維持關閉。
+
+
 ## 發佈前必要證據
 
 - 未發布 Theme 預覽網址與 Theme ID。
