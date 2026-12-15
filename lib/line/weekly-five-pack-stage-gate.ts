@@ -8,6 +8,7 @@ export type FivePackStage='add'|'quantity'|'checkout'|'order';
 
 type ExpectedRule={id:string;revision:string};
 export type TrustedFivePackSnapshot={
+  stage:FivePackStage;
   lines:readonly CartLine[];
   rule:Rule|null;
   expected:ExpectedRule;
@@ -33,7 +34,7 @@ export async function recheckFivePackStage<T>(
   } catch {
     return {kind:'hold'};
   }
-  if (!snapshot) return {kind:'hold'};
+  if (!snapshot || snapshot.stage!==stage) return {kind:'hold'};
 
   return runFivePackCheckoutGate(
     snapshot.lines,
