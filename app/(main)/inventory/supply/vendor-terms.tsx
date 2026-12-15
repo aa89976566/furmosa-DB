@@ -4,13 +4,14 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { SupplyEditor } from '@/components/products/supply-editor';
 import { describePurchaseRule } from '@/lib/inventory/purchase-rule';
-import { needsReview, termGaps, termsInquiry } from '@/lib/inventory/vendor-terms';
+import { inquiryFields, needsReview, termGaps, termsInquiry } from '@/lib/inventory/vendor-terms';
 import type { OrderProduct } from './batch-composer';
 
 export function VendorTerms({ products }: { products: OrderProduct[] }) {
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [askMinimum, setAskMinimum] = useState(false);
   const [editing, setEditing] = useState('');
   const [saved, setSaved] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -18,7 +19,16 @@ export function VendorTerms({ products }: { products: OrderProduct[] }) {
   if (!items.length) return null;
   const pending = items.filter(needsReview);
   const visible = showAll ? items : pending;
-  const inquiry = termsInquiry(items, selected);
+  const inquiry = termsInquiry(items, selected, askMinimum);
+
+  function toggleMinimum(checked: boolean) {
+    setAskMinimum(checked);
+    setFeedback('');
+    if (!checked) {
+      const eligible = new Set(items.filter(p => inquiryFields(p, false).length).map(p => p.id));
+      setSelected(ids => ids.filter(id => eligible.has(id)));
+    }
+  }
 
   function choose(id: string, checked: boolean) {
     setFeedback('');
@@ -37,7 +47,7 @@ export function VendorTerms({ products }: { products: OrderProduct[] }) {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h3 className="text-base font-bold">進貨規格 · {pending.length} 項待核對</h3>
-        <p className="mt-1 text-muted-foreground">勾選品項詢問廠商，收到回覆後逐項設定。</p>
+        <p className="mt-1 text-muted-foreground">點「設定」即可自行訂定每項商品的最低叫貨量。需要詢問廠商時再勾選品項。</p>
       </div>
       <Button type="button" className="min-h-11" variant="outline" aria-expanded={open}
         onClick={() => { if (!open && !pending.length) setShowAll(true); setOpen(!open); }}>
@@ -47,18 +57,22 @@ export function VendorTerms({ products }: { products: OrderProduct[] }) {
     {saved && <p role="status" className="font-semibold text-emerald-800 dark:text-emerald-300">{saved}</p>}
     {open && <>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-        <p className="text-muted-foreground">進貨單位、最低叫貨量和每次加訂量分開核對。歷史數量不代表最低量。</p>
+        {pending.some(p => !p.rule?.minimum) && <label className="flex min-h-11 items-center gap-2 font-semibold">
+          <input type="checkbox" className="size-5 shrink-0 accent-black" aria-label="一併詢問最低叫貨量"
+            checked={askMinimum} onChange={event => toggleMinimum(event.target.checked)} />
+          一併詢問最低叫貨量
+        </label>}
         <button type="button" disabled={Boolean(editing)} className="min-h-10 font-semibold underline disabled:opacity-50"
           onClick={() => setShowAll(!showAll)}>{showAll ? '只看待核對' : '查看全部 ' + items.length + ' 項'}</button>
       </div>
       <ul className="divide-y border-y">{visible.map(p => {
-        const gaps = termGaps(p);
+        const gaps = termGaps(p, false);
         if (p.mode === 'unknown') gaps.unshift('供貨方式');
         const reference = p.reference;
         return <li key={p.id} className="space-y-2 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <label className="flex min-w-0 flex-1 basis-52 items-start gap-3">
-              {gaps.length > 0 && <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-black"
+              {inquiryFields(p, askMinimum).length > 0 && <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-black"
                 aria-label={'詢問' + p.name} checked={selected.includes(p.id)} onChange={event => choose(p.id, event.target.checked)} />}
               <span className="min-w-0 space-y-1">
                 <strong className="block">{p.name} <span className="text-xs font-normal text-muted-foreground">{p.sku}</span></strong>
@@ -67,6 +81,7 @@ export function VendorTerms({ products }: { products: OrderProduct[] }) {
                   歷史採購 · {reference.unit === 'g' ? '克' : '隻'}{reference.conflict && ' · 單位不同，請先確認換算'}
                 </span>}
                 {gaps.length > 0 && <span className="block text-amber-800 dark:text-amber-300">待補 {gaps.join('、')}</span>}
+                {!p.rule?.minimum && <span className="block text-muted-foreground">最低叫貨量可自行設定</span>}
                 {p.pending > 0 && <span className="block text-xs text-muted-foreground">待備貨 {p.pending} 筆</span>}
               </span>
             </label>
@@ -86,7 +101,7 @@ export function VendorTerms({ products }: { products: OrderProduct[] }) {
       {selected.length > 0 && <div className="space-y-2 rounded-xl bg-muted/50 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <strong>規格詢問 · 已選 {selected.length} 項</strong>
-          <button type="button" className="py-2 underline" onClick={() => { setSelected([]); setFeedback(''); }}>取消勾選</button>
+          <button type="button" className="py-2 underline" onClick={() => { setSelected([]); setAskMinimum(false); setFeedback(''); }}>取消勾選</button>
         </div>
         {inquiry.error ? <p role="alert" className="text-destructive">{inquiry.error}</p> : <>
           <textarea aria-label="規格詢問內容" className="w-full rounded-lg border bg-card p-3 text-base" readOnly

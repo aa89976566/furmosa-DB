@@ -17,7 +17,8 @@ const entry = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('order'), number: code, direct: z.boolean(), orderUrl: sheet, dispatchUrl: sheet,
     items: z.array(z.object({
-      productId: identifier, name: z.string(), unit: z.string(), quantity: count.positive(),
+      productId: identifier, name: z.string(), sku: z.string().optional(), sourceSku: z.string().nullish(),
+      unit: z.string(), quantity: count.positive(),
       rule: z.object({
         unit: z.string(), minimum: count.positive().nullable(), step: count.positive().nullable(),
         packGrams: count.positive().nullable(),
@@ -162,7 +163,7 @@ export async function saveVendorBatch(db: Pick<PrismaClient, '$transaction'>, ac
       const units = column('unit'), amounts = quantities('quantity'), versions = column('version');
       const products = await tx.product.findMany({
         where: { vendorId, id: { in: ids }, status: 'active', productCategory: 'STANDARD' },
-        select: { id: true, name: true, notes: true, sku: true, updatedAt: true },
+        select: { id: true, name: true, notes: true, sku: true, sourceSku: true, updatedAt: true },
       });
       const items = ids.map((productId, i) => {
         const product = products.find(p => p.id === productId);
@@ -175,7 +176,8 @@ export async function saveVendorBatch(db: Pick<PrismaClient, '$transaction'>, ac
         if (!rule || rule.unit !== units[i]) throw new VendorBatchError('請先核對商品進貨規格與單位');
         const problem = vendorQuantityIssue(rule, amounts[i]);
         if (problem) throw new VendorBatchError(product.name + ' ' + problem);
-        return { productId, name: product.name, unit: rule.unit, quantity: amounts[i], rule };
+        return { productId, name: product.name, sku: product.sku, sourceSku: product.sourceSku ?? null,
+          unit: rule.unit, quantity: amounts[i], rule };
       });
       const sheets = readVendorSheets(vendor.notes);
       value = { kind, items, number: reference('number'), direct: direct === '1',

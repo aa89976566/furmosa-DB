@@ -75,7 +75,7 @@ export function PurchaseFields({ initial, newProduct = false, reference }: { ini
       {reference && mode !== 'make' && <div className="space-y-1 rounded-xl bg-muted/50 p-3">
         <p className="font-semibold">{reference.date} 採購紀錄 · {reference.sourceSku} · 按{reference.unit === 'g' ? '克' : '隻'}進貨</p>
         {reference.conflict ? <p className="text-amber-800 dark:text-amber-300">採購與庫存或計價單位不同，請先向廠商確認換算。</p>
-          : <p className="text-muted-foreground">僅供核對單位。最低量及加訂量請依廠商回覆填寫。</p>}
+          : <p className="text-muted-foreground">僅帶入進貨單位，歷史採購數量不會套用為最低叫貨量。</p>}
         {!reference.conflict && !initial?.rule && !unit && <Button type="button" className="min-h-11" variant="outline"
           onClick={() => setUnit(reference.unit)}>帶入歷史進貨單位</Button>}
       </div>}
@@ -93,12 +93,20 @@ export function PurchaseFields({ initial, newProduct = false, reference }: { ini
         {unit && <>
           <label className="min-w-0 font-semibold">最低叫貨量（{measure}）
             <Input aria-label="最低叫貨量" name="purchaseMinimum" type="number" inputMode="numeric" min="1" max="2147483647" step="1"
-              className={control} value={minimum} onChange={e => setMinimum(e.target.value)} placeholder={unit === 'g' ? '例如 1000' : '依供應商規定'} />
+              className={control} value={minimum} onChange={e => setMinimum(e.target.value)} placeholder={unit === 'g' ? '例如 1000' : '選填'} />
+            <span className="mt-1 block font-normal text-muted-foreground">可依商品自行設定，也可留白。</span>
           </label>
-          <label className="min-w-0 font-semibold">每次加訂量（{measure}）
-            <Input aria-label="每次加訂量" name="purchaseStep" type="number" inputMode="numeric" min="1" max="2147483647" step="1"
-              className={control} value={step} onChange={e => setStep(e.target.value)} placeholder="不確定可留空" />
-          </label>
+          <div className="min-w-0">
+            <label className="font-semibold">每次加訂量（{measure}）
+              <Input aria-label="每次加訂量" name="purchaseStep" type="number" inputMode="numeric" min="1" max="2147483647" step="1"
+                className={control} value={step} onChange={e => setStep(e.target.value)} placeholder="不確定可留空" />
+            </label>
+            {(!step || step === '1') && <label className="flex min-h-11 items-center gap-2">
+              <input type="checkbox" aria-label={'每次加訂 1 ' + measure} className="size-5 shrink-0 accent-black"
+                checked={step === '1'} onChange={e => setStep(e.target.checked ? '1' : '')} />
+              無固定級距，每次可加訂 1 {measure}
+            </label>}
+          </div>
           {unit !== 'g' && <>
             <label className="min-w-0 font-semibold">換算單位
               <select aria-label="換算單位" name="purchaseContentUnit" className={control} value={inner}
@@ -120,7 +128,7 @@ export function PurchaseFields({ initial, newProduct = false, reference }: { ini
         </>}
       </div>
       {unit ? <p className="text-muted-foreground">{unit === 'g' ? '1 公斤請填 1000 克。若最低 1000 克、每次加訂 100 克，可訂 1000、1100、1200 克。' : '最低量和加訂量都按進貨單位填寫。若一箱有 12 瓶，換算單位選「瓶」，每箱數量填 12。'}</p>
-        : <p className="text-muted-foreground">{initial?.rule ? '儲存後會清除這項商品的進貨規格，叫貨管道不受影響。' : '可先記錄叫貨管道，確認最低量後再補進貨規格。'}</p>}
+        : <p className="text-muted-foreground">{initial?.rule ? '儲存後會清除這項商品的進貨規格，叫貨管道不受影響。' : '選擇進貨單位後，可自行設定最低叫貨量與每次加訂量。'}</p>}
       {typeof preview === 'string'
         ? <p role="alert" className="text-sm text-destructive">{preview}</p>
         : preview && <PurchaseTrial key={[mode, unit, inner, size].join('/')} rule={preview} direct={mode === 'direct'} />}

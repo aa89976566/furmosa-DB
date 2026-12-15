@@ -12,6 +12,9 @@ export type VendorBatch = {
   items: Array<{
     productId: string;
     name: string;
+    // Older batches have no SKU snapshot and can still be checked by their original names.
+    sku?: string;
+    sourceSku?: string | null;
     unit: string;
     quantity: number;
     rule?: PurchaseRule;
@@ -45,6 +48,12 @@ export function vendorQuantityIssue(rule: PurchaseRule, quantity: number): strin
 
 type Items = VendorBatch['items'];
 type DeliveryLines = VendorBatch['events'][number]['lines'];
+
+export function batchItemLabel(items: Items, item: Items[number]) {
+  const name = item.name.trim().normalize('NFC').toUpperCase();
+  if (!items.some(i => i !== item && i.name.trim().normalize('NFC').toUpperCase() === name)) return item.name;
+  return item.name + ' · ' + (item.sku || '第 ' + (items.indexOf(item) + 1) + ' 項，舊批無 SKU，請核對原單');
+}
 
 // Keep ordered cases/bags as-is, but record partial deliveries in bottles/grams.
 export function batchMeasure(item: Items[number]): { unit: string; quantity: number } {

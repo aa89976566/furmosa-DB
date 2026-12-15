@@ -485,12 +485,21 @@ test('vendor sheets, combined ordering and partial deliveries stay separate from
   await field('詢問隔離未設定進貨規格').check();
   const inquiry = field('規格詢問內容');
   await expect(inquiry).toHaveJSProperty('readOnly', true);
+  await expect(inquiry).not.toHaveValue(/最低|混品/);
+  await field('一併詢問最低叫貨量').check();
   for (const phrase of ['隔離未設定進貨規格', '最低叫貨量', '每次加訂量', '不下單']) {
     await expect(inquiry).toHaveValue(new RegExp(phrase));
   }
   await expect(inquiry).not.toHaveValue(/隔離肉乾|隔離潔牙水/);
+  await field('一併詢問最低叫貨量').uncheck();
+  await expect(inquiry).not.toHaveValue(/最低|混品/);
   await button('設定隔離未設定進貨規格').click();
   await field('進貨單位').selectOption('包');
+  await expect(field('最低叫貨量')).toHaveValue('');
+  await field('每次加訂 1 包').check();
+  await expect(field('每次加訂量')).toHaveValue('1');
+  await field('每次加訂 1 包').uncheck();
+  await expect(field('每次加訂量')).toHaveValue('');
   await field('最低叫貨量').fill('10');
   await field('每次加訂量').fill('2');
   await button('儲存設定').click();
@@ -508,12 +517,46 @@ test('vendor sheets, combined ordering and partial deliveries stay separate from
   const batchField = name => batch.getByLabel(name, { exact: true });
   const batchButton = name => batch.getByRole('button', { name, exact: true });
   await batchButton('登記寄出／實收').click();
+  await batchButton('貼上或讀取寄貨單').click();
+  const paste = batchField('寄貨單明細');
+  const apply = batchButton('帶入本次寄出');
+  await paste.fill('品名\t寄出數量\t單位\n隔離肉乾\t1\tkg\n隔離潔牙水\t3\t箱');
+  await expect(batch.getByRole('alert')).toContainText('第 3 列');
+  await expect(apply).toBeDisabled();
+  await expect(batchButton('儲存本次紀錄')).toBeDisabled();
+  await paste.fill('品名\t寄出數量\t單位\t寄貨單號\n隔離肉乾\t0.5\tkg\tCI-TRY-01');
+  await expect(batch).toContainText('仍待寄 500 克');
+  await apply.click();
+  await expect(batchField('單據編號')).toHaveValue('CI-TRY-01');
+  await expect(batchField(jerky.name + '本次寄出')).toHaveValue('500');
+  await expect(batchField(rinse.name + '本次寄出')).toHaveValue('0');
+  await expect(batchField(jerky.name + '本次實收')).toHaveValue('');
+  await batchButton('移除帶入的明細').click();
+  await expect(batchField('單據編號')).toHaveValue('');
+  await expect(batchField(jerky.name + '本次寄出')).toHaveValue('');
+  // Keep the manual entry path usable, and never replace manually entered counts.
   await batchField('單據編號').fill('CI-SHIP-01');
   await batchField('本次寄貨單連結').fill(sheet(33));
   await batchField(jerky.name + '本次寄出').fill('1000');
-  await batchField(jerky.name + '本次實收').fill('800');
   await batchField(rinse.name + '本次寄出').fill('24');
+  await expect(batchButton('貼上或讀取寄貨單')).toBeDisabled();
+  await batchField(jerky.name + '本次寄出').clear();
+  await batchField(rinse.name + '本次寄出').clear();
+  await batchButton('貼上或讀取寄貨單').click();
+  const csv = 'SKU,數量,單位,寄貨單號,實收,備註\n' + rinse.sku + ',2,箱,CI-SHIP-01,24,IGNORE-ME\n' + jerky.sku + ',1,公斤,CI-SHIP-01,1000,IGNORE-ME';
+  await batchField('選擇寄貨單檔案').setInputFiles({ name: 'slip.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await expect(batch).toContainText('2 箱 → 24 瓶');
+  await apply.click();
+  await expect(batchField(jerky.name + '本次寄出')).toHaveValue('1000');
+  await expect(batchField(rinse.name + '本次寄出')).toHaveValue('24');
+  await expect(batchField(rinse.name + '本次實收')).toHaveValue('');
+  await expect(batchField(jerky.name + '本次寄出')).toHaveJSProperty('readOnly', true);
+  await expect(db.statusAuditLog.count({ where: { entityType: 'hq_vendor_batch', entityId: vendor.id } })).toBe(1);
+  await batchField(jerky.name + '本次實收').fill('800');
+  await batchField(rinse.name + '本次實收').fill('25');
+  await expect(batch).toContainText('實收超過已寄出量 1 瓶');
   await batchField(rinse.name + '本次實收').fill('20');
+  await expect(batch).toContainText('仍有 4 瓶');
   await batchButton('儲存本次紀錄').click();
   await expect(batch).toContainText('未收 200 克');
   await expect(batch).toContainText('未收 4 瓶');
@@ -535,6 +578,7 @@ test('vendor sheets, combined ordering and partial deliveries stay separate from
   await batchButton('儲存本次紀錄').click();
   const journal = { entityType: 'hq_vendor_batch', entityId: vendor.id };
   await expect.poll(() => db.statusAuditLog.count({ where: journal })).toBe(3);
+  expect(await db.statusAuditLog.count({ where: { ...journal, metadataJson: { contains: 'IGNORE-ME' } } })).toBe(0);
   const second = await db.statusAuditLog.findFirstOrThrow({ where: { ...journal, metadataJson: { contains: 'CI-RECEIVE-02' } } });
   expect(second.newStatus).toBe('received');
   expect(JSON.parse(second.metadataJson).lines).toEqual(expect.arrayContaining([

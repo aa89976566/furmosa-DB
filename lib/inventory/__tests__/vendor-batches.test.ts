@@ -84,9 +84,11 @@ test('最低量與加訂量在進貨單位檢查，收貨換算成最小單位',
 test('批號與單號分開防重，按批保存原表、明細表、原品項、單位並追蹤短缺', async () => {
   const f = fixture();
   const data = order();
+  data.set('sku', '不可採用的瀏覽器值');
   data.set('customer', '私密資訊');
   data.set('cost', '私密成本');
   const batch = await f.order(data);
+  assert.deepEqual(batch.items.map(x => x.sku), ['A', 'B']);
   assert.equal(batch.orderUrl, sheet + '#gid=1');
   assert.equal(batch.dispatchUrl, sheet + '#gid=2');
   assert.doesNotMatch(f.rows[0].metadataJson, /私密|內部資料/);
@@ -116,6 +118,21 @@ test('批號與單號分開防重，按批保存原表、明細表、原品項�
   f.rows.shift();
   f.rows[0].metadataJson = 'broken';
   await assert.rejects(f.load(), /紀錄不完整/);
+});
+
+test('新版批次保存當時的商品編號，舊版無編號仍可續收', async () => {
+  const f = fixture();
+  Object.assign(f.products[0], { sourceSku: 'FD-11' });
+  const batch = await f.order(order());
+  f.products[0].sku = 'A2';
+  assert.equal((await f.load())[0].items[0].sourceSku, 'FD-11');
+  assert.equal((await f.load())[0].items[0].sku, 'A');
+  const previous = JSON.parse(f.rows[0].metadataJson);
+  for (const item of previous.items) { delete item.sku; delete item.sourceSku; }
+  f.rows[0].metadataJson = JSON.stringify(previous);
+  const saved = await f.record(record(batch, 'S-1', ['1',''], ['1','']));
+  assert.equal(saved.items[0].sku, undefined);
+  assert.equal(saved.items[0].received, 1);
 });
 
 test('不接受錯廠、停用商品、舊版本、變更單位、跨寄送方式或變造單據', async () => {

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { canRegister, type VendorSummary } from '@/lib/inventory/vendor-order-guide';
 import type { VendorSheets } from '@/lib/inventory/vendor-sheets';
-import { batchMeasure, type VendorBatch } from '@/lib/inventory/vendor-batches';
+import { batchItemLabel, batchMeasure, type VendorBatch } from '@/lib/inventory/vendor-batches';
 import { BatchComposer, type OrderProduct } from './batch-composer';
 import { VendorTerms } from './vendor-terms';
 import { DeliveryForm } from './delivery-form';
@@ -93,8 +93,8 @@ function complete(batch: VendorBatch) {
   return batch.items.every(i => (batch.direct ? i.shipped : i.received) === batchMeasure(i).quantity);
 }
 
-function BatchCard({ batch, editable, onSaved, prefill }: {
-  batch: VendorBatch; editable: boolean; onSaved: (batch: VendorBatch) => void; prefill?: string;
+function BatchCard({ batch, vendor, editable, onSaved, prefill }: {
+  batch: VendorBatch; vendor: Vendor; editable: boolean; onSaved: (batch: VendorBatch) => void; prefill?: string;
 }) {
   const [editing, setEditing] = useState(false);
   const done = complete(batch);
@@ -119,7 +119,7 @@ function BatchCard({ batch, editable, onSaved, prefill }: {
       const { quantity, unit } = batchMeasure(item);
       const left = quantity - (batch.direct ? item.shipped : item.received);
       return <li key={item.productId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 tabular-nums">
-        <div><h4 className="font-bold">{item.name}</h4>
+        <div><h4 className="font-bold">{batchItemLabel(batch.items, item)}</h4>
           <p className="text-muted-foreground">叫貨 {amount(item.quantity, item.unit)}{unit !== item.unit && '（共 ' + amount(quantity, unit) + '）'}</p>
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -141,14 +141,14 @@ function BatchCard({ batch, editable, onSaved, prefill }: {
             const item = batch.items.find(i => i.productId === line.productId);
             if (!item || !(line.shipped || line.received)) return null;
             const { unit } = batchMeasure(item);
-            return <p key={line.productId} className="mt-1">{item.name}
+            return <p key={line.productId} className="mt-1">{batchItemLabel(batch.items, item)}
               {line.shipped > 0 && ' · 寄出 ' + amount(line.shipped, unit)}
               {line.received > 0 && ' · 實收 ' + amount(line.received, unit)}</p>;
           })}
         </li>)}</ul>
     </details>}
     {editing && editable && !done
-      ? <DeliveryForm key={batch.id} batch={batch} onSaved={saved => { setEditing(false); onSaved(saved); }} onCancel={() => setEditing(false)} />
+      ? <DeliveryForm key={batch.id} batch={batch} vendor={vendor} onSaved={saved => { setEditing(false); onSaved(saved); }} onCancel={() => setEditing(false)} />
       : <div className="flex flex-wrap items-center gap-3">
         {!done && editable && <Button type="button" className="min-h-11" onClick={() => setEditing(true)}>{batch.direct ? '登記直寄' : '登記寄出／實收'}</Button>}
         {editable && !batch.direct && prefill === '' && <a className="py-2 font-semibold underline" href={'/inventory/purchase-orders/new?vendor=' + encodeURIComponent(batch.vendorId) + '&batch=' + encodeURIComponent(batch.id)}>帶入或查看採購單</a>}
@@ -208,7 +208,7 @@ export function VendorDesk({ vendor, products, initial, editable, prefill }: {
     </div>
     <p className="text-sm text-muted-foreground">寄出與實收只供核對。入庫請另在採購單確認，廠商直寄請回訂單備貨更新進度。</p>
     {!editable && <p className="text-sm text-muted-foreground">目前為檢視模式，請由倉管或管理員登記。</p>}
-    {shown.map(b => <BatchCard key={b.id} batch={b} editable={editable} onSaved={saved} prefill={prefill[b.id]} />)}
+    {shown.map(b => <BatchCard key={b.id} batch={b} vendor={vendor} editable={editable} onSaved={saved} prefill={prefill[b.id]} />)}
     {!shown.length && <p className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">{key ? '沒有符合的批次。' : '還沒有叫貨紀錄。'}</p>}
   </div>;
 }
