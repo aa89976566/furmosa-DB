@@ -77,3 +77,11 @@ node_modules/.bin/tsc --noEmit --strict --module esnext --moduleResolution bundl
 
 - [Shopify 事件順序](https://shopify.dev/docs/apps/build/webhooks) 與 [LINE 重送](https://developers.line.biz/en/docs/messaging-api/receiving-messages/) 支持測試亂序和重送。平台事件 ID 不能代替跨通路訂單對照或交付證據。未接收實際事件。
 - [Anthropic 提問方式](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices) 與 [評測案例](https://platform.claude.com/docs/en/test-and-evaluate/develop-tests) 僅用於組織反例及驗收。原對話需登入，未核對最新問答、未送出新問題，無本輪 Claude 意見。待問內容與核對流程見 PR 交接。
+
+## 隔離 HQ 唯讀 HTTP 驗收（第 22 輪）
+
+從 repo 根目錄執行 `TZ=Asia/Taipei node --test lib/__tests__/partners-store.test.ts`（Node 24、依 lock 安裝既有 PGlite 0.3.14 與 jsdom 26.1.0）。測試建立並關閉臨時 PGlite 資料庫，重啟後開啟僅綁定 127.0.0.1 的隨機埠。伺服器預置合成授權、每次請求查核期限及租戶，拒絕客戶端指定角色、跨來源 Host、重複 Authorization、非指定 GET 或查詢參數；臨時憑證不寫檔、不放網址、不輸出。
+
+有權員工可經 HTTP 取得既有對帳 HTML，請求時讀取測試庫的兩批三筆來源證據及歷史，確認 28 → 26，並以 JSDOM 驗證頁面互動。若實際測試庫插入同版但漏一通路的額外批次，停止顯示，即使金額仍 26。這個檢查使用已知合成事件集合，並非通用正式批次完整性政策；未解的跨批次新 ID 寫入政策仍待審。測試結束關閉 HTTP 並移除臨時庫。
+
+這是本地可執行驗收入口（無常駐服務或公開網址），不是 HQ 真實登入、Shopify 測試商店或正式 API。

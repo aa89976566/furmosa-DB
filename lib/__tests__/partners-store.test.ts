@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { readStaffPreview, type StaffEstimateHistory } from '../partners/staff-reconciliation.ts'
+import { request as httpRequest } from 'node:http'
+import { type StaffEstimateHistory } from '../partners/staff-reconciliation.ts'
+import { startSyntheticStaffPreview } from '../partners/staff-preview-http.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -261,18 +263,122 @@ test('isolated store binds verified member and revision, retains HQ refund histo
     const report = rehearseCheckout({tenant,catalog},signer.verify,[web,refund,chat].map(delivery),cutoff + day)
     const template = readFileSync('docs/partners/FURMOSA-Reconciliation.html','utf8')
     const grant = { tenant, subject: 'staff-demo', scope: 'partners:staff-preview', expiresAt: cutoff + day + 1 }
-    const page = await readStaffPreview(grant,tenant,cutoff + day,async authorizedTenant => {
-      const rows = await db.query<Omit<StaffEstimateHistory,'asOf'|'sourceUpdatedAt'> & {
-        asOf: string; sourceUpdatedAt: string
-      }>(`select tenant,hq as "hqOrder",as_of::text as "asOf",
+    let reads = 0
+    let now = cutoff + day
+    const expectedBatch = expectedProofs([web,chat,refund])
+    const load = async (authorizedTenant: string) => {
+      reads++
+      assert.equal(authorizedTenant,tenant)
+      // Read the complete synthetic evidence inside one snapshot. The
+      // request cannot supply a batch ID, a tenant or an amount.
+      return db.transaction(async tx => {
+        await tx.exec("set transaction isolation level repeatable read read only")
+        assert.deepEqual((await tx.query("select id from sandbox_guard")).rows,
+          [{id:'partners-synthetic-1'}])
+        const saved = await tx.query(`select batch_id,as_of::text,rule,proofs
+          from estimate_batch where tenant=$1 and hq=$2 order by as_of`,[authorizedTenant,hq])
+        const rule = report.preview.orders[0].detail!.trial!.version
+        assert.deepEqual(saved.rows,[
+          {batch_id:'batch-'+cutoff,as_of:String(cutoff),rule,proofs:expectedProofs([web,chat])},
+          {batch_id:'batch-'+(cutoff+day),as_of:String(cutoff+day),rule,proofs:expectedBatch},
+        ])
+        const stored = await tx.query<{proof:string}>(`select jsonb_build_array(source,shop,event_id,
+          source_at,digest)::text as proof from checkout_proof where tenant=$1 and hq=$2`,
+          [authorizedTenant,hq])
+        assert.deepEqual(stored.rows.map(r=> JSON.stringify(JSON.parse(r.proof))).sort(),
+          expectedProofs([web,chat,refund]))
+        const rows = await tx.query<Omit<StaffEstimateHistory,'asOf'|'sourceUpdatedAt'> & {
+          asOf: string; sourceUpdatedAt: string
+        }>(`select tenant,hq as "hqOrder",as_of::text as "asOf",
          source_at::text as "sourceUpdatedAt",rule,amount from estimate where tenant=$1 and hq=$2
          order by as_of`,[authorizedTenant,hq])
-      return { tenant: authorizedTenant,report,history: rows.rows.map(h => ({
-        ...h, asOf: Number(h.asOf), sourceUpdatedAt: Number(h.sourceUpdatedAt),
-      })) }
-    },template)
-    assert.equal(page.status,200)
-    const html = await page.text()
+        assert.equal(rows.rows.length,2)
+        return { tenant: authorizedTenant,report,history: rows.rows.map(h => ({
+          ...h, asOf: Number(h.asOf), sourceUpdatedAt: Number(h.sourceUpdatedAt),
+        })) }
+      })
+    }
+    const server = await startSyntheticStaffPreview({
+      tenant, now: () => now, load, template,
+      // Credentials are generated in memory, never accepted from query, body,
+      // or role/tenant headers. The four grants have synthetic identities.
+      grants: [grant,{...grant,scope:'partners:read-own'},
+        {...grant,tenant:'other'},{...grant,expiresAt:now}],
+    })
+    let html: string
+    try {
+      const [staff,memberAuth,foreign,expired] = server.credentials
+      const request = (authorization?: string, init?: RequestInit, suffix = '') =>
+        fetch(server.url+suffix,{...init,headers:{...(authorization ? {Authorization:authorization}:{}),
+          ...init?.headers}})
+      for (const [auth,init,suffix,status] of [
+        [undefined,undefined,'',403],
+        [memberAuth,undefined,'',403],
+        [foreign,undefined,'',403],
+        [expired,undefined,'',403],
+        [undefined,{headers:{'X-Role':'staff','X-Tenant':tenant}},'',403],
+        [staff,undefined,'?tenant=other',404],
+        [staff,{method:'POST',body:'{}'},'',405],
+        [staff,{headers:{Origin:'https://other.invalid'}},'',403],
+        [staff,{headers:{'X-Tenant':'other'}},'?asOf=0',404],
+      ] as const) {
+        const denied = await request(auth,init,suffix)
+        assert.equal(denied.status,status)
+        assert.equal(denied.headers.get('cache-control'),'no-store')
+        assert.doesNotMatch(await denied.text(),/測試單|NT\$26|buyer-private|sig=/)
+      }
+      // Fetch normalizes Host; use a raw HTTP header test for rebinding and
+      // duplicate authorization (the server must reject both).
+      const raw = (headers: string[]) => new Promise<{status: number; body: string}>((resolve,reject) => {
+        const req = httpRequest(server.url,{headers},res => {
+          let body = ''
+          res.setEncoding('utf8')
+          res.on('data', chunk => body += chunk)
+          res.on('end',()=>resolve({status:res.statusCode!,body}))
+          res.on('error',reject)
+        })
+        req.on('error',reject)
+        req.end()
+      })
+      const host = new URL(server.url).host
+      for (const headers of [
+        ['Host','other.invalid','Authorization',staff],
+        ['Host',host,'Authorization',staff,'Authorization',memberAuth],
+        ['Host',host,'Authorization','Bearer invalid-synthetic-credential'],
+      ]) {
+        const rejected = await raw(headers)
+        assert.equal(rejected.status,403)
+        assert.doesNotMatch(rejected.body,/測試單|NT\$26/)
+      }
+      assert.equal(reads,0)
+      const page = await request(staff)
+      assert.equal(page.status,200)
+      assert.equal(page.headers.get('cache-control'),'no-store')
+      assert.match(page.headers.get('content-security-policy')!,/frame-ancestors 'none'/)
+      assert.equal(reads,1)
+      html = await page.text()
+      assert.equal(server.credentials.some(credential => html.includes(credential)),false)
+      const repeated = await request(staff)
+      assert.equal(repeated.status,200)
+      assert.equal(await repeated.text(),html)
+      assert.equal(reads,2)
+      // Corrupt only the disposable test fixture by inserting an additional
+      // batch ID at the same version with incomplete channel coverage.
+      // This is not a supported write route; the read must reject even if the
+      // estimate amount and FK are unchanged.
+      const rule = report.preview.orders[0].detail!.trial!.version
+      await db.query('insert into estimate_batch values ($1,$2,$3,$4,$5,$6::jsonb)',
+        [tenant,'unexpected-batch',hq,cutoff+day,rule,JSON.stringify(expectedProofs([web,refund]))])
+      const missing = await request(staff)
+      assert.equal(missing.status,503)
+      assert.doesNotMatch(await missing.text(),/NT\$26|batch-|synthetic-|digest/)
+      assert.deepEqual((await db.query('select amount from estimate order by as_of')).rows,
+        [{amount:28},{amount:26}])
+      now = grant.expiresAt
+      assert.equal((await request(staff)).status,403)
+      assert.equal(reads,3)
+    } finally { await server.close() }
+    await assert.rejects(fetch(server.url))
     assert.doesNotMatch(html, /buyer-private|DEMO26|sig=|member-0|https?:/)
     const { JSDOM } = createRequire(import.meta.url)('jsdom')
     const dom = new JSDOM(html, {runScripts:'outside-only'})
