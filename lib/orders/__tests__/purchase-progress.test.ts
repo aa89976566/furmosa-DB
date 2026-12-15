@@ -275,3 +275,19 @@ it('counts ordered packs separately from grams or pieces inside each variant', (
   assert.match(ask('g', 2, 1, 50), /規格：50 g\n數量：2 份/);
   assert.match(ask('支', 1, 5, null), /規格：5支\n數量：1 份/);
 });
+
+it('廠商訂貨表能補足叫貨管道，僅有寄貨明細不能當作訂貨表', () => {
+  const url = 'https://docs.google.com/spreadsheets/d/demoVendor/edit';
+  const vendorSheet = (notes: string, status = 'active') => purchaseInfo({
+    ...product, notes: null, vendor: { id: 'v1', name: '測試廠商', notes, status },
+  }, 'A');
+  const notes = '[HQ訂貨表] ' + url + '#gid=1\n[HQ寄貨明細表] ' + url + '#gid=2';
+  const info = vendorSheet(notes);
+  assert.equal(info.vendorId, 'v1');
+  assert.equal(info.url, null);
+  assert.equal(info.missingSource, false);
+  assert.deepEqual(info.sheets, { order: url + '#gid=1', dispatch: url + '#gid=2' });
+  assert.equal(vendorSheet('[HQ寄貨明細表] ' + url).missingSource, true);
+  assert.equal(vendorSheet(notes, 'inactive').vendorId, undefined);
+  assert.deepEqual(vendorSheet(notes, 'inactive').sheets, { order: null, dispatch: null });
+});

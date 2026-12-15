@@ -77,7 +77,7 @@ export async function PurchaseWork({ orderIds, productId, today = false, standal
       select: {
         id: true, productId: true, productName: true, variantKey: true, quantity: true,
         shipment: { select: { order: { select: { id: true, externalOrderName: true, orderNumber: true } } } },
-        product: { select: { sku: true, notes: true, vendor: { select: { name: true, notes: true, status: true } },
+        product: { select: { sku: true, notes: true, vendor: { select: { id: true, name: true, notes: true, status: true } },
           priceTiers: { select: { id: true, cost: admin, status: true, variantName: true,
             shopifySku: true, unitQty: true, unit: true, weightGrams: true } } } },
       },
@@ -128,11 +128,14 @@ export async function PurchaseWork({ orderIds, productId, today = false, standal
           {hint && <p className="whitespace-pre-line text-muted-foreground">備貨提醒　{hint}</p>}
           <div className="flex flex-wrap items-center gap-3">
             {info.url && <a href={info.url} target="_blank" rel="noopener noreferrer" className="underline">{info.byLine ? '商品參考頁' : '商品訂購連結'} ↗</a>}
+            {mode !== 'make' && info.sheets.order && <a className="underline" href={info.sheets.order} target="_blank" rel="noopener noreferrer">訂貨表 ↗</a>}
+            {mode !== 'make' && info.sheets.dispatch && <a className="underline" href={info.sheets.dispatch} target="_blank" rel="noopener noreferrer">寄貨明細 ↗</a>}
+            {mode !== 'make' && info.vendorId && <a className="font-semibold underline" href={'/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(info.vendorId)}>合併叫貨</a>}
             {needsUrl && <strong className="text-amber-800">缺商品直連</strong>}
             {info.contact && <a className="underline" href={info.contact} target="_blank" rel="noopener noreferrer">
               {info.isLine ? 'LINE 聯絡廠商' : '供應商連結'} ↗
             </a>}
-            {mode === 'direct' && !info.contact && !info.url && !info.byLine && <span>廠商聯絡方式待補</span>}
+            {mode === 'direct' && !info.sheets.order && !info.contact && !info.url && !info.byLine && <span>廠商聯絡方式待補</span>}
             {/* Progress saves revalidate this same route. A document navigation cannot be cancelled by its pending RSC refresh. */}
             <a className="font-semibold underline" href={'/inventory/supply?product=' + encodeURIComponent(item.productId)}>查訂貨方式</a>
             {admin && <Link className="underline" href={'/products/' + item.productId}>{needsUrl ? '補貨源' : '核對商品'}</Link>}

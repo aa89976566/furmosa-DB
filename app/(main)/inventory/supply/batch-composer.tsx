@@ -84,7 +84,10 @@ export function BatchComposer({ vendorId, products, onSaved, onCancel, outstandi
     } catch { setError('無法確認儲存結果，請重新整理核對，勿重複送出。'); }
     finally { submitting.current = false; setBusy(false); }
   }
-  return <form onSubmit={submit} aria-label="新增叫貨" className="min-w-0 rounded-2xl border bg-card p-4 text-sm sm:p-5 [overflow-wrap:anywhere]">
+  return <form onSubmit={submit} onKeyDown={event => {
+    // Enter in search or quantity fields must not register an order.
+    if (event.key === 'Enter' && event.target instanceof HTMLInputElement && !event.nativeEvent.isComposing) event.preventDefault();
+  }} aria-label="新增叫貨" className="min-w-0 rounded-2xl border bg-card p-4 text-sm sm:p-5 [overflow-wrap:anywhere]">
     <fieldset disabled={busy} className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-bold">新增叫貨</h3>

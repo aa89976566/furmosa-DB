@@ -231,6 +231,10 @@ export async function deleteVendor(formData: FormData) {
     throw new Error(`此廠商仍綁定 ${productCount} 個商品，請先移除後再刪除`);
   }
 
+  const history = await prisma.statusAuditLog.findFirst({
+    where: { entityType: 'hq_vendor_batch', entityId: id }, select: { id: true },
+  });
+  if (history) throw new Error('此廠商已有叫貨紀錄，請改為停用以保留歷史單據。');
   await prisma.vendor.delete({ where: { id } });
   revalidatePath('/vendors');
   redirect('/vendors');

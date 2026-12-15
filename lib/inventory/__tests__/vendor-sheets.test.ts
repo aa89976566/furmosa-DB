@@ -68,6 +68,11 @@ test('儲存以資料庫角色及廠商版本為準，衝突時拒絕寫入', as
   let conflict = false;
   const prisma = {
     user: { findUnique: async () => ({ role }) },
+    product: { count: async () => 0 },
+    statusAuditLog: { findFirst: async ({ where }: { where: unknown }) => {
+      assert.deepEqual(where, { entityType: 'hq_vendor_batch', entityId: 'vendor-one' });
+      return { id: 'existing' };
+    } },
     vendor: {
       findUnique: async () => ({ updatedAt, notes: '[HQ訂貨表] ' + order }),
       updateMany: async ({ where, data }: { where: unknown; data: { notes: string } }) => {
@@ -87,7 +92,7 @@ test('儲存以資料庫角色及廠商版本為準，衝突時拒絕寫入', as
     return load.call(Module, request, ...rest);
   };
   try {
-    const { updateVendor, createVendor } = require('../../../app/(main)/vendors/actions');
+    const { updateVendor, createVendor, deleteVendor } = require('../../../app/(main)/vendors/actions');
     const data = form({ name: '測試廠商', id: 'vendor-one', vendorVersion: updatedAt.toISOString(), orderSheetUrl: order, dispatchSheetUrl: dispatch });
     await assert.rejects(() => createVendor(data), /倉管/);
     await assert.rejects(() => updateVendor(data), /倉管/);
@@ -103,6 +108,7 @@ test('儲存以資料庫角色及廠商版本為準，衝突時拒絕寫入', as
     role = 'admin';
     await updateVendor(data);
     assert.equal(writes, 2);
+    await assert.rejects(() => deleteVendor(data), /保留歷史單據/);
   } finally {
     internal._load = load;
   }

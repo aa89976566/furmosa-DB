@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readVendorSheets } from '../inventory/vendor-sheets';
 import { supplyLinks, type SupplyMode } from '../inventory/supply';
 import { describePurchaseRule, readPurchaseRule } from '../inventory/purchase-rule';
 
@@ -48,22 +49,24 @@ export function lineKey(item: { id: string; productId: string; variantKey: strin
 }
 
 export function purchaseInfo(product: {
-  notes: string | null; vendor: { name: string; notes: string | null; status: string } | null;
+  notes: string | null; vendor: { id?: string; name: string; notes: string | null; status: string } | null;
   priceTiers: { id: string; cost?: number | null; status: string; variantName: string | null;
     unitQty: number; unit: string; weightGrams: number | null; shopifySku: string | null }[];
 }, variantKey: string | null) {
   const vendor = product.vendor?.status === 'active' ? product.vendor : null;
+  const sheets = readVendorSheets(vendor?.notes);
   const links = supplyLinks(product.notes, vendor?.notes, vendor?.name);
   const tier = product.priceTiers.find(t => t.id === variantKey && t.status === 'active');
   const rule = readPurchaseRule(product.notes);
   return {
+    vendorId: vendor?.id, sheets,
     vendor: vendor?.name || '供應商待確認',
     purchaseSpec: rule ? describePurchaseRule(rule) : null,
     invalidRule: !rule && /^[ \t]*\[HQ進貨\]/m.test(product.notes ?? ''),
     url: links.direct,
     contact: links.contact === links.direct ? null : links.contact,
     isLine: links.contactIsLine || (!links.contact && links.byLine),
-    missingSource: !links.direct && !links.lineReady,
+    missingSource: !links.direct && !links.lineReady && !sheets.order,
     byLine: links.byLine,
     lineReady: links.lineReady,
     cost: tier?.cost && tier.cost > 0 ? tier.cost : null,

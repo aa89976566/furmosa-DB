@@ -11,6 +11,7 @@ type Row = {
   image: string | null;
   version: string;
   vendor?: string;
+  hasOrderSheet: boolean;
   links: ReturnType<typeof supplyLinks>;
   mode: SupplyMode | null;
   simple: boolean;
@@ -34,8 +35,8 @@ export function HealthList({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const filters: Record<string, (r: Row) => boolean> = {
-    缺貨源: (r) => r.mode !== 'make' && r.links.missing,
-    缺商品直連: (r) => r.mode === 'order' && !r.links.byLine && !r.links.direct,
+    缺貨源: (r) => r.mode !== 'make' && !r.hasOrderSheet && r.links.missing,
+    缺商品直連: (r) => r.mode === 'order' && !r.hasOrderSheet && !r.links.byLine && !r.links.direct,
     缺成本: (r) => r.tiers.some((t) => !t.cost),
     缺供應商: (r) => r.mode !== 'make' && !r.vendor,
     全部: () => true,
@@ -116,7 +117,7 @@ export function HealthList({
                 <small className="block font-normal">{r.code}</small>
               </span>
               <span className="text-xs">
-                {margin ? r.tiers.length + ' 規格' : r.mode === 'make' ? '接單製作' : r.links.byLine ? r.links.lineReady ? 'LINE 叫貨' : 'LINE 對象待補' : r.links.direct ? '有商品連結' : r.links.contact ? '有聯絡方式' : '缺連結'}
+                {margin ? r.tiers.length + ' 規格' : r.mode === 'make' ? '接單製作' : r.hasOrderSheet ? '有訂貨表' : r.links.byLine ? r.links.lineReady ? 'LINE 叫貨' : 'LINE 對象待補' : r.links.direct ? '有商品連結' : r.links.contact ? '有聯絡方式' : '缺連結'}
               </span>
             </button>
           ))}
@@ -134,6 +135,7 @@ export function HealthList({
             {row.mode && editable && <Link className="ml-4 inline-block underline" prefetch={false} href={'/inventory/supply?product=' + encodeURIComponent(row.id)}>
               供貨方式 · {modeLabel[row.mode]}
             </Link>}
+            {row.mode !== 'make' && row.hasOrderSheet && <p className="text-sm font-semibold">廠商已設定訂貨表，可從「備貨與貨源」開啟。</p>}
             {row.mode !== 'make' && row.links.byLine && <p className="text-sm font-semibold">
               {row.links.lineReady ? 'LINE 叫貨' + (row.vendor ? ' · ' + row.vendor : '') : 'LINE 叫貨對象待補'}
             </p>}

@@ -1,6 +1,7 @@
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { redirect } from 'next/navigation';
+import { readVendorSheets } from '@/lib/inventory/vendor-sheets';
 import { supplyLinks, supplyMode } from '@/lib/inventory/supply';
 import { OperationTabs } from '@/components/layout/operation-tabs';
 import { HealthList } from './workspace';
@@ -46,6 +47,7 @@ export default async function HealthPage({
     version: p.updatedAt.toISOString(),
     vendor: p.vendor?.status === 'active' ? p.vendor.name : undefined,
     mode: p.productCategory === 'STANDARD' ? supplyMode(p.sku, p.notes) : null,
+    hasOrderSheet: p.vendor?.status === 'active' && Boolean(readVendorSheets(p.vendor.notes).order),
     links: supplyLinks(p.notes, p.vendor?.status === 'active' ? p.vendor.notes : null, p.vendor?.status === 'active' ? p.vendor.name : null),
     simple: p.productCategory === 'STANDARD' && !p.priceTiers.length,
     tiers: p.priceTiers.length
