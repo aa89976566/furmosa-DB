@@ -12,7 +12,7 @@
 
 - 正式首頁可見本週優惠與快速加購「＋」按鈕。
 - GitHub Theme `main` 落後正式商店；開放 PR #6 也明確禁止整份覆蓋遠端整合主版。
-- Shopify Admin 連線目前要求重新驗證，因此本契約先提交到既有 PR，不修改或發布正式佈景主題。
+- Shopify Admin 已連線；正式 MAIN Theme `203888034169` 已保存未發布版本，只有獲得明確批准後才可發布。
 - 不改 Shopify 折扣、訂單、付款、會員與正式資料。
 - 正式發佈前必須先從目前未發布的遠端整合主版取回最新檔案，逐檔套用並建立獨立 Theme PR。
 
@@ -111,6 +111,20 @@ Theme 不自行計算五包九折；折扣金額以 Shopify 與伺服器端規�
 | 指定成功文案 | 沒有「已加入，可繼續選購」 | 未通過 |
 
 正式首頁的「加入成功」不能視為 Ajax Cart 驗收通過；目前事件仍採整頁導向。最小修正應先攔截首頁單一規格快速加購，改送 root-aware `cart/add.js`，沿用現有抽屜與 cart icon section，成功後不改 `location` 或 `scrollY`；多規格連結與 JavaScript 失敗時保留現有原生導頁退路。
+
+## 未發布 Theme 實作（2026-12-15）
+
+- Theme：`匠寵｜四欄首頁新版預覽`，ID `203888034169`（目前 MAIN）。
+- Shopify Theme 歷史版本：`7c23354534c90ed861e93ee2aff5694924c98778`。
+- 狀態：4 個檔案皆為 `awaitingPublish`，沒有呼叫 publish，正式顧客頁面未改變。
+- 檔案：`assets/fm-commerce.js`、`snippets/fm-commerce-shell.liquid`、`locales/zh-TW.json`、`locales/en.default.json`。
+- 首頁單一規格快速加購攔截原生 submit，使用既有 root-aware `cart/add.js`、`cart.js`、CartAddEvent、抽屜與 icon 更新。
+- 成功訊息統一為「已加入，可繼續選購」；新增元件級 `aria-live="polite"` 與 `aria-atomic="true"`。
+- 加購進行中鎖定；已知 4xx 與網路結果不明皆不自動重送，下一次明確點擊才使用保留的原生表單。
+- JavaScript 未載入時，原本的 `action={{ routes.cart_add_url }}` 與 POST 表單仍可直接工作。
+- Shopify Liquid 驗證：2/2 檔通過；Node 語法檢查通過。
+- 自動行為測試：5/5 通過（成功不導頁、422 退路、網路不明退路、重複點擊鎖定、無 location/scroll 變更）。
+- 手機 390 px 未發布 Theme 渲染完成，首頁快速加購按鈕與版面正常；互動 Network 證據仍須在發布前預覽驗收。
 
 ## 發佈前必要證據
 
