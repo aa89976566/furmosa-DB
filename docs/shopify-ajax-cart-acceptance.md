@@ -234,3 +234,21 @@ LINE 原生購物車與五包九折在 furmosa-DB PR #769，CI 已通過但尚�
 - 因 stale asset 在點擊前即可證明，本輪沒有加入商品、沒有開啟結帳、沒有建立訂單。
 - 判定：問題已縮小為保存歷史版本預覽沒有套用 `layout/theme.liquid` 與新資產檔名，而不是 Ajax Cart 程式邏輯本身。
 - 發布閘門維持關閉。下一個最小任務是建立獨立的未發布 Theme 副本，逐檔套用相同兩項修改；先證明該副本載入 `fm-commerce-ajax-v2.js`，再做一次桌機加購。
+
+
+## MAIN Theme 保存版本預覽路徑修正（2026-12-15 21:22 UTC）
+
+- 重新核對 Shopify Theme 清單：`203888034169` 仍為 MAIN；另有 `204760449401`「首頁團購區修補預覽 1215」屬其他工作，不得借用或覆蓋。
+- MAIN Theme 已保存來源仍正確引用 `fm-commerce-ajax-v2.js`，兩份 Ajax 資產 SHA-256 均為 `e839eb3f…d7b0be7`，且 pending edits 為空。
+- Shopify 官方 Theme screenshot 可渲染 MAIN Theme，但此連線沒有產生可供瀏覽器互動的 preview URL；它只能作視覺唯讀核對，不能證明 Ajax click／Network 行為。
+- 公開 storefront 加上歷史版本參數仍載入正式舊 `fm-commerce.js?v=54635974095449434561796354219`。因此先前把該網址當成保存歷史版本的互動預覽，是無效驗收路徑。
+- 不建立 Theme 副本：目前沒有使用者對本輪複製 Theme 的明確批准，且 Shopify Theme 工作規則禁止僅為保持正式站不變而自行複製。
+- 不發布 MAIN Theme 作測試：發布前仍缺桌機、手機與 LINE WebView 的 Ajax 行為證據。
+
+安全替代方案（取代上一節的「自動建立副本」）：
+
+1. 維持 MAIN Theme 保存版本與正式 storefront 不變。
+2. 取得明確批准後，才建立專屬未發布驗收 Theme；不得使用其他自動化的 Theme。
+3. 該 Theme 必須基於當下 MAIN exact source，只套用既有已驗證檔案，先核對新資產檔名與 SHA。
+4. 依序完成桌機、手機、LINE WebView：URL、scrollY、單一 POST、購物車數量／抽屜、live region、原生表單退路。
+5. 全部通過後，才可另行請求發布 MAIN Theme；本文件不構成合併或發布批准。
