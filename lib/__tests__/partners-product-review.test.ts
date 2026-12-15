@@ -165,3 +165,35 @@ test('all eight offline demo steps match the merchant state and storefront proje
   assert.deepEqual(steps, states)
   assert.doesNotMatch(page, /fetch\(|https?:\/\/|localStorage|vendor-a|shop-a/)
 })
+
+test('staff review preview matches the latest simulated versions and preserves prior approval', () => {
+  const page = readFileSync('docs/partners/FURMOSA-Staff-Review.html', 'utf8')
+  const fixtures = page.match(/<script type="application\/json" id="review-fixtures">([\s\S]+?)<\/script>/)
+  assert.ok(fixtures)
+
+  const bag: ProductEvent = { ...submit, id: 'walk-bag' }
+  const original = run(bag).history[0].digest
+  const mat: ProductEvent = { ...submit, id: 'sniff-mat', at: t + 3,
+    draft: { ...draft, title: '嗅聞找找墊', path: '/products/嗅聞找找墊', priceTwd: 280 } }
+  const events: ProductEvent[] = [
+    bag,
+    { ...approve, id: bag.id, expected: original },
+    { ...bag, at: t + 2, expected: original, draft: { ...draft, priceTwd: 410 } },
+    mat,
+    { ...approve, id: mat.id, at: t + 4, expected: run(mat).history[0].digest },
+  ]
+  const replayed = run(...events)
+  assert.deepEqual(replayed.decisions, events.map(() => 'ACCEPTED'))
+  assert.deepEqual(replayed.showcase(target.tenant), [])
+  const rows = replayed.records.map(record => {
+    const history = replayed.history.filter(entry => entry.record.id === record.id)
+    const prior = history.filter(entry => entry.stage === 'approved' && entry.record.revision < record.revision).at(-1)
+    const { title, priceTwd } = JSON.parse(record.content)
+    return { id: record.id, merchant: '測試店家 A', title, stage: history.at(-1)?.stage,
+      revision: record.revision, priceTwd, approvedRevision: prior?.record.revision ?? null,
+      approvedPriceTwd: prior ? JSON.parse(prior.record.content).priceTwd : null }
+  })
+  assert.deepEqual(JSON.parse(fixtures[1]), rows)
+  assert.doesNotMatch(page, /fetch\(|https?:\/\/|localStorage|XMLHttpRequest|<form|vendor-a|shop-a/)
+})
+

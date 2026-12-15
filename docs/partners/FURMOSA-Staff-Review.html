@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>合作店家商品送審｜匠寵 HQ</title>
+<style>
+:root{color-scheme:light;--canvas:#f6f7f4;--card:#fff;--ink:#172e28;--muted:#4e625a;--line:#dce4de;--accent:#edf4ee;--yellow:#ffcf19}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--canvas);font:16px/1.5 system-ui,sans-serif}
+.top{background:var(--ink);color:#fff;padding:12px clamp(16px,4vw,36px)}
+.mast,main{max-width:970px;margin:auto}
+.mast{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mast strong{font-weight:800}.mast span{border:1px solid #aac2b8;border-radius:4px;padding:3px 8px;font-size:.8125rem}
+main{padding:clamp(16px,4vw,36px)}
+h1{font-size:clamp(1.5rem,4vw,2rem);line-height:1.2;margin:.4rem 0 .55rem}
+h2{font-size:1.125rem;margin:0}p{margin:.4rem 0}.summary{color:var(--muted)}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 12px}
+button{min-height:44px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 13px;color:inherit;font:inherit;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--ink);background:var(--accent);font-weight:750}
+button:focus-visible{outline:2px solid #725b00;outline-offset:3px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:clamp(14px,3vw,24px);margin-top:12px}
+.panel:focus{outline:none}.panel:focus-visible{outline:2px solid #725b00;outline-offset:2px}
+ul{list-style:none;padding:0;margin:0}li+li{border-top:1px solid var(--line)}
+.entry{width:100%;border:0;border-radius:6px;display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:6px 12px;text-align:left;padding:12px 8px}
+.entry:hover{background:var(--accent)}.entry small{color:var(--muted);font-size:.875rem}
+.tag{justify-self:end;align-self:start;border-radius:5px;padding:3px 8px;font-size:.8125rem;white-space:nowrap;background:var(--accent);font-weight:700}
+.tag[data-stage=pending]{background:#fff1b7;color:#473600}
+.back{margin-bottom:14px}.detail-top{display:flex;justify-content:space-between;align-items:start;gap:12px}
+.comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0 0}
+.comparison div{background:var(--accent);padding:10px 12px;border-radius:6px}
+.comparison dd{margin:5px 0 0;font-weight:750;font-size:1.125rem}.comparison dt{color:var(--muted);font-size:.875rem}
+.notice{border-left:4px solid var(--yellow);padding-left:10px;margin-top:16px}
+[hidden]{display:none!important}
+@media(max-width:370px){.detail-top{flex-wrap:wrap}.comparison{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="top"><div class="mast"><strong>匠寵 HQ</strong><span>測試資料</span></div></div>
+<main>
+  <h1>合作店家商品送審</h1>
+  <p class="summary" id="screen-note">員工唯讀預覽，可核對商品狀態、版本與價格。</p>
+  <div id="queue">
+    <div class="filters" aria-label="依審核狀態篩選">
+      <button type="button" data-stage="all" aria-pressed="true">全部 <span></span></button>
+      <button type="button" data-stage="pending" aria-pressed="false">待審 <span></span></button>
+      <button type="button" data-stage="approved" aria-pressed="false">已核准 <span></span></button>
+    </div>
+    <div class="panel" aria-label="送審清單">
+      <p class="summary" id="count" role="status"></p>
+      <ul id="submissions"></ul>
+    </div>
+  </div>
+  <section class="panel" id="detail" tabindex="-1" aria-labelledby="product" hidden>
+    <button class="back" id="back" type="button">返回送審清單</button>
+    <div class="detail-top"><h2 id="product"></h2><strong id="status" class="tag"></strong></div>
+    <p class="summary" id="source"></p>
+    <dl class="comparison">
+      <div><dt id="previous-label"></dt><dd id="previous"></dd></div>
+      <div><dt id="current-label"></dt><dd id="current"></dd></div>
+    </dl>
+    <p class="notice" id="review-note"></p>
+  </section>
+</main>
+<script type="application/json" id="review-fixtures">[
+  {"id":"walk-bag","merchant":"測試店家 A","title":"慢慢散步袋","stage":"pending","revision":2,"priceTwd":410,"approvedRevision":1,"approvedPriceTwd":390},
+  {"id":"sniff-mat","merchant":"測試店家 A","title":"嗅聞找找墊","stage":"approved","revision":1,"priceTwd":280,"approvedRevision":null,"approvedPriceTwd":null}
+]</script>
+<script>
+const byId = id => document.getElementById(id)
+const fixtures = JSON.parse(byId('review-fixtures').textContent)
+const filters = [...document.querySelectorAll('.filters button')]
+const labels = { pending: '待審', approved: '已核准' }
+const money = amount => 'NT$' + new Intl.NumberFormat('zh-TW').format(amount)
+let lastSelected = null
+
+function showDetail(record, from) {
+  lastSelected = from
+  byId('product').textContent = record.title
+  byId('status').textContent = labels[record.stage]
+  byId('status').dataset.stage = record.stage
+  byId('source').textContent = record.merchant + ' · 第 ' + record.revision + ' 版'
+  byId('previous-label').textContent = record.approvedRevision === null
+    ? '上一個核准版本' : '上一個核准版本 · 第 ' + record.approvedRevision + ' 版'
+  byId('previous').textContent = record.approvedPriceTwd === null ? '首次送審' : money(record.approvedPriceTwd)
+  byId('current-label').textContent = '本次送審價格'
+  byId('current').textContent = money(record.priceTwd)
+  byId('review-note').textContent = record.stage === 'pending'
+    ? '第 ' + record.revision + ' 版待審。舊版的核准紀錄保留供查核。'
+    : '測試審核已通過。Shopify 商品草稿待串接。'
+  byId('queue').hidden = true
+  byId('detail').hidden = false
+  byId('detail').focus()
+}
+
+function showQueue(filter) {
+  for (const button of filters) button.setAttribute('aria-pressed', String(button.dataset.stage === filter))
+  const rows = fixtures.filter(record => filter === 'all' || record.stage === filter)
+  byId('count').textContent = '顯示 ' + rows.length + ' 件商品'
+  byId('submissions').replaceChildren(...rows.map(record => {
+    const item = document.createElement('li')
+    const button = document.createElement('button')
+    const title = document.createElement('strong')
+    const stage = document.createElement('span')
+    const info = document.createElement('small')
+    button.type = 'button'
+    button.className = 'entry'
+    title.textContent = record.title
+    stage.className = 'tag'
+    stage.dataset.stage = record.stage
+    stage.textContent = labels[record.stage]
+    info.textContent = record.merchant + ' · 第 ' + record.revision + ' 版 · ' + money(record.priceTwd)
+    button.append(title, stage, info)
+    button.addEventListener('click', () => showDetail(record, button))
+    item.append(button)
+    return item
+  }))
+}
+
+byId('back').addEventListener('click', () => {
+  byId('detail').hidden = true
+  byId('queue').hidden = false
+  lastSelected?.focus()
+})
+for (const button of filters) {
+  const stage = button.dataset.stage
+  button.querySelector('span').textContent = fixtures.filter(record => stage === 'all' || record.stage === stage).length
+  button.addEventListener('click', () => showQueue(stage))
+}
+showQueue('all')
+</script>
+</body>
+</html>
