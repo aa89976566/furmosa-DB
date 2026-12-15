@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { prepareMemberPurchases } from './member-center-preview.mjs';
+import * as memberCenter from './member-center-preview.mjs';
+
+const { prepareMemberPurchases } = memberCenter;
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const now = 1_800_000_000_000;
@@ -199,3 +201,144 @@ test('only five latest net-paid lines receive recent purchase and quote work', a
   assert.equal(result.allOrders.length, 7);
   assert.equal(f.counts().quotes, 0); // custom quote replaced the counting adapter
 });
+
+function profileFixture() {
+  let time = now, petRevision = 'pets-1', activityRevision = 'activities-1';
+  const intent = { verified: true, channel: 'line', route: 'member', shop: 'furmosa',
+    member: 'member-a', subject: 'U-a', generation: 'g-1', session: 's-1',
+    issuedAt: now - 1_000, expiresAt: now + 60_000 };
+  const live = { ...intent };
+  let petReads = 0, activityReads = 0;
+  const pets = [
+    { petKey: hash('pet-a'), name: '阿福', species: 'dog',
+      imageUrl: 'https://cdn.example.test/a.jpg', medicalNote: 'must-not-leak' },
+    { petKey: hash('pet-b'), name: '阿福', species: 'cat', imageUrl: null },
+  ];
+  const activities = [
+    { activityKey: hash('activity-a'), title: '新手爸媽見面會',
+      startsAt: now + 86_400_000, status: 'registered', contactPhone: 'must-not-leak' },
+  ];
+  const source = {
+    intent,
+    now: () => time,
+    current: () => ({ ...live }),
+    petRevision: () => petRevision,
+    activityRevision: () => activityRevision,
+    readPets: async owner => {
+      petReads++;
+      assert.deepEqual(owner, { shop: 'furmosa', member: 'member-a' });
+      return { complete: true, errorFree: true, verified: true, shop: owner.shop,
+        member: owner.member, revision: petRevision, rows: structuredClone(pets) };
+    },
+    readActivities: async owner => {
+      activityReads++;
+      assert.deepEqual(owner, { shop: 'furmosa', member: 'member-a' });
+      return { complete: true, errorFree: true, verified: true, shop: owner.shop,
+        member: owner.member, revision: activityRevision, rows: structuredClone(activities) };
+    },
+  };
+  return { source, intent, live, pets, activities,
+    setTime: value => { time = value; },
+    setPetRevision: value => { petRevision = value; },
+    setActivityRevision: value => { activityRevision = value; },
+    counts: () => ({ petReads, activityReads }) };
+}
+
+test('verified member sees own pets and activities without private identities', async () => {
+  assert.equal(typeof memberCenter.prepareMemberProfile, 'function');
+  const f = profileFixture();
+  const show = await memberCenter.prepareMemberProfile(f.source);
+  const result = show();
+  assert.deepEqual(result.pets, [
+    { name: '阿福', species: 'dog', imageUrl: 'https://cdn.example.test/a.jpg' },
+    { name: '阿福', species: 'cat', imageUrl: null },
+  ]);
+  assert.deepEqual(result.activities, [
+    { title: '新手爸媽見面會', startsAt: now + 86_400_000, status: 'registered' },
+  ]);
+  const json = JSON.stringify(result);
+  for (const secret of ['member-a', 'U-a', hash('pet-a'), hash('activity-a'),
+    'medicalNote', 'contactPhone', 'must-not-leak']) assert.ok(!json.includes(secret));
+});
+
+test('unverified, expired and wrong-route sessions never read pets or activities', async () => {
+  for (const change of [
+    x => { x.verified = false; }, x => { x.expiresAt = now; }, x => { x.route = 'shop'; },
+  ]) {
+    const f = profileFixture(); change(f.live);
+    assert.equal((await memberCenter.prepareMemberProfile(f.source))(), null);
+    assert.deepEqual(f.counts(), { petReads: 0, activityReads: 0 });
+  }
+});
+
+test('verified complete zero results remain distinguishable from unavailable data', async () => {
+  const f = profileFixture();
+  f.pets.splice(0); f.activities.splice(0);
+  assert.deepEqual((await memberCenter.prepareMemberProfile(f.source))(),
+    { pets: [], activities: [] });
+});
+
+test('incomplete, unverified or wrongly scoped profile batches fail closed', async () => {
+  for (const changed of [
+    { complete: false }, { errorFree: false }, { verified: false },
+    { member: 'member-other' }, { revision: 'stale' }, { rows: null },
+  ]) {
+    const f = profileFixture(), read = f.source.readPets;
+    f.source.readPets = async owner => ({ ...(await read(owner)), ...changed });
+    assert.equal((await memberCenter.prepareMemberProfile(f.source))(), null);
+  }
+});
+
+test('duplicate or malformed pet and activity rows fail closed', async () => {
+  {
+    const f = profileFixture();
+    f.pets.push({ ...f.pets[0] });
+    assert.equal((await memberCenter.prepareMemberProfile(f.source))(), null);
+  }
+  {
+    const f = profileFixture();
+    f.activities.push({ ...f.activities[0] });
+    assert.equal((await memberCenter.prepareMemberProfile(f.source))(), null);
+  }
+  for (const change of [
+    pet => { pet.species = 'rabbit'; },
+    pet => { pet.imageUrl = 'http://insecure.example.test/pet.jpg'; },
+    pet => { pet.name = ' 阿福'; },
+  ]) {
+    const f = profileFixture(); change(f.pets[0]);
+    assert.equal((await memberCenter.prepareMemberProfile(f.source))(), null);
+  }
+});
+
+test('rebind or revision changes while profile data loads discard the whole result', async () => {
+  {
+    const f = profileFixture(), read = f.source.readPets;
+    f.source.readPets = async owner => {
+      const batch = await read(owner); f.live.subject = 'U-other'; return batch;
+    };
+    assert.equal((await memberCenter.prepareMemberProfile(f.source))(), null);
+    assert.equal(f.counts().activityReads, 0);
+  }
+  {
+    const f = profileFixture(), read = f.source.readActivities;
+    f.source.readActivities = async owner => {
+      const batch = await read(owner); f.setActivityRevision('activities-2'); return batch;
+    };
+    assert.equal((await memberCenter.prepareMemberProfile(f.source))(), null);
+  }
+});
+
+test('prepared profile invalidates permanently after rebind, revision change or time rollback', async () => {
+  for (const invalidate of [
+    f => { f.live.generation = 'g-2'; },
+    f => { f.setPetRevision('pets-2'); },
+    f => { f.setActivityRevision('activities-2'); },
+    f => { f.setTime(now - 1); },
+  ]) {
+    const f = profileFixture(), show = await memberCenter.prepareMemberProfile(f.source);
+    assert.ok(show()); invalidate(f);
+    assert.equal(show(), null);
+    assert.equal(show(), null);
+  }
+});
+
