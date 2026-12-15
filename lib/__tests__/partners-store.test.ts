@@ -4,7 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
-import { approvedShare, currentShareMatches, reviewDigest } from '../partners/catalog.ts'
+import { randomBytes } from 'node:crypto'
+import { createPreviewSigner } from '../partners/signed-share.ts'
+import { currentShareMatches, reviewDigest } from '../partners/catalog.ts'
 import { memberEarnings } from '../partners/earnings.ts'
 import { reconcileHq } from '../partners/hq.ts'
 import { catalog, article, member } from './share-fixture.ts'
@@ -48,12 +50,18 @@ test('isolated store binds verified member and revision, retains HQ refund histo
   try {
     await db.exec(schema)
     const { tenant, id } = article
-    const code = catalog.invites[0].code
+
     const digest = reviewDigest(article)
     const web = sample()
+    const at = web.evidence.clicks![0].at
+    const signer = createPreviewSigner(randomBytes(32))
+    const session = { tenant, subject: member, scope: 'partners:share-own', expiresAt: at }
+    const link = signer.issue({ tenant, catalog }, article, session, at - 1, at + 1)!
+    const verified = signer.verify({ tenant, catalog }, article, link, at)
+    assert.ok(verified && verified.member === member)
+    const { code, url } = verified
     const click = { ...web.evidence.clicks![0], code }
     web.evidence.clicks = [click]
-    const url = approvedShare(catalog, article, member, click.at).url!
     assert.ok(currentShareMatches(catalog, article, member, click.at, url))
     assert.equal(currentShareMatches(catalog, article, member, click.at, url.replace(code,'PARTNER1')), false)
     const insert = 'insert into invite values ($1,$2,upper(trim($3)))'
@@ -65,8 +73,18 @@ test('isolated store binds verified member and revision, retains HQ refund histo
     const { externalStore, externalOrderId, id: hq } = web.order
     const values = [tenant,hq,externalStore,externalOrderId,code,id,digest]
     await assert.rejects(db.query(sql,[...values.slice(0,6),'0'.repeat(64)]), /foreign key/)
-    const results = await Promise.all([db.query(sql,values),db.query(sql,values)])
-    assert.equal(results.flatMap(r => r.rows).length, 1)
+    const bind = async (args: typeof values) => {
+      if ((await db.query(sql,args)).rows.length) return 'INSERTED'
+      const same = await db.query(
+        'select 1 from attribution where tenant=$1 and hq=$2 and shop=$3 and external_id=$4 and code=$5 and target=$6 and revision=$7', args)
+      if (!same.rows.length) throw new Error('ATTRIBUTION_CONFLICT')
+      return 'REPLAY'
+    }
+    assert.deepEqual((await Promise.all([bind(values),bind(values)])).sort(), ['INSERTED','REPLAY'])
+    await db.query('insert into registration values ($1,$2,$3,$4)',[tenant,'PARTNER1',id,digest])
+    await assert.rejects(bind([tenant,hq,externalStore,externalOrderId,'PARTNER1',id,digest]), /ATTRIBUTION_CONFLICT/)
+    await assert.rejects(bind([tenant,'other-hq',externalStore,externalOrderId,code,id,digest]), /ATTRIBUTION_CONFLICT/)
+    assert.equal(await bind(values), 'REPLAY')
     const chat = structuredClone(web)
     chat.evidence.source = 'line'
     const refund = lateRefund()
