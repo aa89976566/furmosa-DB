@@ -45,9 +45,10 @@ export async function deductLinkedRefillProductStock(
   tx: Prisma.TransactionClient,
   input: { merchantId: string; flavourId: string; weightGrams: number; quantity: number; orderId: string },
 ): Promise<void> {
-  // Existing product_id link is not yet represented in the Prisma model.
+  // Older databases omit the optional product link. Read it without requiring the column.
   const links = await tx.$queryRaw<Array<{ product_id: string | null }>>`
-    SELECT product_id FROM refill_flavours WHERE id = ${input.flavourId}
+    SELECT to_jsonb(flavour)->>'product_id' AS product_id
+    FROM refill_flavours AS flavour WHERE flavour.id = ${input.flavourId}
   `;
   if (!links[0]?.product_id) return;
   await deductCountedRefillProductStock(tx, {

@@ -28,7 +28,8 @@ test('repeat registration routes an existing member forward instead of restartin
   );
   assert.ok(existingBranch, 'existing member branch is missing');
   assert.match(existingBranch[1], /member\.state === 'member_missing_store'/);
-  assert.match(existingBranch[1], /不需要重新開戶/);
+  assert.match(existingBranch[1], /mode: 'complete_store'/);
+  assert.match(existingBranch[1], /getLiffUrlIfConfigured\('register'\)/);
   assert.match(existingBranch[1], /buildJarStartMessages\(\{/);
   assert.match(existingBranch[1], /registered: true/);
   assert.doesNotMatch(existingBranch[1], /upsertLineChatSession\([^)]*'register'/);

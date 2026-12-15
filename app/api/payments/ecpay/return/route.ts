@@ -27,7 +27,13 @@ async function handleReturn(req: Request) {
     console.error('[ecpay.return]', e);
   }
 
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? '').replace(/\/$/, '');
+  const previewHost = process.env.VERCEL_BRANCH_URL;
+  const appUrl = process.env.VERCEL_ENV === 'preview' &&
+    previewHost && /^[a-z0-9-]+\.vercel\.app$/.test(previewHost)
+    ? `https://${previewHost}`
+    : process.env.VERCEL_ENV === 'preview'
+      ? new URL(req.url).origin
+      : (process.env.NEXT_PUBLIC_APP_URL ?? '').replace(/\/$/, '');
   const target = orderId
     ? `${appUrl}/liff/refill?orderId=${encodeURIComponent(orderId)}&paid=1`
     : `${appUrl}/liff/refill?paid=1`;

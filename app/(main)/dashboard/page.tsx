@@ -1,4 +1,3 @@
-import { PurchaseWork } from '@/components/orders/purchase-work';
 import './dashboard-reference.css';
 import Link from 'next/link';
 import nextDynamic from 'next/dynamic';
@@ -6,6 +5,7 @@ import { Suspense } from 'react';
 import { Plus } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { Button } from '@/components/ui/button';
+import { PurchaseWork } from '@/components/orders/purchase-work';
 import { OmsDashboard } from '@/components/orders/oms-dashboard';
 import { getTaskAssignees, getTodayTasksForDashboard } from '@/lib/dashboard-tasks';
 import { getDashboardData } from '@/features/dashboard/queries';
@@ -33,12 +33,15 @@ export default async function DashboardPage(props: DashboardPageProps) {
         <Link aria-current={!insights ? 'page' : undefined} href='/dashboard' className={`rounded-lg px-4 py-2 text-sm font-medium ${!insights ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>今日工作</Link>
         <Link aria-current={insights ? 'page' : undefined} href="/dashboard?view=insights" className={`rounded-lg px-4 py-2 text-sm font-medium ${insights ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>營運數據</Link>
       </nav>
-      {!insights && <Suspense fallback={null}><PurchaseWork today /></Suspense>}
       {insights
         ? <Suspense fallback={<DashboardBodyFallback />}><DashboardBodySection /></Suspense>
         : workbench
           ? <><RoleSwitcher activeRole={searchParams.role} /><WorkbenchEntry initialRole={searchParams.role} initialTasks={todayTasks} assignees={assignees} kpis={dashboardData?.kpis ?? null} /></>
-          : <Suspense fallback={<DashboardTasksFallback />}><OmsDashboard /></Suspense>}
+          : <>
+              <Suspense fallback={null}><PurchaseWork today /></Suspense>
+              <Suspense fallback={<DashboardTasksFallback />}><OmsDashboard /></Suspense>
+            </>}
+      {workbench && <Suspense fallback={null}><PurchaseWork today /></Suspense>}
     </main>
   </>;
 }

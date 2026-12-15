@@ -4,7 +4,10 @@ import { appendPointsLedger } from '@/lib/jar-exchange/points';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { recordJarExchangeSaleOnRedeem } from '@/lib/jar-exchange/revenue';
 import { resolveCustomerJarMerchantId } from '@/lib/jar-exchange/customer-store-attribution';
-import { resolveJarCodeMerchantId } from '@/lib/jar-exchange/merchant-attribution';
+import {
+  MissingJarMerchantAttributionError,
+  resolveJarCodeMerchantId,
+} from '@/lib/jar-exchange/merchant-attribution';
 import { runAfterReply } from '@/lib/line/defer';
 import { revalidatePath } from 'next/cache';
 
@@ -141,6 +144,9 @@ export async function redeemJarCode(
   } catch (e) {
     if (e instanceof JarExchangeError) {
       return { ok: false, error: e.message, status: e.status };
+    }
+    if (e instanceof MissingJarMerchantAttributionError) {
+      return { ok: false, error: e.message, status: 409 };
     }
     throw e;
   }

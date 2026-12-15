@@ -184,7 +184,7 @@ export function CustomerOpenRefills({ orders }: { orders: OpenRefill[] }) {
                       {refillOrderTypeLabel(order.orderType)}
                     </Badge>
                     <Badge variant="warning" className="text-[10px]">
-                      {refillOrderStatusLabel(order.status)}
+                      {refillOrderStatusLabel(order.status, order.orderType === 'first' || order.deliveryMode === 'first')}
                     </Badge>
                   </div>
                   <span className="text-sm font-semibold tabular-nums">
@@ -196,7 +196,7 @@ export function CustomerOpenRefills({ orders }: { orders: OpenRefill[] }) {
                   {order.appointment
                     ? ` · 預約 ${formatDateTime(order.appointment.startsAt)}`
                     : ''}
-                  {order.product?.name ? ` · ${order.product.name}` : ''}
+                  {order.requestedFlavour?.name || order.product?.name ? ` · ${order.requestedFlavour?.name ?? order.product?.name}` : ''}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
                   舊罐 {order.oldContainerSerial ?? '—'}

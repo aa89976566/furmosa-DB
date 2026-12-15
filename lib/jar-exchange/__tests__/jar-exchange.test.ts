@@ -30,6 +30,7 @@ describe('jar exchange', { skip: !testDatabaseUrl }, () => {
   let prisma: PrismaClient;
   let customerId: string;
   let rewardId: string;
+  let merchantId: string;
   let codeA: string;
   let codeB: string;
   let codeC: string;
@@ -69,6 +70,17 @@ describe('jar exchange', { skip: !testDatabaseUrl }, () => {
       ],
     });
 
+    const merchant = await prisma.merchant.create({
+      data: {
+        merchantId: `TEST-JAR-STORE-${c.id}`,
+        name: '換罐測試店家',
+        type: 'consignment',
+        commissionRate: 0.3,
+        status: 'active',
+      },
+    });
+    merchantId = merchant.id;
+
     const reward = await prisma.rewardCatalog.create({
       data: {
         rewardCode: `JAR-RWD-T-${Date.now()}`,
@@ -90,12 +102,26 @@ describe('jar exchange', { skip: !testDatabaseUrl }, () => {
     await prisma.customerService.deleteMany({ where: { customerId } });
     await prisma.rewardCatalog.delete({ where: { id: rewardId } }).catch(() => {});
     await prisma.customer.delete({ where: { id: customerId } }).catch(() => {});
+    await prisma.merchant.delete({ where: { id: merchantId } });
     await prisma.$disconnect();
   });
 
   it('rejects duplicate jar code redeem', async () => {
+    const unattributed = await redeemJarCode(customerId, codeA);
+    assert.deepEqual(unattributed, {
+      ok: false,
+      status: 409,
+      error: '請先補上合作店家，再輸入序號。',
+    });
+    const unclaimed = await prisma.jarCode.findUniqueOrThrow({ where: { code: codeA } });
+    assert.equal(unclaimed.status, 'unused');
+    assert.equal(await getPointsBalance(prisma, customerId), 0);
+
+    await prisma.customer.update({ where: { id: customerId }, data: { signupStore: merchantId } });
     const first = await redeemJarCode(customerId, codeA);
     assert.equal(first.ok, true);
+    const claimed = await prisma.jarCode.findUniqueOrThrow({ where: { code: codeA } });
+    assert.equal(claimed.returnedMerchantId, merchantId);
     const dup = await redeemJarCode(customerId, codeA);
     assert.equal(dup.ok, false);
   });

@@ -175,8 +175,8 @@ function OperationsSummary({ data }: { data: CustomerDetailData }) {
           <ul className="mt-2 divide-y divide-border text-sm">
             {data.openRefillOrders.slice(0, 2).map((order) => (
               <li key={order.id} className="py-3">
-                <p className="font-medium">{refillOrderTypeLabel(order.orderType)} · {order.product?.name ?? '未指定商品'}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{refillOrderStatusLabel(order.status)} · NT${formatNumber(order.totalAmount)}</p>
+                <p className="font-medium">{refillOrderTypeLabel(order.orderType)} · {order.requestedFlavour?.name ?? order.product?.name ?? '未指定商品'}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{refillOrderStatusLabel(order.status, order.orderType === 'first' || order.deliveryMode === 'first')} · NT${formatNumber(order.totalAmount)}</p>
               </li>
             ))}
           </ul>

@@ -1,7 +1,7 @@
-import { Suspense } from 'react';
-import { PurchaseWork } from '@/components/orders/purchase-work';
 import Link from 'next/link';
 import { headers } from 'next/headers';
+import { Suspense } from 'react';
+import { PurchaseWork } from '@/components/orders/purchase-work';
 import { prisma } from '@/lib/prisma';
 import { ShipmentQueueWorkspace } from '@/components/shipments/shipment-queue-workspace';
 import type { ShipmentQueueRow } from '@/components/shipments/shipment-queue-table';
