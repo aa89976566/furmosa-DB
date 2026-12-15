@@ -26,6 +26,52 @@ const catalog = (events: ProductEvent[]) => ({
 const product = { ...target, kind: 'product' as const }
 const link = (events: ProductEvent[]) => approvedShare(catalog(events), product, 'member', t + 50).url
 
+test('only a current approved version prepares a private draft for its own tenant', () => {
+  const pending = run(submit)
+  assert.deepEqual(pending.prepareDraft(target, v1, curator), { code: 'WRONG_STAGE' })
+  const reviewed = run(submit, approve)
+  const accepted = { code: 'READY', status: 'DRAFT', approvalDigest: v1, revision: 1, draft }
+  assert.deepEqual(reviewed.prepareDraft(target, v1, curator), accepted)
+  assert.deepEqual(reviewed.prepareDraft(target, v1, curator), accepted)
+  assert.deepEqual(reviewed.showcase(target.tenant), [])
+  assert.equal(reviewed.records[0].publication, null)
+  for (const grant of [vendor, reviewer, null, { ...curator, tenant: 'shop-b' },
+    { ...curator, expiresAt: t + 50 }]) {
+    assert.deepEqual(reviewed.prepareDraft(target, v1, grant), { code: 'DENIED' })
+  }
+  assert.deepEqual(reviewed.prepareDraft({ ...target, tenant: 'shop-b' }, v1,
+    { ...curator, tenant: 'shop-b' }), { code: 'STALE_VERSION' })
+  const otherTarget = { ...target, tenant: 'shop-b' }
+  const otherSubmit: ProductEvent = { ...submit, ...otherTarget, grant: { ...vendor, tenant: 'shop-b' } }
+  const otherVersion = run(otherSubmit).history[0].digest
+  const both = run(submit, otherSubmit, approve, {
+    ...approve, ...otherTarget, grant: { ...reviewer, tenant: 'shop-b' }, expected: otherVersion,
+  })
+  assert.deepEqual(both.prepareDraft(target, otherVersion, curator), { code: 'STALE_VERSION' })
+  assert.deepEqual(both.prepareDraft(otherTarget, v1, { ...curator, tenant: 'shop-b' }), { code: 'STALE_VERSION' })
+  assert.deepEqual(both.prepareDraft(target, v1, curator), accepted)
+  assert.deepEqual(run(...live).prepareDraft(target, v1, curator), { code: 'WRONG_STAGE' })
+  assert.deepEqual(run(...live, withdraw).prepareDraft(target, v1, curator), { code: 'WRONG_STAGE' })
+  const returned: ProductEvent = { ...approve, action: 'reject' }
+  assert.deepEqual(run(submit, returned).prepareDraft(target, v1, curator), { code: 'WRONG_STAGE' })
+})
+
+test('draft preparation cannot reuse a catalog approval after a change to price or image', () => {
+  for (const changed of [{ ...draft, priceTwd: draft.priceTwd + 20 },
+    { ...draft, imageDigest: (draft.imageDigest[0] === 'f' ? 'a' : 'f').repeat(64) }]) {
+    const revision: ProductEvent = { ...submit, draft: changed, expected: v1, at: t + 2 }
+    const updated = run(submit, approve, revision)
+    const v2 = updated.history[2].digest
+    assert.deepEqual(updated.prepareDraft(target, v1, curator), { code: 'STALE_VERSION' })
+    assert.deepEqual(updated.prepareDraft(target, v2, curator), { code: 'WRONG_STAGE' })
+    const approvedAgain = run(submit, approve, revision, { ...approve, expected: v2, at: t + 3 })
+    assert.deepEqual(approvedAgain.prepareDraft(target, v1, curator), { code: 'STALE_VERSION' })
+    assert.deepEqual(approvedAgain.prepareDraft(target, v2, curator), {
+      code: 'READY', status: 'DRAFT', approvalDigest: v2, revision: 2, draft: changed,
+    })
+  }
+})
+
 test('only an explicitly displayed approved version reaches the showcase and share preview', () => {
   for (const events of [[submit], [submit, approve], [submit, display]]) {
     assert.deepEqual(run(...events).showcase(target.tenant), [])

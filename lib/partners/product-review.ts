@@ -37,6 +37,11 @@ const time = (n: number) => Number.isSafeInteger(n) && n >= 0
 const identity = (t: Target) => JSON.stringify([t.tenant, t.id])
 const validPath = /^\/products\/[\p{L}\p{N}_-]+$/u
 
+function permitted(grant: Grant | null, target: Target, scope: Grant['scope'], at: number): grant is Grant {
+  return !!grant && key(target.tenant) && key(target.id) && grant.tenant === target.tenant &&
+    grant.scope === scope && key(grant.subject) && time(grant.expiresAt) && at < grant.expiresAt
+}
+
 function content(d: ProductDraft) {
   if (!d || !key(d.title) || !key(d.path) || !validPath.test(d.path) ||
       !Number.isSafeInteger(d.priceTwd) || d.priceTwd <= 0 ||
@@ -47,12 +52,10 @@ function content(d: ProductDraft) {
 
 function transition(e: ProductEvent, current: Map<string, Entry>, history: Entry[]): Entry | string {
   const { grant, tenant, id, action, at } = e
-  if (!grant || !key(tenant) || !key(id) || grant.tenant !== tenant ||
-      !key(grant.subject) || !time(grant.expiresAt) || at >= grant.expiresAt) return 'DENIED'
-  const actor = grant.subject
   const required = action === 'submit' ? 'submit' :
     action === 'approve' || action === 'reject' ? 'review' : 'curate'
-  if (grant.scope !== required) return 'DENIED'
+  if (!permitted(grant, e, required, at)) return 'DENIED'
+  const actor = grant.subject
 
   const previous = current.get(identity(e))
   if (e.expected !== (previous?.digest ?? null)) return 'STALE_VERSION'
@@ -116,6 +119,25 @@ export function replayProducts(events: readonly ProductEvent[], asOf: number) {
     return 'ACCEPTED'
   })
   const records = [...current.values()].map(item => item.record)
+  // Test-only handoff. Rebuild this replay from trusted history with the
+  // current server time before each preparation. No writes or publication.
+  function prepareDraft(target: Target, expected: string, grant: Grant | null) {
+    if (!permitted(grant, target, 'curate', asOf)) return { code: 'DENIED' } as const
+    const entry = current.get(identity(target))
+    if (!entry || entry.digest !== expected) return { code: 'STALE_VERSION' } as const
+    const { record, digest, stage } = entry
+    if (stage !== 'approved' || record.approval?.digest !== digest)
+      return { code: 'WRONG_STAGE' } as const
+    const { title, priceTwd, imageDigest } = JSON.parse(record.content) as Omit<ProductDraft, 'path'>
+    return {
+      code: 'READY',
+      status: 'DRAFT',
+      approvalDigest: digest,
+      revision: record.revision,
+      draft: { path: record.path, title, priceTwd, imageDigest },
+    } as const
+  }
+
   // Only these fields may leave the simulation for the selected storefront.
   function showcase(tenant: string): ProductDraft[] {
     const cards: ProductDraft[] = []
@@ -126,5 +148,5 @@ export function replayProducts(events: readonly ProductEvent[], asOf: number) {
     }
     return cards
   }
-  return { decisions, history: Object.freeze(history), records: Object.freeze(records), showcase }
+  return { decisions, history: Object.freeze(history), records: Object.freeze(records), prepareDraft, showcase }
 }

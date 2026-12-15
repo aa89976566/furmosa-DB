@@ -99,3 +99,9 @@ node_modules/.bin/tsc --noEmit --strict --module esnext --moduleResolution bundl
 `partners-store.test.ts` 在 PGlite 重啟後，讓 HQ 和會員的隔離 HTTP 預覽使用同一份唯讀交易快照。快照核對合成來源證據、推薦會員歸屬，以及資料庫兩版金額與重播的計算時間、規則和金額。保留原始試算 NT$28，部分退款後為 NT$26；另一名會員在兩個截止時間各看到 NT$0。
 
 合成資料庫出現同版重複批次且少一個通路時，兩種預覽均回 503 且不顯示試算。員工授權無法查會員收益，會員無法在網址指定別人，授權到期也不查庫。這項驗收使用已知合成事件重播與隔離庫的核對，不從資料庫重建原始訂單，也未涉及正式會員或購物金入帳。
+
+## 商家商品草稿交接演練
+
+以合成商品「慢慢散步袋」測試店家送審。僅在商品目前已核准、版本相符，且商品管理人員的店家權限有效時，組出含已審價格、圖片指紋與版本的 `DRAFT` 資料。商品從 NT$390 改成 NT$410，或換圖後，須重新核准。另一店家即使用相同商品 ID 也不能沿用核准，退回、撤回與已展示版本也不會組出新的草稿資料。
+
+從 Repo 根目錄執行 `TZ=Asia/Taipei node --test lib/__tests__/partners-product-review.test.ts`。這一步使用合成審核事件，產出的資料只供核對。[Shopify 的 DRAFT 定義](https://shopify.dev/docs/api/admin-graphql/latest/enums/ProductStatus)。實際建檔仍須在隔離店驗證版本重讀、遠端商品綁定、防重與草稿可見性。
