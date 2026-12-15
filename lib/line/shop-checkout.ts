@@ -46,6 +46,53 @@ export const LINE_SHOP_FIVE_PACK_DISCOUNT_RATE = 10;
 type CheckoutStep = 'ASK_NAME' | 'ASK_PHONE' | 'ASK_DESTINATION' | 'CONFIRM_ORDER' | 'ASK_LAST5';
 type ShopStep = 'CART' | CheckoutStep | `PAUSED_${CheckoutStep}`;
 const EXPLICIT_CART_RECOVERY_MS = 24 * 60 * 60 * 1000;
+const LINE_CART_CAS_MAX_ATTEMPTS = 3;
+
+export type LineCartCasResult<R> =
+  | { status: 'committed'; payload: LineShopDraft; attempts: number }
+  | { status: 'rejected'; result: R; attempts: number }
+  | { status: 'conflict_exhausted'; attempts: number };
+
+type LineCartCasMutation<R> =
+  | { status: 'write'; payload: LineShopDraft }
+  | { status: 'rejected'; result: R };
+
+/** Internal LINE cart CAS core; exported only for deterministic node:test coverage. */
+export async function runLineCartCas<TSnapshot, R>(options: {
+  load: () => Promise<{ snapshot: TSnapshot; payload: LineShopDraft }>;
+  mutate: (payload: LineShopDraft, snapshot: TSnapshot) => Promise<LineCartCasMutation<R>> | LineCartCasMutation<R>;
+  commit: (snapshot: TSnapshot, payload: LineShopDraft) => Promise<'ok' | 'conflict'>;
+  maxAttempts?: number;
+  sleep?: (attempt: number) => Promise<void>;
+}): Promise<LineCartCasResult<R>> {
+  const maxAttempts = options.maxAttempts ?? LINE_CART_CAS_MAX_ATTEMPTS;
+  if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1) {
+    throw new RangeError('LINE_CART_CAS_MAX_ATTEMPTS_INVALID');
+  }
+  const sleep = options.sleep ?? (async () => {
+    await new Promise(resolve => setTimeout(resolve, 10 + Math.floor(Math.random() * 31)));
+  });
+
+  for (let attempts = 1; attempts <= maxAttempts; attempts += 1) {
+    const loaded = await options.load();
+    const payload = parseLineShopDraft(JSON.stringify(loaded.payload));
+    const mutation = await options.mutate(payload, loaded.snapshot);
+    if (mutation.status === 'rejected') {
+      return { status: 'rejected', result: mutation.result, attempts };
+    }
+    if (await options.commit(loaded.snapshot, mutation.payload) === 'ok') {
+      return { status: 'committed', payload: mutation.payload, attempts };
+    }
+    if (attempts < maxAttempts) await sleep(attempts);
+  }
+  return { status: 'conflict_exhausted', attempts: maxAttempts };
+}
+
+/** Internal Prisma error classifier; exported only for deterministic node:test coverage. */
+export function isLineSessionUniqueConflict(error: unknown) {
+  return typeof error === 'object' && error !== null &&
+    'code' in error && (error as { code?: unknown }).code === 'P2002';
+}
 
 const checkoutStepLabel: Record<CheckoutStep, string> = {
   ASK_NAME: '填收件人姓名',
@@ -426,36 +473,77 @@ export async function addLineShopItem(
   if (!await isLineShopVariantCheckoutReady(variantId)) {
     return { ok: false as const, refresh: true as const, error: '這張商品卡已更新，目前無法加入購物車。' };
   }
-  const current = await currentShop(lineUserId);
-  const draft: LineShopDraft = current?.draft ?? { items: [] };
-  const existing = draft.items.find((item) => item.variantId === variantId);
-  if (existing) {
-    existing.quantity += 1;
-    existing.price = product.price;
-    existing.category = mergedCartCategory(existing.category, category);
-  }
-  else draft.items.push({
-    productId: product.id,
-    title: product.title,
-    variantId: product.variantId,
-    variantTitle: product.variantTitle,
-    price: product.price,
-    quantity: 1,
-    imageUrl: product.imageUrl,
-    category,
+  const outcome = await runLineCartCas<Awaited<ReturnType<typeof getLineChatSession>>, never>({
+    load: async () => {
+      const session = await getLineChatSession(lineUserId);
+      const payload = session?.flow === 'shop' && isLineSessionRecent(session)
+        ? parseLineShopDraft(session.payload)
+        : { items: [] };
+      return { snapshot: session, payload };
+    },
+    mutate: (draft) => {
+      const existing = draft.items.find((item) => item.variantId === variantId);
+      if (existing) {
+        existing.quantity += 1;
+        existing.price = product.price;
+        existing.category = mergedCartCategory(existing.category, category);
+      }
+      else draft.items.push({
+        productId: product.id,
+        title: product.title,
+        variantId: product.variantId,
+        variantTitle: product.variantTitle,
+        price: product.price,
+        quantity: 1,
+        imageUrl: product.imageUrl,
+        category,
+      });
+      delete draft.checkoutHintStep;
+      delete draft.editingCheckoutField;
+      delete draft.shippingMode;
+      delete draft.recipientName;
+      delete draft.phone;
+      delete draft.addressOrStore;
+      delete draft.storeId;
+      delete draft.orderId;
+      delete draft.orderNumber;
+      delete draft.checkoutKey;
+      return { status: 'write', payload: draft };
+    },
+    commit: async (session, draft) => {
+      if (!session) {
+        try {
+          await prisma.lineChatSession.create({
+            data: { lineUserId, flow: 'shop', step: 'CART', payload: JSON.stringify(draft) },
+          });
+          return 'ok';
+        } catch (error) {
+          if (isLineSessionUniqueConflict(error)) return 'conflict';
+          throw error;
+        }
+      }
+      const updated = await prisma.lineChatSession.updateMany({
+        where: {
+          lineUserId,
+          flow: session.flow,
+          step: session.step,
+          payload: session.payload,
+          updatedAt: session.updatedAt,
+        },
+        data: { flow: 'shop', step: 'CART', payload: JSON.stringify(draft) },
+      });
+      return updated.count === 1 ? 'ok' : 'conflict';
+    },
   });
-  delete draft.checkoutHintStep;
-  delete draft.editingCheckoutField;
-  delete draft.shippingMode;
-  delete draft.recipientName;
-  delete draft.phone;
-  delete draft.addressOrStore;
-  delete draft.storeId;
-  delete draft.orderId;
-  delete draft.orderNumber;
-  delete draft.checkoutKey;
-  await save(lineUserId, 'CART', draft);
-  return { ok: true as const, draft };
+  if (outcome.status === 'conflict_exhausted') {
+    console.warn('[line/shop] line_cart_cas_exhausted', { attempts: outcome.attempts });
+    return {
+      ok: false as const,
+      error: '購物車剛好同時有更新，這次沒有加入，請再點一次商品的「加入」。',
+    };
+  }
+  if (outcome.status === 'rejected') return outcome.result;
+  return { ok: true as const, draft: outcome.payload };
 }
 
 export async function changeLineShopCartQuantity(
