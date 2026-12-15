@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-15T20:27:00Z",
+  "generatedAt": "2026-12-15T21:22:00Z",
   "purpose": "FURMOSA Shopify Ajax Cart unpublished-theme release gate",
   "pullRequest": {
     "repository": "aa89976566/furmosa-DB",
@@ -11,7 +11,8 @@
     "baseSha": "d35e7dbb477c2f5d5e227bd27919dd00ee348d54",
     "merged": false,
     "headShaBeforeInteractiveGate": "260159fe1204628feda1c1c240323f1628baaba4",
-    "headShaBeforeVersionedAssetGate": "e54f0538f80de4370161d9d6f6fb286e9bd8e2e2"
+    "headShaBeforeVersionedAssetGate": "e54f0538f80de4370161d9d6f6fb286e9bd8e2e2",
+    "headShaBeforeSavedVersionGateCorrection": "cb7b2cbb2faea3f51718fd68805d6f318e2f1670"
   },
   "shopifyTheme": {
     "id": "gid://shopify/OnlineStoreTheme/203888034169",
@@ -55,7 +56,7 @@
     "fallbackMessage": "改用一般方式加入",
     "noRedirectOrScrollMutationInQuickAdd": true,
     "localeJsonValid": true,
-    "result": "blocked_versioned_asset_preview_still_serves_old_layout_and_asset"
+    "result": "blocked_main_saved_history_is_not_an_interactive_storefront_preview"
   },
   "automatedEvidence": {
     "themeBehaviorTests": {
@@ -190,6 +191,26 @@
       "liquidValidation": "passed",
       "pendingEditsAfterSave": [],
       "published": false
+    },
+    "savedVersionPreviewPathAudit": {
+      "checkedAt": "2026-12-15T21:22:00Z",
+      "mainThemeId": "gid://shopify/OnlineStoreTheme/203888034169",
+      "mainThemeSourceReference": "assets/fm-commerce-ajax-v2.js",
+      "sourceAssetSha256": "e839eb3f81511fe45bc82170fed931b0c5f4f2c103d969b6795f89e7ed7b0be7",
+      "pendingEdits": [],
+      "officialThemeScreenshotRendered": true,
+      "interactivePreviewUrlReturned": false,
+      "publicStorefrontStillServedAsset": "fm-commerce.js?v=54635974095449434561796354219",
+      "claudeEvaluator": "login_required_no_data_sent",
+      "otherAutomationThemeObserved": {
+        "id": "gid://shopify/OnlineStoreTheme/204760449401",
+        "name": "匠寵｜首頁團購區修補預覽 1215",
+        "touched": false
+      },
+      "duplicateThemeCreated": false,
+      "themePublished": false,
+      "productionDataChanged": false,
+      "conclusion": "Saved MAIN Theme history is not a valid interactive Ajax acceptance surface in the current connection."
     }
   },
   "moneyRegressionGate": {
@@ -213,5 +234,5 @@
     "status": "SUCCESS",
     "pr769NotDeployed": true
   },
-  "nextGate": "Create a separate unpublished Theme copy, apply only assets/fm-commerce-ajax-v2.js and the layout/theme.liquid reference, then verify that copy loads the exact new filename before performing one desktop add-to-cart click."
+  "nextGate": "After explicit approval, create a dedicated unpublished acceptance theme from the then-current MAIN exact source; do not reuse another automation's theme. Verify the versioned asset filename and SHA, then run desktop, mobile, and LINE WebView Ajax acceptance before any MAIN publish request."
 }
