@@ -10,7 +10,6 @@ const systemByName = new Map(systems.map(system => [system.name, system]));
 const identityFields = systems.map(system => system.field);
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const natural = value => Number.isSafeInteger(value) && value >= 0;
-const text = value => typeof value === 'string' && value.length > 0 && value.trim() === value;
 const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const exactFields = (value, allowed) => plainObject(value) &&
   Object.keys(value).every(key => allowed.has(key)) &&
@@ -45,7 +44,7 @@ function validReceipt(receipt) {
       !natural(receipt.capturedFrom) || !natural(receipt.capturedThrough) ||
       receipt.capturedFrom > receipt.capturedThrough ||
       !exactFields(receipt.sourceRevisions, revisionFields)) return false;
-  return systems.every(system => text(receipt.sourceRevisions[system.name]));
+  return systems.every(system => digest(receipt.sourceRevisions[system.name]));
 }
 
 function validMissingReasons(value, missing) {
@@ -99,7 +98,7 @@ function validSourceSummaries(batch, rows) {
 function normalizeBatch(batch, receipt) {
   if (!plainObject(batch) || !systemByName.has(batch.source)) return null;
   if (!validBatchFields(batch, sourceSummaryFields[batch.source]) ||
-      !text(batch.revision) || batch.revision !== receipt.sourceRevisions[batch.source] ||
+      !digest(batch.revision) || batch.revision !== receipt.sourceRevisions[batch.source] ||
       !natural(batch.capturedAt) || batch.capturedAt < receipt.capturedFrom ||
       batch.capturedAt > receipt.capturedThrough || !Array.isArray(batch.records)) return null;
 
