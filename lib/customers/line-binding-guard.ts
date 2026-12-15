@@ -38,6 +38,19 @@ export async function assertCustomerLineBindingAvailable(
   if (conflict) throw new CustomerLineBindingConflictError();
 }
 
+export async function assertNewCustomerLineBindingAvailable(
+  tx: LineBindingTx,
+  lineUserId: string | null,
+): Promise<void> {
+  if (!lineUserId) return;
+
+  const conflict = await tx.customer.findFirst({
+    where: { lineUserId },
+    select: { id: true },
+  });
+  if (conflict) throw new CustomerLineBindingConflictError();
+}
+
 export function mapCustomerLineBindingWriteError(error: unknown): Error {
   if (
     error instanceof CustomerLineBindingConflictError
