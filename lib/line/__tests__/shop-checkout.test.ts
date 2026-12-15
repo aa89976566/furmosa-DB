@@ -6,6 +6,7 @@ import {
   computeLineShopCartSummary,
   buildLineShopCartMessages,
   lineShopPaymentText,
+  lineShopOrderCreationErrorText,
   priceLineShopOrderItems,
   revalidateLineShopDraft,
   resolveLineShopShipping,
@@ -81,6 +82,18 @@ test('HQ order lines use the same discounted subtotal as the LINE cart', () => {
   ]);
   assert.equal(priced.reduce((sum, item) => sum + item.subtotal, 0), summary.subtotal);
   assert.equal(summary.subtotal + summary.shippingFee, summary.total);
+});
+
+test('an unlinked HQ variant stops order creation with a recoverable customer message', () => {
+  assert.equal(
+    lineShopOrderCreationErrorText(new Error('SHOP_VARIANT_NOT_LINKED:雞霸、鴨脖')),
+    '以下商品尚未完成 HQ 規格對應，訂單沒有建立：雞霸、鴨脖。請聯絡客服協助。',
+  );
+  assert.equal(
+    lineShopOrderCreationErrorText(new Error('SHOP_VARIANT_NOT_LINKED:')),
+    '以下商品尚未完成 HQ 規格對應，訂單沒有建立：未知商品。請聯絡客服協助。',
+  );
+  assert.equal(lineShopOrderCreationErrorText(new Error('DATABASE_TIMEOUT')), null);
 });
 
 test('repeated taps on one weekly item count as five packs without duplicate rows', () => {
