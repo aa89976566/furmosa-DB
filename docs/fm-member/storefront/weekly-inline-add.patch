@@ -1,0 +1,50 @@
+--- a/assets/fm-commerce.js
++++ b/assets/fm-commerce.js
+@@ -92,3 +92,3 @@
+   };
+-  const addItems = async items => {
++  const addItems = async (items, inlineVariant) => {
+     if (!items.length || items.some(({quantity}) => !Number.isSafeInteger(quantity) || quantity < 1)) throw new Error(t.failed);
+@@ -101,4 +101,10 @@
+       try { data = await response.json(); } catch { throw new Error(t.unknownAdded); }
++      if (inlineVariant && (response.status >= 500 || !data)) throw new Error(t.unknownAdded);
+       if (!response.ok || data.status >= 400) throw new Error(data.description || data.message || t.failed);
+-      try { await publishCart(await getCart()); } catch {}
++      if (inlineVariant) {
++        const line = Array.isArray(data.items) ? data.items[0] : data;
++        if (String(line?.variant_id ?? line?.id) !== inlineVariant) throw new Error(t.unknownAdded);
++      }
++      try { await publishCart(await getCart()); }
++      catch { if (inlineVariant) throw new Error(t.unknownAdded); }
+       toast(t.added);
+@@ -108,3 +114,29 @@
+   const add = (id, quantity, properties) => addItems([{id, quantity, ...(properties ? {properties} : {})}]);
+-
++
++  // Only enhance the two one-unit forms. Preserve platform and app-specific
++  // submissions, including custom properties, plans, and explicit redirects.
++  document.addEventListener('submit', async event => {
++    const form = event.target;
++    if (event.defaultPrevented || !event.cancelable || !(form instanceof HTMLFormElement) ||
++        !form.matches('form.fmw-buy, form.fm-browse-quick') || form.method !== 'post' ||
++        form.action !== new URL(root + 'cart/add', location.origin).href ||
++        form.target || form.hasAttribute('onsubmit') ||
++        event.submitter?.matches('[formaction],[formmethod],[formtarget],[name]')) return;
++    // The existing lock disables the hidden inputs. Ignore a second submit
++    // before reading FormData so it cannot fall through to a native POST.
++    if (operationBusy) { event.preventDefault(); return; }
++    const fields = new FormData(form);
++    const allowed = ['form_type', 'utf8', 'product-id', 'section-id', 'id', 'quantity'];
++    if ([...fields.keys()].some(key => !allowed.includes(key)) ||
++        fields.getAll('id').length !== 1 || fields.getAll('quantity').length > 1 ||
++        (fields.get('quantity') ?? '1') !== '1') return;
++    const id = fields.get('id');
++    if (typeof id !== 'string' || !/^[1-9]\d{0,19}$/.test(id)) return;
++    event.preventDefault();
++    form.setAttribute('aria-busy', 'true');
++    try { await addItems([{id, quantity: 1}], id); }
++    catch (error) { toast(error.message || t.unknownAdded); }
++    finally { form.removeAttribute('aria-busy'); }
++  });
++
+   const reorder = async (button) => {

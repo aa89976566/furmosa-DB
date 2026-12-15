@@ -277,3 +277,12 @@ Node 24 隔離執行原 7 項與 lib/line/__tests__/weekly-sources.test.ts 新�
 - Node 24.24 測試共 877 過、0 敗、0 跳過。會員 540、每週及官網 291、跨分支 30、合併後的選單相容 16。隔離 TypeScript strict noEmit、git diff --check 通過。撤回本輪各自提交即可還原，獨立副本以兩輪前置版本 `6ccd3e7` 和 `a7cc8ae` 重跑 492、287、30、16 共 825 項及型別檢查通過。
 - 另以模擬商品和會員資料產生私有離線預覽，對照 16 個訊息狀態，在 Chromium 的 320、390、430、1160 px 實際點選、核對加減數量、庫存、移除及會員卡失效。這是瀏覽器模擬，尚未驗 LINE 真機、跨機儲存、付款及正式端點。
 - 下一步在最新主分支的隔離副本測試事件處理順序，先驗簽與身分，再辨識本週優惠，未命中才回一般選單。另查主題各入口是否有加入後直接跳車的行為。已發出的 URI 舊卡仍直達官網，無法攔截。未接正式 webhook、未改資料庫、未發訊息或上線。
+
+## 2026-12-15｜W2 官網兩種單件加購的離線修補
+
+接本週優惠 `a92676b` 和會員 `18b6fe0`。唯讀核對 Shopify 目前使用的佈景。GitHub 主題 `6f6e523` 缺目前使用的 `assets/fm-commerce.js`，不得拿舊主題覆寫。現用 `snippets/fm-week-deals.liquid` 的 `form.fmw-buy` 和 `snippets/fm-mobile-browse-card.liquid` 的 `form.fm-browse-quick` 都是一般表單提交。原本的快速選購視窗另有局部更新，不能單靠關掉購物車抽屜解決。舊版週清單在沒有活動時仍可能回退到五包活動，需另以 W1 已核准資料取代，這次不改優惠。
+
+- `storefront/weekly-inline-add.patch` 僅供隔離副本評估，目標為當期佈景的 `assets/fm-commerce.js`。兩種普通單件加購使用既有 addItems、操作鎖、購物袋通知、更新事件和查看連結，留在原頁。手機商品列沿用同一表單的普通「＋」也適用。原有選規格連結、特殊屬性、訂閱、導向註記、其他表單及已由其他處理器取消的事件保留。未修改回購、套用優惠碼和代寫小卡的導向。敲兩下只防止請求進行中的重送，前一次完成後再次按下會再加一件。
+- `storefront/check-inline-add.cjs` 使用可信匯出的 `assets/fm-commerce.js`、`assets/fm-commerce.css`、`assets/events.js`。在已有 Git、Playwright 與 Chromium 的開發環境執行 `node docs/fm-member/storefront/check-inline-add.cjs /path/to/trusted-theme`，可用 CHROMIUM_PATH 指定瀏覽器。只在暫存資料夾套用及反向套用修補，核對原檔一致。瀏覽器請求全部攔截，僅模擬表單、商品、加購與購物車回應。
+- 原檔兩入口未攔截一般提交。修補後 320、390、430、1160 px 下，兩種表單的網址和捲動位置不變，件數事件依序為 1、2，可主動查看購物袋。測試頁最初少載 CSS 而位移 24 px，套用實際佈景 CSS 後通過，保留原捲動斷言。重複送出、缺貨、斷線、無效回應、伺服器錯誤、錯品、更新失敗與特殊表單分流均通過。13 項與原本 877 項共 890 過，無跳過。
+- 目前未改 Shopify、未發布。未驗收真實 Shopify 應用、付款、LINE 內建瀏覽器、關閉 JavaScript 或其他佈景。腳本未載入時仍是原生表單。下一步於獲准的獨立預覽核對最新佈景差異和兩種表單實際渲染、抽屜設定與防重，並驗「從 LINE 進站 → 加購 → 繼續看」；同時沿上節完成隔離事件入口。回復僅需撤回這次文件與測試變更。
