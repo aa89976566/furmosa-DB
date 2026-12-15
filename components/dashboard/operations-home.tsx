@@ -64,6 +64,7 @@ export function OperationsHome() {
         <Link prefetch={false} href="/dashboard?view=operations" className="ml-auto text-sm underline">
           今日工作
         </Link>
+        <Link prefetch={false} href="/dashboard?view=directory" className="inline-flex min-h-10 items-center rounded-lg border bg-card px-3 text-sm font-bold hover:bg-muted">工作入口</Link>
         <Link prefetch={false} href="/tasks" className="text-sm underline">任務看板</Link>
         <Link prefetch={false} href="/dashboard?view=insights" className="text-sm underline">
           營運數據

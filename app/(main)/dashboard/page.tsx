@@ -1,6 +1,8 @@
 import { OperationTabs } from '@/components/layout/operation-tabs';
 import './dashboard-reference.css';
-import { TeamShortcuts } from '@/components/dashboard/friendly-role-dashboard';
+import { WorkDirectory } from '@/components/dashboard/work-directory';
+import { boardLinks } from '@/lib/work-directory';
+import { isRole, type RoleKey } from '@/lib/team-work';
 import { DashboardTodayTasks } from '@/components/dashboard/dashboard-today-tasks';
 import { OperationsHome } from '@/components/dashboard/operations-home';
 import Link from 'next/link';
@@ -25,35 +27,41 @@ export default async function DashboardPage(props: DashboardPageProps) {
   if (!searchParams.view || (searchParams.view === 'workbench' && !searchParams.role)) {
     return <Suspense fallback={<DashboardTasksFallback />}><OperationsHome /></Suspense>;
   }
+  const directory = searchParams.view === 'directory';
+  const role = isRole(searchParams.role) ? searchParams.role : null;
+  const boards = boardLinks(process.env.HQ_TRELLO_BOARDS);
   const insights = searchParams.view === 'insights';
   const workbench = process.env.HQ_WORKBENCH_PREVIEW === 'true' && searchParams.view === 'workbench';
   const [todayTasks, dashboardData, assignees] = workbench
     ? await Promise.all([getTodayTasksForDashboard(), getDashboardData(), getTaskAssignees()])
     : [[], null, []];
   return <>
-    <PageHeader tone="overview" title={insights ? '財務與報表' : workbench ? '角色工作台預覽' : '營運首頁'}
-      description={insights ? '看懂近期營運變化，需要時再深入完整報表。' : workbench ? '用自己的工作視角開始今天，資料仍來自同一套 HQ。' : '先完成今天最重要的工作，系統會告訴你下一步。'}
-      actions={workbench ? <Button size="sm" variant="outline" asChild><Link href="/dashboard?view=insights">看營運數據</Link></Button> : <Button size="sm" asChild><Link href="/orders/new"><Plus className="mr-1 h-4 w-4" />新增訂單</Link></Button>} />
+    <PageHeader tone="overview" title={directory ? '工作入口' : insights ? '財務與報表' : workbench ? '角色工作台預覽' : '今日工作'}
+      description={directory ? '選擇要處理的事，右側標示在哪個系統操作。' : insights ? '看懂近期營運變化，需要時再深入完整報表。' : workbench ? '用自己的工作視角開始今天，資料仍來自同一套 HQ。' : '先看全公司進度，點人名查看個人分工。'}
+      actions={directory ? <Link className="text-sm font-bold underline" href="/dashboard">回營運首頁</Link> : workbench ? <Button size="sm" variant="outline" asChild><Link href="/dashboard?view=insights">看營運數據</Link></Button> : <Button size="sm" asChild><Link href="/orders/new"><Plus className="mr-1 h-4 w-4" />新增訂單</Link></Button>} />
     <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-5 sm:px-6 sm:py-7">
-      {insights ? <OperationTabs section="finance" active="營運數據" /> : <nav aria-label="Dashboard 顯示模式" className="inline-flex rounded-xl bg-muted/70 p-1">
-        <Link aria-current={!insights ? 'page' : undefined} href='/dashboard?view=operations' className={`rounded-lg px-4 py-2 text-sm font-medium ${!insights ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>今日工作</Link>
-        <Link aria-current={insights ? 'page' : undefined} href="/dashboard?view=insights" className={`rounded-lg px-4 py-2 text-sm font-medium ${insights ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>營運數據</Link>
+      {insights ? <OperationTabs section="finance" active="營運數據" /> : <nav aria-label="Dashboard 顯示模式" className="flex flex-wrap gap-4 text-sm font-semibold">
+        <Link aria-current={!directory && !workbench ? 'page' : undefined} href="/dashboard?view=operations" className="flex items-center">今日工作</Link>
+        <Link aria-current={directory ? 'page' : undefined} href="/dashboard?view=directory" className="flex items-center">工作入口</Link>
+        <Link href="/tasks" className="flex items-center">任務看板</Link>
+        <Link href="/dashboard?view=insights" className="flex items-center">營運數據</Link>
       </nav>}
-      {!insights && !workbench && <TeamShortcuts />}
-      {!insights && !workbench && <Suspense fallback={<p>團隊待辦載入中…</p>}><TeamTasks /></Suspense>}
-      {insights
+      {!directory && !insights && !workbench && <Suspense fallback={<p>團隊待辦載入中…</p>}>
+        <TeamTasks role={role} boards={boards} />
+      </Suspense>}
+      {directory ? <WorkDirectory boards={boards} /> : insights
         ? <Suspense fallback={<DashboardBodyFallback />}><DashboardBodySection /></Suspense>
         : workbench
           ? <><RoleSwitcher activeRole={searchParams.role} /><WorkbenchEntry initialRole={searchParams.role} initialTasks={todayTasks} assignees={assignees} kpis={dashboardData?.kpis ?? null} /></>
-          : <Suspense fallback={<DashboardTasksFallback />}><OmsDashboard /></Suspense>}
+          : role ? null : <Suspense fallback={<DashboardTasksFallback />}><OmsDashboard /></Suspense>}
     </main>
   </>;
 }
 
-async function TeamTasks() {
+async function TeamTasks({ role, boards }: { role: RoleKey | null; boards: string[] }) {
   try {
     const tasks = await getTodayTasksForDashboard();
-    return <DashboardTodayTasks tasks={tasks} />;
+    return <DashboardTodayTasks key={role ?? "all"} selected={role} tasks={tasks} boards={boards} />;
   } catch {
     return <Link href="/tasks" className="underline">暫時無法載入今日任務，開啟任務看板</Link>;
   }

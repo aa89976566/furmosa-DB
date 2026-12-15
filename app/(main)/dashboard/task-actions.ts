@@ -1,5 +1,7 @@
 'use server';
 
+import { getCurrentUser } from '@/lib/auth';
+import { roleReference, referenceRole, type RoleKey } from '@/lib/team-work';
 import { prisma } from '@/lib/prisma';
 import { endOfToday, type TodayTaskRow } from '@/lib/dashboard-tasks';
 import { revalidatePath } from 'next/cache';
@@ -22,7 +24,9 @@ function refreshTasks() {
   revalidatePath('/tasks');
 }
 
-export async function createTodayTask(title: string, assigneeId?: string): Promise<TodayTaskRow> {
+export async function createTodayTask(title: string, assigneeId?: string, role: RoleKey | null = null): Promise<TodayTaskRow> {
+  if (!await getCurrentUser()) throw new Error('請重新登入 HQ');
+  if (role && assigneeId) throw new Error('請只選一位負責人');
   const trimmed = title.trim();
   if (!trimmed) throw new Error('請輸入工作內容');
   const created = await prisma.task.create({
@@ -33,6 +37,7 @@ export async function createTodayTask(title: string, assigneeId?: string): Promi
       status: 'todo',
       priority: 'medium',
       dueDate: endOfToday(),
+      reference: roleReference(role),
       assigneeId: assigneeId || undefined,
     },
     include: { assignee: { select: { id: true, name: true } } },
@@ -41,11 +46,25 @@ export async function createTodayTask(title: string, assigneeId?: string): Promi
   return {
     id: created.id,
     taskId: created.taskId,
+    reference: created.reference,
+    assignable: !created.assignee,
+    overdue: false,
     title: created.title,
     status: created.status,
     completedAt: created.completedAt ? created.completedAt.toISOString() : null,
     assignee: created.assignee,
   };
+}
+
+export async function setTaskRole(id: string, role: RoleKey | null, previous: RoleKey | null) {
+  if (!await getCurrentUser()) throw new Error('請重新登入 HQ');
+  if (typeof id !== 'string' || !id.trim()) throw new Error('找不到任務');
+  const result = await prisma.task.updateMany({
+    where: { id, type: 'general', status: { not: 'done' }, assigneeId: null, reference: roleReference(previous) },
+    data: { reference: roleReference(role) },
+  });
+  if (result.count !== 1) throw new Error('分工已變更，請重新整理後再試');
+  refreshTasks();
 }
 
 export async function toggleTodayTask(taskId: string, done: boolean) {
@@ -59,13 +78,16 @@ export async function toggleTodayTask(taskId: string, done: boolean) {
 }
 
 export async function assignTodayTask(taskId: string, assigneeId: string | null) {
-  const task = await prisma.task.findUnique({ where: { id: taskId }, select: { id: true } });
+  const task = await prisma.task.findUnique({ where: { id: taskId }, select: { id: true, reference: true } });
   if (!task) throw new Error('工作不存在');
   if (assigneeId) {
     const user = await prisma.user.findUnique({ where: { id: assigneeId }, select: { id: true } });
     if (!user) throw new Error('找不到這位協作者');
   }
-  await prisma.task.update({ where: { id: taskId }, data: { assigneeId: assigneeId || null } });
+  await prisma.task.update({
+    where: { id: taskId, reference: task.reference },
+    data: { assigneeId: assigneeId || null, ...(referenceRole(task.reference) ? { reference: null } : {}) },
+  });
   refreshTasks();
 }
 

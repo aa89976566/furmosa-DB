@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
@@ -8,21 +8,28 @@ import { Input } from '@/components/ui/input';
 import {
   createTodayTask,
   deleteTodayTask,
+  setTaskRole,
   toggleTodayTask,
 } from '@/app/(main)/dashboard/task-actions';
 import type { TodayTaskRow } from '@/lib/dashboard-tasks';
 import { Check, ListTodo, Loader2, Plus, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export function DashboardTodayTasks({ tasks }: { tasks: TodayTaskRow[] }) {
+import { inScope, isRole, roles, roleReference, taskRole, team, type RoleKey } from '@/lib/team-work';
+import { TeamShortcuts } from './friendly-role-dashboard';
+
+export function DashboardTodayTasks({ tasks, selected, boards }: { tasks: TodayTaskRow[]; selected: RoleKey | null; boards: string[] }) {
   const router = useRouter();
   const [items, setItems] = useState(tasks);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const active = items.filter((t) => t.status !== 'done');
-  const done = items.filter((t) => t.status === 'done');
+  useEffect(() => setItems(tasks), [tasks]);
+  const [owner, setOwner] = useState<RoleKey | null>(selected);
+  const scope = items.filter(task => inScope(task, selected));
+  const active = scope.filter((t) => t.status !== 'done');
+  const done = scope.filter((t) => t.status === 'done');
 
   async function handleAdd(e?: React.FormEvent) {
     e?.preventDefault();
@@ -32,7 +39,7 @@ export function DashboardTodayTasks({ tasks }: { tasks: TodayTaskRow[] }) {
     setSaving(true);
     setError(null);
     try {
-      const created = await createTodayTask(title);
+      const created = await createTodayTask(title, undefined, owner);
       setItems((prev) => {
         if (prev.some((t) => t.id === created.id)) return prev;
         return [...prev, created];
@@ -72,6 +79,20 @@ export function DashboardTodayTasks({ tasks }: { tasks: TodayTaskRow[] }) {
     }
   }
 
+  async function onAssign(task: TodayTaskRow, role: RoleKey | null) {
+    setSaving(true);
+    setError(null);
+    try {
+      await setTaskRole(task.id, role, taskRole(task));
+      setItems(prev => prev.map(item => item.id === task.id ? { ...item, reference: roleReference(role) } : item));
+      router.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '分工更新失敗');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function onRemove(task: TodayTaskRow) {
     if (!confirm(`刪除「${task.title}」？`)) return;
     const snapshot = items;
@@ -90,15 +111,24 @@ export function DashboardTodayTasks({ tasks }: { tasks: TodayTaskRow[] }) {
   }
 
   return (
-    <div className="flex h-full flex-col rounded-2xl border border-border/70 bg-surface-raised p-4 shadow-card">
+    <>
+    <TeamShortcuts selected={selected} tasks={items} />
+    {boards.length === 2 && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <span className="font-semibold">Trello</span>
+      <a href={boards[0]} rel="noopener noreferrer" target="_blank" className="underline underline-offset-4">團隊看板 ↗</a>
+      {(!selected || selected === 'cc' || selected === 'ming') && <a href={boards[1]} rel="noopener noreferrer" target="_blank" className="underline underline-offset-4">店家開發 ↗</a>}
+      <span className="text-xs text-muted-foreground">卡片在 Trello 管理</span>
+    </div>}
+    <div className="flex flex-col rounded-2xl border border-border/70 bg-surface-raised p-4 shadow-card">
       <div className="mb-3 flex items-start justify-between gap-2">
         <div>
           <p className="flex items-center gap-2 text-sm font-semibold">
             <ListTodo className="h-4 w-4 text-primary" />
-            今日任務
+            {selected ? team[selected] + ' 的工作' : '全公司進度'}
           </p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
-            勾選完成、新增備忘，團隊共用
+          <p className="mt-1 text-sm text-muted-foreground">
+            待辦 {active.length}　<span className="text-destructive">逾期 {active.filter(t => t.overdue).length}</span>　已完成 {done.length}
+            {!selected && <>　未指派 {active.filter(t => !t.assignee && !taskRole(t)).length}</>}
           </p>
         </div>
         <Link
@@ -111,6 +141,7 @@ export function DashboardTodayTasks({ tasks }: { tasks: TodayTaskRow[] }) {
       </div>
 
       <form onSubmit={handleAdd} className="mb-2 flex gap-2">
+        {!selected && <OwnerSelect label="新任務負責人" value={owner} disabled={saving} onChange={setOwner} />}
         <Input
           value={draft}
           onChange={(e) => {
@@ -123,10 +154,10 @@ export function DashboardTodayTasks({ tasks }: { tasks: TodayTaskRow[] }) {
               void handleAdd();
             }
           }}
-          placeholder="新增今日待辦…"
+          aria-label="新增今日待辦" placeholder={owner ? "新增給 " + team[owner] + " 的工作" : "新增共用待辦…"}
           maxLength={200}
           disabled={saving}
-          className="h-9 flex-1 rounded-xl text-sm"
+          className="h-10 min-w-0 flex-1 rounded-xl text-sm"
         />
         <Button
           type="submit"
@@ -148,7 +179,7 @@ export function DashboardTodayTasks({ tasks }: { tasks: TodayTaskRow[] }) {
         </p>
       ) : null}
 
-      <ul className="min-h-[8rem] flex-1 space-y-1 overflow-y-auto">
+      <ul className="max-h-[28rem] space-y-1 overflow-y-auto">
         {active.length === 0 && done.length === 0 ? (
           <li className="py-6 text-center text-sm text-muted-foreground">
             尚無任務，上方輸入後按 + 或 Enter 新增
@@ -159,6 +190,7 @@ export function DashboardTodayTasks({ tasks }: { tasks: TodayTaskRow[] }) {
             key={task.id}
             task={task}
             onToggle={onToggle}
+            onAssign={onAssign}
             onRemove={onRemove}
             disabled={saving}
           />
@@ -182,6 +214,7 @@ export function DashboardTodayTasks({ tasks }: { tasks: TodayTaskRow[] }) {
                   key={task.id}
                   task={task}
                   onToggle={onToggle}
+                  onAssign={onAssign}
                   onRemove={onRemove}
                   disabled={saving}
                 />
@@ -191,21 +224,39 @@ export function DashboardTodayTasks({ tasks }: { tasks: TodayTaskRow[] }) {
         ) : null}
       </ul>
     </div>
+    </>
   );
+}
+
+function OwnerSelect({ label, value, disabled, onChange }: {
+  label: string;
+  value: RoleKey | null;
+  disabled: boolean;
+  onChange: (role: RoleKey | null) => void;
+}) {
+  return <select aria-label={label} disabled={disabled} value={value ?? ''}
+    className="min-h-10 rounded-lg border bg-card px-2 text-sm"
+    onChange={event => onChange(isRole(event.target.value) ? event.target.value : null)}>
+    <option value="">未指派</option>
+    {roles.map(role => <option key={role} value={role}>{team[role]}</option>)}
+  </select>;
 }
 
 function TaskRow({
   task,
   onToggle,
   onRemove,
+  onAssign,
   disabled,
 }: {
   task: TodayTaskRow;
   onToggle: (task: TodayTaskRow, done: boolean) => void;
+  onAssign: (task: TodayTaskRow, role: RoleKey | null) => void;
   onRemove: (task: TodayTaskRow) => void;
   disabled: boolean;
 }) {
   const isDone = task.status === 'done';
+  const role = taskRole(task);
 
   return (
     <li
@@ -217,6 +268,7 @@ function TaskRow({
       <button
         type="button"
         role="checkbox"
+        aria-label={task.title}
         aria-checked={isDone}
         disabled={disabled}
         onClick={() => void onToggle(task, !isDone)}
@@ -232,19 +284,25 @@ function TaskRow({
       <div className="min-w-0 flex-1">
         <p
           className={cn(
-            'text-sm leading-snug',
+            'break-words text-sm leading-snug',
             isDone && 'text-muted-foreground line-through',
           )}
         >
           {task.title}
         </p>
-        <p className="font-mono text-[10px] text-muted-foreground">{task.taskId}</p>
+        <p className="text-xs text-muted-foreground">
+          {!isDone && task.overdue && <strong className="mr-2 text-destructive">逾期</strong>}
+          {task.status === 'blocked' ? '需要協助' : task.status === 'in_progress' ? '進行中' : task.taskId}
+        </p>
       </div>
+      {task.assignable && !isDone ? (
+        <OwnerSelect label={task.title + ' 的負責人'} value={role} disabled={disabled} onChange={value => onAssign(task, value)} />
+      ) : <span className="max-w-24 truncate text-sm">{task.assignee?.name ?? (role ? team[role] : '未指派')}</span>}
       <button
         type="button"
         onClick={() => void onRemove(task)}
         disabled={disabled}
-        className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+        className="shrink-0 rounded p-1 text-muted-foreground opacity-70 transition-opacity focus-visible:opacity-100 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
         aria-label="刪除任務"
       >
         <Trash2 className="h-3.5 w-3.5" />

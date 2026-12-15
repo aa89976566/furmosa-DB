@@ -24,8 +24,9 @@ test('HQ-only adjustment, re-review, audit history, deletion and restoration', a
   const first = await createProduct('A', 100);
   const second = await createProduct('B', 50);
   const timestamp = new Date().toISOString();
+  // Exercise an ordinary order in the disposable CI database. The review inbox excludes test-prefixed names and IDs.
   const source = { schemaVersion: 1, promotionCaptureVersion: 1, order: {
-    id: '64020261111', name: `OMS-TEST-HQ640-${suffix}`, currency: 'TWD', created_at: timestamp, updated_at: timestamp,
+    id: '64020261111', name: `HQ640-${suffix}`, currency: 'TWD', created_at: timestamp, updated_at: timestamp,
     financial_status: 'pending', fulfillment_status: null, subtotal_price: '100.00', total_price: '100.00', total_discounts: '0.00',
     total_shipping_price_set: { shop_money: { amount: '0.00', currency_code: 'TWD' } },
     shipping_address: { name: 'HQ640測試收件人', phone: '0900000000', address1: '隔離測試地址 禁止寄送' },
@@ -33,7 +34,7 @@ test('HQ-only adjustment, re-review, audit history, deletion and restoration', a
     line_items: [{ title: first.name, sku: first.sku, quantity: 1, price: '100.00', total_discount: '0.00', requires_shipping: true, properties: [] }],
   } };
   const order = await db.order.create({ data: {
-    id: `oms-fixture-hq640-${suffix}`, orderNumber: source.order.name, source: 'shopify', status: 'pending_review',
+    orderNumber: source.order.name, source: 'shopify', status: 'pending_review',
     paymentStatus: 'unpaid', fulfillmentStatus: 'pending', subtotal: 100, total: 100,
     externalStore: `hq640-${suffix}.myshopify.com`, externalOrderId: suffix, externalOrderName: source.order.name,
     omsStatus: 'NEW', shopifySnapshot: source, shopifySourceUpdatedAt: new Date(timestamp),
@@ -217,8 +218,18 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
   expect(shipments).toHaveLength(1);
   expect(shipments[0].status).toBe('pending');
   await page.goto('/reviews');
-  await page.getByRole('textbox', { name: '搜尋待審核項目', exact: true }).fill(suffix);
-  await expect(page.getByText('沒有符合條件的待審核項目。', { exact: true })).toBeVisible();
+  const search = page.getByRole('textbox', { name: '搜尋待審核項目', exact: true });
+  const emptyInbox = page.getByText('目前沒有待審核訂單', { exact: true });
+  await expect(search.or(emptyInbox)).toBeVisible();
+  if (await search.isVisible()) {
+    await search.fill(suffix);
+    await expect(search).toHaveValue(suffix);
+    await expect(page.getByText('沒有符合條件的待審核項目。', { exact: true })).toBeVisible();
+  } else {
+    await expect(emptyInbox).toBeVisible();
+    await expect(search).toHaveCount(0);
+  }
+  await expect(page.getByRole('complementary', { name: '待審核清單', exact: true }).getByRole('button').filter({ hasText: suffix })).toHaveCount(0);
   expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('confirmed');
   await page.goto(`/shipments?status=pending&q=${encodeURIComponent(suffix)}`);
   await expect(page.getByRole('main')).toContainText(suffix);
