@@ -480,6 +480,23 @@ test('vendor sheets, combined ordering and partial deliveries stay separate from
   await expect(page.getByRole('link', { name: '開啟寄貨明細表', exact: true })).toHaveAttribute('href', sheet(22));
   await expect(page.getByRole('link', { name: '商品訂購頁' })).toHaveAttribute('href', 'https://example.invalid/rinse');
   await expect(page.getByText('在 LINE 搜尋')).toContainText(vendor.name);
+
+  await button('核對進貨規格').click();
+  await field('詢問隔離未設定進貨規格').check();
+  const inquiry = field('規格詢問內容');
+  await expect(inquiry).toHaveJSProperty('readOnly', true);
+  for (const phrase of ['隔離未設定進貨規格', '最低叫貨量', '每次加訂量', '不下單']) {
+    await expect(inquiry).toHaveValue(new RegExp(phrase));
+  }
+  await expect(inquiry).not.toHaveValue(/隔離肉乾|隔離潔牙水/);
+  await button('設定隔離未設定進貨規格').click();
+  await field('進貨單位').selectOption('包');
+  await field('最低叫貨量').fill('10');
+  await field('每次加訂量').fill('2');
+  await button('儲存設定').click();
+  await expect(field('隔離未設定進貨規格叫貨量')).toBeVisible();
+  await expect(field('隔離未設定進貨規格叫貨量')).toHaveValue('');
+
   await field(jerky.name + '叫貨量').fill('1000');
   await field(rinse.name + '叫貨量').fill('2');
   await expect(page.getByText('不同叫貨管道')).toBeVisible();

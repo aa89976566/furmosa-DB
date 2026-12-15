@@ -9,6 +9,7 @@ import { canRegister, type VendorSummary } from '@/lib/inventory/vendor-order-gu
 import type { VendorSheets } from '@/lib/inventory/vendor-sheets';
 import { batchMeasure, type VendorBatch } from '@/lib/inventory/vendor-batches';
 import { BatchComposer, type OrderProduct } from './batch-composer';
+import { VendorTerms } from './vendor-terms';
 import { DeliveryForm } from './delivery-form';
 
 const base = '/inventory/supply?tab=vendors';
@@ -25,7 +26,7 @@ function matches(v: VendorRow, filter: typeof filters[number]) {
   if (v.inactive) return false;
   switch (filter) {
     case '可登記': return v.ready > 0;
-    case '待設定': return v.missing > 0 || v.needsSource || !v.ready && !v.make;
+    case '待設定': return v.incomplete > 0 || v.missing > 0 || v.needsSource || !v.ready && !v.make;
     case 'LINE': return v.line;
     case '網頁': return v.web;
     case '訂貨表': return v.order;
@@ -63,7 +64,7 @@ export function VendorPicker({ rows, editable, initialQuery = '' }: { rows: Vend
             <h3 className="font-bold">{v.name}{v.inactive && '（已停用）'} <span className="text-xs font-normal text-muted-foreground">{v.code}</span></h3>
             <p className="mt-1 text-sm text-muted-foreground">
               {v.inactive ? '僅追蹤既有批次' : v.ready + v.missing + v.make === 0 ? '尚未綁定啟用商品' : [
-                v.ready > 0 && '可登記 ' + v.ready + ' 項', v.missing > 0 && '待設定 ' + v.missing + ' 項',
+                v.ready > 0 && '可登記 ' + v.ready + ' 項' + (v.incomplete ? '（其中 ' + v.incomplete + ' 項待確認起訂條件）' : ''), v.missing > 0 && '待設定 ' + v.missing + ' 項',
                 v.make > 0 && '接單製作 ' + v.make + ' 項',
               ].filter(Boolean).join(' · ')}{v.history && ' · 有叫貨紀錄'}
             </p>
@@ -183,7 +184,7 @@ export function VendorDesk({ vendor, products, initial, editable, prefill }: {
       <a className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline" href={base}><ArrowLeft size={15} /> 所有廠商</a>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="min-w-0 break-words text-xl font-bold">{vendor.name} <span className="text-sm font-normal text-muted-foreground">{vendor.code}{!vendor.active && ' · 已停用'}</span></h2>
-        {canCreate && !composing && <Button type="button" className="min-h-11" onClick={() => { setComposing(true); setNotice(''); }}><Plus size={18} className="mr-1" />{eligible ? '新增叫貨' : '查看設定'}</Button>}
+        {canCreate && eligible > 0 && !composing && <Button type="button" className="min-h-11" onClick={() => { setComposing(true); setNotice(''); }}><Plus size={18} className="mr-1" />新增叫貨</Button>}
       </div>
       {vendor.active && <p className="text-sm text-muted-foreground">
         可登記 {eligible} 項 · 待設定 {missing} 項
@@ -197,8 +198,9 @@ export function VendorDesk({ vendor, products, initial, editable, prefill }: {
         {editable && <a className="py-2 text-sm underline sm:ml-auto" href={'/vendors/' + encodeURIComponent(vendor.id) + '#vendor-sheets'}>設定廠商表單</a>}
       </div>
     </div>
+    {canCreate && <VendorTerms products={products} />}
     {notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 font-semibold text-emerald-900">{notice}</p>}
-    {canCreate && composing && <BatchComposer vendorName={vendor.name} vendorId={vendor.id} products={products} onSaved={saved} onCancel={() => setComposing(false)}
+    {canCreate && composing && eligible > 0 && <BatchComposer vendorName={vendor.name} vendorId={vendor.id} products={products} onSaved={saved} onCancel={() => setComposing(false)}
       outstanding={new Set(batches.filter(b => !complete(b)).flatMap(b => b.items.filter(i => (b.direct ? i.shipped : i.received) < batchMeasure(i).quantity).map(i => i.productId)))} />}
     <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
       <h2 className="text-lg font-bold">叫貨紀錄 <span className="text-sm font-normal text-muted-foreground">{batches.filter(b => !complete(b)).length} 批待追蹤</span></h2>

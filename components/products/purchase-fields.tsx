@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import type { PurchaseUnitReference } from '@/lib/inventory/purchase-unit-reference';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { instructions, modeLabel, modes, type SupplyMode, type supplyLinks } from '@/lib/inventory/supply';
 import { parsePurchaseRule, purchaseUnits, type PurchaseRule } from '@/lib/inventory/purchase-rule';
@@ -19,7 +21,7 @@ function previewRule(values: Record<string, string>) {
   }
 }
 
-export function PurchaseFields({ initial, newProduct = false }: { initial?: Defaults; newProduct?: boolean }) {
+export function PurchaseFields({ initial, newProduct = false, reference }: { initial?: Defaults; newProduct?: boolean; reference?: PurchaseUnitReference | null }) {
   const [mode, setMode] = useState(initial?.mode ?? 'unknown');
   const [unit, setUnit] = useState(initial?.rule?.unit ?? '');
   const [minimum, setMinimum] = useState(String(initial?.rule?.minimum ?? ''));
@@ -70,6 +72,13 @@ export function PurchaseFields({ initial, newProduct = false }: { initial?: Defa
       <div><h3 className="text-base font-bold">進貨規格</h3>
         <p className="mt-1 text-muted-foreground">這項商品的各個銷售規格共用。設定不會改動售價、庫存、寄賣結算或自動下單。</p>
       </div>
+      {reference && mode !== 'make' && <div className="space-y-1 rounded-xl bg-muted/50 p-3">
+        <p className="font-semibold">{reference.date} 採購紀錄 · {reference.sourceSku} · 按{reference.unit === 'g' ? '克' : '隻'}進貨</p>
+        {reference.conflict ? <p className="text-amber-800 dark:text-amber-300">採購與庫存或計價單位不同，請先向廠商確認換算。</p>
+          : <p className="text-muted-foreground">僅供核對單位。最低量及加訂量請依廠商回覆填寫。</p>}
+        {!reference.conflict && !initial?.rule && !unit && <Button type="button" className="min-h-11" variant="outline"
+          onClick={() => setUnit(reference.unit)}>帶入歷史進貨單位</Button>}
+      </div>}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <label className="min-w-0 font-semibold">進貨單位
           <select aria-label="進貨單位" name="purchaseUnit" className={control} value={unit}

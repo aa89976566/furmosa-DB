@@ -1,5 +1,6 @@
 import { readPurchaseRule, type PurchaseRule } from './purchase-rule';
 import { supplyLinks, supplyMode, type SupplyMode } from './supply';
+import { needsReview } from './vendor-terms';
 import { readVendorSheets } from './vendor-sheets';
 
 type Vendor = { name: string; notes: string | null };
@@ -9,7 +10,7 @@ export type OrderChannel = { kind: Channel; url: string | null };
 export type OrderSetup = { mode: SupplyMode; rule: PurchaseRule | null; channel: OrderChannel };
 
 export type VendorSummary = {
-  ready: number; missing: number; make: number; line: boolean; web: boolean;
+  ready: number; incomplete: number; missing: number; make: number; line: boolean; web: boolean;
   order: boolean; dispatch: boolean; needsSource: boolean;
 };
 
@@ -30,11 +31,12 @@ export function vendorGuide(vendor: Vendor) {
   }
   function summary(products: Item[]): VendorSummary {
     const settings = products.map(setup).filter(p => p.mode !== 'make');
-    const ready = settings.filter(canRegister).length;
+    const eligible = settings.filter(canRegister);
+    const ready = eligible.length;
     const methods = new Set(settings.map(p => p.channel.kind));
     if (!products.length) methods.add(channel(null).kind);
     return {
-      ready, missing: settings.length - ready, make: products.length - settings.length,
+      ready, incomplete: eligible.filter(needsReview).length, missing: settings.length - ready, make: products.length - settings.length,
       line: methods.has('line'), web: methods.has('web'), order: Boolean(sheets.order), dispatch: Boolean(sheets.dispatch),
       needsSource: methods.has('unknown') || methods.has('contact'),
     };

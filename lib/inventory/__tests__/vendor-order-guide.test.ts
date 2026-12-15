@@ -16,7 +16,7 @@ test('同一廠商保留 LINE 和網頁覆寫，表單只當另一個入口', ()
     assert.deepEqual(guide.setup(onLine).channel, { kind: 'line', url: null });
     assert.deepEqual(guide.setup(onWeb).channel, { kind: 'web', url: web });
     assert.deepEqual(guide.summary([onLine, onWeb]), {
-      ready: 2, missing: 0, make: 0, line: true, web: true, order: true, dispatch: true, needsSource: false,
+      ready: 2, incomplete: 0, missing: 0, make: 0, line: true, web: true, order: true, dispatch: true, needsSource: false,
     });
     assert.match(orderAdvice([guide.setup(onLine).channel, guide.setup(onWeb).channel]), /不同叫貨管道/);
     assert.equal(guide.setup(p(base + '\n[HQ叫貨] web')).channel.kind, 'unknown');

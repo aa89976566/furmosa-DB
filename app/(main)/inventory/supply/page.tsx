@@ -7,6 +7,7 @@ import { PurchaseWork } from '@/components/orders/purchase-work';
 import { canViewSupply, inventoryUnit } from '@/lib/inventory/workbench';
 import { VendorDirectory } from './vendor-directory';
 import { readVendorSheets } from '@/lib/inventory/vendor-sheets';
+import { purchaseUnitReference } from '@/lib/inventory/purchase-unit-reference';
 import { supplySettings } from '@/lib/inventory/supply-settings';
 import { supplyMode, stockGapGrams } from '@/lib/inventory/supply';
 import { incomingHqGrams } from '@/lib/inventory/dashboard-procurement';
@@ -16,7 +17,7 @@ import { SourceList, type SourceRow } from './source-list';
 
 export const dynamic = 'force-dynamic';
 
-async function productRows(product?: string): Promise<SourceRow[]> {
+async function productRows(product: string | undefined, editable: boolean): Promise<SourceRow[]> {
   const [priority, products] = await Promise.all([
     loadSupplyPriority(prisma).catch(() => null),
     prisma.product.findMany({
@@ -73,6 +74,7 @@ async function productRows(product?: string): Promise<SourceRow[]> {
     return {
       ...supplySettings(p), name: p.name, sku: p.sku, codes: [...new Set([p.sku, p.sourceSku, p.productId].filter(Boolean))].join(' · '),
       draft: p.status === 'draft',
+      reference: vendor && editable ? purchaseUnitReference({ sku: p.sku, sourceSku: p.sourceSku, name: p.name, unit: p.unit, vendorName: vendor.name }) : null,
       vendorId: vendor?.id, sheets: vendor ? readVendorSheets(vendor.notes) : undefined,
       vendor: vendor?.name ?? (p.vendor ? '供應商已停用' : ''), consigned: Boolean(vendor?.supplierConsignmentEnabled),
       specs: p.priceTiers.map(t => [...new Set([t.variantName, t.sku, t.shopifySku,
@@ -87,7 +89,7 @@ async function productRows(product?: string): Promise<SourceRow[]> {
 
 async function SourceDirectory({ product, editable, focus, q }: { product?: string; editable: boolean; focus: string; q: string }) {
   try {
-    const rows = await productRows(product);
+    const rows = await productRows(product, editable);
     return <SourceList key={product ?? focus + ':' + q} initialQuery={q} focus={focus} rows={rows} editable={editable} single={Boolean(product)} />;
   } catch {
     return <p role="alert" className="rounded-xl border bg-card p-5">目前無法讀取貨源，請重新整理。已有訂單可切到「訂單備貨」核對。</p>;

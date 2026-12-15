@@ -9,11 +9,12 @@ import { modeLabel, instructions } from '@/lib/inventory/supply';
 import { PurchaseTrial } from '@/components/products/purchase-trial';
 import { SupplyEditor } from '@/components/products/supply-editor';
 import { describePurchaseRule } from '@/lib/inventory/purchase-rule';
+import type { PurchaseUnitReference } from '@/lib/inventory/purchase-unit-reference';
 import type { VendorSheets } from '@/lib/inventory/vendor-sheets';
 import type { SupplySettings } from '@/lib/inventory/supply-settings';
 
 export type SourceRow = SupplySettings & {
-  vendorId?: string; sheets?: VendorSheets;
+  vendorId?: string; sheets?: VendorSheets; reference?: PurchaseUnitReference | null;
   name: string; sku: string; codes: string; specs: string[]; draft: boolean;
   pendingOrders: number | null; vendor: string; consigned: boolean;
   grams: boolean; balance: string | null;
@@ -83,7 +84,7 @@ function SourceCard({ row, editable, onSaved }: { row: SourceRow; editable: bool
         {editable && !editing && <Button type="button" variant="outline" className="min-h-11" onClick={() => setEditing(true)}>設定貨源</Button>}
       </div>
     </div>
-    {editing && <div className="mt-4"><SupplyEditor row={row} onClose={saved => { setEditing(false); if (saved) onSaved(saved); }} /></div>}
+    {editing && <div className="mt-4"><SupplyEditor row={row} reference={row.reference} onClose={saved => { setEditing(false); if (saved) onSaved(saved); }} /></div>}
   </li>;
 }
 

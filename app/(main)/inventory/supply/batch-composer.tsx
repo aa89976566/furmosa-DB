@@ -4,14 +4,17 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { describePurchaseRule, purchaseGapUnit } from '@/lib/inventory/purchase-rule';
-import { canRegister, missingSetup, orderAdvice, type OrderSetup } from '@/lib/inventory/vendor-order-guide';
+import type { SupplySettings } from '@/lib/inventory/supply-settings';
+import type { PurchaseUnitReference } from '@/lib/inventory/purchase-unit-reference';
+import { termGaps } from '@/lib/inventory/vendor-terms';
+import { canRegister, orderAdvice, type OrderChannel } from '@/lib/inventory/vendor-order-guide';
 import { modeLabel } from '@/lib/inventory/supply';
 import { vendorQuantityIssue, type VendorBatch } from '@/lib/inventory/vendor-batches';
 import { googleSheetUrl } from '@/lib/inventory/vendor-sheets';
 import { registerVendorBatch } from './batch-actions';
 
-export type OrderProduct = OrderSetup & {
-  id: string; name: string; sku: string; version: string; pending: number;
+export type OrderProduct = SupplySettings & {
+  name: string; sku: string; pending: number; channel: OrderChannel; reference: PurchaseUnitReference | null;
 };
 
 const label = (unit: string) => unit === 'g' ? '克' : unit;
@@ -32,10 +35,9 @@ export function BatchComposer({ vendorName, vendorId, products, onSaved, onCance
   vendorName: string; vendorId: string; products: OrderProduct[]; onSaved: (batch: VendorBatch) => void; onCancel: () => void; outstanding: Set<string>;
 }) {
   const available = products.filter(canRegister);
-  const missing = products.filter(p => missingSetup(p));
   const directCount = available.filter(p => p.mode === 'direct').length;
   const [direct, setDirect] = useState(directCount > 0 && directCount === available.length);
-  const [quantity, setQuantity] = useState<Record<string, string>>({});
+  const [quantity, setQuantity] = useState<Record<string, { value: string; version: string }>>({});
   const [search, setSearch] = useState('');
   const [number, setNumber] = useState('');
   const [url, setUrl] = useState('');
@@ -48,15 +50,18 @@ export function BatchComposer({ vendorName, vendorId, products, onSaved, onCance
   }, []);
 
   const key = search.trim().toLowerCase();
+  // A changed package must never silently reinterpret a draft quantity in a different unit.
+  const currentVersions = new Map(available.map(p => [p.id, p.version]));
+  const stale = Object.entries(quantity).some(([id, entry]) => entry.value && currentVersions.get(id) !== entry.version);
   const rows = available.filter(p => (p.mode === 'direct') === direct).map(p => {
-    const raw = quantity[p.id]?.trim();
+    const raw = quantity[p.id]?.version === p.version ? quantity[p.id].value.trim() : '';
     const count = Number(raw);
     const issue = !raw ? null : /^\d+$/.test(raw) ? vendorQuantityIssue(p.rule, count) : '叫貨量須為正整數';
     return { ...p, picked: Boolean(raw), count, issue };
   });
   const selected = rows.filter(p => p.picked);
   const visible = rows.filter(p => p.picked || (p.name + ' ' + p.sku).toLowerCase().includes(key));
-  const valid = selected.length > 0 && selected.length <= 100 && !selected.some(p => p.issue);
+  const valid = !stale && selected.length > 0 && selected.length <= 100 && !selected.some(p => p.issue);
   const text = ['您好，想訂以下商品，請協助確認數量及預計寄出日。', ...selected.map(p =>
     '・' + clean(p.name) + ' × ' + p.count + ' ' + label(p.rule.unit))].join('\n');
 
@@ -104,6 +109,13 @@ export function BatchComposer({ vendorName, vendorId, products, onSaved, onCance
         <h3 className="text-lg font-bold">新增叫貨</h3>
         <Button type="button" variant="ghost" onClick={onCancel}>取消</Button>
       </div>
+      {stale && <div role="alert" className="space-y-2 rounded-lg bg-amber-50 p-3 text-amber-950">
+        <p>有商品設定已變更，請清除該品項原先的數量，再依新規格填寫。</p>
+        <button type="button" className="font-semibold underline" onClick={() => {
+          setQuantity(Object.fromEntries(Object.entries(quantity).filter(([id, q]) => q.version === currentVersions.get(id))));
+          setResult(''); setError('');
+        }}>只清除已變更品項的叫貨量</button>
+      </div>}
       {available.length > 0 ? <>
         <div className="flex flex-wrap gap-2">
           {[false, true].map(value => {
@@ -122,14 +134,15 @@ export function BatchComposer({ vendorName, vendorId, products, onSaved, onCance
               <h4 className="font-bold">{p.name}</h4>
               <p className="mt-1 text-xs text-muted-foreground">{p.sku} · {modeLabel[p.mode]}{p.pending > 0 && ' · 待處理 ' + p.pending + ' 筆'}</p>
               <p className="mt-1">{describePurchaseRule(p.rule)}</p>
+              {termGaps(p).length > 0 && <p className="mt-1 text-amber-800 dark:text-amber-300">請先核對{termGaps(p).join('、')}</p>}
               <OrderingMethod product={p} vendorName={vendorName} />
               {outstanding.has(p.id) && <p className="mt-1 text-amber-800 dark:text-amber-300">前批尚未完成，請確認是否再訂。</p>}
             </div>
             <div>
               <label className="flex items-center gap-2">
                 <Input aria-label={p.name + '叫貨量'} className="h-11 w-28 text-right text-base" inputMode="numeric"
-                  value={quantity[p.id] ?? ''} placeholder="叫貨量" aria-invalid={Boolean(p.issue)}
-                  onChange={event => { setQuantity({ ...quantity, [p.id]: event.target.value }); setResult(''); setError(''); }} />
+                  value={quantity[p.id]?.version === p.version ? quantity[p.id].value : ''} placeholder="叫貨量" aria-invalid={Boolean(p.issue)}
+                  onChange={event => { setQuantity({ ...quantity, [p.id]: { value: event.target.value, version: p.version } }); setResult(''); setError(''); }} />
                 {label(p.rule.unit)}
               </label>
               {p.issue ? <p role="alert" className="mt-1 text-destructive">{p.issue}</p>
@@ -139,23 +152,15 @@ export function BatchComposer({ vendorName, vendorId, products, onSaved, onCance
           {!visible.length && <li className="py-4 text-center text-muted-foreground">沒有符合的商品。</li>}
         </ul>
       </> : <p>目前沒有可叫貨的商品。請先在商品設定廠商、供貨方式及進貨規格。</p>}
-      {missing.length > 0 && <details open={!available.length}>
-        <summary className="cursor-pointer py-1 font-semibold">待設定供貨方式或進貨規格（{missing.length}）</summary>
-        <p className="pb-2 text-muted-foreground">設定完成後，請重新整理本頁再填叫貨量。</p>
-        <ul className="divide-y">{missing.map(p => <li key={p.id} className="py-2">
-          <a target="_blank" rel="noopener noreferrer" className="underline" href={'/inventory/supply?product=' + encodeURIComponent(p.id)}>{p.name} · 補{missingSetup(p)}</a>
-          <OrderingMethod product={p} vendorName={vendorName} />
-        </li>)}</ul>
-      </details>}
       {available.length > 0 && <>
         <div className="space-y-2 rounded-xl bg-muted/50 p-3">
           <h4 className="font-bold">叫貨內容 · {selected.length} 項</h4>
-          {valid ? <p className="select-text whitespace-pre-wrap leading-6">{text}</p> : selected.length > 0 &&
+          {valid ? <p className="select-text whitespace-pre-wrap leading-6">{text}</p> : !stale && selected.length > 0 &&
             <p role="alert">{selected.length > 100 ? '單批最多 100 項，請拆批。' : '請先修正上方數量。'}</p>}
           {selected.length > 0 && <p className="font-semibold">{orderAdvice(selected.map(p => p.channel))}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="outline" className="min-h-11" disabled={!valid} onClick={copy}>複製叫貨內容</Button>
-            {result && <p role="status">{result}</p>}
+            {valid && result && <p role="status">{result}</p>}
           </div>
         </div>
         <div className="grid gap-3 md:grid-cols-2">

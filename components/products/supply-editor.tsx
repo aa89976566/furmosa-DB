@@ -4,11 +4,12 @@ import Link from 'next/link';
 import { useState, useTransition } from 'react';
 import { Button } from '@/components/ui/button';
 import { saveSupply } from '@/app/(main)/inventory/supply/actions';
+import type { PurchaseUnitReference } from '@/lib/inventory/purchase-unit-reference';
 import type { SupplySettings } from '@/lib/inventory/supply-settings';
 import { PurchaseFields } from './purchase-fields';
 
-export function SupplyEditor({ row, onClose }: {
-  row: SupplySettings; onClose?: (saved?: SupplySettings) => void;
+export function SupplyEditor({ row, onClose, reference }: {
+  row: SupplySettings; reference?: PurchaseUnitReference | null; onClose?: (saved?: SupplySettings) => void;
 }) {
   const [confirmed, setConfirmed] = useState<SupplySettings | null>(null);
   const current = confirmed && confirmed.id === row.id && confirmed.version > row.version ? confirmed : row;
@@ -35,7 +36,7 @@ export function SupplyEditor({ row, onClose }: {
       });
     }}>
     <fieldset key={current.id + current.version} data-purchase-fields disabled={busy} className="min-w-0">
-      <PurchaseFields initial={current} />
+      <PurchaseFields initial={current} reference={reference} />
     </fieldset>
     <div className="flex flex-wrap items-center gap-3">
       <Button type="submit" className="min-h-11" disabled={busy}>{busy ? '儲存中…' : '儲存設定'}</Button>

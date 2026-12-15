@@ -29,6 +29,7 @@ import { purchaseSource, resolvePurchaseSource } from '@/lib/products/purchase-s
 import { SupplyEditor } from '@/components/products/supply-editor';
 import { visibleVendorNotes } from '@/lib/inventory/vendor-sheets';
 import { supplySettings, visibleProductNotes } from '@/lib/inventory/supply-settings';
+import { purchaseUnitReference } from '@/lib/inventory/purchase-unit-reference';
 import { describePurchaseRule } from '@/lib/inventory/purchase-rule';
 
 export const dynamic = 'force-dynamic';
@@ -194,7 +195,8 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
             {product.vendor?.status === 'active' && <a className="font-semibold underline" href={'/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(product.vendor.id)}>廠商表單與合併叫貨</a>}
             {settings.rule && <span>{describePurchaseRule(settings.rule)}</span>}
           </div>
-          <SupplyEditor row={settings} />
+          <SupplyEditor row={settings} reference={product.vendor?.status === 'active'
+            ? purchaseUnitReference({ sku: product.sku, sourceSku: product.sourceSku, name: product.name, unit: product.unit, vendorName: product.vendor.name }) : null} />
         </>}
         variants={<div className="space-y-5">
         {variantInventory.length > 0 ? <VariantInventoryTable rows={variantInventory} /> : null}

@@ -1,4 +1,6 @@
 import { prisma } from '@/lib/prisma';
+import { purchaseUnitReference } from '@/lib/inventory/purchase-unit-reference';
+import { supplySettings } from '@/lib/inventory/supply-settings';
 import { vendorGuide } from '@/lib/inventory/vendor-order-guide';
 import { loadSupplyPriority } from '@/lib/inventory/supply-priority';
 import { loadVendorBatches } from '@/lib/inventory/vendor-batch-store';
@@ -30,7 +32,7 @@ export async function VendorDirectory({ vendorId, editable, q }: { vendorId?: st
     const vendor = await prisma.vendor.findUnique({
       where: { id: vendorId }, select: { id: true, name: true, vendorId: true, notes: true, status: true,
         products: { where: { status: 'active', productCategory: 'STANDARD' }, orderBy: { name: 'asc' },
-          select: { id: true, vendorId: true, name: true, unit: true, sku: true, notes: true, updatedAt: true } } },
+          select: { id: true, vendorId: true, name: true, unit: true, sku: true, sourceSku: true, notes: true, updatedAt: true } } },
     });
     if (!vendor) return <p role="alert">找不到這家廠商。<a className="underline" href="/inventory/supply?tab=vendors">重新選擇廠商</a></p>;
     const [batches, priority] = await Promise.all([
@@ -46,8 +48,9 @@ export async function VendorDirectory({ vendorId, editable, q }: { vendorId?: st
     return <VendorDesk key={vendor.id} vendor={{ id: vendor.id, code: vendor.vendorId, name: vendor.name,
       active, sheets: guide.sheets }} editable={editable} initial={batches} prefill={prefill}
       products={vendor.products.map(p => ({
-        id: p.id, name: p.name, sku: p.sku, version: p.updatedAt.toISOString(),
-        ...guide.setup(p), pending: priority?.get(p.id) ?? 0,
+        ...supplySettings({ ...p, vendor }), name: p.name, sku: p.sku, channel: guide.setup(p).channel,
+        reference: active && editable ? purchaseUnitReference({ sku: p.sku, sourceSku: p.sourceSku, name: p.name, unit: p.unit, vendorName: vendor.name }) : null,
+        pending: priority?.get(p.id) ?? 0,
       })).sort((a,b) => b.pending - a.pending)} />;
   } catch {
     return <p role="alert" className="rounded-xl border bg-card p-5">無法完整讀取廠商及叫貨紀錄。請重新整理後再核對，勿重複叫貨。</p>;
