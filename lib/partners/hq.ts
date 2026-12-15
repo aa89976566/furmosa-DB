@@ -51,7 +51,7 @@ function convert({ order: o, evidence: e }: HqInput): TrialSnapshot | string {
   if (!valid(e.orderedAt) || o.orderedAt?.getTime() !== e.orderedAt) return 'HOLD_ORIGINAL_TIME'
   // HQ partial can mean partially paid OR partially refunded.
   if (e.originalPaymentVerified !== true || (o.paymentStatus !== 'paid' && !(o.paymentStatus === 'partial' &&
-      e.basket.refunds?.some(r => r.cents > 0) && valid(b.merchandisePaid) &&
+      Array.isArray(b.refunds) && b.refunds.some(r => r?.cents > 0) && valid(b.merchandisePaid) &&
       b.merchandisePaid > 0))) return 'HOLD_PAYMENT'
 
   const subtotal = cents(o.subtotal)
@@ -99,6 +99,7 @@ export function reconcileHq(invites: readonly Invite[], inputs: readonly HqInput
     map.set(id, set)
   }
   const manifests = new Map<string, Set<string>>()
+  const receiptsByRevision = new Map<string, string>()
   const snapshots: TrialSnapshot[] = []
   for (const input of inputs) {
     const { id, externalStore, externalOrderId } = input.order
@@ -108,7 +109,15 @@ export function reconcileHq(invites: readonly Invite[], inputs: readonly HqInput
     const result = convert(input)
     if (typeof result === 'string') add(issues, id, result)
     else {
-      add(manifests, id, JSON.stringify(input.evidence.parcels!.map(p => p.id).sort()))
+      const parcels = input.evidence.parcels!
+      add(manifests, id, JSON.stringify(parcels.map(p => p.id).sort()))
+      // Flattening to receipt times loses parcel identity. Verify bindings
+      // before projection, while allowing later revisions to add delivery proof.
+      const revision = JSON.stringify([id, result.sourceUpdatedAt])
+      const bindings = JSON.stringify(parcels.map(p => JSON.stringify([p.id, p.customerReceivedAt])).sort())
+      if (receiptsByRevision.has(revision) && receiptsByRevision.get(revision) !== bindings)
+        add(issues, id, 'HOLD_MANIFEST')
+      receiptsByRevision.set(revision, bindings)
       snapshots.push(result)
     }
     if (id !== input.evidence.hqOrder) add(issues, input.evidence.hqOrder, 'HOLD_HQ_KEY')

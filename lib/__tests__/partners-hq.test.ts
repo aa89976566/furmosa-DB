@@ -272,3 +272,30 @@ test('30 synthetic viewers each see only their own reconciled amount despite ret
     assert.deepEqual(result, { ...expected, estimateTwd: i % 2 ? 26 : 28 })
   }
 })
+
+test('same revision must bind each receipt time to the same parcel, independent of array order', () => {
+  const other = sample()
+  other.evidence.source = 'line'
+  const [a,b] = other.evidence.parcels!
+  other.evidence.parcels = [b,a]
+  assert.deepEqual(run(sample(),other), run(sample()))
+  other.evidence.parcels = [{ ...a, id: b.id }, { ...b, id: a.id }]
+  for (const pair of [[sample(),other], [other,sample()]]) {
+    const report = run(...pair)
+    assert.equal(report.preview.totalTwd, 0)
+    assert.deepEqual(report.blocked, [{ hqOrder: 'A', reasons: ['HOLD_MANIFEST'] }])
+  }
+})
+
+test('incomplete refund parts hold only that order without aborting healthy member estimates', () => {
+  const other = sample('B')
+  other.order.externalOrderId = 'external-2'
+  for (const missing of [undefined, null, [], [null]]) {
+    const malformed = lateRefund()
+    malformed.evidence.basket.refunds = [{ ...refund, parts: missing as unknown as typeof refund.parts }]
+    const report = reconcileHq(invites, [sample(), malformed, other], cutoff + day)
+    assert.equal(report.preview.orders[0].reason, 'HOLD_REFUND')
+    assert.equal(memberEarnings({ scope: 'partners:read-own', subject: 'A', expiresAt: cutoff + 2 * day },
+      report, cutoff + day)?.estimateTwd, 28)
+  }
+})

@@ -27,6 +27,19 @@ function fingerprint(b: TrialSnapshot['basket']) {
 function financialSnapshot(rows: TrialSnapshot[], asOf: number) {
   if (rows.some(r => !time(r.sourceUpdatedAt) || r.sourceUpdatedAt < r.orderedAt || r.sourceUpdatedAt > asOf))
     return 'HOLD_SOURCE_TIME'
+  // An incomplete allocation cannot be fingerprinted or treated as zero.
+  // Validate the entire group first so retry order cannot change the reason.
+  for (const { basket: { refunds } } of rows) {
+    if (refunds === null) continue
+    if (!Array.isArray(refunds)) return 'HOLD_REFUND'
+    for (const r of refunds) {
+      if (!r || typeof r.id !== 'string' || !Array.isArray(r.parts) || !r.parts.length)
+        return 'HOLD_REFUND'
+      for (const part of r.parts) {
+        if (!part || typeof part.lineId !== 'string') return 'HOLD_REFUND'
+      }
+    }
+  }
   const revisions = new Map<number, TrialSnapshot>()
   const keys = new Map<number, string>()
   for (const row of rows) {

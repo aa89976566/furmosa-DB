@@ -46,8 +46,8 @@ dialog{padding:24px;width:min(94%,470px);border:0;border-radius:24px;color:inher
 <script>
 const el = id => document.getElementById(id)
 const cards = [
-  ['匠寵自製　／　50 g','豪大大雞霸','NT$165 · 雞胸肉低溫烘烤','/products/chicken'],
-  ['匠子閱寵　／　文章示例','陪老狗散步，今天讓牠選路','以前牠拉著我跑，現在我們在巷口的樹下，慢慢聞完每一片葉子。','/blogs/pet/senior']
+  ['匠寵自製　／　50 g','豪大大雞霸','NT$165 · 雞胸肉低溫烘烤','/products/chicken','6938b861efe4f09da8a0d589d212fc6c6882bd3fe1bf1ec402d834c261237928'],
+  ['匠子閱寵　／　文章示例','陪老狗散步，今天讓牠選路','以前牠拉著我跑，現在我們在巷口的樹下，慢慢聞完每一片葉子。','/blogs/pet/senior','e35229fd935d87a91014091c20700fe0c238a864e074a6b7bf92661b2f44098e']
 ]
 const panel = el('panel')
 let index = 0
@@ -69,7 +69,7 @@ el('open').onclick=()=>{
   session++
   ready(false)
   el('selection').textContent=cards[index][1]
-  el('link').value='https://furmosa.invalid'+cards[index][3]+'?ref=DEMO26'
+  el('link').value='https://furmosa.invalid'+cards[index][3]+'?ref=DEMO26&fm_rev='+cards[index][4]
   el('status').textContent=''
   panel.showModal()
 }
