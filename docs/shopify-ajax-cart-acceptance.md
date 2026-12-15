@@ -154,6 +154,18 @@ Theme 不自行計算五包九折；折扣金額以 Shopify 與伺服器端規�
 此結果推翻「未發布 Theme 首頁 Ajax Cart 已可發布」的判定；在以上修補與互動重驗通過前，Theme 發布閘門維持關閉。
 
 
+## 舊卡動態快速加購修補（2026-12-15）
+
+- Theme 歷史版本：\`99ab9d5cc78884771eb0f74bd3d79a00395ed0b5\`，仍為 \`awaitingPublish\`，沒有呼叫 publish。
+- 本輪只改 \`assets/fm-commerce.js\`；既有 Liquid 已正確輸出 \`variant.id\` 與 \`quantity=1\`，不重寫商品卡。
+- 快速加購改用文件層 submit 事件委派，涵蓋資產初始化後才插入的舊商品卡。
+- 若 hidden id／quantity 變空，只接受同一張 \`.fm-browse-menu-card\` 唯一、純數字的 canonical \`?variant=\`；缺失、非數字、歧義或非 1 數量時，在 \`preventDefault\` 前退出，保留 Shopify 原生表單退路。
+- exact Theme asset 已通過 Node 語法檢查；解析器回歸 9/9、靜態退路順序 2/2。
+- Theme 待發布版本桌機 1440 px、手機 390 px 均可渲染；未觀察到本次 JavaScript 修補造成的版面退化。
+- Chrome 連線本輪不可用，無法取得登入中的 Claude 或互動式 Theme Network 證據；未假裝完成外部審查。
+- 發布閘門仍關閉：必須補桌機、手機與 LINE WebView 實際點擊，確認 URL、scrollY、單一 POST、購物車數量／抽屜與「已加入，可繼續選購」live region。
+
+
 ## 發佈前必要證據
 
 - 未發布 Theme 預覽網址與 Theme ID。
@@ -171,7 +183,7 @@ Theme 不自行計算五包九折；折扣金額以 Shopify 與伺服器端規�
 </goal>
 
 <current_state>
-LINE 原生購物車與五包九折在 furmosa-DB PR #769，CI 已通過但尚未合併。正式首頁有快速加購按鈕。GitHub Theme 來源落後正式商店，Shopify Admin 目前需要重新驗證，所以尚未修改 Theme。
+LINE 原生購物車與五包九折在 furmosa-DB PR #769，CI 已通過但尚未合併。Shopify 已保存未發布 Theme 版本 99ab9d5，修補動態舊卡與空白規格回復，但尚未完成桌機、手機與 LINE WebView 互動重驗。
 </current_state>
 
 <constraints>
