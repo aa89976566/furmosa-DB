@@ -8,6 +8,7 @@
 - parent：`feat/fm-member-01-chat-registration-conflict@a6e8564a6e88c7ee103a17b8cf31c23942139c73`
 - 本機等價實作 commit：`5904ee5e577505449f257e127e5e84b1edb6c766`
 - 遠端實作與交接 commit：`41a4f52ea9312769fe9edd341ac5c70707828eff`
+- 遠端最終 head：`2e6c5b6e9fa6058c4a5b9fab980fc492b5501347`
 - 草稿 PR：#795，base 為 #787 的 branch。
 - 沒有修改 `schema.prisma`、migration、正式資料、環境、權限或部署。
 
@@ -61,7 +62,7 @@
 
 ## CI、未驗證、阻塞與回滾
 
-- PR #795 建立時 GitHub 尚未完成 mergeability 計算；Vercel 與 CI 待後續唯讀核對。
+- PR #795：open／draft／mergeable；Vercel 查詢時 pending，尚無 GitHub Actions run。
 - 未驗證正式 HQ／Shopify／LINE／換罐資料、真人身分或正式換綁。
 - 未驗證換綁與已開始但未結束的舊帳號請求同時發生時，能否原子撤銷。
 - Claude 前置／後置雙審未完成；本輪不可標示 Claude 雙審完成。
