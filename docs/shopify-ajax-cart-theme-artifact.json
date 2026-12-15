@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-15T12:50:00Z",
+  "purpose": "FURMOSA Shopify Ajax Cart unpublished-theme release gate",
+  "pullRequest": {
+    "repository": "aa89976566/furmosa-DB",
+    "number": 769,
+    "branch": "fix/line-five-pack-native-cart-1214",
+    "headShaBeforeArtifact": "026212532f924d6a03b7cdeda833df0c9704bd24",
+    "baseBranch": "main",
+    "baseSha": "4a640f3683318efe54b81b9e9add3307e47d1e9f",
+    "merged": false
+  },
+  "shopifyTheme": {
+    "id": "gid://shopify/OnlineStoreTheme/203888034169",
+    "name": "匠寵｜四欄首頁新版預覽",
+    "role": "MAIN",
+    "savedHistoryVersion": "7c23354534c90ed861e93ee2aff5694924c98778",
+    "publishedByAutomation": false,
+    "pendingEdits": [],
+    "files": [
+      {
+        "path": "assets/fm-commerce.js",
+        "bytes": 21473,
+        "sha256": "5b6156047a392b41ad1f79109d84f6f1a63ad243c8d34394cd31a77cd4cbc9df"
+      },
+      {
+        "path": "snippets/fm-commerce-shell.liquid",
+        "bytes": 12099,
+        "sha256": "a82d145bb8d8ae9850fe9aa8b1c64d9df64d8fe84340cc551e9040e1caec198d"
+      },
+      {
+        "path": "locales/zh-TW.json",
+        "bytes": 33920,
+        "sha256": "7752cd68a147ddcfee55b7589654066421f330991a2bd92fb35d7dc7ccdd76d9"
+      },
+      {
+        "path": "locales/en.default.json",
+        "bytes": 29059,
+        "sha256": "357b6cffdc61dfd8a3b1eba3a3fd2c910c2b36acbded72a5f1495d1f4cda7c72"
+      }
+    ]
+  },
+  "sourceAssertions": {
+    "nativeFormFallback": "form.fm-browse-quick keeps POST action to routes.cart_add_url",
+    "ajaxEndpoint": "root-aware cart/add.js occurs once in shared commerce asset",
+    "successMessage": "已加入，可繼續選購",
+    "fallbackMessage": "改用一般方式加入",
+    "noRedirectOrScrollMutationInQuickAdd": true,
+    "localeJsonValid": true,
+    "result": "passed"
+  },
+  "automatedEvidence": {
+    "themeBehaviorTests": {
+      "passed": 5,
+      "failed": 0,
+      "cases": [
+        "success stays in place and publishes cart state",
+        "known Shopify error exposes native-form fallback",
+        "ambiguous network outcome waits for explicit native retry",
+        "rapid duplicate submit creates one add request",
+        "quick-add block has no location or scroll mutation"
+      ]
+    },
+    "liquidValidation": {
+      "passed": 2,
+      "failed": 0
+    },
+    "githubActions": {
+      "runNumber": 1708,
+      "conclusion": "success"
+    },
+    "vercelPreview": {
+      "state": "success"
+    }
+  },
+  "moneyRegressionGate": {
+    "fivePackThreshold": 5,
+    "regularSubtotalTwd": 825,
+    "discountTwd": 80,
+    "discountedSubtotalTwd": 745,
+    "shippingFeeTwd": 60,
+    "payableTotalTwd": 805,
+    "freeShippingThresholdTwd": 1199,
+    "hqAndLineSubtotalParity": true,
+    "staleCardRecovery": true,
+    "unlinkedHqVariantStopsOrderCreation": true,
+    "errorRecoveryCovered": true
+  },
+  "production": {
+    "platform": "railway",
+    "service": "furmosa-hq",
+    "sourceBranch": "main",
+    "deployedSha": "4a640f3683318efe54b81b9e9add3307e47d1e9f",
+    "status": "SUCCESS",
+    "pr769NotDeployed": true
+  },
+  "nextGate": "Compare all four sha256 values immediately before any approved theme publish, then run interactive mobile and desktop Network/scroll/focus acceptance."
+}
