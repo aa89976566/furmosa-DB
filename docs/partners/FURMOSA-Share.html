@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>匠寵｜分享好物預覽</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#24211b;background:#f7f5ef;font:16px/1.6 system-ui,sans-serif}
+main{width:min(94%,600px);margin:32px auto}header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header b{font:1000 23px Arial;letter-spacing:-1px}small,.note{font-size:13px;color:#686256}.tag{border:1px solid;padding:3px 10px;border-radius:20px;font-size:12px}
+h1{font-size:clamp(26px,6vw,36px);margin:28px 0 14px;letter-spacing:-1px}
+button,input{font:inherit;color:inherit}button{background:white;border:1px solid #d6d1c6;cursor:pointer;font-weight:700;min-height:48px;padding:10px 16px;border-radius:14px}
+button:active{transform:translateY(1px)}button:focus-visible,input:focus-visible{outline:3px solid #947100;outline-offset:3px}
+nav button,.row button{flex:1}nav button[aria-pressed=true],.dark{background:#24211b;color:white;border-color:#24211b}
+article{background:white;border-radius:24px;overflow:hidden;margin:16px 0;border:1px solid #e6e1d7}
+.art{background:#ffda35;position:relative}.art svg{display:block;width:100%;height:clamp(155px,36vw,213px)}.art span{position:absolute;top:15px;left:16px;font:bold 12px monospace}
+section{padding:22px}h2{font-size:23px;margin:6px 0;line-height:1.35}p{margin:8px 0 16px}.yellow{background:#ffda35;border-color:#ffda35;width:100%}
+dialog{padding:24px;width:min(94%,470px);border:0;border-radius:24px;color:inherit}dialog::backdrop{background:#17140ecc}
+#close{border:0;font-size:26px;padding:0;width:44px}input{width:100%;border:1px solid #ccc6b8;padding:12px;border-radius:10px;font-size:16px;margin:8px 0 14px}
+#status{min-height:26px;font-size:14px;margin-bottom:0}button:disabled{opacity:.55}label{font-size:14px;font-weight:bold}
+@media(max-width:480px){main{margin:16px auto}section,dialog{padding:17px}.art span{font-size:10px}button{padding:9px}}
+</style>
+<main><header><b>FURMOSA 匠寵</b><span class="tag">夥伴預覽</span></header>
+<h1>今天想分享什麼？</h1>
+<nav aria-label="切換分享內容"><button id="product" aria-pressed="true">商品</button><button id="story" aria-pressed="false">文章</button></nav>
+<article><div class="art"><span id="counter">01 / 02</span>
+<svg viewBox="0 0 400 205" aria-hidden="true">
+<g stroke="#24211b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+<ellipse cx="198" cy="197" rx="113" ry="6" fill="#24211b"/>
+<path fill="white" d="M129 187Q103 167 119 111Q124 45 185 40Q247 32 271 86L284 145Q289 192 218 195L167 195Z"/>
+<path fill="#c26b38" d="M201 42Q262 29 269 95Q272 137 238 124Q209 118 201 42Z" stroke="none"/>
+<path fill="#a7522a" d="M148 55Q110 23 84 78L94 127Q110 127 148 55ZM227 44Q271 13 307 74L292 118Q264 84 227 44Z"/>
+<path fill="#24211b" d="M171 134Q183 122 210 132Q205 153 193 153Q182 153 171 134Z"/>
+<g fill="#24211b"><ellipse cx="152" cy="105" rx="6" ry="9"/><ellipse cx="233" cy="102" rx="6" ry="9"/></g>
+<path fill="#fe8477" d="M180 163Q184 193 201 181L207 161Z"/>
+<path d="M193 153Q181 173 162 157M193 153Q206 173 222 155" fill="none"/>
+<path d="M73 135L45 124M72 154L46 166M323 118L353 104M325 141L354 149" fill="none"/>
+<g id="snack" transform="translate(270 140) rotate(16)"><path fill="#ef943e" d="M0 29Q-3 14 12 10Q25 -7 42 5Q64 15 54 37L43 59H12Z"/><path stroke-width="3" d="M15 22l6 -3M32 13l5 4M43 32l-5 5M21 43l3 -4"/></g>
+<g id="book" style="display:none" transform="translate(255 145)"><path fill="#fffdf3" d="M0 0Q20 -6 39 5Q59 -6 78 0V49Q56 43 39 54Q19 43 0 49Z"/><path d="M39 5V54M9 15h18M51 15h16M9 27h14M51 27h14" stroke-width="3"/></g>
+</g></svg></div>
+<section><small id="meta"></small><h2 id="title"></h2><p id="desc"></p>
+<button class="yellow" id="open">分享給朋友 ↗</button></section></article>
+<p class="note">示範會員 · DEMO26<br>這是操作預覽。測試連結不會開啟商城、記錄點擊或產生分潤。</p>
+</main>
+<dialog id="panel" aria-labelledby="heading"><header><h2 id="heading">分享給朋友</h2><button aria-label="關閉" id="close">×</button></header>
+<p id="selection"></p><label for="link">我的推薦連結</label><input id="link" readonly>
+<div class="row"><button id="copy">複製連結</button><button class="dark" id="share">系統分享 ↗</button></div>
+<p role="status" id="status"></p><small>透過推薦連結購買，分享者可能獲得獎勵。此處只供測試。</small></dialog>
+<script>
+const el = id => document.getElementById(id)
+const cards = [
+  ['匠寵自製　／　50 g','豪大大雞霸','NT$165 · 雞胸肉低溫烘烤','/products/chicken'],
+  ['匠子閱寵　／　文章示例','陪老狗散步，今天讓牠選路','以前牠拉著我跑，現在我們在巷口的樹下，慢慢聞完每一片葉子。','/blogs/pet/senior']
+]
+const panel = el('panel')
+let index = 0
+function choose(i) {
+  index = i
+  el('product').setAttribute('aria-pressed',String(i===0))
+  el('story').setAttribute('aria-pressed',String(i===1))
+  el('counter').textContent = i ? '02 / 02' : '01 / 02'
+  el('snack').style.display = i ? 'none' : ''
+  el('book').style.display = i ? '' : 'none'
+  ;['meta','title','desc'].forEach((id,j)=>el(id).textContent=cards[i][j])
+}
+choose(0)
+el('product').onclick=()=>choose(0)
+el('story').onclick=()=>choose(1)
+let session=0
+function ready(busy){el('copy').disabled=busy;el('share').disabled=busy}
+el('open').onclick=()=>{
+  session++
+  ready(false)
+  el('selection').textContent=cards[index][1]
+  el('link').value='https://furmosa.invalid'+cards[index][3]+'?ref=DEMO26'
+  el('status').textContent=''
+  panel.showModal()
+}
+el('close').onclick=()=>panel.close()
+el('link').onclick=()=>el('link').select()
+async function send(native){
+  const current=session
+  const url=el('link').value
+  ready(true)
+  el('status').textContent=''
+  try{
+    if(native){
+      if(!navigator.share){el('status').textContent='此瀏覽器不支援系統分享，請複製連結。';return}
+      await navigator.share({title:cards[index][1],text:cards[index][1]+'（推薦連結，分享者可能獲得獎勵，僅供測試）',url})
+    }else{
+      await navigator.clipboard.writeText(url)
+    }
+    if(current===session)el('status').textContent=native?'已交給系統分享。':'已複製推薦連結。'
+  }catch(error){
+    if(current!==session || !panel.open)return
+    if(native && error.name==='AbortError'){el('status').textContent='已取消分享。';return}
+    el('link').focus()
+    el('link').select()
+    el('status').textContent='請長按或按 Ctrl／⌘＋C 複製已選取的網址。'
+  }finally{if(current===session)ready(false)}
+}
+el('copy').onclick=()=>send(false)
+el('share').onclick=()=>send(true)
+</script></html>
