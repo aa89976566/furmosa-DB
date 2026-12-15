@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { ArrowLeft, ChevronRight, ExternalLink, Plus, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,7 +29,7 @@ export function VendorPicker({ rows, editable }: { rows: VendorRow[]; editable: 
         <Search className="absolute left-3 top-3.5" size={18} aria-hidden />
         <Input type="search" aria-label="搜尋廠商" className="h-12 pl-10 text-base" value={query} onChange={e => setQuery(e.target.value)} placeholder="廠商名稱或編號" />
       </label>
-      {editable && <a className="py-2 text-sm font-bold underline" href="/vendors/new">新增廠商</a>}
+      {editable && <Link prefetch={false} className="py-2 text-sm font-bold underline" href="/vendors/new">新增廠商</Link>}
     </div>
     <ul className="divide-y">{visible.map(v => <li key={v.id}>
       <a href={base + '&vendor=' + encodeURIComponent(v.id)} className="flex items-center justify-between gap-3 p-4 hover:bg-muted/50 sm:p-5">
