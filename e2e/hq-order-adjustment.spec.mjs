@@ -263,6 +263,10 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     await card.getByRole('button', { name: '儲存設定' }).click();
     await expect(card).toContainText('已儲存');
     await expect(card.getByRole('link', { name: /LINE 聯絡廠商/ })).toHaveAttribute('href', 'https://lin.ee/test');
+    await expect(card.getByRole('button', { name: /^LINE 叫貨/ })).toContainText('1');
+    await page.reload();
+    await card.getByRole('searchbox', { name: '搜尋商品貨源' }).fill(suffix);
+    await expect(card.getByRole('link', { name: /LINE 聯絡廠商/ })).toHaveAttribute('href', 'https://lin.ee/test');
     await card.getByRole('button', { name: /^LINE 叫貨/ }).click();
     await card.getByRole('link', { name: '查看待備貨訂單' }).click();
     await expect(page.getByRole('link', { name: '查看全部備貨訂單' })).toBeVisible();

@@ -15,7 +15,9 @@ export type SourceRow = {
   counts: { reserved: number; incoming: number; gap: number } | null;
 };
 
-function SupplyEditor({ row, onClose }: { row: SourceRow; onClose: (saved: boolean) => void }) {
+type SavedSupply = Pick<SourceRow, 'version' | 'mode' | 'links' | 'hint'>;
+
+function SupplyEditor({ row, onClose }: { row: SourceRow; onClose: (saved?: SavedSupply) => void }) {
   const [mode, setMode] = useState(row.mode);
   const [busy, start] = useTransition();
   const [error, setError] = useState('');
@@ -26,9 +28,9 @@ function SupplyEditor({ row, onClose }: { row: SourceRow; onClose: (saved: boole
       setError('');
       start(async () => {
         try {
-          const message = await saveSupply(row.id, row.version, mode, String(data.get('link')), String(data.get('hint')), String(data.get('channel')));
-          if (message) setError(message);
-          else onClose(true);
+          const result = await saveSupply(row.id, row.version, mode, String(data.get('link')), String(data.get('hint')), String(data.get('channel')));
+          if (typeof result === 'string') setError(result);
+          else onClose(result);
         } catch { setError('無法確認儲存結果，請重新整理後再核對。'); }
       });
     }}>
@@ -57,7 +59,7 @@ function SupplyEditor({ row, onClose }: { row: SourceRow; onClose: (saved: boole
     </label>
     <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
       <Button type="submit" className="min-h-11" disabled={busy}>{busy ? '儲存中…' : '儲存設定'}</Button>
-      <Button type="button" className="min-h-11" disabled={busy} variant="outline" onClick={() => onClose(false)}>取消</Button>
+      <Button type="button" className="min-h-11" disabled={busy} variant="outline" onClick={() => onClose()}>取消</Button>
       <Link href={'/products/' + row.id} className="ml-auto py-2 underline">商品與供應商設定</Link>
     </div>
     {error && <p role="alert" className="text-destructive sm:col-span-3">{error}</p>}
@@ -74,7 +76,7 @@ function matches(row: SourceRow, filter: Filter) {
   return row.mode === filter;
 }
 
-function SourceCard({ row, editable, onSaved }: { row: SourceRow; editable: boolean; onSaved: () => void }) {
+function SourceCard({ row, editable, onSaved }: { row: SourceRow; editable: boolean; onSaved: (saved: SavedSupply) => void }) {
   const [editing, setEditing] = useState(false);
   const { direct, contact, contactIsLine, byLine, lineReady } = row.links;
   const stock = row.mode === 'stock';
@@ -117,7 +119,7 @@ function SourceCard({ row, editable, onSaved }: { row: SourceRow; editable: bool
         {editable && !editing && <Button type="button" variant="outline" className="min-h-11" onClick={() => setEditing(true)}>設定貨源</Button>}
       </div>
     </div>
-    {editing && <SupplyEditor row={row} onClose={saved => { setEditing(false); if (saved) onSaved(); }} />}
+    {editing && <SupplyEditor row={row} onClose={saved => { setEditing(false); if (saved) onSaved(saved); }} />}
   </li>;
 }
 
@@ -128,8 +130,16 @@ export function SourceList({ rows, editable, single, focus, initialQuery = '' }:
   const priorityAvailable = rows.every(row => row.pendingOrders !== null);
   const [limit, setLimit] = useState(24);
   const [saved, setSaved] = useState('');
+  // A delayed route refresh can render an older server snapshot after the save.
+  // Prefer the confirmed version only until the server catches up, including filters.
+  const [confirmed, setConfirmed] = useState<Map<string, SavedSupply>>(() => new Map());
+  const current = rows.map(row => {
+    const patch = confirmed.get(row.id);
+    if (!patch || patch.version <= row.version) return row;
+    return { ...row, ...patch, counts: patch.mode === row.mode ? row.counts : null };
+  });
   const needle = query.trim().toLowerCase();
-  const searched = needle ? rows.filter(row => [row.name, row.vendor, row.codes, ...row.specs].some(value => value.toLowerCase().includes(needle))) : rows;
+  const searched = needle ? current.filter(row => [row.name, row.vendor, row.codes, ...row.specs].some(value => value.toLowerCase().includes(needle))) : current;
   const waiting = searched.filter(row => (row.pendingOrders ?? 0) > 0);
   const found = pendingOnly && priorityAvailable ? waiting : searched;
   const visible = found.filter(row => matches(row, filter));
@@ -160,7 +170,10 @@ export function SourceList({ rows, editable, single, focus, initialQuery = '' }:
       </div>}
     {saved && <p role="status" className="break-words border-b p-4 font-medium">已儲存「{saved}」的供貨設定。</p>}
     <ul className="divide-y">
-      {visible.slice(0, limit).map(row => <SourceCard key={row.id + row.version} row={row} editable={editable} onSaved={() => setSaved(row.name)} />)}
+      {visible.slice(0, limit).map(row => <SourceCard key={row.id + row.version} row={row} editable={editable} onSaved={patch => {
+        setConfirmed(previous => new Map(previous).set(row.id, patch));
+        setSaved(row.name);
+      }} />)}
     </ul>
     {!visible.length && <p role="status" className="p-6 text-center">{single ? '查無可設定貨源的商品，請確認是否停用或為特殊商品。' : pendingOnly && priorityAvailable && !needle && !waiting.length ? '目前沒有已付款、已審核且仍待備貨的一般商品。' : '沒有符合的商品，請調整關鍵字或篩選。'}</p>}
     {limit < visible.length && <div className="border-t p-4 text-center"><Button type="button" variant="outline" onClick={() => setLimit(limit + 24)}>再看 {Math.min(24, visible.length - limit)} 項</Button></div>}
