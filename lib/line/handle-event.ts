@@ -65,10 +65,9 @@ import { prisma } from '@/lib/prisma';
 import { SESSION_BYPASS_KINDS } from '@/lib/line/session-leave';
 import {
   buildShopFallbackMessages,
-  buildShopHomeMessages,
   buildShopProductMessages,
 } from '@/lib/line/shop-flex';
-import { getLineShopCartMessages, handleLineShopMessage, listCheckoutReadyLineShopProducts, pauseLineShopForNavigation } from '@/lib/line/shop-checkout';
+import { currentShopHomeMessages, getLineShopCartMessages, handleLineShopMessage, listCheckoutReadyLineShopProducts, pauseLineShopForNavigation } from '@/lib/line/shop-checkout';
 
 type LineMessageEvent = {
   type: 'message';
@@ -180,7 +179,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
   if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
     const messages = await getLineShopCartMessages(lineUserId, parsed.kind === 'shop_home');
-    await replyLineMessage(replyToken, [...messages, ...(parsed.kind === 'shop_home' ? buildShopHomeMessages() : [])], { lineUserId });
+    await replyLineMessage(replyToken, [...messages, ...(parsed.kind === 'shop_home' ? await currentShopHomeMessages() : [])], { lineUserId });
     return;
   }
 

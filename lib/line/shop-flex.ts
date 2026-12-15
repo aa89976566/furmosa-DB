@@ -210,7 +210,7 @@ function shopHomeButton(action: Record<string, unknown> & { label: string }, tre
   };
 }
 
-export function buildShopHomeMessages(): LineReplyMessage[] {
+export function buildShopHomeMessages(showGroupBuy = true): LineReplyMessage[] {
   return [{
     type: 'flex',
     altText: '匠寵線上購物｜聖誕禮盒、優惠、日常選物',
@@ -231,7 +231,9 @@ export function buildShopHomeMessages(): LineReplyMessage[] {
             shopHomeButton(categoryButton('budget', '百元以下').action),
           ),
           shopButtonRow(
-            shopHomeButton(categoryButton('group_buy', '團購專區').action),
+            shopHomeButton(showGroupBuy
+              ? categoryButton('group_buy', '團購專區').action
+              : categoryButton('all', '所有商品').action),
             shopHomeButton(categoryButton('snacks', '寵物零食').action),
           ),
           shopButtonRow(
