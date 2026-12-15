@@ -5,6 +5,9 @@ import { prisma } from '@/lib/prisma';
 import { getCurrentUser } from '@/lib/auth';
 
 import { COUNT_ROLES, inventoryUnit, type InventoryRow } from '@/lib/inventory/workbench';
+import { mainIncoming, type SupplyInfo } from '@/lib/inventory/restock-card';
+import { resolvePurchaseSource } from '@/lib/products/purchase-source';
+import { isMadeToOrderHqProduct } from '@/lib/inventory/shipment-advisory';
 import './inventory-overview.css';
 import { InventoryWorkbench } from './inventory-workbench';
 export const dynamic = 'force-dynamic';
@@ -14,6 +17,7 @@ export default async function InventoryPage(props: {
         view?: string;
     }>;
 }) {
+    const receiptSelect = { id: true, purchaseOrderId: true, items: { select: { productId: true, quantityGrams: true, sourceOrderItemId: true } } } as const;
     const [query, user, products, pendingCount, pendingOrders] = await Promise.all([
         props.searchParams, getCurrentUser(),
         prisma.product.findMany({
@@ -22,21 +26,35 @@ export default async function InventoryPage(props: {
                 unit: true, status: true, productCategory: true, vendorId: true, reorderPoint: true,
                 priceTiers: { where: { OR: [{ status: 'active' }, { inventoryPolicy: 'variant' }] }, select: { id: true, weightGrams: true, unit: true, unitQty: true, inventoryPolicy: true, inventoryUnit: true, variantName: true, inventorySourceTier: { select: { variantBalances: { select: { quantity: true, unit: true, warehouse: { select: { name: true, code: true } } } } } }, variantBalances: { select: { quantity: true, unit: true, warehouse: { select: { name: true, code: true } } } } } },
                 merchantStocks: { select: { merchantId: true, quantity: true, tierId: true, merchant: { select: { name: true } } } },
-                vendor: { select: { name: true } }, inventoryBalances: { select: {
+                notes: true, vendor: { select: { name: true, notes: true, status: true } }, inventoryBalances: { select: {
                         quantity: true, unit: true, updatedAt: true, lastCountedAt: true, warehouse: { select: { code: true, name: true } },
                     } } }, orderBy: [{ name: 'asc' }, { id: 'asc' }],
         }),
         prisma.purchaseOrder.count({ where: { status: 'pending_receipt' } }),
         prisma.purchaseOrder.findMany({ where: { status: 'pending_receipt' },
-            select: { id: true, orderNumber: true, vendorId: true, warehouseId: true, totalAmount: true, note: true, items: { select: { productId: true, quantityGrams: true, rawAmount: true } }, vendor: { select: { name: true } }, _count: { select: { items: true } } },
+            select: { id: true, orderNumber: true, vendorId: true, warehouseId: true,
+                warehouse: { select: { code: true } }, receipts: { select: receiptSelect }, receipt: { select: receiptSelect },
+                totalAmount: true, note: true, items: { select: { id: true, productName: true, unit: true, productId: true, quantityGrams: true, rawAmount: true } }, vendor: { select: { name: true } }, _count: { select: { items: true } } },
             orderBy: [{ remindFromDate: 'asc' }, { createdAt: 'asc' }], take: 100 }),
     ]);
     const variantProducts = products.filter(p => p.priceTiers.some(t => t.inventoryPolicy === 'variant'));
     const variantQuery = (query.q ?? '').trim().toLowerCase();
     const visibleVariants = variantProducts.filter(p => !variantQuery || [p.name,p.sku,p.sourceSku,...p.priceTiers.map(t=>t.variantName)].some(v=>v?.toLowerCase().includes(variantQuery)));
+    const canEdit = !!user && COUNT_ROLES.includes(user.role);
+    const incoming = mainIncoming(pendingOrders);
+    const supply: Record<string, SupplyInfo> = {};
     const rows: InventoryRow[] = products.filter(p => !p.priceTiers.some(t => t.inventoryPolicy === 'variant')).map(product => {
         const balance = product.inventoryBalances.find(b => b.warehouse.code === 'WH-MAIN');
         const unit = inventoryUnit(balance?.unit);
+        const activeVendor = product.vendor?.status === 'active';
+        const source = resolvePurchaseSource(product.notes, activeVendor ? product.vendor?.notes : null);
+        supply[product.id] = {
+            incoming: pendingCount > pendingOrders.length ? null : incoming(product.id, unit),
+            isLine: source.isLine, url: canEdit ? source.url : null,
+            purchasable: canEdit && product.status === 'active' && product.productCategory === 'STANDARD'
+                && !isMadeToOrderHqProduct(product.sku) && (!product.vendorId || activeVendor)
+                && (product.unit === 'g' || product.unit === '隻') && product.unit === unit,
+        };
         return { id: product.id, imageUrl: product.imageUrl, status: product.status, productCategory: product.productCategory, productCode: product.productId, name: product.name,
             sku: product.sourceSku ?? product.sku, hqSku: product.sku, category: product.category,
             vendorId: product.vendorId, vendorName: product.vendor?.name ?? '',
@@ -57,7 +75,6 @@ export default async function InventoryPage(props: {
                 .map(b => ({ name: b.warehouse.name, quantity: b.quantity, unit: inventoryUnit(b.unit) })),
         };
     });
-    const canEdit = !!user && COUNT_ROLES.includes(user.role);
     const signatures = new Map<string, typeof pendingOrders>();
     for (const order of pendingOrders) {
       const key = JSON.stringify([order.vendorId, order.warehouseId, String(order.totalAmount), order.items.map(item => [item.productId, item.quantityGrams, String(item.rawAmount)]).sort((a,b) => String(a[0]).localeCompare(String(b[0])))]);
@@ -75,6 +92,6 @@ export default async function InventoryPage(props: {
           ))}</TableBody>
         </Table></div>
       </SectionCard></div> : null}
-      <InventoryWorkbench rows={rows} settingsView={query.view === 'settings'} canEdit={canEdit} canVerifyUnits={canEdit} initialQuery={query.q} pendingCount={pendingCount} purchaseAlerts={alerts.slice(0,5)} />
+      <InventoryWorkbench supply={supply} rows={rows} settingsView={query.view === 'settings'} canEdit={canEdit} canVerifyUnits={canEdit} initialQuery={query.q} pendingCount={pendingCount} purchaseAlerts={alerts.slice(0,5)} />
     </div>;
 }
