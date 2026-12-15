@@ -7,8 +7,8 @@
 - branch：`feat/fm-member-01-rebind-access-evidence`
 - parent：`feat/fm-member-01-chat-registration-conflict@a6e8564a6e88c7ee103a17b8cf31c23942139c73`
 - 本機等價實作 commit：`5904ee5e577505449f257e127e5e84b1edb6c766`
-- 遠端實作與交接 commit：`41a4f52ea9312769fe9edd341ac5c70707828eff`
-- 遠端最終 head：`2e6c5b6e9fa6058c4a5b9fab980fc492b5501347`
+- 遠端實作與初版交接 commit：`41a4f52ea9312769fe9edd341ac5c70707828eff`
+- 狀態記錄更新 parent：`2e6c5b6e9fa6058c4a5b9fab980fc492b5501347`；最終 head 以 PR #795 為準。
 - 草稿 PR：#795，base 為 #787 的 branch。
 - 沒有修改 `schema.prisma`、migration、正式資料、環境、權限或部署。
 
