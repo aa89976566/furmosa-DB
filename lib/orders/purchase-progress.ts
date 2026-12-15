@@ -69,7 +69,7 @@ export function purchaseInfo(product: {
 
 // Build the clipboard text on the server from product fields only.
 export function purchaseInquiry(mode: SupplyMode,
-  item: { productName: string; quantity: number; unit: string | null },
+  item: { productName: string; quantity: number; unit?: string | null },
   info: Pick<ReturnType<typeof purchaseInfo>, 'byLine' | 'lineReady' | 'spec'>,
 ) {
   if (mode === 'make' || !info.byLine || !info.lineReady) return null;
@@ -78,7 +78,8 @@ export function purchaseInquiry(mode: SupplyMode,
     '您好，想詢問以下商品：',
     '品名：' + item.productName.trim(),
     info.spec === '規格待核對' ? '規格待核對，請協助確認。' : '規格：' + info.spec,
-    '數量：' + item.quantity + (item.unit?.trim() || ''),
+    // Shopify counts variants, not the grams or pieces in a single pack.
+    '數量：' + item.quantity + ' 份（按上述規格）',
     '請問目前有貨嗎？最快何時可以出貨？謝謝！',
   ].join('\n');
 }

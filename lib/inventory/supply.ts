@@ -45,16 +45,19 @@ export function supplyLinks(notes?: string | null, vendorNotes?: string | null, 
   const vendor = purchaseSource(vendorNotes);
   const name = vendorName?.trim() ?? '';
   const channel = ((notes ?? '').split(/\r?\n/).find(l => channelLine.test(l))?.match(channelLine)?.[1] ?? 'auto') as SupplyChannel;
-  const direct = product.isLine ? null : product.url;
-  const contact = product.isLine && product.url ? product.url : vendor.url;
-  const contactIsLine = Boolean(contact && (product.isLine && product.url || vendor.isLine));
+  // A product may have both a reference page and its own LINE contact.
+  const sources = (notes ?? '').split(/\r?\n/).map(line => purchaseSource(line));
+  const direct = sources.find(link => link.url && !link.isLine)?.url ?? null;
+  const productLine = sources.find(link => link.url && link.isLine)?.url;
+  const contact = productLine ?? vendor.url;
+  const contactIsLine = Boolean(productLine || (contact && vendor.isLine));
   const byLine = channel === 'line' || (channel !== 'web' && (
-    product.isLine || recordedLine.test(notes ?? '') || confirmedLineVendors.has(name.toLowerCase())
+    Boolean(productLine) || product.isLine || recordedLine.test(notes ?? '') || confirmedLineVendors.has(name.toLowerCase())
       || (!direct && (vendor.isLine || recordedLine.test(vendorNotes ?? '')))
   ));
   const lineReady = byLine && Boolean(name || contactIsLine);
   return {
-    direct, contact, contactIsLine, line: product.isLine, channel, byLine, lineReady,
+    direct, contact, contactIsLine, line: Boolean(productLine || product.isLine), channel, byLine, lineReady,
     missing: byLine ? !lineReady : channel === 'web' ? !direct : !direct && !contact,
   };
 }
@@ -74,7 +77,19 @@ export function supplyNotes(sku: string, original: string | null, mode: string, 
     if (!/^https?:\/\//i.test(link) || /[\s｜|<>"'\\\u0000-\u001f]/.test(link) || link.length > 2048) throw new Error('請貼上完整訂購網址或 LINE 連結');
     const source = purchaseSource('貨源連結：' + link);
     if (!source.url) throw new Error('請確認貨源網址，不可包含帳號密碼');
-    if (source.url !== purchaseSource(original).url) {
+    if (channel !== undefined) {
+      // Editing one kind of link must never erase the other or the original notes.
+      const index = parts.findIndex(line => {
+        const prior = purchaseSource(line);
+        return prior.url && prior.isLine === source.isLine;
+      });
+      if (index < 0) parts.unshift('貨源連結：' + source.url);
+      else if (purchaseSource(parts[index]).url !== source.url) {
+        const previous = parts[index].match(purchaseSourceLinkLine)![1];
+        parts[index] = parts[index].replace(previous, () => source.url!);
+      }
+      body = parts.join('\n').trim();
+    } else if (source.url !== purchaseSource(original).url) {
       body = ['貨源連結：' + source.url, body.replace(purchaseSourceLinkLine, '').trim()].filter(Boolean).join('\n');
     }
   }

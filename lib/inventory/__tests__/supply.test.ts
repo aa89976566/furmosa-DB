@@ -96,3 +96,21 @@ test('每件商品可以個別更改叫貨管道，不覆寫提醒、商品參�
   assert.throws(() => supplyNotes('X', null, 'order', 'https://lin.ee/sample', '', 'web'));
   assert.throws(() => supplyNotes('X', null, 'order', '', '', 'invalid'));
 });
+
+test('保留商品頁與 LINE 連結，更新其中一項不影響另一項或既有註記', () => {
+  const page = '採購連結：https://example.org/item｜選 30 克';
+  const both = supplyNotes('X', page, 'order', 'https://lin.ee/a', '', 'line');
+  assert.ok(both.includes(page));
+  assert.equal(supplyLinks(both).direct, 'https://example.org/item');
+  assert.equal(supplyLinks(both).contact, 'https://lin.ee/a');
+  assert.equal(supplyLinks(both).lineReady, true);
+  const updated = supplyNotes('X', both, 'order', 'https://example.org/other', '', 'web');
+  assert.ok(updated.includes('https://example.org/other｜選 30 克'));
+  assert.equal(supplyLinks(updated).byLine, false);
+  assert.equal(supplyLinks(updated).contact, 'https://lin.ee/a');
+  const line = supplyNotes('X', updated, 'order', 'https://lin.ee/b', '', 'auto');
+  assert.equal(supplyLinks(line).byLine, true);
+  assert.equal(supplyLinks(line).contact, 'https://lin.ee/b');
+  assert.equal(supplyLinks(line).direct, 'https://example.org/other');
+  assert.equal(supplyNotes('X', line, 'order', 'https://example.org/other', '', 'auto'), line);
+});

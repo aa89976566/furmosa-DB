@@ -76,7 +76,7 @@ export async function PurchaseWork({ orderIds, productId, today = false, standal
       } } } },
       orderBy: [{ shipment: { createdAt: 'asc' } }, { id: 'asc' }],
       select: {
-        id: true, productId: true, productName: true, variantKey: true, quantity: true, unit: true,
+        id: true, productId: true, productName: true, variantKey: true, quantity: true,
         shipment: { select: { order: { select: { id: true, externalOrderName: true, orderNumber: true } } } },
         product: { select: { sku: true, notes: true, vendor: { select: { name: true, notes: true, status: true } },
           priceTiers: { select: { id: true, cost: admin, status: true, variantName: true,
@@ -117,7 +117,7 @@ export async function PurchaseWork({ orderIds, productId, today = false, standal
         <li key={key} className="space-y-2 py-4 text-sm [overflow-wrap:anywhere]">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-lg bg-amber-100 px-2 py-1 font-semibold text-black">{modeLabel[mode]}</span>
-            <strong>{item.productName} × {item.quantity} {item.unit}</strong>
+            <strong>{item.productName} × {item.quantity} 份</strong>
             {admin ? <Link className="underline" href={'/orders/' + order.id}>{order.externalOrderName || order.orderNumber}</Link>
               : <span className="text-muted-foreground">{order.externalOrderName || order.orderNumber}</span>}
           </div>
@@ -140,7 +140,7 @@ export async function PurchaseWork({ orderIds, productId, today = false, standal
             initial={initial} orderId={order.id} />
         </li>)}</ul>;
     const body = <>
-      <p className="mt-2 text-sm text-muted-foreground">數量為已付款 Shopify 訂單待出貨量，請先確認現貨及在途採購。登記進度不會代為下單、通知廠商、入庫或正式出貨。</p>
+      <p className="mt-2 text-sm text-muted-foreground">每份按訂單規格計算，例如五支裝 × 2 份共十支。詢貨前請先扣除可用現貨及在途採購。登記進度不會代為下單、通知廠商、入庫或正式出貨。</p>
       {missing.map(o => <Link className="block py-2 underline" key={o.id} href={'/orders/' + o.id}>{o.externalOrderName || o.orderNumber} · 核對待審商品對應</Link>)}
       {standalone && !open.length && !missing.length && <p role="status" className="py-4 text-sm">目前沒有待處理的備貨項目。</p>}
       {renderLines(standalone ? open : lines)}

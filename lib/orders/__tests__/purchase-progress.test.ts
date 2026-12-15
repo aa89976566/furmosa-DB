@@ -114,7 +114,7 @@ it('allows named LINE suppliers without a link and copies only item, exact spec 
     '您好，想詢問以下商品：',
     '品名：柳葉魚凍乾',
     '規格：小包裝 · FISH-40 · 40 g',
-    '數量：2包',
+    '數量：2 份（按上述規格）',
     '請問目前有貨嗎？最快何時可以出貨？謝謝！',
   ].join('\n'));
 });
@@ -134,7 +134,7 @@ it('requires a confirmed LINE channel and destination, excludes made-to-order go
   const inquiry = purchaseInquiry('direct', { ...inquiryItem, unit: null }, line);
   assert.ok(inquiry);
   assert.match(inquiry, /規格待核對/);
-  assert.match(inquiry, /數量：2\n/);
+  assert.match(inquiry, /數量：2 份（按上述規格）\n/);
   assert.doesNotMatch(inquiry, /DUCK-10|十支|lin\.ee/);
 });
 
@@ -210,4 +210,13 @@ it('keeps a supplier LINE contact when a product specifies LINE', () => {
     vendor: { ...vendor, notes: '貨源：https://lin.ee/example' } }, 'A');
   assert.equal(info.contact, 'https://lin.ee/example');
   assert.equal(info.missingSource, false);
+});
+
+it('counts ordered packs separately from grams or pieces inside each variant', () => {
+  const ask = (unit: string, quantity: number, unitQty: number, weightGrams: number | null) =>
+    purchaseInquiry('order', { productName: '凍乾', unit, quantity }, purchaseInfo({
+      ...product, notes: '貨源：LINE', priceTiers: [{ ...tier, variantName: null, shopifySku: null, unit, unitQty, weightGrams }],
+    }, 'A')) ?? '';
+  assert.match(ask('g', 2, 1, 50), /規格：50 g\n數量：2 份/);
+  assert.match(ask('支', 1, 5, null), /規格：5支\n數量：1 份/);
 });
