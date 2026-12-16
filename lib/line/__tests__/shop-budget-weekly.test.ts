@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getCollectionUrl, listLineShopListing, weeklyProducts } from '../shop-catalog';
+import { findLineShopProduct, getCollectionUrl, listLineShopListing, weeklyProducts } from '../shop-catalog';
 import { buildLineShopCartMessages, computeLineShopCartSummary, priceLineShopOrderItems, revalidateLineShopDraft } from '../shop-checkout';
 import { buildShopProductMessages } from '../shop-flex';
 
@@ -57,4 +57,21 @@ test('fixed-price weekly items do not count toward five packs or receive another
   assert.equal(revalidateLineShopDraft(draft, [], [offer]).status, 'unavailable');
   const expired = weeklyProducts(feed, Date.parse(feed.ends));
   assert.equal(revalidateLineShopDraft(draft, [stock], expired).status, 'unavailable');
+});
+
+test('unreceived random pack stays visible but cannot be added via an old LINE button', async t => {
+  const fixedOffers = [false, true].map((available, index) => ({
+    id: String(200 + index), title: '商品' + index, handle: 'weekly-' + index,
+    image: { src: 'https://furmosa.com/test.jpg' },
+    variants: [{ id: String(120 + index), title: index ? '30g' : '六種口味隨機出貨，恕不挑味', price: 95, available }],
+  }));
+  const feed = { version: 1, currency: 'TWD', label: '本週優惠', rate: 0, pricing: 'fixed',
+    ends: new Date(Date.now() + 3600000).toISOString(), products: [], fixedOffers };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(feed));
+  const items = await listLineShopListing('weekly');
+  assert.equal(items.length, 2);
+  assert.match(JSON.stringify(buildShopProductMessages('weekly', items.slice(0, 1))), /查看到貨狀態/);
+  assert.doesNotMatch(JSON.stringify(buildShopProductMessages('weekly', items.slice(0, 1))), /jd=shop_add|到官網購買/);
+  assert.equal(await findLineShopProduct('120', 'weekly'), undefined);
+  assert.equal((await findLineShopProduct('121', 'weekly'))?.fixedWeekly, true);
 });
