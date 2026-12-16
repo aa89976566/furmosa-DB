@@ -171,7 +171,7 @@ export function buildGroomingRedeemConfirmMessages(opts: ConfirmStore): LineRepl
       contents: buildJarDialogueBubble({
         spacing: 'md',
         bodyContents: [
-          { type: 'text', text: `NT$${opts.discountAmount} 店家折價券`, weight: 'bold', size: 'lg', wrap: true },
+          { type: 'text', text: `${GROOMING_COUPON_POINTS} 點換 NT$${opts.discountAmount} 店家折價券`, weight: 'bold', size: 'lg', wrap: true },
           { type: 'text', text: '辛苦存的點數，先幫你確認一下。下次會去這間店嗎？', size: 'sm', color: '#403B33', wrap: true },
           { type: 'text', text: `僅限 ${opts.storeName} 使用`, size: 'md', weight: 'bold', wrap: true },
           {

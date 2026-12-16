@@ -516,7 +516,7 @@ export async function handleLinePostback(
     if (stats.pointsBalance < GROOMING_COUPON_POINTS) {
       await replyLineMessage(replyToken, [{
         type: 'text',
-        text: `目前有 ${stats.pointsBalance} 點，再集 ${GROOMING_COUPON_POINTS - stats.pointsBalance} 點就能換囉。已經換好的券，可以到「我的優惠券」查看。`,
+        text: `${GROOMING_COUPON_POINTS} 點換 NT$${getRefillStoreCouponDiscount(storeId, storeName)} 店家折價券\n目前有 ${stats.pointsBalance} 點，再集 ${GROOMING_COUPON_POINTS - stats.pointsBalance} 點就能換囉。已經換好的券，可以到「我的優惠券」查看。`,
         quickReply: { items: [{ type: 'action', action: { type: 'postback', label: LINE_BTN.myCoupons, data: 'jd=cp_list' } }] },
       }]);
       return;

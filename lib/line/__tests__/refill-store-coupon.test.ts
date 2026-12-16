@@ -10,6 +10,7 @@ import {
 } from '@/lib/line/coupon-menu';
 import { expandLineMessages } from '../expand-messages';
 import { buildRedeemPickerMessages } from '../flex-menu';
+import { formatRedeemButtonLabel, formatRewardMenuText } from '../reward-menu';
 
 describe('refill store coupon copy', () => {
   it('uses one private receipt, correct Taiwan date, friendly copy and no second spend action', () => {
@@ -40,9 +41,25 @@ describe('refill store coupon copy', () => {
     assert.doesNotMatch(raw, /10 點|200 元|適用店家|cp_list/);
   });
 
+  const reward = { id: 'test-1', index: 1, rewardCode: 'T', isStoreCoupon: true,
+    rewardName: 'NT$200 店家折價券', pointsRequired: 10 };
+  it('shows cost and face value together before a tap, including at the exact threshold', () => {
+    const title = '10 點換 NT$200 店家折價券';
+    for (const balance of [0, 3, 9, 10, 13]) {
+      const [row] = buildRedeemPickerMessages([reward], balance);
+      assert.ok(row.type === 'flex');
+      const raw = JSON.stringify(row.contents);
+      assert.ok(raw.includes(`"text":"${title}"`));
+      assert.match(raw, /限綁定店家使用/);
+      assert.equal(raw.includes('jd=rd&rid=test-1'), balance >= 10);
+      if (balance < 10) assert.ok(raw.includes(`再集 ${10 - balance} 點`));
+      else assert.ok(raw.indexOf(title) < raw.indexOf('jd=rd&rid=test-1'));
+    }
+    assert.equal(formatRedeemButtonLabel(reward), title);
+    assert.ok(formatRewardMenuText([reward], 13).includes(title + '（限綁定店家）'));
+  });
+
   it('wraps reward details, shows missing points, and checks store and balance before confirmation', () => {
-    const reward = { id: 'test-1', index: 1, rewardCode: 'T', isStoreCoupon: true,
-      rewardName: 'NT$200 店家折價券（限綁定店家）', pointsRequired: 10 };
     const insufficient = JSON.stringify(buildRedeemPickerMessages([reward], 3));
     assert.match(insufficient, /再集 7 點/);
     assert.doesNotMatch(insufficient, /jd=rd|cp_groom_ok/);
@@ -52,6 +69,7 @@ describe('refill store coupon copy', () => {
     assert.doesNotMatch(ready, /displayText|cp_groom_ok|…/);
     const input = { storeId: 's1', storeName: '合作店', pointsBalance: 13, discountAmount: 200, rewardId: 'test-1' };
     const raw = JSON.stringify(buildGroomingRedeemConfirmMessages(input));
+    assert.match(raw, /10 點換 NT\$200 店家折價券/);
     assert.match(raw, /13 點.*3 點.*30 天/);
     assert.match(raw, /jd=cp_groom_ok&review=[0-9a-f]{20}&rid=test-1/);
     assert.doesNotMatch(raw, /displayText/);
