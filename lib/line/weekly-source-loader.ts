@@ -1,3 +1,4 @@
+import {types} from 'node:util';
 import type {WeeklySources} from './weekly-sources';
 import {
   bindVerifiedWeeklySources,
@@ -33,6 +34,54 @@ const exactOwnKeys=(value:Record<string,unknown>,allowed:readonly string[])=>{
     });
 };
 
+// Copy only the trusted loaders' plain data contract. Never execute an accessor
+// or proxy trap, normalize a malformed tree, or freeze loader-owned objects.
+function detachData(value:unknown,ancestors=new WeakSet<object>()):unknown {
+  if(value===null || typeof value==='string' || typeof value==='boolean' ||
+      (typeof value==='number' && Number.isFinite(value))) return value;
+  if(typeof value!=='object' || types.isProxy(value) || ancestors.has(value))
+    throw new Error('Invalid weekly source data');
+  const prototype=Object.getPrototypeOf(value);
+  const array=Array.isArray(value);
+  if(array ? prototype!==Array.prototype : prototype!==Object.prototype && prototype!==null)
+    throw new Error('Invalid weekly source prototype');
+  const keys=Reflect.ownKeys(value);
+  // Check cardinality first: a huge sparse array must not trigger a length-sized loop.
+  if(array && keys.length!==value.length+1) throw new Error('Invalid weekly source array');
+  const copy:object=array ? [] : Object.create(prototype);
+  ancestors.add(value);
+  try {
+    const copyField=(key:string)=>{
+      const descriptor=Object.getOwnPropertyDescriptor(value,key);
+      if(!descriptor?.enumerable || !('value' in descriptor))
+        throw new Error('Invalid weekly source descriptor');
+      Object.defineProperty(copy,key,{value:detachData(descriptor.value,ancestors),enumerable:true});
+    };
+    if(array) {
+      for(let index=0;index<value.length;index++) copyField(String(index));
+    } else {
+      for(const key of keys) {
+        if(typeof key!=='string') throw new Error('Invalid weekly source key');
+        copyField(key);
+      }
+    }
+    return Object.freeze(copy);
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+async function capture<T>(loader:()=>Promise<LoadedSource<T>>):Promise<LoadedSource<T>> {
+  const pending=loader();
+  if(!types.isPromise(pending) || types.isProxy(pending) ||
+      Object.getPrototypeOf(pending)!==Promise.prototype || Object.hasOwn(pending,'constructor'))
+    throw new Error('Invalid weekly source promise');
+  // Capture at this individual Promise continuation, not after Promise.all.
+  // The trusted loader owns the value until that continuation runs; this is
+  // not proof of its provenance or of any earlier state at resolve().
+  return detachData(await pending) as LoadedSource<T>;
+}
+
 const shopifyKeys=['currency','variants','sales','salesComplete','previous','campaigns'] as const;
 const hqKeys=['tiers'] as const;
 const supplierKeys=['terms'] as const;
@@ -52,7 +101,7 @@ export async function loadVerifiedWeeklySources(
       },
     };
     const [shopify,hq,supplier]=await Promise.all([
-      loaders.shopify(),loaders.hq(),loaders.supplier(),
+      capture(()=>loaders.shopify()),capture(()=>loaders.hq()),capture(()=>loaders.supplier()),
     ]);
     if (!record(shopify) || !record(hq) || !record(supplier) ||
         !record(shopify.data) || !record(hq.data) || !record(supplier.data) ||
@@ -72,7 +121,7 @@ export async function loadVerifiedWeeklySources(
       ...supplier.data,
     };
     return bindVerifiedWeeklySources(
-      sources,
+      Object.freeze(sources),
       [shopify.receipt,hq.receipt,supplier.receipt],
       capturedExpected,
     );
