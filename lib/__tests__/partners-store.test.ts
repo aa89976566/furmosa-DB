@@ -170,6 +170,7 @@ async function checkPersistedMemberBrowser(url:string, credentials:readonly stri
             assert.equal(response?.headers()['cache-control'],'no-store')
             assert.equal(await page.locator('#amount').innerText(),String(index===0?[0,28,26][stage]:0))
             assert.equal(await page.locator('#day').innerText(),stage===2?'2026-12-25':'2026-12-24')
+            assert.equal(await page.locator('#heading').innerText(),index===0?(stage===0?'有推薦訂單尚待滿期':'目前試算結果'):'目前沒有可計試算')
             assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true)
             assert.doesNotMatch(await page.content(),/buyer-private|external-1|sig=|batch-|DEMO26|PARTNER1/)
           }
@@ -581,6 +582,8 @@ test('isolated store binds copied signed link to one HQ order and retains refund
           const body = await earnings.text()
           assert.match(body,new RegExp('<span id="amount">'+expected+'</span>'))
           assert.match(body,new RegExp('<time id="day">'+date+'</time>'))
+          const heading = credential===ownCredential?(asOf===cutoff-1?'有推薦訂單尚待滿期':'目前試算結果'):'目前沒有可計試算'
+          assert.match(body,new RegExp('<h2 id="heading">'+heading+'</h2>'))
           assert.doesNotMatch(body,privateEvidence)
         }
       }

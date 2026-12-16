@@ -42,13 +42,36 @@ export async function readMemberEarningsPreview(grant: Grant | null, tenant: str
       expiresAt: grant.expiresAt }, snapshot.report, finished)
     if (!result || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(result.asOfTaipei) ||
         !time(result.estimateTwd)) throw new Error('INVALID_PROJECTION')
-    const amount = '{{ESTIMATE_TWD}}', date = '{{AS_OF_TAIPEI}}'
-    if (template.split(amount).length !== 2 || template.split(date).length !== 2 ||
+    // WAIT is a delivery-period state, not a promise of a future reward.
+    // Only the authorized subject's already-reconciled orders can influence it.
+    // Never use another member's orders, an unassigned hold, or HQ exceptions
+    // to label a user's zero. An inconsistent own WAIT must not show money.
+    let waiting = false
+    for (const order of snapshot.report.preview.orders) {
+      if (order.partner !== grant.subject) continue
+      // An explicitly attributed, order-wide evidence hold is not a verified
+      // zero. Use the same generic refusal as an inconsistent projection; do
+      // not expose its reason or whether any unassigned order exists.
+      if (order.reason.startsWith('HOLD_')) throw new Error('OWN_ORDER_HELD')
+      const trial = order.detail?.trial
+      if (order.reason !== 'WAIT' && trial?.blocked !== 'WAIT' && order.detail?.reason !== 'WAIT') continue
+      if (order.reason !== 'WAIT' || order.attribution !== 'MATCH' ||
+          order.detail?.reason !== 'WAIT' || trial?.blocked !== 'WAIT' ||
+          order.totalTwd !== 0 || order.detail.totalTwd !== 0 || trial.totalTwd !== 0 ||
+          !trial.rows.length || trial.rows.some(row => row.reason !== 'WAIT' || row.twd !== 0))
+        throw new Error('INVALID_WAIT_PROJECTION')
+      waiting = true
+    }
+    const heading = waiting ? '有推薦訂單尚待滿期' :
+      result.estimateTwd === 0 ? '目前沒有可計試算' : '目前試算結果'
+    const amount = '{{ESTIMATE_TWD}}', date = '{{AS_OF_TAIPEI}}', state = '{{EARNINGS_HEADING}}'
+    if (template.split(amount).length !== 2 || template.split(date).length !== 2 || template.split(state).length !== 2 ||
         !template.includes('<span id="amount">' + amount + '</span>') ||
         !template.includes('<time id="day">' + date + '</time>') ||
+        !template.includes('<h2 id="heading">' + state + '</h2>') ||
         /<script\b|data-twd=|<nav\b/i.test(template))
       throw new Error('INVALID_TEMPLATE')
-    return reply(200, template.replace(amount, String(result.estimateTwd)).replace(date, result.asOfTaipei))
+    return reply(200, template.replace(amount, String(result.estimateTwd)).replace(date, result.asOfTaipei).replace(state, heading))
   } catch { return reply(409, '收益證據不一致，已暫緩顯示') }
 }
 

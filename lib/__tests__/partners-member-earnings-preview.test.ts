@@ -4,10 +4,11 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { startSyntheticMemberEarningsPreview, readMemberEarningsPreview } from '../partners/member-earnings-preview.ts'
+import { reconcileHq } from '../partners/hq.ts'
 import { createPreviewSigner } from '../partners/signed-share.ts'
 import { rehearseCheckout, type PreviewCheckout } from '../partners/shop-preview.ts'
 import { catalog, article, member } from './share-fixture.ts'
-import { cutoff, day, lateRefund, sample, t } from './hq-fixture.ts'
+import { cutoff, day, invites, lateRefund, sample, t } from './hq-fixture.ts'
 
 const tenant = article.tenant
 const dir = { tenant,catalog }
@@ -44,7 +45,13 @@ function reports() {
 }
 
 const noEvidence = /buyer-private|external-1|member-0|member-1|DEMO26|PARTNER1|data-twd|切換合成範例|試試不同階段|sig=|\{\{(?:ESTIMATE_TWD|AS_OF_TAIPEI)\}\}/
-function inspect(html:string,amount:number,date:string) {
+const waitingHeading='有推薦訂單尚待滿期'
+const zeroHeading='目前沒有可計試算'
+const readyHeading='目前試算結果'
+function expectedHeading(index:number,stage:number) {
+  return index!==0?zeroHeading:stage===0?waitingHeading:readyHeading
+}
+function inspect(html:string,amount:number,date:string,heading:string) {
   assert.doesNotMatch(html,noEvidence)
   const { JSDOM } = createRequire(import.meta.url)('jsdom')
   const dom=new JSDOM(html)
@@ -52,6 +59,8 @@ function inspect(html:string,amount:number,date:string) {
     const doc:Document=dom.window.document
     assert.equal(doc.querySelector('#amount')?.textContent,String(amount))
     assert.equal(doc.querySelector('#day')?.textContent,date)
+    assert.equal(doc.querySelector('#heading')?.textContent,heading)
+    assert.doesNotMatch(html,/\{\{EARNINGS_HEADING\}\}/)
     assert.equal(doc.querySelectorAll('script, nav, [data-twd], button').length,0)
     assert.match(doc.body.textContent!,/不會入帳/)
     assert.match(doc.body.textContent!,/僅顯示本人/)
@@ -82,18 +91,18 @@ async function browserJourney(url:string, credentials:readonly string[], select:
           const errors:string[]=[]
           page.on('pageerror',()=>errors.push('pageerror'))
           page.on('console',m=>{if(m.type()==='error')errors.push('console error')})
-          for (const stage of [1,2]) {
+          for (const stage of [0,1,2]) {
             select(stage)
-            const response=stage===1?await page.goto(url):await page.reload()
+            const response=stage===0?await page.goto(url):await page.reload()
             assert.equal(response?.status(),200)
             assert.equal(response?.headers()['cache-control'],'no-store')
-            const amount=index===0?(stage===1?28:26):0
+            const amount=index===0?[0,28,26][stage]:0
             assert.equal(await page.locator('#amount').innerText(),String(amount))
-            assert.equal(await page.locator('#day').innerText(),stage===1?'2026-12-24':'2026-12-25')
+            assert.equal(await page.locator('#day').innerText(),stage===2?'2026-12-25':'2026-12-24')
             assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true)
             assert.equal(await page.locator('article').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
             const html=await page.content()
-            inspect(html,amount,stage===1?'2026-12-24':'2026-12-25')
+            inspect(html,amount,stage===2?'2026-12-25':'2026-12-24',expectedHeading(index,stage))
             assert.equal(credentials.some(c=>html.includes(c)),false)
             const summary=page.locator('details summary')
             const activate=()=>mobile?summary.tap():summary.click()
@@ -153,14 +162,14 @@ test('loopback earnings UI serves only own fresh signed-checkout totals and reje
         assert.equal(response.headers.get('referrer-policy'),'no-referrer')
         assert.match(response.headers.get('content-security-policy')!,/script-src 'none'/)
         const html=await response.text()
-        inspect(html,index===0?[0,28,26][stage]:0,stage===2?'2026-12-25':'2026-12-24')
+        inspect(html,index===0?[0,28,26][stage]:0,stage===2?'2026-12-25':'2026-12-24',expectedHeading(index,stage))
         assert.equal(server.credentials.some(c=>html.includes(c)),false)
       }
     }
     assert.equal(reads,6)
     if(process.env.PARTNERS_BROWSER_ACCEPTANCE==='1') {
       await browserJourney(server.url,[own,second],select,()=>{now=grant.expiresAt})
-      assert.equal(reads,18)
+      assert.equal(reads,24)
     }
     now=grant.expiresAt
     const before=reads
@@ -193,10 +202,66 @@ test('inconsistent or unavailable snapshots never masquerade as zero or leak pri
   await check(async()=>({...await valid(),tenant:'foreign'}),template,409)
   await check(unavailable,template,503)
   await check(valid,template.replace('{{ESTIMATE_TWD}}','0'),409)
+  await check(valid,template.replace('{{EARNINGS_HEADING}}','目前試算結果'),409)
+  await check(valid,template.replace('</body>','{{EARNINGS_HEADING}}</body>'),409)
   await check(valid,template.replace('</body>','<script>0</script></body>'),409)
   await check(valid,readFileSync('docs/partners/FURMOSA-Earnings.html','utf8'),409)
   let clock=cutoff
   await check(async()=>{clock=grant.expiresAt;return valid()},template,403,()=>clock)
   clock=cutoff
   await check(async()=>{clock=cutoff-1;return valid()},template,409,()=>clock)
+})
+
+test('member status distinguishes verified waiting from zero and never promises the eventual reward',async()=>{
+  const ready=sample('ready')
+  const waiting=sample('waiting')
+  waiting.order.externalOrderId='another-synthetic'
+  waiting.evidence.parcels=waiting.evidence.parcels!.map(p=>p.id==='q'?{...p,customerReceivedAt:cutoff-14*day+1}:p)
+  waiting.evidence.sourceUpdatedAt=cutoff-14*day+1
+  const report=reconcileHq(invites,[ready,waiting],cutoff)
+  assert.deepEqual(report.preview.orders.map(o=>o.reason).sort(),['TRIAL','WAIT'])
+  const own={...grant,subject:invites[0].member}
+  const response=await readMemberEarningsPreview(own,tenant,()=>cutoff,async()=>({tenant,report}),template)
+  assert.equal(response.status,200)
+  const html=await response.text()
+  inspect(html,28,'2026-12-24',waitingHeading)
+  assert.match(html,/滿期不代表一定有收益/)
+  const otherResponse=await readMemberEarningsPreview({...own,subject:'unrelated'},tenant,()=>cutoff,async()=>({tenant,report}),template)
+  assert.equal(otherResponse.status,200)
+  const otherHtml=await otherResponse.text()
+  inspect(otherHtml,0,'2026-12-24',zeroHeading)
+  // Other people's WAIT or unassigned holds cannot be distinguished from an
+  // empty report. Zero means only the current counted subtotal, not no orders.
+  const empty=reconcileHq(invites,[],cutoff)
+  const noOrder=await readMemberEarningsPreview({...own,subject:'unrelated'},tenant,()=>cutoff,async()=>({tenant,report:empty}),template)
+  assert.equal(await noOrder.text(),otherHtml)
+  const missingReceipt=sample('unconfirmed-delivery')
+  missingReceipt.order.externalOrderId='missing-receipt-synthetic'
+  missingReceipt.evidence.parcels=missingReceipt.evidence.parcels!.map(p=>({...p,customerReceivedAt:null}))
+  const held=reconcileHq(invites,[missingReceipt],cutoff)
+  assert.equal(held.preview.orders[0].reason,'HOLD_RECEIPT')
+  const noConfirmed=await readMemberEarningsPreview(own,tenant,()=>cutoff,async()=>({tenant,report:held}),template)
+  assert.equal(noConfirmed.status,409)
+  assert.doesNotMatch(await noConfirmed.text(),/id="amount"|NT\$|unconfirmed-delivery|HOLD_RECEIPT/)
+  const partial=reconcileHq(invites,[ready,missingReceipt],cutoff)
+  assert.deepEqual(partial.preview.orders.map(o=>o.reason).sort(),['HOLD_RECEIPT','TRIAL'])
+  assert.equal(partial.preview.totalTwd,28)
+  // Even an otherwise valid amount is not a complete preview when the same
+  // verified viewer has an order-wide hold; the generic error reveals no ID.
+  const heldMixed=await readMemberEarningsPreview(own,tenant,()=>cutoff,async()=>({tenant,report:partial}),template)
+  assert.equal(heldMixed.status,409)
+  assert.doesNotMatch(await heldMixed.text(),/id="amount"|NT\$|unconfirmed-delivery|HOLD_RECEIPT/)
+  const heldOther=await readMemberEarningsPreview({...own,subject:'unrelated'},tenant,()=>cutoff,async()=>({tenant,report:held}),template)
+  assert.equal(heldOther.status,200)
+  assert.equal(await heldOther.text(),otherHtml)
+  for(const damage of [
+    (r:Report)=>{r.preview.orders.find(o=>o.reason==='WAIT')!.attribution='SELF'},
+    (r:Report)=>{r.preview.orders.find(o=>o.reason==='WAIT')!.detail!.trial!.blocked=null},
+    (r:Report)=>{r.preview.orders.find(o=>o.reason==='WAIT')!.reason='TRIAL'},
+  ]) {
+    const bad=structuredClone(report);damage(bad)
+    const result=await readMemberEarningsPreview(own,tenant,()=>cutoff,async()=>({tenant,report:bad}),template)
+    assert.equal(result.status,409)
+    assert.doesNotMatch(await result.text(),/id="amount"|NT\$|another-synthetic/)
+  }
 })
