@@ -3,7 +3,9 @@ import { describe, it, before, after } from 'node:test';
 import { PrismaClient } from '@prisma/client';
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { redeemRewardForCustomer } from '@/lib/jar-exchange/redeem-reward';
-import { getPointsBalance } from '@/lib/jar-exchange/points';
+import { appendPointsLedger, getPointsBalance, getPointsSnapshot } from '@/lib/jar-exchange/points';
+import { claimLineRewardDecision, makeLineRewardReview } from '@/lib/jar-exchange/line-reward-review';
+import { redeemGroomingCouponForCustomer } from '@/lib/coupons/service';
 import { syncCustomerServices, ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { generateJarCode, isValidJarCodeFormat, JAR_CODE_LENGTH } from '@/lib/jar-exchange/codes';
 import { voidAvailableJarCode } from '@/lib/jar-exchange/code-management';
@@ -183,6 +185,44 @@ describe('jar exchange', { skip: !testDatabaseUrl }, () => {
       assert.equal(await prisma.customer.findUnique({ where: { id: customer.id } }), null);
     } finally {
       await prisma.customer.deleteMany({ where: { id: customer.id } });
+    }
+  });
+
+  it('accepts one LINE decision per review, even on parallel requests', {
+    // The service uses the app client. Both clients must point at the same isolated database.
+    skip: !testDatabaseUrl || process.env.DATABASE_URL !== testDatabaseUrl,
+  }, async () => {
+    const storeName = '換罐測試店家';
+    const { id } = await prisma.customer.create({
+      data: { customerId: 'TEST-LINE-REVIEW-' + Date.now(), name: '測試換罐', storeId: merchantId, storeName },
+    });
+    try {
+      await prisma.$transaction(tx => appendPointsLedger(tx, {
+        customerId: id, sourceType: 'manual_adjustment', pointsChange: 13,
+      }));
+      const snapshot = await getPointsSnapshot(prisma, id);
+      const review = () => ({
+        ...makeLineRewardReview(id, snapshot, 'store-coupon'),
+        storeId: merchantId, storeName, discountAmount: 200,
+      });
+      const cancelled = review();
+      assert.ok(await claimLineRewardDecision(prisma, id, cancelled.tag, 'cancel'));
+      assert.equal((await redeemGroomingCouponForCustomer(id, cancelled)).ok, false);
+      assert.equal(await getPointsBalance(prisma, id), 13);
+
+      const next = review();
+      const parallel = await Promise.all([next, next].map(r => redeemGroomingCouponForCustomer(id, r)));
+      assert.equal(parallel.filter(result => result.ok).length, 1);
+      assert.equal(await getPointsBalance(prisma, id), 3);
+      assert.equal(await prisma.groomingCoupon.count({ where: { customerId: id, discountAmount: 200 } }), 1);
+      assert.equal(await prisma.memberPointsLedger.count({ where: { customerId: id, pointsChange: -10 } }), 1);
+      assert.equal(await claimLineRewardDecision(prisma, id, next.tag, 'cancel'), false);
+    } finally {
+      await prisma.refillAuditLog.deleteMany({ where: { actorId: id, actorType: 'customer', action: { startsWith: 'line_reward_' } } });
+      await prisma.groomingCoupon.deleteMany({ where: { customerId: id } });
+      await prisma.memberPointsLedger.deleteMany({ where: { customerId: id } });
+      await prisma.customerService.deleteMany({ where: { customerId: id } });
+      await prisma.customer.delete({ where: { id } });
     }
   });
 

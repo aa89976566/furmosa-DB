@@ -1,4 +1,4 @@
-import { formatRedeemButtonLabel, type LineRewardOption } from '@/lib/line/reward-menu';
+import { formatRedeemButtonLabel, rewardDisplayName, type LineRewardOption } from '@/lib/line/reward-menu';
 import { formatLineStorePickerLabel } from '@/lib/coupons/constants';
 import { listPartnerStoresFromDb } from '@/lib/stores/partner-stores';
 import { buildThreeWorldsMenuMessages } from '@/lib/line/flex-hubs';
@@ -172,45 +172,74 @@ export function buildRegisterConfirmMessages(summary: string): LineReplyMessage[
 export function buildRedeemPickerMessages(
   rewards: LineRewardOption[],
   balance: number,
+  options: { availableCount?: number; notice?: string } = {},
 ): LineReplyMessage[] {
-  if (rewards.length === 0) {
-    return [
-      {
-        type: 'text',
-        text: '現在沒有可換的東西，晚點再來晃。',
-      },
-    ];
-  }
-
-  const pick = rewards.slice(0, 4).map((r) => {
-    const label = formatRedeemButtonLabel(r);
-    return pbBtn(label, `jd=rd&i=${r.index}`, 'secondary');
+  const ink = '#272318';
+  const yellow = '#FFDC45';
+  const wallet = options.availableCount ? `${LINE_BTN.myCoupons} · ${options.availableCount}` : LINE_BTN.myCoupons;
+  const items = rewards.slice(0, 4);
+  const threshold = rewards.find(r => r.isStoreCoupon)?.pointsRequired;
+  const canChoose = items.some(r => balance >= r.pointsRequired);
+  const pick = items.map(r => {
+    const after = balance - r.pointsRequired;
+    const canPick = after >= 0;
+    const gap = threshold !== undefined && balance >= threshold && after < threshold
+      ? threshold - after : 0;
+    const restriction = r.isStoreCoupon ? '限綁定店家使用' : '';
+    const hint = !canPick
+      ? `${restriction ? restriction + '。' : ''}再集 ${-after} 點就能換囉。`
+      : `換完剩 ${after} 點` + (restriction ? ` · ${restriction}` : gap ? `，差 ${gap} 點才能換券` : '');
+    return {
+      type: 'box', layout: 'horizontal', alignItems: 'center', spacing: 'sm',
+      backgroundColor: '#FFFFFF', cornerRadius: '14px', paddingAll: '13px',
+      borderColor: '#E8E2D7', borderWidth: '1px',
+      contents: [
+        { type: 'box', layout: 'vertical', flex: 1, spacing: 'sm', contents: [
+          { type: 'box', layout: 'horizontal', spacing: 'sm', alignItems: 'center', contents: [
+            { type: 'box', layout: 'vertical', backgroundColor: yellow, cornerRadius: '7px',
+              flex: 0, paddingStart: '8px', paddingEnd: '8px', paddingTop: '4px', paddingBottom: '4px',
+              contents: [{ type: 'text', text: `${r.pointsRequired} 點`, weight: 'bold', size: 'sm', color: ink, align: 'center' }] },
+            { type: 'text', text: rewardDisplayName(r), size: 'md', weight: 'bold', wrap: true, color: ink, flex: 1 },
+          ] },
+          { type: 'text', text: hint, size: 'sm', wrap: true, color: '#60574B' },
+        ] },
+        ...(canPick ? [{ type: 'text', text: '›', size: 'xl', color: ink, flex: 0 }] : []),
+      ],
+      ...(canPick ? { action: { type: 'postback', label: formatRedeemButtonLabel(r), data: 'jd=rd&rid=' + encodeURIComponent(r.id) } } : {}),
+    };
   });
-
-  return [
-    {
-      type: 'flex',
-      altText: LINE_BTN.redeem,
-      contents: buildJarDialogueBubble({
-        spacing: 'md',
-        bodyContents: [
-          {
-            type: 'text',
-            text: LINE_BTN.redeem,
-            weight: 'bold',
-            size: 'lg',
-          },
-          {
-            type: 'text',
-            text: `目前罐庫點數：${balance}`,
-            size: 'sm',
-            wrap: true,
-          },
+  return [{
+    type: 'flex', altText: LINE_BTN.redeem,
+    contents: {
+      type: 'bubble', size: 'mega',
+      header: {
+        type: 'box', layout: 'horizontal', backgroundColor: yellow, paddingAll: '16px', spacing: 'sm',
+        alignItems: 'center', contents: [
+          { type: 'box', layout: 'vertical', flex: 1, contents: [
+            { type: 'text', text: '換罐點數', color: ink, size: 'sm', weight: 'bold' },
+            { type: 'text', text: `${balance} 點`, color: ink, size: 'xxl', weight: 'bold', wrap: true },
+          ] },
+          { type: 'box', layout: 'vertical', flex: 0, backgroundColor: '#FFFFFF',
+            cornerRadius: '24px', paddingAll: '12px',
+            contents: [{ type: 'text', text: `${wallet}  ›`, size: 'sm', color: ink, weight: 'bold', align: 'center' }],
+            action: { type: 'postback', label: LINE_BTN.myCoupons, data: 'jd=cp_list' } },
         ],
-        footerContents: pick,
-      }),
+      },
+      body: {
+        type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '14px', backgroundColor: '#FCF9F1',
+        contents: [
+          ...(options.notice ? [{ type: 'text', text: options.notice, size: 'sm', wrap: true, color: '#60574B' }] : []),
+          ...(items.length ? [{
+            type: 'box', layout: 'horizontal', alignItems: 'center', spacing: 'xs', contents: [
+              { type: 'text', text: canChoose ? '想換哪一個？' : '下次想換什麼？', weight: 'bold', color: ink, size: 'md', wrap: true },
+              ...(canChoose ? [{ type: 'text', text: '確認後才會扣點', color: '#60574B', size: 'xs', align: 'end', flex: 0 }] : []),
+            ],
+          }] : [{ type: 'text', text: '目前沒有開放兌換的獎勵。已換好的店家券可以從「我的優惠券」查看。', color: ink, size: 'sm', wrap: true }]),
+          ...pick,
+        ],
+      },
     },
-  ];
+  }];
 }
 
 export function parseLinePostbackData(data: string): URLSearchParams {

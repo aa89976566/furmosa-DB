@@ -5,6 +5,18 @@ const FORM = 'https://docs.google.com/forms/d/e/1FAIpQLSfysvGvT4k7oZJONx93ukZBPM
 const POSTER = 'https://furmosa.com/cdn/shop/t/75/assets/fm-meet-1227-family.jpg?v=116215565909266451581797169703';
 const JARS = 'https://cdn.shopify.com/s/files/1/0989/6316/1465/files/raw_9c005843-0e4a-4b5a-a9cb-74b475c6cbc4.png?v=1797075998';
 
+export function isMenuTabNavigation(action: string | null) {
+  return action === 'fm_tab_idle' || action === 'fm_club' ||
+    action === 'fm_shop' || action === 'fm_refill';
+}
+
+// Existing active tabs are ordinary postbacks without a status. If LINE
+// reports a failed switch, keep the original fallback card available.
+export function isSilentMenuTab(action: string | null, status?: string) {
+  return action === 'fm_tab_idle' ||
+    ((!status || status === 'SUCCESS') && (action === 'fm_shop' || action === 'fm_refill'));
+}
+
 export function menuTabReply(action: string | null, now = Date.now()): LineReplyMessage[] | null {
   if (action === 'fm_bind') return [{ type: 'text', text: '請在這裡留言「協助綁定官網會員」，由客服協助確認。請勿傳送密碼或驗證碼。' }];
   if (action === 'fm_events') {

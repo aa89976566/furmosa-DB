@@ -10,6 +10,7 @@ import {
   type CouponStatus,
 } from '@/lib/coupons/constants';
 import { appendPointsLedger, getPointsBalance } from '@/lib/jar-exchange/points';
+import { acceptLineRewardReview, STALE_REVIEW, type LineRewardReview } from '@/lib/jar-exchange/line-reward-review';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { resolvePartnerStoreBySlug, resolvePartnerStoreLabel } from '@/lib/stores/partner-stores';
 
@@ -115,6 +116,7 @@ export type RedeemGroomingCouponResult =
 
 export async function redeemGroomingCouponForCustomer(
   customerId: string,
+  review?: LineRewardReview & { storeId: string; storeName: string; discountAmount: number; rewardId?: string },
 ): Promise<RedeemGroomingCouponResult> {
   const customer = await prisma.customer.findUnique({
     where: { id: customerId },
@@ -137,6 +139,24 @@ export async function redeemGroomingCouponForCustomer(
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      if (review) {
+        if (!await acceptLineRewardReview(tx, customerId, review)) throw new CouponServiceError(STALE_REVIEW, 409);
+        const member = await tx.customer.findUnique({
+          where: { id: customerId }, select: { storeId: true, signupStore: true, storeName: true },
+        });
+        if (!member || (member.storeId ?? member.signupStore) !== review.storeId || member.storeName !== review.storeName ||
+            storeId !== review.storeId || storeName !== review.storeName ||
+            getRefillStoreCouponDiscount(storeId, storeName) !== review.discountAmount) {
+          throw new CouponServiceError(STALE_REVIEW, 409);
+        }
+        if (review.rewardId) {
+          const now = new Date();
+          const item = await tx.rewardCatalog.findUnique({ where: { id: review.rewardId } });
+          if (!item || item.activeStatus !== 'active' || item.rewardType !== 'grooming_coupon' ||
+              item.pointsRequired !== GROOMING_COUPON_POINTS || (item.startAt && item.startAt > now) ||
+              (item.endAt && item.endAt < now)) throw new CouponServiceError(STALE_REVIEW, 409);
+        }
+      }
       const bal = await getPointsBalance(tx, customerId);
       if (bal < GROOMING_COUPON_POINTS) {
         throw new CouponServiceError('點數不足', 409);

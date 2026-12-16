@@ -1,5 +1,5 @@
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
-import { redeemRewardForCustomer } from '@/lib/jar-exchange/redeem-reward';
+import { isSilentMenuTab } from '@/lib/line/menu-tabs';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { bindLineUserToCustomer } from '@/lib/line/bind-customer';
 import { JAR_ENTER_BLOCKED_GUEST } from '@/lib/line/brand-worlds';
@@ -10,7 +10,6 @@ import {
   formatQuickBalanceMessage,
   rewardProgress,
 } from '@/lib/line/jar-deposit-copy';
-import { buildRedeemPickerMessages } from '@/lib/line/flex-menu';
 import {
   buildJarExplainTopicMessages,
   buildJarStartMessages,
@@ -42,7 +41,7 @@ import {
   lineBindRequiredText,
 } from '@/lib/line/messages';
 import { getOnboardingPromptFlags } from '@/lib/line/prompt-throttle';
-import { handleLinePostback } from '@/lib/line/postback-actions';
+import { handleLinePostback, replyRewardPicker } from '@/lib/line/postback-actions';
 import { parseLineUserText } from '@/lib/line/parse-message';
 import { handleRegisterFlowMessage, startRegisterFlow } from '@/lib/line/register-from-chat';
 import {
@@ -80,7 +79,7 @@ type LineMessageEvent = {
 type LinePostbackEvent = {
   type: 'postback';
   webhookEventId?: string;
-  postback: { data: string };
+  postback: { data: string; params?: { status?: string; newRichMenuAliasId?: string } };
   source: { type: string; userId?: string };
   replyToken: string;
 };
@@ -150,6 +149,9 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     const pb = event as LinePostbackEvent;
     const lineUserId = pb.source?.userId;
     if (!lineUserId) return;
+    const action = new URLSearchParams(pb.postback.data).get('jd');
+    if (isSilentMenuTab(action, pb.postback.params?.status)) return;
+    if (pb.source.type !== 'user' && /^(?:fm_|cp_|rd$|redeem$|jar_rewards$|jar_vault$|vault$|jar_member$)/.test(action ?? '')) return;
 
     const rl = checkLineRateLimit(`line:user:${lineUserId}`, { limit: 30, windowMs: 60_000 });
     if (!rl.ok) {
@@ -176,6 +178,11 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   const parsed = parseLineUserText(msgEvent.message.text);
+  if (msgEvent.source.type !== 'user' && ['my_coupons', 'redeem_coupon', 'redeem_reward', 'rewards_list', 'savings'].includes(parsed.kind)) return;
+  if (parsed.kind === 'my_coupons') {
+    await handleLinePostback(replyToken, lineUserId, 'jd=cp_list');
+    return;
+  }
 
   if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
     const messages = await getLineShopCartMessages(lineUserId, parsed.kind === 'shop_home');
@@ -502,8 +509,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       });
       return;
     }
-    const stats = await getJarExchangeStatsForCustomer(customer.id);
-    await replyLineMessage(replyToken, buildRedeemPickerMessages(rewards, stats.pointsBalance));
+    await replyRewardPicker(replyToken, customer.id, rewards);
     return;
   }
 
@@ -522,17 +528,8 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       );
       return;
     }
-    const result = await redeemRewardForCustomer(customer.id, reward.id);
-    if (!result.ok) {
-      await replyLineText(replyToken, result.error);
-      return;
-    }
-    await replyLineTextWithMenu(
-      replyToken,
-      lineUserId,
-      `換到了：${reward.rewardName}\n花 ${result.pointsSpent} 點，剩 ${result.balanceAfter}\n券碼：${result.couponCode}`,
-      { registered: true },
-    );
+    // Send the stable catalog ID, never a possibly re-ordered menu index.
+    await handleLinePostback(replyToken, lineUserId, 'jd=rd&rid=' + encodeURIComponent(reward.id));
     return;
   }
 

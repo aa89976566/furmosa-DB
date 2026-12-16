@@ -32,6 +32,7 @@ export type ParsedLineText =
   | { kind: 'jar_enter' }
   | { kind: 'jar_start' }
   | { kind: 'jar_stores' }
+  | { kind: 'my_coupons' }
   | { kind: 'redeem_coupon' }
   | { kind: 'refill_flavours' }
   | { kind: 'refill_price' }
@@ -102,6 +103,7 @@ export function parseLineUserText(raw: string): ParsedLineText {
   if (text === '點數折價券' && canonicalIntent === 'points_coupons') return { kind: 'savings' };
   if (text === '申請合作' && canonicalIntent === 'partner_apply') return { kind: 'partner_apply' };
 
+  if (/^我的(優惠|折價)[券卷]$/.test(text)) return { kind: 'my_coupons' };
   const bind = text.match(BIND_RE);
   if (bind?.[1]) {
     return { kind: 'bind', identifier: bind[1].trim() };
