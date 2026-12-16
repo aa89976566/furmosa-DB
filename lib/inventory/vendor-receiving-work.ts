@@ -56,9 +56,15 @@ export async function loadReceivingWork(db: Db, userId?: string) {
   for (const batch of batches) {
     const { vendorId, number } = batch;
     const order = byDocument.get(JSON.stringify([vendorId, number]));
-    if (order?.status === 'cancelled') continue;
     const vendor = byId.get(vendorId);
     if (!vendor) { incomplete = true; continue; }
+    const href = '/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(vendorId) + '#batch-' + encodeURIComponent(batch.id);
+    const counted = batch.items.some(i => i.received > 0);
+    // Cancelling a purchase order does not reverse a physical count in the supplier journal.
+    if (order?.status === 'cancelled') {
+      if (counted) rows.push({ number, vendor: vendor.name, href, priority: 1, action: '已作廢但有實收，請核對' });
+      continue;
+    }
     const waiting = batch.items.some(i => i.shipped > i.received);
     let action = '';
     let priority = 2;
@@ -69,15 +75,14 @@ export async function loadReceivingWork(db: Db, userId?: string) {
         if (order.status !== 'pending_receipt') action = '核對單據差異';
         else if (lines.some(line => line.quantityGrams > 0)) action = '待入庫';
       } catch { action = '核對單據差異'; }
-    } else if (batch.items.some(i => i.received)) {
-      action = '已點收，核對採購單';
+    } else if (counted) {
+      action = '已點收，核對原批次';
     }
     if (!action && !waiting) continue;
     if (vendor.status !== 'active') action = '廠商已停用，請核對';
     if (action) priority = action === '待入庫' ? 0 : 1;
     if (waiting) action = action ? action + ' · 另有待點收' : '待點收，貨到後登記';
-    rows.push({ number, vendor: vendor.name, action, priority,
-      href: '/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(vendorId) + '#batch-' + encodeURIComponent(batch.id) });
+    rows.push({ number, vendor: vendor.name, action, priority, href });
   }
   rows.sort((a, b) => a.priority - b.priority);
   return { rows, incomplete };

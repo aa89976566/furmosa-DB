@@ -43,7 +43,9 @@ function fixture() {
 test('驗證角色、直寄與廠商異動，重複批號優先開啟既有採購單或舊進貨單', async () => {
   const { state, load } = fixture();
   assert.ok('items' in await load('admin'));
-  assert.ok('error' in await load('finance'));
+  const denied = await load('finance');
+  assert.ok('error' in denied);
+  assert.match(denied.error, /只有管理員或倉管.*登出再登入/);
   state.allowed = false;
   assert.ok('error' in await load());
   state.allowed = true;

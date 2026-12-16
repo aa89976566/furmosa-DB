@@ -93,6 +93,7 @@ test('已作廢、單據衝突或換算條件不符時，不引導直接入庫',
   for (const status of ['cancelled', 'conflict']) {
     const card = renderCard(batch, { status, posted: {} });
     assert.match(card.textContent ?? '', /查看採購單/);
+    if (status === 'cancelled') assert.match(card.textContent ?? '', /已作廢但有實收，請核對/);
     assert.doesNotMatch(card.textContent ?? '', /核對採購入庫|待入庫/);
   }
   const blocked = renderCard(batch, undefined, true, '庫存單位尚未確認');

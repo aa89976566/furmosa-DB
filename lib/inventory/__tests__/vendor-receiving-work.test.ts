@@ -27,6 +27,8 @@ function fixture({ role = 'warehouse', shipped = [1000, 12], received = [1000, 1
     logs.push({ ...base, id: vendorJournalId(vendorId, 'order', earlier),
       createdAt: new Date(base.createdAt.getTime() - i - 1), metadataJson: JSON.stringify({ ...order, number: earlier }) });
   }
+  // Split a real parent and child across the page boundary.
+  if (earlierOrders) logs.push(logs.splice(1, 1)[0]);
   const receipt = { id: 'r', purchaseOrderId: 'po', items: stock.map(({ productId }, i) => ({
     productId, sourceOrderItemId: 'line-' + i, quantityGrams: posted[i],
   })).filter(item => item.quantityGrams > 0) };
@@ -67,7 +69,7 @@ test('唯讀與財務帳號不能藉 CC 分工讀取入庫工作', async () => {
 
 test('已點收但無對應採購單，先核對單據，不推算入庫量', async () => {
   const label = await action({ status: '' });
-  assert.match(label, /核對採購單/);
+  assert.match(label, /核對原批次/);
   assert.doesNotMatch(label, /待入庫/);
 });
 
@@ -86,8 +88,14 @@ test('同一批肉乾待入庫、罐頭待點收合為一列，連回原廠商�
   assert.match(label, /待點收/);
 });
 
-test('全數入庫、已作廢和廠商直寄不列入主倉收貨工作', async () => {
-  for (const options of [{ status: 'received', posted: [1000, 12] }, { status: 'cancelled', posted: [0, 0] },
+test('已作廢但有實收的單據留在 CC 提醒，不提示繼續點收或入庫', async () => {
+  const label = await action({ status: 'cancelled', received: [800, 0], posted: [0, 0] });
+  assert.match(label, /已作廢但有實收，請核對/);
+  assert.doesNotMatch(label, /待入庫|待點收/);
+});
+
+test('全數入庫、未收就作廢和廠商直寄不列入主倉收貨工作', async () => {
+  for (const options of [{ status: 'received', posted: [1000, 12] }, { status: 'cancelled', received: [0, 0], posted: [0, 0] },
     { direct: true, received: [0, 0], status: '' }]) {
     const work = await fixture(options).load();
     assert.ok(work && !work.incomplete);

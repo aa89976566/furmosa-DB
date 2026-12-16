@@ -104,6 +104,7 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill, progress }: {
   const done = complete(batch);
   const closed = progress?.status === 'received' || progress?.status === 'cancelled';
   const conflict = progress?.status === 'conflict';
+  const cancelledWithGoods = progress?.status === 'cancelled' && batch.items.some(item => item.received > 0);
   const inbound = editable && !batch.direct && vendor.active;
   const orderUrl = '/inventory/purchase-orders/new?vendor=' + encodeURIComponent(batch.vendorId) + '&batch=' + encodeURIComponent(batch.id);
   // An unlinked batch tells us what was counted, not how much was posted.
@@ -129,7 +130,8 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill, progress }: {
           <h3 className="text-lg font-bold">{batch.number}</h3>
           <span className={'rounded-md px-2 py-1 font-bold ' + (done && (batch.direct || progress?.status === 'received') ? 'bg-emerald-50 text-emerald-900' : 'bg-muted text-muted-foreground')}>{label}</span>
           {editable && !batch.direct && <span className="font-semibold">
-            {conflict ? '單據待核對' : progress?.status === 'cancelled' ? '採購單已作廢'
+            {conflict ? '單據待核對' : cancelledWithGoods ? '採購單已作廢但有實收，請核對原單'
+              : progress?.status === 'cancelled' ? '採購單已作廢'
               : closed ? '已入庫' : review ? '待核對入庫' : null}
           </span>}
         </div>
@@ -153,7 +155,7 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill, progress }: {
       ? <DeliveryForm key={batch.id} batch={batch} vendor={vendor} onSaved={saved => { setEditing(false); onSaved(saved); }} onCancel={() => setEditing(false)} />
       : <div className="mt-3 flex flex-wrap items-center gap-2 empty:hidden">
         {review && <Button asChild className="min-h-11 w-full sm:w-auto"><a href={orderUrl}>核對採購入庫</a></Button>}
-        {!done && editable && <Button type="button" variant={review ? 'outline' : 'default'} className="min-h-11 w-full sm:w-auto" onClick={() => setEditing(true)}>{batch.direct ? '登記直寄' : '登記寄出／實收'}</Button>}
+        {!done && editable && <Button type="button" variant={review || cancelledWithGoods || conflict ? 'outline' : 'default'} className="min-h-11 w-full sm:w-auto" onClick={() => setEditing(true)}>{batch.direct ? '登記直寄' : '登記寄出／實收'}</Button>}
         {inbound && !review && (!prefill || progress) && <a className="inline-flex min-h-11 items-center font-semibold underline" href={orderUrl}>{closed || conflict || prefill ? '查看採購單' : '帶入或查看採購單'}</a>}
         {prefill && <span className="text-muted-foreground">{prefill}</span>}
       </div>}

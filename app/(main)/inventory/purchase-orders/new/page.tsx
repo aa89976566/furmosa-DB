@@ -17,7 +17,7 @@ export default async function NewPurchaseOrderPage(props: { searchParams: Promis
   const user = await getCurrentUser();
   if (!user || !COUNT_ROLES.includes(user.role)) return <>
     <PageHeader title="新增進貨" description="此操作需要進貨入庫權限。" />
-    <div className="space-y-4 p-4 md:p-6"><p role="alert" className="rounded-xl border p-4 text-sm">目前帳號沒有新增進貨權限，請聯絡管理員確認倉管或財務角色。</p><Button asChild variant="outline"><Link href="/inventory">返回庫存</Link></Button></div>
+    <div className="space-y-4 p-4 md:p-6"><p role="alert" className="rounded-xl border p-4 text-sm">目前帳號沒有新增進貨權限。若剛調整權限，請先登出再登入。仍無法操作時，請聯絡管理員。</p><Button asChild variant="outline"><Link href="/inventory">返回庫存</Link></Button></div>
   </>;
   const query = await props.searchParams;
   const batch = query.batch !== undefined || query.vendor !== undefined

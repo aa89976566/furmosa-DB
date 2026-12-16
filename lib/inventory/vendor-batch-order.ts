@@ -13,7 +13,7 @@ type PreparedOrder = {
 export async function loadVendorBatchOrder(
   db: PurchaseDb, user: { userId: string; role: string }, vendorId: string, batchId: string,
 ): Promise<PreparedOrder | { existing: string } | { error: string }> {
-  const denied = { error: '只有管理員或倉管可從叫貨批次建立採購單。' };
+  const denied = { error: '只有管理員或倉管可從叫貨批次建立採購單。若剛調整權限，請先登出再登入。' };
   const roles = ['admin', 'warehouse'];
   if (!user.userId || !roles.includes(user.role)) return denied;
   if (![vendorId, batchId].every(value => typeof value === 'string' && /^[\w-]{1,128}$/.test(value))) {
