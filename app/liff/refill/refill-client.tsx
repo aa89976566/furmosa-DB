@@ -16,7 +16,9 @@ type Eligibility = {
   registered: boolean; customerName: string; petName: string | null; hasIssuedJar: boolean;
   orderType: 'first' | 'exchange'; amount: number; message: string | null;
   store: { merchantId: string; merchantCode: string; name: string };
-  flavours: Flavour[]; openOrders: { id: string; status: string; totalAmount: number }[];
+  flavours: Flavour[]; openOrders: {
+    id: string; status: string; totalAmount: number; merchantId: string; requestedFlavourId: string | null;
+  }[];
 };
 type OrderView = {
   id: string; status: string; orderType: string; deliveryMode: string; totalAmount: number; petName: string | null;
@@ -29,6 +31,7 @@ type Lookup = { id: string; attempt: number; notice?: string };
 // Only query our authenticated order detail endpoint. A browser return never
 // starts checkout or decides whether money was received.
 const refreshDelays = [3_000, 5_000, 10_000, 15_000, 30_000];
+const orderRequestTimeout = 45_000;
 
 function orderStep(order: OrderView): Step {
   if (['cancelled', 'expired'].includes(order.status)) return 'closed';
@@ -69,6 +72,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     setError(null);
     const res = await fetch('/api/refill/eligibility', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
+      signal: AbortSignal.timeout(orderRequestTimeout),
     });
     const data = await res.json();
     if (res.status === 404 && data.code === 'NOT_REGISTERED') { setStep('register'); return null; }
@@ -93,7 +97,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       try {
         const res = await fetch(`/api/refill/orders/${encodeURIComponent(id)}`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(orderRequestTimeout),
         });
         const data = await res.json();
         if (cancelled) return;
@@ -174,7 +178,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         const createRes = await fetch('/api/refill/orders', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ idToken, requestedFlavourId: selectedFlavourId, requestedOrderType: selectedOrderType, idempotencyKey }),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(orderRequestTimeout),
         });
         const created = await createRes.json();
         if (createRes.status === 409 && created.code === 'FLAVOUR_OUT_OF_STOCK') {
@@ -209,7 +213,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       const endpoint = topup ? 'extra-payment' : 'payment';
       const payRes = await fetch(`/api/refill/orders/${encodeURIComponent(activeOrder.id)}/${endpoint}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(orderRequestTimeout),
       });
       const pay = await payRes.json();
       if (payRes.status === 409 && ['PAYMENT_PENDING', 'ALREADY_PAID', 'INVALID_STATUS'].includes(pay.code)) {
@@ -241,8 +245,27 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     } catch (err) {
       if (activeOrder) {
         checkOriginal(activeOrder.id, '無法確認付款頁是否已開啟，請先查詢原預購。');
+      } else if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'TypeError')) {
+        // The insert can commit after the browser gives up. Read only. Never
+        // submit another order or start a payment from an ambiguous response.
+        const previous = new Set(elig?.openOrders.map(o => o.id));
+        setStep('load');
+        try {
+          const current = await loadEligibility();
+          if (!current) return;
+          const matches = current.openOrders.filter(o =>
+            !previous.has(o.id) && o.status === 'draft' &&
+            o.merchantId === elig?.store.merchantId && o.merchantId === current.store.merchantId &&
+            o.requestedFlavourId === selectedFlavourId && o.totalAmount === (selectedOrderType === 'first' ? 129 : 99));
+          if (matches.length === 1) {
+            checkOriginal(matches[0].id, '已找回剛才的預購，請確認品項與金額。');
+            return;
+          }
+        } catch { /* Do not retry a write when the status check also fails. */ }
+        setError('暫時無法確認預購結果。請先到會員中心查看，請勿重複下單。');
+        setStep('error');
       } else {
-        setError(err instanceof Error && err.name !== 'TimeoutError' ? err.message : '付款頁連線逾時，請再試一次。');
+        setError(err instanceof Error ? err.message : REFILL_COPY.genericError);
         setStep('confirm');
       }
     } finally {
@@ -295,7 +318,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     return <div className="space-y-4 rounded-[26px] border-2 border-[#87b7f4] bg-white p-5 text-[#173f78] shadow-[6px_6px_0_#ffd447]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">會員資料還差一步</p><h2 className="text-2xl font-black">補上合作店家</h2><p className="text-sm leading-6">預購換罐需要知道由哪間合作店領取，完成後會自動回到這裡，不必建立其他預約，也不用重新註冊。</p><Button asChild className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white"><a href={`/liff/register?return=${encodeURIComponent('/liff/refill')}`}>補上合作店家</a></Button></div>;
   }
   if (step === 'load') return <p className="text-sm text-muted-foreground">幫你準備中…</p>;
-  if (step === 'error') return <div className="space-y-4"><LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />{refresh}</div>;
+  if (step === 'error') return <div className="space-y-4"><LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />{refresh ?? <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>}</div>;
   if (step === 'closed' && order) return <div className="space-y-4 text-[#173f78]">
     <h2 className="text-xl font-bold">{order.status === 'cancelled' ? '這筆預購已取消' : '這筆預購已過期'}</h2>
     <Row label="訂單編號" value={order.id} />

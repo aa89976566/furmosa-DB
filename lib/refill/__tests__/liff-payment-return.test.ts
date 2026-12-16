@@ -78,6 +78,12 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
   t.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     calls.push(url);
     assert.equal(opts.method, 'POST');
+    if (url === '/api/refill/orders') {
+      const request = JSON.parse(String(opts.body));
+      assert.equal(request.requestedFlavourId, 'y');
+      assert.equal(request.requestedOrderType, 'first');
+      throw new DOMException('Timed out after insert', 'TimeoutError');
+    }
     if (url === '/api/refill/orders/A/cancel') {
       assert.deepEqual(JSON.parse(String(opts.body)), { idToken: 'offline', reason: 'customer_restart_selection' });
       Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
@@ -92,13 +98,23 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       });
     }
     if (url === '/api/refill/eligibility') return Response.json({
-      store: { name: '測試店' }, openOrders: [{ id: 'A' }],
+      store: { name: '測試店', merchantId: 'store' }, openOrders: [
+        { id: 'A', merchantId: 'store', requestedFlavourId: 'x', totalAmount: 99 },
+        ...(calls.includes('/api/refill/orders') ? [
+          { id: 'OTHER', merchantId: 'other', requestedFlavourId: 'y', totalAmount: 129, status: 'draft' },
+          { id: 'B', merchantId: 'store', requestedFlavourId: 'y', totalAmount: 129, status: 'draft' },
+        ] : []),
+      ],
       flavours: [{ id: 'x', name: '測試口味', available: false }, { id: 'y', name: '菜菜雞', available: true }],
     });
     if (url === '/api/refill/orders/A/payment') {
       Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
       return Response.json({ code: 'PAYMENT_PENDING' }, { status: 409 });
     }
+    if (url === '/api/refill/orders/B') return Response.json({ order: {
+      ...order, id: 'B', orderType: 'first', deliveryMode: 'first', status: 'draft',
+      totalAmount: 129, requestedFlavour: { id: 'y', name: '菜菜雞' },
+    } });
     assert.equal(url, '/api/refill/orders/A');
     if (order.status === 'login-expired') return Response.json({ code: 'LINE_TOKEN_EXPIRED' }, { status: 401 });
     if (order.status === 'denied') return Response.json({ code: 'ORDER_NOT_FOUND' }, { status: 404 });
@@ -267,6 +283,19 @@ test('missing or foreign order cannot fall back to another order', async (t) => 
   assert.doesNotMatch(view.visible(), /測試店|綠界付款/);
   await view.click(/更新付款狀態/);
   assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
+});
+
+test('a late first-jar insert recovers only the matching draft without retry or automatic payment', async t => {
+  const view = await fixture(t, 'payment_failed', {});
+  await view.click(/保留這筆，另選口味/);
+  await view.click(/第一次買罐/);
+  await view.click(/菜菜雞/);
+  await view.click(/確認這一罐/);
+  await view.click(/前往綠界付款/);
+  assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A',
+    '/api/refill/orders', '/api/refill/eligibility', '/api/refill/orders/B']);
+  assert.match(view.visible(), /菜菜雞/);
+  assert.deepEqual(view.submissions, []);
 });
 
 test('select a different flavour without charging or cancelling the old pre-order', async t => {
