@@ -103,7 +103,22 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill, progress }: {
   const [editing, setEditing] = useState(false);
   const done = complete(batch);
   const closed = progress?.status === 'received' || progress?.status === 'cancelled';
-  const review = batch.items.some(i => i.received > (progress?.posted[i.productId] ?? 0));
+  const conflict = progress?.status === 'conflict';
+  const inbound = editable && !batch.direct && vendor.active;
+  const orderUrl = '/inventory/purchase-orders/new?vendor=' + encodeURIComponent(batch.vendorId) + '&batch=' + encodeURIComponent(batch.id);
+  // An unlinked batch tells us what was counted, not how much was posted.
+  const counted = inbound && !closed && !conflict && !prefill ? batch.items.flatMap(item => {
+    const posted = progress?.posted[item.productId];
+    if (!item.received || (posted !== undefined && item.received <= posted)) return [];
+    const { unit } = batchMeasure(item);
+    const action = posted === undefined ? '實收 ' + amount(item.received, unit) : '待入庫 ' + amount(item.received - posted, unit);
+    return [{ item, action }];
+  }) : [];
+  const review = counted.length > 0;
+  const outstanding = review ? batch.items.flatMap(item => {
+    const { quantity, unit } = batchMeasure(item);
+    return quantity > item.received ? [{ item, action: '未收 ' + amount(quantity - item.received, unit) }] : [];
+  }) : [];
   const label = done ? (batch.direct ? '已寄齊' : '已收齊')
     : batch.items.some(i => i.received) ? '部分到貨'
     : batch.items.some(i => i.shipped) ? (batch.direct ? '部分寄出' : '待收貨') : '待寄出';
@@ -112,9 +127,9 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill, progress }: {
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-lg font-bold">{batch.number}</h3>
-          <span className={'rounded-md px-2 py-1 font-bold ' + (done ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-100 text-amber-950')}>{label}</span>
+          <span className={'rounded-md px-2 py-1 font-bold ' + (done && (batch.direct || progress?.status === 'received') ? 'bg-emerald-50 text-emerald-900' : 'bg-muted text-muted-foreground')}>{label}</span>
           {editable && !batch.direct && <span className="font-semibold">
-            {progress?.status === 'conflict' ? '單據待核對' : progress?.status === 'cancelled' ? '採購單已作廢'
+            {conflict ? '單據待核對' : progress?.status === 'cancelled' ? '採購單已作廢'
               : closed ? '已入庫' : review ? '待核對入庫' : null}
           </span>}
         </div>
@@ -125,9 +140,26 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill, progress }: {
         {batch.dispatchUrl && <SheetLink url={batch.dispatchUrl}>本批寄貨明細</SheetLink>}
       </div>
     </div>
+    {review && <div className="mt-3 space-y-1 rounded-xl bg-amber-50 p-3 text-amber-950 tabular-nums">
+      {[counted, outstanding].map((lines, index) => lines.length > 0 && <div key={index} className={index ? 'border-t border-amber-200 pt-1' : 'font-bold'}>
+        {lines.slice(0, 2).map(({ item, action }) => <p key={item.productId} className="flex flex-wrap justify-between gap-x-3 py-0.5">
+          <span>{batchItemLabel(batch.items, item)}</span><span>{action}</span>
+        </p>)}
+        {lines.length > 2 && <p>另有 {lines.length - 2} 項{index ? '未收' : '待核對'}，詳見下方明細。</p>}
+      </div>)}
+      <p className="pt-1 text-sm">{progress ? '只核對這次待入庫的數量，已入庫的不會重算。' : '請先核對採購單，確認後才會入庫。'}</p>
+    </div>}
+    {editing && editable && !done
+      ? <DeliveryForm key={batch.id} batch={batch} vendor={vendor} onSaved={saved => { setEditing(false); onSaved(saved); }} onCancel={() => setEditing(false)} />
+      : <div className="mt-3 flex flex-wrap items-center gap-2 empty:hidden">
+        {review && <Button asChild className="min-h-11 w-full sm:w-auto"><a href={orderUrl}>核對採購入庫</a></Button>}
+        {!done && editable && <Button type="button" variant={review ? 'outline' : 'default'} className="min-h-11 w-full sm:w-auto" onClick={() => setEditing(true)}>{batch.direct ? '登記直寄' : '登記寄出／實收'}</Button>}
+        {inbound && !review && (!prefill || progress) && <a className="inline-flex min-h-11 items-center font-semibold underline" href={orderUrl}>{closed || conflict || prefill ? '查看採購單' : '帶入或查看採購單'}</a>}
+        {prefill && <span className="text-muted-foreground">{prefill}</span>}
+      </div>}
     <ul className="my-3 divide-y border-y">{batch.items.map(item => {
       const { quantity, unit } = batchMeasure(item);
-      const posted = progress?.posted[item.productId];
+      const posted = editable && !batch.direct && !conflict ? progress?.posted[item.productId] : undefined;
       const left = quantity - (batch.direct ? item.shipped : item.received);
       return <li key={item.productId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 tabular-nums">
         <div><h4 className="font-bold">{batchItemLabel(batch.items, item)}</h4>
@@ -162,13 +194,6 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill, progress }: {
           })}
         </li>)}</ul>
     </details>}
-    {editing && editable && !done
-      ? <DeliveryForm key={batch.id} batch={batch} vendor={vendor} onSaved={saved => { setEditing(false); onSaved(saved); }} onCancel={() => setEditing(false)} />
-      : <div className="flex flex-wrap items-center gap-3">
-        {!done && editable && <Button type="button" className="min-h-11" onClick={() => setEditing(true)}>{batch.direct ? '登記直寄' : '登記寄出／實收'}</Button>}
-        {editable && vendor.active && !batch.direct && (!prefill || progress) && <a className="py-2 font-semibold underline" href={'/inventory/purchase-orders/new?vendor=' + encodeURIComponent(batch.vendorId) + '&batch=' + encodeURIComponent(batch.id)}>{closed ? '查看採購單' : review ? '核對採購入庫' : '帶入或查看採購單'}</a>}
-        {prefill && <span className="text-muted-foreground">{prefill}</span>}
-      </div>}
   </section>;
 }
 

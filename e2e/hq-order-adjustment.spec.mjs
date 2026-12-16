@@ -637,6 +637,8 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   await field(product.name + '本次實收').fill('800');
   await button('儲存本次紀錄').click();
   await expect(batch).toContainText('未收 200 克');
+  await expect(batch).toContainText('請先核對採購單，確認後才會入庫。');
+  await expect(batch).not.toContainText('已入庫 0 克');
   await checkStock(0, 0);
 
   // The order always covers the full cost and quantity. Confirmation only covers the counted portion.
@@ -666,6 +668,7 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
 
   await page.goto(vendorPath);
   await expect(batch).toContainText('已入庫 800 克');
+  await expect(openOrder).toHaveCount(0);
   await button('登記寄出／實收').click();
   await field('單據編號').fill('RECEIVE-02');
   await expect(field(product.name + '本次寄出')).toBeDisabled();
@@ -673,6 +676,9 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   await button('儲存本次紀錄').click();
   await expect(batch).toContainText('已收齊');
   await expect(batch).toContainText('待入庫 200 克');
+  await expect(openOrder).toBeVisible();
+  expect(await openOrder.evaluate(link => link.getBoundingClientRect().top <
+    link.closest('section').querySelector('h4').getBoundingClientRect().top)).toBe(true);
   await openOrder.click();
   await expect(grams).toHaveValue('200');
   await expect(grams).toHaveJSProperty('readOnly', true);
