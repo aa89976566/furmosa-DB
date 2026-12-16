@@ -160,14 +160,18 @@ export async function handleLinePostback(
     await replyLineMessage(replyToken, buildClubInvitation(clubInviteUrl(), true));
     return;
   }
+  // New central tab opens membership only. A failed menu switch falls back to
+  // the same card with the same lookup, never to the community invitation.
+  const memberTab = action === 'fm_member_tab';
   const binding = action === 'fm_bind' || action === 'fm_bind_request';
-  if (binding || action === 'fm_member' || action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
+  if (memberTab || binding || action === 'fm_member' || action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
     const member = await resolveLineMemberContext(lineUserId).catch(() => null);
     if (!member) {
       await replyLineText(replyToken, '目前無法查詢會員資料，請稍後再試，不用重新註冊。');
       return;
     }
     const customer = member.customer;
+    if (memberTab && await showClubMenu(lineUserId, Boolean(customer))) return;
     if (binding && !customer) {
       // Only a message action actually leaves a customer service request in the chat.
       await pauseLineShopForNavigation(lineUserId);

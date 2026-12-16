@@ -9,7 +9,6 @@ const JARS = 'https://cdn.shopify.com/s/files/1/0989/6316/1465/files/raw_9c00584
 export function memberMenuAction(kind: string) {
   switch (kind) {
     case 'club_invite': return 'fm_join';
-    case 'club_menu': return 'fm_overview';
     case 'status': return 'fm_member';
     case 'bind':
     case 'member_bind': return 'fm_bind';
@@ -26,7 +25,7 @@ export function menuTabReply(action: string | null, now = Date.now()): LineReply
     } }] },
   }];
   if (action === 'fm_bind_request') return [{
-    type: 'text', text: '請等客服在這裡回覆，核對完成前不用重新註冊。請勿傳送密碼或驗證碼。',
+    type: 'text', text: '請等客服在這裡核對帳號，目前還沒完成綁定。不用重新註冊，也請勿傳送密碼或驗證碼。',
   }];
   if (action === 'fm_events') {
     return [{ type: 'text', text: '查詢活動登記請點下方「聯繫客服」，再傳活動日期和報名稱呼。名額以客服回覆為準。',

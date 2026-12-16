@@ -29,7 +29,7 @@
       },
       "action": {
         "type": "postback",
-        "data": "jd=fm_club"
+        "data": "jd=fm_member_tab"
       }
     },
     {
@@ -50,7 +50,7 @@
         "x": 0,
         "y": 342,
         "width": 833,
-        "height": 660
+        "height": 514
       },
       "action": {
         "type": "postback",
@@ -63,7 +63,7 @@
         "x": 833,
         "y": 342,
         "width": 834,
-        "height": 660
+        "height": 514
       },
       "action": {
         "type": "uri",
@@ -75,7 +75,7 @@
         "x": 1667,
         "y": 342,
         "width": 833,
-        "height": 660
+        "height": 514
       },
       "action": {
         "type": "postback",
@@ -86,9 +86,9 @@
     {
       "bounds": {
         "x": 0,
-        "y": 1002,
+        "y": 856,
         "width": 833,
-        "height": 684
+        "height": 515
       },
       "action": {
         "type": "postback",
@@ -99,9 +99,9 @@
     {
       "bounds": {
         "x": 833,
-        "y": 1002,
+        "y": 856,
         "width": 834,
-        "height": 684
+        "height": 515
       },
       "action": {
         "type": "postback",
@@ -112,14 +112,27 @@
     {
       "bounds": {
         "x": 1667,
-        "y": 1002,
+        "y": 856,
         "width": 833,
-        "height": 684
+        "height": 515
       },
       "action": {
         "type": "postback",
         "data": "jd=shop_cart",
         "displayText": "購物車"
+      }
+    },
+    {
+      "bounds": {
+        "x": 0,
+        "y": 1371,
+        "width": 2500,
+        "height": 315
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=fm_join",
+        "displayText": "加入 LINE 社群"
       }
     }
   ]
