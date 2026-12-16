@@ -545,3 +545,162 @@ test('offline Shopify visibility reaches the draft guard without synthesizing pr
   assert.equal(creates, 0)
   assert.equal(binds, 0)
 })
+
+test('merchant revision history and exact draft bindings survive restart across delayed old readback, unrelated tenant and withdrawal', async () => {
+  // Synthetic only: persist the review stream, simulated remote draft rows,
+  // reservations and bindings. No real Shopify call or publication occurs.
+  const dir = await mkdtemp(join(tmpdir(), 'partners-merchant-history-'))
+  let db = new PGlite(dir)
+  let events: ProductEvent[] = []
+  let activeGrant: ProductEvent['grant'] = curator
+  const attemptedBindings: { key: string; ref: string }[] = []
+  const revised = { ...draft, priceTwd: 410 }
+  const edit: ProductEvent = { ...submit, draft: revised, expected: v1, at: t + 2 }
+  const loadEvents = async () => {
+    events = (await db.query<{ body: string }>('select body from review_log order by seq')).rows
+      .map(row => JSON.parse(row.body) as ProductEvent)
+  }
+  const append = async (e: ProductEvent) => {
+    await db.query('insert into review_log(body) values ($1)', [JSON.stringify(e)])
+    await loadEvents()
+  }
+  const readRows = async (key?: string) =>
+    (await db.query<{ body: string }>('select body from simulated_remote' +
+      (key === undefined ? ' order by k' : ' where k=$1'), key === undefined ? [] : [key])).rows
+      .map(row => JSON.parse(row.body) as DraftEvidence)
+  const reservations = async () => (await db.query<{ k: string }>('select k from reservation order by k')).rows
+  const bindings = async () => (await db.query<{ k: string; ref: string }>('select k,ref from binding order by k')).rows
+  const io: DraftSandbox = {
+    current: () => ({ events, asOf: t + 50, grant: activeGrant }),
+    async reserve(key, at) {
+      return (await db.query('insert into reservation values ($1,$2) on conflict do nothing returning k',
+        [key, at])).rows.length === 1
+    },
+    async lookup(key) { return readRows(key) },
+    async create(copy) {
+      const row = { ...copy, ref: 'synthetic-draft-' + copy.revision }
+      await db.query('insert into simulated_remote values ($1,$2,$3)', [copy.key, row.ref, JSON.stringify(row)])
+      // Unknown creation outcome: the old remote row survives a lost ACK.
+      throw Error('synthetic lost response')
+    },
+    async visibility(probe) {
+      return ['test-store', 'test-catalog'].map(channel => ({ ...probe, channel, published: false, scheduled: false }))
+    },
+    async bind(key, ref) {
+      attemptedBindings.push({ key, ref })
+      await db.query('insert into binding values ($1,$2) on conflict do nothing', [key, ref])
+      return (await db.query('select 1 from binding where k=$1 and ref=$2', [key, ref])).rows.length === 1
+    },
+  }
+  const restart = async () => {
+    await db.close()
+    // Rehydrate from persisted history, not the retained JS array or remote rows.
+    events = []
+    db = new PGlite(dir)
+    await loadEvents()
+  }
+  try {
+    await db.exec(`
+      create table review_log (seq bigint generated always as identity primary key, body text not null);
+      create table reservation (k text primary key, checked_at bigint not null);
+      create table simulated_remote (k text primary key, ref text unique not null, body text not null);
+      create table binding (k text primary key references reservation(k), ref text unique not null references simulated_remote(ref));
+    `)
+    await append(submit)
+    await append(approve)
+    const visibility = io.visibility
+    io.visibility = async probe => {
+      // The old response belongs to the v1 approval, but the vendor changes
+      // the price before the asynchronous visibility check returns.
+      await append(edit)
+      return visibility(probe)
+    }
+    assert.deepEqual(await previewDraft(io, target, v1), { code: 'STALE_VERSION' })
+    io.visibility = visibility
+    const [oldDraft] = await readRows()
+    assert.equal(oldDraft.revision, 1)
+    assert.equal(oldDraft.draft.priceTwd, 390)
+    assert.equal((await reservations()).length, 1)
+    assert.deepEqual(await bindings(), [])
+    assert.deepEqual(attemptedBindings, [])
+    assert.deepEqual(run(...events).showcase(target.tenant), [])
+    assert.equal(link(events), null)
+
+    await restart()
+    assert.deepEqual(events, [submit, approve, edit])
+    assert.deepEqual(await readRows(), [oldDraft])
+    const v2 = run(...events).history.at(-1)!.digest
+    assert.notEqual(v1, v2)
+    assert.deepEqual(await previewDraft(io, target, v1), { code: 'STALE_VERSION' })
+    assert.deepEqual(await previewDraft(io, target, v2), { code: 'WRONG_STAGE' })
+    assert.equal((await readRows()).length, 1)
+    await append({ ...approve, expected: v2, at: t + 3, grant: { ...reviewer, subject: vendor.subject } })
+    assert.equal(run(...events).decisions.at(-1), 'SELF_REVIEW')
+    assert.deepEqual(await previewDraft(io, target, v2), { code: 'WRONG_STAGE' })
+    await append({ ...approve, expected: v2, at: t + 4 })
+    assert.deepEqual(await previewDraft(io, target, v2),
+      { code: 'VERIFIED', ref: 'synthetic-draft-2', checkedAt: t + 50, checkedRevision: 2 })
+    assert.deepEqual(await previewDraft(io, target, v2),
+      { code: 'VERIFIED', ref: 'synthetic-draft-2', checkedAt: t + 50, checkedRevision: 2 })
+    const key2 = JSON.stringify([target.tenant, target.id, v2])
+    const [newDraft] = await readRows(key2)
+    assert.equal(newDraft.draft.priceTwd, 410)
+    assert.equal((await readRows()).length, 2)
+    assert.deepEqual(await bindings(), [{ k: key2, ref: newDraft.ref }])
+    const originalLookup = io.lookup
+    io.lookup = async () => [oldDraft]
+    assert.deepEqual(await previewDraft(io, target, v2), { code: 'CONFLICT' })
+    io.lookup = originalLookup
+
+    // A second tenant may use the same local item ID, but not the old
+    // merchant's approval or its existing remote binding.
+    const other = { ...target, tenant: 'shop-b' }
+    const otherSubmit: ProductEvent = { ...submit, ...other, draft: revised, at: t + 5,
+      grant: { ...vendor, tenant: other.tenant } }
+    const otherV = run(otherSubmit).history[0].digest
+    await append(otherSubmit)
+    await append({ ...approve, ...other, expected: otherV, at: t + 6,
+      grant: { ...reviewer, tenant: other.tenant } })
+    assert.deepEqual(await previewDraft(io, other, otherV), { code: 'DENIED' })
+    activeGrant = { ...curator, tenant: other.tenant }
+    assert.deepEqual(await previewDraft(io, other, v2), { code: 'STALE_VERSION' })
+    // Even a synthetic readback with matching local content cannot reuse
+    // a ref that is already bound to another tenant's key.
+    io.lookup = async key => [{ ...newDraft, key, revision: 1, approvalDigest: otherV }]
+    assert.deepEqual(await previewDraft(io, other, otherV), { code: 'CONFLICT' })
+    assert.deepEqual(attemptedBindings.at(-1), { key: JSON.stringify([other.tenant, other.id, otherV]), ref: newDraft.ref })
+    io.lookup = originalLookup
+    activeGrant = curator
+    assert.equal((await readRows()).length, 2)
+    assert.deepEqual(await bindings(), [{ k: key2, ref: newDraft.ref }])
+
+    // Only the simulated catalog transition exposes a card; withdrawing
+    // the same version cannot reopen it or its old sharing URL.
+    await append({ ...display, expected: v2, at: t + 7 })
+    assert.deepEqual(run(...events).showcase(target.tenant), [revised])
+    assert.deepEqual(run(...events).showcase(other.tenant), [])
+    const priorUrl = link(events)!
+    assert.ok(priorUrl)
+    await append({ ...withdraw, expected: v2, at: t + 8 })
+    const persistedEvents = structuredClone(events)
+    await restart()
+    assert.deepEqual(events, persistedEvents)
+    assert.equal(link(events), null)
+    assert.equal(currentShareMatches(catalog(events), product, 'member', t + 50, priorUrl), false)
+    assert.deepEqual(await previewDraft(io, target, v2), { code: 'WRONG_STAGE' })
+    await append({ ...display, expected: v2, at: t + 9 })
+    await append({ ...submit, id: 'copy', draft: { ...revised, path: '/products/copy' }, at: t + 10 })
+    const result = run(...events)
+    assert.deepEqual(result.decisions.slice(-2), ['WRONG_STAGE', 'ALREADY_DISPLAYED'])
+    assert.deepEqual(result.showcase(target.tenant), [])
+    assert.deepEqual(result.showcase(other.tenant), [])
+    assert.equal(result.history.filter(row => row.stage === 'displayed').length, 1)
+    assert.deepEqual((await readRows()).find(row => row.revision === 1), oldDraft)
+    assert.deepEqual((await readRows()).find(row => row.revision === 2), newDraft)
+    assert.deepEqual(await bindings(), [{ k: key2, ref: newDraft.ref }])
+    assert.equal((await reservations()).length, 3)
+  } finally {
+    await db.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})

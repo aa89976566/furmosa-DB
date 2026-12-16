@@ -222,3 +222,17 @@ node_modules/.bin/tsc --noEmit --strict --module esnext --moduleResolution bundl
 - 來源：[PGlite Filesystems](https://pglite.dev/docs/filesystems)（Node 資料目錄支援持久化，不證明斷電或外部稽核完整性）；[Playwright Page.setContent](https://playwright.dev/docs/api/class-page#set-content)（載入原 HTTP 回應 HTML 的渲染驗收，非新瀏覽器真實平台連線；本地套件鎖 1.56.1）。沿用第 30 輪來源及已審限制。
 
 角色：飼主正常 28／無關 0／已歸屬缺交付拒絕通過，同版來源衝突的本人呈現仍不合完整驗收；營運局部暫緩及批次完整性失效分流通過；異常重送、成本差 1 分與刪除證據通過；商家本輪無新增驗收。未驗正式平台、真會員、可信時鐘、來源完整性、外部錨點、全庫改寫及獨立原簽章。下一輪先讀同版 CI、原串待答，依優先順序補上述會員缺證反例（若 Claude 仍無法接通，保留待審並接其他可獨立的已審工作，不重做本輪）。四週試行、待批表維持；沒有生產連線、正式 schema、資料、權限、環境、webhook、發款、入帳、發布、部署、合併或其他排程變更。回復僅撤回本輪測試及交接，無正式資料需回復。本輪 SHA／CI 另見 PR 留言。
+
+## 第 33 輪：商家改價、重審及撤回的隔離庫重啟驗收（2026-12-16 里斯本 08:12）
+
+基準 `acff4d394c3baa39285135b71e5ff5600ed91ccb`，Draft PR #768；[第 32 輪同版 CI 49742496340／153234240810](https://github.com/aa89976566/furmosa-DB/actions/runs/49742496340/job/153234240810) 完整測試、型別、建置與 Partners 真 Chromium 步驟成功，正式檢查跳過。本排程 07:12 前輪已完成，08:12 本輪執行中；核對原分支的相關檔案、AGENTS 與 package/lock，不重做飼主分享閉環。無可證明專指開發店的唯讀連線，略過實店、不再建立草稿。
+
+- 新增 `lib/__tests__/partners-product-review.test.ts` 一個持久化整合案例，沿用既有 review、draft guard、catalog、referral 規則，不改應用程式與政策。PGlite 臨時目錄的事件序號、模擬外部草稿、版本保留及一對一綁定由測試建表。
+- 商家合成 v1 NT$390 核可後，模擬外部草稿建立但 ACK 遺失；在非同步可見性讀取時改價為 v2 NT$410，舊回覆被拒（STALE_VERSION），沒有綁定、選物卡或分享連結。關庫後清空記憶體事件並從同一資料目錄重載：v1 仍過期，v2 未審不得建立，自審被拒，獨立審核後 v2 只建立一次，重播讀回相同綁定；舊草稿及舊價格均保留。異租戶同本地 ID 不得存取，過期 digest 被拒；偽造同內容且引用已屬另一租戶的模擬草稿通過前段內容比對但被資料庫唯一綁定約束攔截（驗到實際 bind 嘗試），沒有另建草稿。
+- v2 僅模擬選物展示，再撤回並第二次關庫重開；事件逐筆一致、舊分享失效、撤回不得重新展示，同內容換 ID 不得重刊。歷史只一次展示，兩租戶均無卡；保留兩筆原草稿、三筆保留、唯一正確綁定。未操作 Shopify 或對外發布。
+- 改前台北／里斯本各 149/149，改後各 150/150（0 fail/skip），新增針對案例兩次通過；嚴格 TS（partners 測試）通過。實測 Node 24.24.0、PGlite 0.3.14、jsdom 26.1.0、TS 5.9.3，package/lock 不變。回歸為 `node --experimental-strip-types --test lib/__tests__/partners-*.test.ts` 同系列測試（依本地 Node 24 及原測試設定）；本輪未新增瀏覽器操作，完整專案與真 Chromium 以新 SHA CI 為準。兩時區最終 log SHA-256：台北 `95e82a96b57049691d11ef4bc32a906fc5a7bc4713bd8863b71dd2bc26078d6d`、里斯本 `44f67a27a89d459e041eb598d6c3039cd77cec37da76c5dfe28823e889e17a41`。
+- 此為同一 Node 行程內關庫重開的合成測試，不是新行程、真實平台、真實並行交易、連續授權讀取或外部不可變錨證明；可見性旗標與授權皆為合成，未聲稱可靠排程證據。參考 [PGlite Filesystems](https://pglite.dev/docs/filesystems)（資料目錄持久化，不證明斷電耐久）、[PostgreSQL constraints](https://www.postgresql.org/docs/17/ddl-constraints.html)（測試鍵唯一約束，不替代正式跨平台原子性）及 [Shopify ProductStatus](https://shopify.dev/docs/api/admin-graphql/latest/enums/ProductStatus)（DRAFT 與商品發布查核不同，合成旗標不是實店證據）。
+- Claude 原串兩次連線分別為 timezone override timeout／CDP attach tab timeout 20000ms；未送訊息、未讀到既有待答，CLAUDE_BLOCKED，新增補審 0/2。保留第 30–32 輪尚未讀回覆與既有待問，不重送；本輪僅延伸已審商家鎖版、隔離與草稿防護的測試，不引入待審方案。第 32 輪會員來源衝突 MATCH 卻呈現 200/0 的已知反例仍待審未修，不能當已確認零收益，也不可曝露未知歸屬。
+- 角色：商家本輪新增上述完整合成持久歷史驗收；異常新增 ACK 遺失、延遲回讀及跨租戶綁定攔截；飼主新增舊分享撤回後失效（收益沿用回歸，來源衝突缺口仍在）；營運本輪無新增對帳功能。既有回歸不得當實店接入證明。
+
+下一輪先核對新 SHA 同版 CI、原串已有回覆及可信歸屬與未知歸屬的隱私邊界；若仍無法接通，接已審飼主圖文、插畫刊登媒合、作者分帳或購物金預覽中未驗的獨立缺口，不重跑已完成項。四週試行表及待批仍有效。未改正式環境、資料、schema、webhook、會員、LINE、換罐、其他排程，未發布、合併、付款或入帳。回復僅撤回本輪測試和交接（臨時庫已由測試清除）；本輪 SHA／CI 另見 PR 留言。
