@@ -5,6 +5,7 @@ import { parseLineUserText } from '../parse-message';
 import { buildRegisterGateMessages, buildClubInvitation } from '../flex-hubs';
 import { clubInviteUrl } from '../brand-links';
 import { memberMenuAction } from '../menu-tabs';
+import { buildGuestWelcomeText, LINE_WELCOME_TEXT } from '../messages';
 
 const invitation = 'https://line.me/ti/g2/test_only-abcdefgh?utm_source=invitation&utm_medium=link_copy&utm_campaign=default';
 
@@ -131,4 +132,16 @@ it('gives existing web accounts a separate assisted path and keeps new registrat
   }));
   assert.match(store, /補上合作店家/);
   assert.doesNotMatch(store, /免費註冊|協助綁定官網會員/);
+});
+
+it('points the welcome message to the membership button without prompting another registration', () => {
+  for (const welcome of [
+    LINE_WELCOME_TEXT,
+    buildGuestWelcomeText({ showJar: false, showRegister: true }),
+    buildGuestWelcomeText({ showJar: true, showRegister: true }),
+  ]) {
+    assert.match(welcome, /查看會員卡或綁定帳號，請點「會員中心」/);
+    assert.doesNotMatch(welcome, /開戶|加入會員|免費註冊|俱樂部/);
+  }
+  assert.doesNotMatch(buildGuestWelcomeText({ showJar: true, showRegister: false }), /綁定帳號/);
 });

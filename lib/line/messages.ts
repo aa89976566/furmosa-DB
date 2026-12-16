@@ -3,9 +3,9 @@ import type { OnboardingPromptFlags } from '@/lib/line/prompt-throttle';
 
 export const LINE_WELCOME_TEXT = `歡迎來到匠寵 🐾
 
-可以直接從下方選單逛商品、看換罐計畫、進會員中心、輸入序號或查看點數折價券。
+從下方選單就能逛商品、換罐或輸入序號。
 
-第一次使用換罐計畫，先進「換罐計畫」幫毛孩開戶。`;
+查看會員卡或綁定帳號，請點「會員中心」。`;
 
 /** 依節流狀態組裝訪客歡迎詞 */
 export function buildGuestWelcomeText(flags: OnboardingPromptFlags): string {
@@ -14,7 +14,7 @@ export function buildGuestWelcomeText(flags: OnboardingPromptFlags): string {
     lines.push('空罐罐底 8 碼傳上來，會進毛孩名下。');
   }
   if (flags.showRegister) {
-    lines.push(`第一次先點「${LINE_BTN.hubJar}」→「${LINE_BTN.register}」。`);
+    lines.push('查看會員卡或綁定帳號，請點「會員中心」。');
   }
   if (!flags.showJar && !flags.showRegister) {
     lines.push('從下面選單挑一個入口就可以開始。');
