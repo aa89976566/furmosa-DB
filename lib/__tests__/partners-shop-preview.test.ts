@@ -258,3 +258,33 @@ test('staff read boundary denies before loading and renders partial estimates wi
   assert.equal(unavailable.status,503)
   assert.doesNotMatch(await unavailable.text(), /test-private-reader-error/)
 })
+
+// Use the same isolated browser job as the checkout and HQ rehearsals.
+if (process.env.PARTNERS_BROWSER_ACCEPTANCE === '1') {
+  test('private draft snapshot shows Taipei time and read-only details on desktop and mobile', async () => {
+    const { chromium } = await import('playwright-core')
+    const html = readFileSync('docs/partners/FURMOSA-Staff-Review.html', 'utf8')
+    const browser = await chromium.launch({ headless: true })
+    try {
+      for (const width of [1440, 390, 320]) {
+        const page = await browser.newPage({
+          viewport: { width, height: 900 }, timezoneId: 'Europe/Lisbon', offline: true,
+          isMobile: width < 540, hasTouch: width < 540, serviceWorkers: 'block',
+        })
+        await page.setContent(html)
+        const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+        assert.ok(await fits())
+        const bowl = page.locator('#submissions button').filter({ hasText: '慢食碗' })
+        const timestamp = /台北查核時間 2026\/12\/15 10:00:00/
+        assert.match(await bowl.innerText(), timestamp)
+        await bowl.click()
+        assert.ok(await fits())
+        assert.match(await page.locator('#review-note').innerText(), timestamp)
+        assert.equal(await page.locator('#detail button, #detail a, #detail form').count(), 1)
+        await page.locator('#back').click()
+        assert.ok(await bowl.evaluate(el => el === document.activeElement))
+        await page.close()
+      }
+    } finally { await browser.close() }
+  })
+}

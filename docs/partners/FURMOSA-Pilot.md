@@ -107,3 +107,9 @@ node_modules/.bin/tsc --noEmit --strict --module esnext --moduleResolution bundl
 從 Repo 根目錄執行 `TZ=Asia/Taipei node --test lib/__tests__/partners-product-review.test.ts`。這一步使用合成審核事件，產出的資料只供核對。[Shopify 的 DRAFT 定義](https://shopify.dev/docs/api/admin-graphql/latest/enums/ProductStatus)。實際建檔仍須在隔離店驗證版本重讀、遠端商品綁定、防重與草稿可見性。
 
 [員工唯讀預覽](FURMOSA-Staff-Review.html) 分開顯示審核與草稿狀態。合成範例包含仍待審、送出待確認、已核對為未公開草稿，以及多份草稿待人工核對。當送出回應遺失時，測試會先查原草稿。重啟後暫時查不到也不重送建立，查到後只接受同一個草稿編號。預覽頁的操作限篩選和查看明細。
+
+### 未公開的證據範圍
+
+員工清單與明細的「已確認未公開」只涵蓋台北查核時間當下的合成網店與目錄。核准版本與唯一草稿相符後，兩通路須各有一筆同次、同商品版本鍵、同草稿、同時間的明確未公開且無排程證據。缺漏、重複、過期、查詢失敗或缺時間均待確認。同批已公開或已排程優先轉人工核對。不得重新建稿。實際店家、其他通路與之後的狀態未驗。
+
+[Shopify ProductStatus](https://shopify.dev/docs/api/admin-graphql/latest/enums/ProductStatus) 與 [ResourcePublicationV2](https://shopify.dev/docs/api/admin-graphql/latest/objects/ResourcePublicationV2) 僅用於辨別商品狀態、發布狀態與發布時間。isPublished 為 false 仍可能是待發布。模擬的排程旗標與查核批次由測試提供，未假設 Shopify 提供相同欄位或原子快照。

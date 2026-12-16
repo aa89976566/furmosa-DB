@@ -259,7 +259,7 @@ test('staff review shows simulated draft outcomes separately from approval witho
     return { id: record.id, merchant: '測試店家 A', title, stage: current.stage,
       revision: record.revision, priceTwd, approvedRevision: prior?.record.revision ?? null,
       approvedPriceTwd: prior ? JSON.parse(prior.record.content).priceTwd : null,
-      draftState: result.code }
+      draftState: result.code, ...(result.code === 'VERIFIED' ? { checkedAt: result.checkedAt } : {}) }
   }))
   assert.deepEqual(rows.map(row => row.draftState), ['WRONG_STAGE', 'PENDING', 'VERIFIED', 'CONFLICT'])
   assert.deepEqual(JSON.parse(fixtures[1]), rows)
@@ -277,6 +277,8 @@ test('staff review shows simulated draft outcomes separately from approval witho
       assert.match(buttons[index].textContent!, new RegExp(label))
       buttons[index].click()
       assert.equal(byId('draft-status').textContent, label)
+      assert.equal(byId('review-note').textContent!.includes('2026/12/15 10:00:00'), index === 2)
+      assert.equal(buttons[index].textContent!.includes('2026/12/15 10:00:00'), index === 2)
       assert.equal(byId('status').textContent, index === 0 ? '待審' : '已核准')
       assert.deepEqual([...byId('detail').querySelectorAll('button, a, form')].map(e => e.id), ['back'])
       assert.doesNotMatch(byId('detail').textContent!, /\bd1\b|shop-a/)
@@ -299,6 +301,9 @@ function sandbox() {
       claimed.add(key)
       return true
     },
+    async visibility(probe) {
+      return ['test-store', 'test-catalog'].map(channel => ({ ...probe, channel, published: false, scheduled: false }))
+    },
     async bind(key, ref) { return key === rows[0].key && ref === 'd1' },
     async lookup(key) { return rows.filter(row => row.key === key) },
     async create(copy) { rows.push({ ...copy, ref: 'd1' }) },
@@ -310,8 +315,8 @@ test('lost response binds only exact DRAFT readback, never creates again', async
   const { io, rows, attempt } = sandbox()
   const save = io.create
   io.create = async copy => { await save(copy); throw Error('lost') }
-  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1' })
-  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1' })
+  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50 })
+  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50 })
   assert.equal(rows.length, 1)
   const [original] = rows
   for (const bad of [{ status: 'ACTIVE' }, { key: 'other' }, { revision: 2 },
@@ -373,7 +378,7 @@ test('PGlite reservations survive races, timeout and restart before delayed read
     assert.deepEqual(await attempt(), { code: 'PENDING' })
     assert.equal(rows.length, 1)
     io.lookup = lookup
-    assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1' })
+    assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: tomorrow })
     rows[0].ref = 'replaced'
     assert.deepEqual(await attempt(), { code: 'CONFLICT' })
     assert.deepEqual((await db.query('select ref from binding')).rows, [{ ref: 'd1' }])
@@ -386,7 +391,7 @@ test('PGlite reservations survive races, timeout and restart before delayed read
 
 test('same item in another tenant cannot adopt a foreign receipt', async () => {
   const { io, rows, attempt } = sandbox()
-  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1' })
+  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50 })
   const other = { ...target, tenant: 'shop-b' }
   const offered = { ...submit, ...other, grant: { ...vendor, tenant: other.tenant } }
   const digest = run(offered).history[0].digest
@@ -396,4 +401,67 @@ test('same item in another tenant cannot adopt a foreign receipt', async () => {
   io.lookup = async () => rows
   assert.deepEqual(await previewDraft(io, other, digest), { code: 'CONFLICT' })
   assert.equal(rows.length, 1)
+})
+
+test('private draft requires complete same-probe channel evidence before binding', async () => {
+  const { io, rows, attempt } = sandbox()
+  const read = io.visibility
+  let binds = 0
+  io.bind = async () => { binds++; return true }
+  type Observations = Awaited<ReturnType<typeof read>>
+  const incomplete: ((rows: Observations) => Observations)[] = [
+    () => [], ([a]) => [a], ([a]) => [a, a],
+    ([a, b]) => [a, b, b],
+    ...[{ key: 'other-tenant-or-revision' }, { ref: 'other' }, { batch: 'previous' },
+      { checkedAt: t }, { channel: 'unknown' }, { scheduled: null }, { published: null }]
+      .map(change => ([a, b]: Observations) => [a, { ...b, ...change }]),
+  ]
+  for (const change of incomplete) {
+    io.visibility = async probe => change(await read(probe))
+    assert.deepEqual(await attempt(), { code: 'PENDING' })
+  }
+  for (const flag of [{ published: true }, { scheduled: true }]) {
+    io.visibility = async probe => {
+      const [a] = await read(probe)
+      return [a, { ...a, ...flag }]
+    }
+    assert.deepEqual(await attempt(), { code: 'CONFLICT' })
+  }
+  io.visibility = async () => { throw Error('unavailable') }
+  assert.deepEqual(await attempt(), { code: 'PENDING' })
+  assert.equal(binds, 0)
+  io.visibility = async probe => [...await read(probe)].reverse()
+  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50 })
+  io.visibility = async () => []
+  assert.deepEqual(await attempt(), { code: 'PENDING' })
+  assert.equal(binds, 1)
+  assert.equal(rows.length, 1)
+})
+
+test('authority expiring during channel verification prevents binding', async () => {
+  const { io, events, attempt } = sandbox()
+  const read = io.visibility
+  let called = false
+  io.bind = async () => { called = true; return true }
+  io.visibility = async probe => {
+    io.current = () => ({ events, asOf: curator.expiresAt, grant: curator })
+    return read(probe)
+  }
+  assert.deepEqual(await attempt(), { code: 'DENIED' })
+  assert.equal(called, false)
+})
+
+test('staff preview never substitutes the browser clock for missing verification time', () => {
+  const page = readFileSync('docs/partners/FURMOSA-Staff-Review.html', 'utf8')
+  const { JSDOM } = createRequire(import.meta.url)('jsdom')
+  const dom = new JSDOM(page.replace(/,"checkedAt":\d+/g, ''), { runScripts: 'outside-only' })
+  try {
+    const doc: Document = dom.window.document
+    dom.window.eval(doc.querySelector('script:not([type])')!.textContent!)
+    const bowl = doc.querySelectorAll<HTMLButtonElement>('#submissions button')[2]
+    assert.match(bowl.textContent!, /待確認/)
+    bowl.click()
+    assert.equal(doc.getElementById('draft-status')!.textContent, '待確認')
+    assert.doesNotMatch(doc.getElementById('detail')!.textContent!, /查核時間|已確認未公開/)
+  } finally { dom.window.close() }
 })
