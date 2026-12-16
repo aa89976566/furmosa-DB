@@ -203,6 +203,7 @@ export function CustomerOpenRefills({ orders }: { orders: OpenRefill[] }) {
                   {' · '}
                   新罐 {order.newContainerSerial ?? '—'}
                 </p>
+                <p className="mt-1 break-all font-mono text-xs text-muted-foreground">預購編號 {order.id}</p>
                 {latestPayment ? (
                   <p className="mt-1 text-xs text-muted-foreground">
                     付款：{paymentPurposeLabel(latestPayment.purpose)} ·{' '}

@@ -250,6 +250,7 @@ function ProfileBody({ idToken }: { idToken: string }) {
                   <div>
                     <p className="font-medium">{order.flavourName ?? (order.orderType === 'exchange' ? '換罐預購' : '第一罐')}</p>
                     <p className="mt-1 text-xs text-muted-foreground">{order.storeName} · {formatMemberDate(order.createdAt)}</p>
+                    <p className="mt-1 break-all font-mono text-xs text-muted-foreground">預購編號 {order.id}</p>
                   </div>
                   <div className="text-right"><p className="font-medium">NT${order.totalAmount}</p><p className="mt-1 text-xs text-primary">{order.statusLabel}</p></div>
                 </div>
