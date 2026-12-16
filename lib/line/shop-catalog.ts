@@ -296,6 +296,7 @@ async function featuredProduct(handle: string) {
 
 type WeeklyFeed = ShopifyProductsResponse & {
   version: number; currency: string; label: string; ends: string; rate: number; pricing?: string;
+  fixedOffers?: ShopifyProductJson[];
 };
 
 export function weeklyProducts(feed: WeeklyFeed, now = Date.now()): LineShopProduct[] {
@@ -309,14 +310,19 @@ export function weeklyProducts(feed: WeeklyFeed, now = Date.now()): LineShopProd
     timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
   }) : '';
   const seen = new Set<string>();
-  return normalizeShopifyProducts(feed).flatMap(product => {
+  // The legacy client treats every weekly card as five-pack eligible.
+  const products = fixed ? feed.fixedOffers ?? feed.products : feed.products;
+  return normalizeShopifyProducts({ products }).flatMap(product => {
     if (!/^\d+$/.test(product.id) || !/^\d+$/.test(product.variantId) || seen.has(product.id) ||
-        !product.available || !product.imageUrl?.startsWith('https://') || product.price <= 0 ||
+        (!product.available && !(fixed && feed.fixedOffers)) || !product.imageUrl?.startsWith('https://') || product.price <= 0 ||
         !productMatchesCategory(product, 'all')) return [];
     seen.add(product.id);
     const estimate = feed.rate > 0 && feed.rate < 100
       ? '，約 NT$' + Math.round(product.price * (100 - feed.rate) / 100) + '／件' : '';
     const spec = product.variantTitle === 'Default Title' ? '' : product.variantTitle + '｜';
+    if (!product.available) {
+      return [{ ...product, websiteOnly: true, description: spec + '待到貨，暫不開放購買' }];
+    }
     return [{ ...product, ...(fixed ? { fixedWeekly: true } : {}),
       description: spec + (fixed ? '本週單包價，不併九折' : '官網' + feed.label + estimate) + until }];
   });
@@ -378,5 +384,5 @@ export async function findLineShopProduct(
 ) {
   if (!/^\d+$/.test(variantId)) return undefined;
   const products = await listLineShopListing(category, { forceRefresh });
-  return products.find(product => product.variantId === variantId);
+  return products.find(product => product.available && product.variantId === variantId);
 }
