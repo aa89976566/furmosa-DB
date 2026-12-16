@@ -4,10 +4,11 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { SupplyEditor } from '@/components/products/supply-editor';
 import { describePurchaseRule } from '@/lib/inventory/purchase-rule';
+import type { SupplySettings } from '@/lib/inventory/supply-settings';
 import { inquiryFields, needsReview, termGaps, termsInquiry } from '@/lib/inventory/vendor-terms';
 import type { OrderProduct } from './batch-composer';
 
-export function VendorTerms({ products }: { products: OrderProduct[] }) {
+export function VendorTerms({ products, onSaved }: { products: OrderProduct[]; onSaved: (result: SupplySettings) => void }) {
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
@@ -90,6 +91,7 @@ export function VendorTerms({ products }: { products: OrderProduct[] }) {
           </div>
           {editing === p.id && <SupplyEditor row={p} reference={reference} onClose={result => {
             if (result) {
+              onSaved(result);
               choose(p.id, false);
               setSaved(p.name + ' 已儲存。請核對下方叫貨量，尚未下單。');
             }

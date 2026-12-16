@@ -2,6 +2,7 @@ import { readPurchaseRule, type PurchaseRule } from './purchase-rule';
 import { supplyLinks, supplyMode, type SupplyMode } from './supply';
 import { needsReview } from './vendor-terms';
 import { readVendorSheets } from './vendor-sheets';
+import type { SupplySettings } from './supply-settings';
 
 type Vendor = { name: string; notes: string | null };
 type Item = { sku: string; notes: string | null };
@@ -14,17 +15,27 @@ export type VendorSummary = {
   order: boolean; dispatch: boolean; needsSource: boolean;
 };
 
+function resolveChannel(links: SupplySettings['links'], orderSheet: string | null): OrderChannel {
+  if (links.lineReady) return { kind: 'line', url: links.contactIsLine ? links.contact : null };
+  if (links.direct && !links.byLine) return { kind: 'web', url: links.direct };
+  // Only the order form can be a fallback. A dispatch sheet cannot place an order.
+  if (links.channel === 'auto' && orderSheet) return { kind: 'sheet', url: orderSheet };
+  if (links.channel === 'auto' && links.contact) return { kind: 'contact', url: links.contact };
+  return { kind: 'unknown', url: null };
+}
+
+// Use the server-confirmed edit if the route refresh still carries the old version.
+// The terms list, counts, channel and batch composer must all agree on this version.
+export function currentOrderProduct<T extends SupplySettings & { channel: OrderChannel }>(
+  row: T, saved: SupplySettings | undefined, orderSheet: string | null,
+): T {
+  if (!saved || saved.id !== row.id || saved.version <= row.version) return row;
+  return { ...row, ...saved, channel: resolveChannel(saved.links, orderSheet) };
+}
+
 export function vendorGuide(vendor: Vendor) {
   const sheets = readVendorSheets(vendor.notes);
-  function channel(notes: string | null): OrderChannel {
-    const links = supplyLinks(notes, vendor.notes, vendor.name);
-    if (links.lineReady) return { kind: 'line', url: links.contactIsLine ? links.contact : null };
-    if (links.direct && !links.byLine) return { kind: 'web', url: links.direct };
-    // Only the order form can be a fallback. A dispatch sheet cannot place an order.
-    if (links.channel === 'auto' && sheets.order) return { kind: 'sheet', url: sheets.order };
-    if (links.channel === 'auto' && links.contact) return { kind: 'contact', url: links.contact };
-    return { kind: 'unknown', url: null };
-  }
+  const channel = (notes: string | null) => resolveChannel(supplyLinks(notes, vendor.notes, vendor.name), sheets.order);
   function setup(p: Item): OrderSetup {
     const mode = supplyMode(p.sku, p.notes);
     return { mode, rule: readPurchaseRule(p.notes), channel: channel(p.notes) };

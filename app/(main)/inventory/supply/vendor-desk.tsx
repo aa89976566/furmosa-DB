@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { ArrowLeft, ChevronRight, ExternalLink, Plus, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { canRegister, type VendorSummary } from '@/lib/inventory/vendor-order-guide';
+import { canRegister, currentOrderProduct, type VendorSummary } from '@/lib/inventory/vendor-order-guide';
+import type { SupplySettings } from '@/lib/inventory/supply-settings';
 import type { VendorSheets } from '@/lib/inventory/vendor-sheets';
 import { batchItemLabel, batchMeasure, type VendorBatch } from '@/lib/inventory/vendor-batches';
 import { BatchComposer, type OrderProduct } from './batch-composer';
@@ -157,10 +158,12 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill }: {
   </section>;
 }
 
-export function VendorDesk({ vendor, products, initial, editable, prefill }: {
+export function VendorDesk({ vendor, products: serverProducts, initial, editable, prefill }: {
   vendor: Vendor; products: OrderProduct[]; initial: VendorBatch[]; editable: boolean; prefill: Record<string, string>;
 }) {
   const canCreate = editable && vendor.active;
+  const [confirmed, setConfirmed] = useState<Map<string, SupplySettings>>(() => new Map());
+  const products = serverProducts.map(p => currentOrderProduct(p, confirmed.get(p.id), vendor.sheets.order));
   const eligible = products.filter(canRegister).length;
   const missing = products.filter(p => p.mode !== 'make' && !canRegister(p)).length;
   const [composing, setComposing] = useState(canCreate && !initial.length);
@@ -198,7 +201,9 @@ export function VendorDesk({ vendor, products, initial, editable, prefill }: {
         {editable && <a className="py-2 text-sm underline sm:ml-auto" href={'/vendors/' + encodeURIComponent(vendor.id) + '#vendor-sheets'}>設定廠商表單</a>}
       </div>
     </div>
-    {canCreate && <VendorTerms products={products} />}
+    {canCreate && <VendorTerms products={products} onSaved={patch => {
+      setConfirmed(previous => new Map(previous).set(patch.id, patch));
+    }} />}
     {notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 font-semibold text-emerald-900">{notice}</p>}
     {canCreate && composing && eligible > 0 && <BatchComposer vendorName={vendor.name} vendorId={vendor.id} products={products} onSaved={saved} onCancel={() => setComposing(false)}
       outstanding={new Set(batches.filter(b => !complete(b)).flatMap(b => b.items.filter(i => (b.direct ? i.shipped : i.received) < batchMeasure(i).quantity).map(i => i.productId)))} />}

@@ -504,6 +504,7 @@ test('vendor sheets, combined ordering and partial deliveries stay separate from
   await field('每次加訂量').fill('2');
   await button('儲存設定').click();
   await expect(field('隔離未設定進貨規格叫貨量')).toBeVisible();
+  await expect(page.getByRole('region', { name: '進貨規格核對' })).toContainText('0 項待核對');
   await expect(field('隔離未設定進貨規格叫貨量')).toHaveValue('');
 
   await field(jerky.name + '叫貨量').fill('1000');
@@ -551,7 +552,7 @@ test('vendor sheets, combined ordering and partial deliveries stay separate from
   await expect(batchField(rinse.name + '本次寄出')).toHaveValue('24');
   await expect(batchField(rinse.name + '本次實收')).toHaveValue('');
   await expect(batchField(jerky.name + '本次寄出')).toHaveJSProperty('readOnly', true);
-  await expect(db.statusAuditLog.count({ where: { entityType: 'hq_vendor_batch', entityId: vendor.id } })).toBe(1);
+  expect(await db.statusAuditLog.count({ where: { entityType: 'hq_vendor_batch', entityId: vendor.id } })).toBe(1);
   await batchField(jerky.name + '本次實收').fill('800');
   await batchField(rinse.name + '本次實收').fill('25');
   await expect(batch).toContainText('實收超過已寄出量 1 瓶');
