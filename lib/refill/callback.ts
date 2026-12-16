@@ -289,19 +289,25 @@ async function applySettlement(
   return { ack: '1|OK', updated: true, notificationJobId: job.id };
 }
 
+// A cold connection plus the ledger, audit and outbox writes exceeded Prisma's
+// 5 s default. Keep them atomic and scope the larger budget to settlement only.
+const settlementOptions = { timeout: 15_000, maxWait: 5_000 };
+
 async function settleVerified(settlement: Settlement): Promise<Result> {
   let outcome;
   try {
-    outcome = await prisma.$transaction(tx => applySettlement(tx, settlement));
+    outcome = await prisma.$transaction(tx => applySettlement(tx, settlement), settlementOptions);
   } catch (error) {
     if (settlement.status !== 'paid' || !error || typeof error !== 'object' ||
         !('code' in error) || error.code !== 'P2002') throw error;
     // A competing writer may have won the paid-only index. Re-lock and verify
     // the winner before flagging a second charge. Other conflicts must propagate.
-    outcome = await prisma.$transaction(tx => applySettlement(tx, settlement, error));
+    outcome = await prisma.$transaction(tx => applySettlement(tx, settlement, error), settlementOptions);
   }
   const { notificationJobId, ...result } = outcome;
-  if (notificationJobId) await safelyAttemptAutomationJob(notificationJobId);
+  if (notificationJobId && process.env.VERCEL_ENV !== 'preview') {
+    await safelyAttemptAutomationJob(notificationJobId);
+  }
   return result;
 }
 

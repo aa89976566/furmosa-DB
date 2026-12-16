@@ -91,16 +91,20 @@ function fixture(t: TestContext) {
   };
   // Each test can model a concurrent state change just before the order row lock is granted.
   const hooks = { beforeLock: () => {}, beforeClaim: () => {}, response: null as Record<string, string> | null };
-  const transaction = async (fn: (db: unknown) => Promise<unknown>) => fn({
-    ...tx,
-    $queryRaw: async (sql: TemplateStringsArray, value: string) => {
-      if (/refill_orders.*FOR UPDATE/is.test(sql.join('?'))) {
-        log.locks.push(value);
-        hooks.beforeLock();
-      }
-      return [];
-    },
-  });
+  const deadlines: number[] = [];
+  const transaction = async (fn: (db: unknown) => Promise<unknown>, options?: { timeout?: number }) => {
+    deadlines.push(options?.timeout ?? 5_000);
+    return fn({
+      ...tx,
+      $queryRaw: async (sql: TemplateStringsArray, value: string) => {
+        if (/refill_orders.*FOR UPDATE/is.test(sql.join('?'))) {
+          log.locks.push(value);
+          hooks.beforeLock();
+        }
+        return [];
+      },
+    });
+  };
   const patch = (db: object, key: string, value: unknown) => {
     const target = db as Record<string, unknown>;
     const original = target[key];
@@ -115,8 +119,21 @@ function fixture(t: TestContext) {
     if (!hooks.response) throw new Error('No external requests in callback tests');
     return new Response(new URLSearchParams(hooks.response));
   });
-  return { order, payment, payments, log, hooks };
+  return { order, payment, payments, log, hooks, deadlines };
 }
+
+test('slow settlement has headroom beyond the observed 5226ms and a replay posts only once', async t => {
+  const { deadlines, log, order } = fixture(t);
+  const first = await handleEcpayCallback(notice({}));
+  const replay = await handleEcpayCallback(notice({}));
+  assert.equal(first.ack, '1|OK');
+  assert.equal(replay.ack, '1|OK');
+  assert.equal(deadlines.length, 2);
+  assert.ok(deadlines.every(ms => ms >= 10_000 && ms <= 20_000));
+  assert.equal(order.status, 'paid_waiting_return');
+  assert.deepEqual(log.events, [129]);
+  assert.deepEqual(log.jobs, ['line:refill-paid:order-1']);
+});
 
 for (const [name, overrides] of Object.entries<Record<string, string>>({
   'wrong merchant': { MerchantID: 'wrong' },
