@@ -96,6 +96,22 @@ export async function initiateRefillPayment(input: {
     if (!order || order.customerId !== input.customerId) {
       throw new RefillError('找不到這筆換罐訂單。', 'ORDER_NOT_FOUND', 404);
     }
+    if (process.env.VERCEL_ENV === 'preview' && process.env.ECPAY_PREVIEW_LIFF_ID) {
+      const eligible = order.status === 'draft' && order.orderType === 'first' && purpose === 'refill' &&
+        order.baseAmount === 129 && order.totalAmount === 129 && !order.payments.length &&
+        Date.now() - order.createdAt.getTime() < 60 * 60_000 &&
+        await tx.refillOrder.findFirst({
+          where: {
+            id: order.id, customerId: input.customerId,
+            customer: { customerId: { in: (process.env.ECPAY_PREVIEW_TEST_MEMBERS ?? '').split(',').filter(Boolean) } },
+            merchant: { name: '好好寵物美容' }, requestedFlavour: { name: '菜菜雞' },
+          },
+          select: { id: true },
+        });
+      if (!eligible) {
+        throw new RefillError('這次測試僅開放新建的菜菜雞首罐。', 'PREVIEW_ORDER_SCOPE', 409);
+      }
+    }
     const state = refillPaymentState(order);
     if (state.alreadyPaid) {
       throw new RefillError('這筆款項已付清，請查看原訂單。', 'ALREADY_PAID', 409);

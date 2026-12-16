@@ -65,6 +65,12 @@ export function isEcpayCheckoutAllowed({ allowPreviewStage = true } = {}): boole
     const origin = `https://${branchHost}`;
     return (
       readEnv('ECPAY_PREVIEW_STAGE_ENABLED') === 'true' &&
+      (!readEnv('ECPAY_PREVIEW_LIFF_ID') || (
+        readEnv('ECPAY_PREVIEW_LIFF_ID') === '2011004252-lFGArUGj' &&
+        readEnv('LINE_LIFF_ID_REFILL') === readEnv('ECPAY_PREVIEW_LIFF_ID') &&
+        readEnv('LINE_LOGIN_CHANNEL_ID') === '2011004252' &&
+        Number(readEnv('ECPAY_PREVIEW_UNTIL')) > Date.now()
+      )) &&
       getPreviewEcpayRelayUrl() !== null &&
       readEnv('ECPAY_MERCHANT_ID') === '3002607' &&
       readEnv('ECPAY_PAYMENT_URL') === STAGE_CHECKOUT_URL &&

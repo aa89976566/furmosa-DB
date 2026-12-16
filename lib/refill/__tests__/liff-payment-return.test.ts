@@ -91,7 +91,10 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
         checkout: { paymentUrl: 'https://checkout.invalid', fields: checkout.fields },
       });
     }
-    if (url === '/api/refill/eligibility') return Response.json({ openOrders: [{ id: 'A' }], flavours: [] });
+    if (url === '/api/refill/eligibility') return Response.json({
+      store: { name: '測試店' }, openOrders: [{ id: 'A' }],
+      flavours: [{ id: 'x', name: '測試口味', available: false }, { id: 'y', name: '菜菜雞', available: true }],
+    });
     if (url === '/api/refill/orders/A/payment') {
       Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
       return Response.json({ code: 'PAYMENT_PENDING' }, { status: 409 });
@@ -264,4 +267,32 @@ test('missing or foreign order cannot fall back to another order', async (t) => 
   assert.doesNotMatch(view.visible(), /測試店|綠界付款/);
   await view.click(/更新付款狀態/);
   assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
+});
+
+test('select a different flavour without charging or cancelling the old pre-order', async t => {
+  const view = await fixture(t, 'payment_failed', {});
+  await view.click(/保留這筆，另選口味/);
+  assert.match(view.visible(), /菜菜雞/);
+  assert.doesNotMatch(view.visible(), /測試口味/);
+  assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('Preview browser return stays on the branch unless explicitly bound to the isolated test app', async t => {
+  const saved = { ...process.env };
+  t.after(() => { process.env = saved; });
+  const testApp = '2011004252-lFGArUGj';
+  Object.assign(process.env, {
+    VERCEL_BRANCH_URL: 'refill-test.vercel.app', VERCEL_ENV: 'preview', APP_ENV: 'preview',
+    ECPAY_PREVIEW_STAGE_ENABLED: 'true', LINE_LIFF_ID_REFILL: testApp,
+    ECPAY_PREVIEW_LIFF_ID: testApp, LINE_LOGIN_CHANNEL_ID: '2011004252',
+  });
+  const url = 'https://refill-test.vercel.app/api/payments/ecpay/return?orderId=N&paid=1';
+  const read = async () => (await GET(new Request(url))).headers.get('location');
+  assert.equal(await read(), 'https://liff.line.me/' + testApp + '?orderId=N');
+  process.env.LINE_LOGIN_CHANNEL_ID = '123';
+  assert.equal(await read(), 'https://refill-test.vercel.app/liff/refill?orderId=N');
+  process.env.LINE_LOGIN_CHANNEL_ID = '2011004252';
+  process.env.ECPAY_PREVIEW_LIFF_ID = process.env.LINE_LIFF_ID_REFILL = '123-other';
+  assert.equal(await read(), 'https://refill-test.vercel.app/liff/refill?orderId=N');
 });

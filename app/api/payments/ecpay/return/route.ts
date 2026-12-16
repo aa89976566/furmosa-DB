@@ -36,8 +36,15 @@ async function handleReturn(req: Request) {
     : process.env.VERCEL_ENV === 'preview'
       ? new URL(req.url).origin
       : (process.env.NEXT_PUBLIC_APP_URL ?? '').replace(/\/$/, '');
+  // Only the opted-in, isolated test app may receive a Preview order reference.
+  const testApp = process.env.ECPAY_PREVIEW_LIFF_ID?.trim();
+  const previewLiff = process.env.APP_ENV === 'preview' &&
+    process.env.ECPAY_PREVIEW_STAGE_ENABLED === 'true' &&
+    testApp === '2011004252-lFGArUGj' &&
+    process.env.LINE_LOGIN_CHANNEL_ID === '2011004252' &&
+    process.env.LINE_LIFF_ID_REFILL === testApp ? testApp : null;
   const liffId = process.env.VERCEL_ENV === 'preview'
-    ? null
+    ? previewLiff
     : getLiffIdIfConfigured('refill') ?? getLiffIdIfConfigured('register');
   const target = new URL(liffId
     ? `https://liff.line.me/${liffId}`

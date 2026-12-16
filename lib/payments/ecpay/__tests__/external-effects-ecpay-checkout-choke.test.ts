@@ -295,3 +295,33 @@ it('allows opted-in Preview checkout only for the Stage merchant and same-branch
   setEnv('ECPAY_PAYMENT_URL', 'https://payment.ecpay.com.tw/Cashier/AioCheckOut/V5');
   assert.equal(isEcpayCheckoutAllowed(), false);
 });
+
+it('binds a test relay to just one order and trade without exposing the signing key', t => {
+  const saved = { ...process.env };
+  t.after(() => { process.env = saved; });
+  const host = 'refill-preview.vercel.app';
+  const tag = 'b'.repeat(48);
+  const testApp = '2011004252-lFGArUGj';
+  installSyntheticEcpayCreds();
+  Object.assign(process.env, {
+    APP_ENV: 'preview', VERCEL_ENV: 'preview', VERCEL_BRANCH_URL: host,
+    ECPAY_MERCHANT_ID: '3002607', ECPAY_PREVIEW_STAGE_ENABLED: 'true',
+    ECPAY_PREVIEW_STAGE_RELAY_URL: 'https://test-relay.trycloudflare.com/' + tag,
+    ECPAY_RETURN_URL: 'https://' + host + '/api/payments/ecpay/return',
+    ECPAY_ORDER_RESULT_URL: 'https://' + host + '/api/payments/ecpay/callback',
+    ECPAY_PREVIEW_LIFF_ID: testApp, LINE_LOGIN_CHANNEL_ID: '2011004252',
+    LINE_LIFF_ID_REFILL: testApp, ECPAY_PREVIEW_UNTIL: String(Date.now() + 60000),
+  });
+  const form = (orderId: string, amount = 129) => buildEcpayAioCheckout({
+    merchantTradeNo: SYNTHETIC_TRADE_NO, amount, itemName: SYNTHETIC_ITEM, customField1: orderId,
+  }).fields;
+  const a = form('A');
+  assert.match(a.ReturnURL, /\/[a-f0-9]{40}\/RFSYNTHETIC0001\/A\/callback$/);
+  assert.ok(a.OrderResultURL.endsWith('/A/return'));
+  assert.ok(a.ClientBackURL.endsWith('/A/back?orderId=A'));
+  assert.notEqual(new URL(a.ReturnURL).pathname.split('/')[1], new URL(form('B').ReturnURL).pathname.split('/')[1]);
+  assert.ok(!JSON.stringify(a).includes(tag));
+  assert.throws(() => form('C', 99));
+  process.env.ECPAY_PREVIEW_UNTIL = '1';
+  assert.equal(isEcpayCheckoutAllowed(), false);
+});

@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { generateCheckMacValue } from '@/lib/payments/ecpay/check-mac';
 import { getEcpayConfig, getPreviewEcpayRelayUrl, isEcpayCheckoutAllowed } from '@/lib/payments/ecpay/config';
 
@@ -53,6 +54,25 @@ export function buildEcpayAioCheckout(input: {
   if (!lineShop && !input.clientBackUrl && input.customField1) {
     clientBackUrl.searchParams.set('orderId', input.customField1);
   }
+  const relay = lineShop ? null : getPreviewEcpayRelayUrl();
+  let notification = relay ?? callbackUrl;
+  let browserResult = resultUrl;
+  if (relay && process.env.ECPAY_PREVIEW_LIFF_ID) {
+    // Bind both Preview-only relay routes to this trade. Never forward a
+    // Vercel credential (or the relay signing key) to the browser or ECPay.
+    const dest = new URL(relay);
+    const orderId = input.customField1 ?? '';
+    if (input.amount !== 129 || !/^RF[A-Z0-9]{6,18}$/.test(input.merchantTradeNo) ||
+        !/^[a-zA-Z0-9_-]{1,48}$/.test(orderId) || input.clientBackUrl) {
+      throw new Error('測試範圍僅限新建首罐訂單。');
+    }
+    const pair = input.merchantTradeNo + '/' + orderId;
+    const tag = createHmac('sha256', dest.pathname.slice(1)).update(pair).digest('hex').slice(0, 40);
+    const root = dest.origin + '/' + tag + '/' + pair;
+    notification = root + '/callback';
+    browserResult = root + '/return';
+    clientBackUrl.href = root + '/back?orderId=' + orderId;
+  }
   const fields: Record<string, string | number> = {
     MerchantID: cfg.merchantId,
     MerchantTradeNo: input.merchantTradeNo,
@@ -62,9 +82,9 @@ export function buildEcpayAioCheckout(input: {
     TradeDesc: input.tradeDesc ?? 'FurmosaRefill',
     ItemName: input.itemName.slice(0, 200),
     // ReturnURL is the server-to-server payment truth and must acknowledge 1|OK.
-    ReturnURL: lineShop ? callbackUrl : getPreviewEcpayRelayUrl() ?? callbackUrl,
+    ReturnURL: notification,
     // OrderResultURL is posted in the customer's browser and must redirect to LIFF.
-    OrderResultURL: resultUrl,
+    OrderResultURL: browserResult,
     ClientBackURL: clientBackUrl.href,
     ChoosePayment: lineShop ? 'Credit' : 'ALL',
     EncryptType: 1,

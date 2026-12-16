@@ -315,6 +315,15 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         {order.status === 'payment_failed' && <p className="text-sm">若已收到扣款通知，請先聯絡匠寵確認。</p>}
         <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable} onClick={() => goToPayment(order)}>{busy ? '正在開啟綠界…' : `繼續前往綠界付款 NT$${order.totalAmount}`}</Button>
       </>}
+      {!pending && order.canCancel && elig?.flavours.some(f => f.available && f.id !== order.requestedFlavour?.id) && (
+        <Button type="button" className="min-h-12 w-full rounded-2xl" variant="outline"
+          disabled={busy || checking} onClick={() => {
+            setElig({ ...elig, flavours: elig.flavours.filter(f => f.id !== order.requestedFlavour?.id) });
+            setLookup(null); setOrder(null); setError(null);
+            setSelectedFlavourId(null); setSelectedOrderType(null); setExpandedFlavourId(null);
+            setIdempotencyKey(newCheckoutKey()); setStep('pick');
+          }}>保留這筆，另選口味</Button>
+      )}
       {!pending && order.canCancel && <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button>}
     </div>;
   }
