@@ -71,6 +71,11 @@ export async function loadVendorBatches(db: Pick<PrismaClient, 'statusAuditLog'>
     where: { entityType, entityId: vendorId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: { id: true, metadataJson: true, createdAt: true },
   });
+  return replayVendorBatches(vendorId, rows);
+}
+
+export function replayVendorBatches(vendorId: string, rows: { id: string; metadataJson: string | null; createdAt: Date }[]): VendorBatch[] {
+  if (!identifier.safeParse(vendorId).success) throw new VendorBatchError(invalid);
   const result: VendorBatch[] = [];
   const children = new Map<string, { event: Event; id: string; date: string }>();
   try {

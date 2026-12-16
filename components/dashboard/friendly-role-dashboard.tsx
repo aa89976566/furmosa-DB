@@ -60,7 +60,7 @@ export function TeamShortcuts({ selected, tasks }: { selected: RoleKey | null; t
           aria-current={selected === key ? 'page' : undefined}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl border bg-card px-3 text-sm font-bold hover:bg-muted aria-[current=page]:border-[#ffcf19] aria-[current=page]:bg-[#ffcf19] aria-[current=page]:text-black">
           {key ? team[key] : '全公司'}
-          <span className="text-xs tabular-nums opacity-75">{open.filter(task => inScope(task, key)).length} 待辦</span>
+          <span className="text-xs tabular-nums opacity-75">看板待辦 {open.filter(task => inScope(task, key)).length}</span>
         </Link>
       ))}
     </nav>

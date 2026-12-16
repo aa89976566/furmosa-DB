@@ -11,7 +11,9 @@ async function submit(data: FormData, kind: 'order' | 'delivery'): Promise<Batch
   if (!session?.userId) return { error: '請重新登入 HQ' };
   try {
     const batch = await saveVendorBatch(prisma, session.userId, data, kind);
-    revalidatePath('/inventory/supply');
+    for (const path of ['/inventory/supply', '/dashboard']) {
+      try { revalidatePath(path); } catch { console.error('[inventory] BATCH_REFRESH_FAILED_AFTER_COMMIT'); }
+    }
     return { batch };
   } catch (error) {
     if (error instanceof VendorBatchError) return { error: error.message };

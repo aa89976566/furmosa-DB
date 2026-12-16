@@ -122,7 +122,7 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill, progress }: {
   const label = done ? (batch.direct ? '已寄齊' : '已收齊')
     : batch.items.some(i => i.received) ? '部分到貨'
     : batch.items.some(i => i.shipped) ? (batch.direct ? '部分寄出' : '待收貨') : '待寄出';
-  return <section id={'batch-' + batch.id} aria-label={'叫貨批次 ' + batch.number} className="min-w-0 rounded-2xl border bg-card p-4 text-sm sm:p-5 [overflow-wrap:anywhere]">
+  return <section id={'batch-' + batch.id} aria-label={'叫貨批次 ' + batch.number} className="min-w-0 scroll-mt-24 rounded-2xl border bg-card p-4 text-sm sm:p-5 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <div className="flex flex-wrap items-center gap-2">

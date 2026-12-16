@@ -15,6 +15,9 @@ import { PurchaseWork } from '@/components/orders/purchase-work';
 import { OmsDashboard } from '@/components/orders/oms-dashboard';
 import { getTaskAssignees, getTodayTasksForDashboard } from '@/lib/dashboard-tasks';
 import { getDashboardData } from '@/features/dashboard/queries';
+import { getCurrentUser } from '@/lib/auth';
+import { prisma } from '@/lib/prisma';
+import { loadReceivingWork } from '@/lib/inventory/vendor-receiving-work';
 import { DashboardBodyFallback, DashboardBodySection, DashboardTasksFallback } from './dashboard-stream';
 
 const WorkbenchEntry = nextDynamic(() => import('@/components/dashboard/workbench-entry').then((module) => module.WorkbenchEntry));
@@ -64,12 +67,45 @@ export default async function DashboardPage(props: DashboardPageProps) {
 }
 
 async function TeamTasks({ role, boards }: { role: RoleKey | null; boards: string[] }) {
+  const receiving = role === 'cc' && <Suspense fallback={<p role="status">正在核對叫貨批次…</p>}>
+    <ReceivingWork />
+  </Suspense>;
   try {
     const tasks = await getTodayTasksForDashboard();
-    return <DashboardTodayTasks key={role ?? "all"} selected={role} tasks={tasks} boards={boards} />;
+    return <DashboardTodayTasks key={role ?? "all"} selected={role} tasks={tasks} boards={boards} receiving={receiving} />;
   } catch {
-    return <Link href="/tasks" className="underline">暫時無法載入今日任務，開啟任務看板</Link>;
+    return <>{receiving}<Link href="/tasks" className="underline">暫時無法載入今日任務，開啟任務看板</Link></>;
   }
+}
+
+async function ReceivingWork() {
+  const warning = <p role="alert" className="text-sm">無法完整讀取收貨進度，請到
+    <Link prefetch={false} className="inline-flex min-h-11 items-center font-bold underline" href="/inventory/supply?tab=vendors">合併叫貨</Link>核對原批次。</p>;
+  try {
+    const session = await getCurrentUser();
+    const work = await loadReceivingWork(prisma, session?.userId);
+    if (!work) return null;
+    const { rows, incomplete } = work;
+    const renderRows = (items: typeof rows) => <ul className="divide-y">{items.map(row =>
+      <li key={row.href}>
+        <a href={row.href} className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-sm hover:underline [overflow-wrap:anywhere]">
+          <span>{row.vendor} · {row.number}</span>
+          <strong>{row.action} <span aria-hidden>→</span></strong>
+        </a>
+      </li>)}</ul>;
+    return <section aria-label="叫貨批次收貨進度" className="rounded-2xl border bg-card px-4 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <h2 className="font-bold">收貨與入庫{!incomplete && rows.length > 0 && ' · ' + rows.length + ' 批待處理'}</h2>
+        <Link prefetch={false} href="/inventory/purchases?view=pending" className="inline-flex min-h-11 items-center text-sm underline">查待收貨採購單</Link>
+      </div>
+      {incomplete && warning}
+      {!incomplete && rows.length === 0 && <p className="pb-2 text-sm text-muted-foreground">已寄出的叫貨批次目前沒有待點收或入庫的項目。</p>}
+      {renderRows(rows.slice(0, 3))}
+      {rows.length > 3 && <details><summary className="cursor-pointer py-3 text-sm font-bold">查看其他 {rows.length - 3} 批</summary>
+        {renderRows(rows.slice(3))}
+      </details>}
+    </section>;
+  } catch { return warning; }
 }
 
 function RoleSwitcher({ activeRole }: { activeRole?: string }) {

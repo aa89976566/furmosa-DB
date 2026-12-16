@@ -611,6 +611,9 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   const field = name => page.getByLabel(name, { exact: true });
   const batch = page.getByRole('region', { name: '叫貨批次 ' + number, exact: true });
   const openOrder = batch.getByRole('link', { name: '核對採購入庫', exact: true });
+  const ccPath = '/dashboard?view=operations&role=cc';
+  const receiving = page.getByRole('region', { name: '叫貨批次收貨進度', exact: true });
+  const reminder = receiving.getByRole('link').filter({ hasText: number });
   const confirm = button('確認本次實收並入庫');
   const grams = page.locator('input[name="receivedGrams"][type="number"]');
   const checkStock = async (quantity, entries) => {
@@ -640,6 +643,12 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   await expect(batch).toContainText('請先核對採購單，確認後才會入庫。');
   await expect(batch).not.toContainText('已入庫 0 克');
   await checkStock(0, 0);
+  await page.goto(ccPath);
+  await expect(reminder).toContainText('核對採購單');
+  await expect(reminder).toContainText('待點收');
+  await reminder.click();
+  await expect(batch).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('#' + await batch.getAttribute('id'));
 
   // The order always covers the full cost and quantity. Confirmation only covers the counted portion.
   await openOrder.click();
@@ -676,6 +685,10 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   await button('儲存本次紀錄').click();
   await expect(batch).toContainText('已收齊');
   await expect(batch).toContainText('待入庫 200 克');
+  await page.goto(ccPath);
+  await expect(reminder).toContainText('待入庫');
+  await expect(reminder).not.toContainText('待點收');
+  await reminder.click();
   await expect(openOrder).toBeVisible();
   expect(await openOrder.evaluate(link => link.getBoundingClientRect().top <
     link.closest('section').querySelector('h4').getBoundingClientRect().top)).toBe(true);
@@ -691,6 +704,9 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   await expect(batch).toContainText('已入庫 1,000 克');
   await expect(openOrder).toHaveCount(0);
   await expect(batch.getByRole('link', { name: '查看採購單', exact: true })).toBeVisible();
+  await page.goto(ccPath);
+  await expect(receiving).toBeVisible();
+  await expect(reminder).toHaveCount(0);
 
   const completed = await db.purchaseOrder.findUniqueOrThrow({ where: { id: order.id },
     include: { receipts: { orderBy: { createdAt: 'asc' }, include: { items: true } } } });

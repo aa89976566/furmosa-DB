@@ -5,7 +5,7 @@ import { vendorGuide } from '@/lib/inventory/vendor-order-guide';
 import { loadSupplyPriority } from '@/lib/inventory/supply-priority';
 import { loadVendorBatches } from '@/lib/inventory/vendor-batch-store';
 import { batchStockSelection, vendorBatchPrefill } from '@/lib/inventory/vendor-batch-prefill';
-import { batchReceiptPlan } from '@/lib/inventory/vendor-batch-receipt';
+import { batchProgressLines, batchProgressSelect } from '@/lib/inventory/vendor-batch-receipt';
 import { VendorDesk, VendorPicker, type BatchProgress } from './vendor-desk';
 
 // Called only after SupplyPage checks the current database role. Send no raw notes, costs or orders.
@@ -50,20 +50,16 @@ export async function VendorDirectory({ vendorId, editable, q }: { vendorId?: st
     const progress: Record<string, BatchProgress> = {};
     const inbound = editable ? batches.filter(b => !b.direct) : [];
     if (inbound.length) {
-      const receipt = { select: { id: true, purchaseOrderId: true, items: {
-        select: { sourceOrderItemId: true, productId: true, quantityGrams: true },
-      } } } as const;
       const orders = await prisma.purchaseOrder.findMany({
         where: { vendorId, supplierDocumentNumber: { in: inbound.map(b => b.number) } },
-        select: { id: true, status: true, vendorId: true, warehouseId: true, supplierDocumentNumber: true,
-          items: { select: { id: true, productId: true, unit: true, quantityGrams: true } }, receipt, receipts: receipt },
+        select: batchProgressSelect,
       });
       const byNumber = new Map(orders.map(order => [order.supplierDocumentNumber, order]));
       for (const batch of inbound) {
         const order = byNumber.get(batch.number);
         if (!order) continue;
         try {
-          const { lines } = batchReceiptPlan(batch, order);
+          const lines = batchProgressLines(batch, order);
           progress[batch.id] = { status: order.status, posted: Object.fromEntries(lines.map(line => [line.productId, line.posted])) };
         } catch {
           progress[batch.id] = { status: 'conflict', posted: {} };

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 import { inScope, isRole, roles, roleReference, taskRole, team, type RoleKey } from '@/lib/team-work';
 import { TeamShortcuts } from './friendly-role-dashboard';
 
-export function DashboardTodayTasks({ tasks, selected, boards }: { tasks: TodayTaskRow[]; selected: RoleKey | null; boards: string[] }) {
+export function DashboardTodayTasks({ tasks, selected, boards, receiving }: { tasks: TodayTaskRow[]; selected: RoleKey | null; boards: string[]; receiving?: ReactNode }) {
   const router = useRouter();
   const [items, setItems] = useState(tasks);
   const [draft, setDraft] = useState('');
@@ -113,6 +113,7 @@ export function DashboardTodayTasks({ tasks, selected, boards }: { tasks: TodayT
   return (
     <>
     <TeamShortcuts selected={selected} tasks={items} />
+    {receiving}
     {boards.length === 2 && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
       <span className="font-semibold">Trello</span>
       <a href={boards[0]} rel="noopener noreferrer" target="_blank" className="underline underline-offset-4">團隊看板 ↗</a>
@@ -124,7 +125,7 @@ export function DashboardTodayTasks({ tasks, selected, boards }: { tasks: TodayT
         <div>
           <p className="flex items-center gap-2 text-sm font-semibold">
             <ListTodo className="h-4 w-4 text-primary" />
-            {selected ? team[selected] + ' 的工作' : '全公司進度'}
+            {selected ? team[selected] + ' 的看板任務' : '全公司進度'}
           </p>
           <p className="mt-1 text-sm text-muted-foreground">
             待辦 {active.length}　<span className="text-destructive">逾期 {active.filter(t => t.overdue).length}</span>　已完成 {done.length}
@@ -182,7 +183,7 @@ export function DashboardTodayTasks({ tasks, selected, boards }: { tasks: TodayT
       <ul className="max-h-[28rem] space-y-1 overflow-y-auto">
         {active.length === 0 && done.length === 0 ? (
           <li className="py-6 text-center text-sm text-muted-foreground">
-            尚無任務，上方輸入後按 + 或 Enter 新增
+            {selected ? '目前沒有指派給 ' + team[selected] + ' 的看板任務。' : '尚無任務，上方輸入後按 + 或 Enter 新增'}
           </li>
         ) : null}
         {active.map((task) => (

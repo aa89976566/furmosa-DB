@@ -52,6 +52,23 @@ export function batchReceiptPlan(batch: VendorBatch, order: Order) {
 }
 export type BatchReceiptPlan = ReturnType<typeof batchReceiptPlan>;
 
+// Both read-only views reconcile the same quantities. Never fetch costs for reminders.
+const progressReceipt = { select: { id: true, purchaseOrderId: true, items: {
+  select: { sourceOrderItemId: true, productId: true, quantityGrams: true },
+} } } as const;
+export const batchProgressSelect = {
+  id: true, status: true, vendorId: true, warehouseId: true, supplierDocumentNumber: true,
+  items: { select: { id: true, productId: true, unit: true, quantityGrams: true } },
+  receipt: progressReceipt, receipts: progressReceipt,
+} as const;
+
+export function batchProgressLines(batch: VendorBatch, order: Order & { status: string }) {
+  const { lines } = batchReceiptPlan(batch, order);
+  const complete = lines.every(line => line.posted === line.ordered);
+  if ((order.status === 'received' && !complete) || (order.status === 'pending_receipt' && complete)) stop(mismatch);
+  return lines;
+}
+
 export function verifyBatchSubmission(plan: BatchReceiptPlan | null, version: string | undefined, lines: PartialReceiptLine[]) {
   if (!plan) {
     if (version) stop(stale);
