@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { generateCouponCode } from '@/lib/jar-exchange/codes';
 import { appendPointsLedger, getPointsBalance } from '@/lib/jar-exchange/points';
+import { acceptLineRewardReview, STALE_REVIEW, type LineRewardReview } from './line-reward-review';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { redeemGroomingCouponForCustomer } from '@/lib/coupons/service';
 
@@ -48,6 +49,7 @@ export async function redeemRewardForCustomer(
   customerId: string,
   rewardId: string,
   createdByUserId?: string | null,
+  review?: LineRewardReview & { rewardId: string; rewardName: string; pointsRequired: number },
 ): Promise<RedeemRewardResult> {
   const reward = await prisma.rewardCatalog.findUnique({ where: { id: rewardId } });
   if (!reward || reward.activeStatus !== 'active') {
@@ -65,6 +67,10 @@ export async function redeemRewardForCustomer(
   // 舊獎勵目錄曾直接產生一組 RewardRedemption 券碼，但 POS 正式核銷只認
   // GroomingCoupon。店家折價券一律走同一服務，才能正確套用會員綁定店家、
   // NT$200／特約店面額、30 天效期與 POS 防重複核銷。
+  if (review && (isGroomingCouponReward(reward) || review.rewardId !== reward.id ||
+      review.rewardName !== reward.rewardName || review.pointsRequired !== reward.pointsRequired)) {
+    return { ok: false, error: STALE_REVIEW, status: 409 };
+  }
   if (isGroomingCouponReward(reward)) {
     const result = await redeemGroomingCouponForCustomer(customerId);
     if (!result.ok) {
@@ -87,6 +93,13 @@ export async function redeemRewardForCustomer(
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      if (review) {
+        if (!await acceptLineRewardReview(tx, customerId, review)) throw new JarExchangeError(STALE_REVIEW, 409);
+        const current = await tx.rewardCatalog.findUnique({ where: { id: rewardId } });
+        const checkedAt = new Date();
+        if (!current || current.activeStatus !== 'active' || current.updatedAt.getTime() !== reward.updatedAt.getTime()
+            || (current.endAt && current.endAt < checkedAt)) throw new JarExchangeError(STALE_REVIEW, 409);
+      }
       const bal = await getPointsBalance(tx, customerId);
       if (bal < reward.pointsRequired) {
         throw new JarExchangeError('點數不足', 409);

@@ -1,25 +1,32 @@
 import { prisma } from '@/lib/prisma';
+import { REFILL_REWARD_POINTS, REFILL_STORE_COUPON_DISCOUNT } from '@/lib/coupons/constants';
 
 export type LineRewardOption = {
   index: number;
   id: string;
   rewardCode: string;
   rewardName: string;
+  isStoreCoupon?: boolean;
   pointsRequired: number;
 };
 
-/** 文字版兌換說明（無 Flex 時） */
-export function formatLineRewardLabel(r: Pick<LineRewardOption, 'rewardName' | 'pointsRequired'>): string {
-  return `${r.rewardName}（${r.pointsRequired} 點）`;
+type RewardLabel = Pick<LineRewardOption, 'rewardName' | 'pointsRequired' | 'isStoreCoupon'>;
+
+export function rewardDisplayName(r: RewardLabel): string {
+  const name = r.rewardName.trim();
+  return !r.isStoreCoupon && /^免費\s*50\s*g$/iu.test(name) ? '50g 贈品' : name;
 }
 
-/** Flex 按鈕標籤：直接顯示品相＋點數（LINE 上限 40 字） */
-export function formatRedeemButtonLabel(
-  r: Pick<LineRewardOption, 'rewardName' | 'pointsRequired'>,
-): string {
-  const label = `${r.rewardName.trim()}（${r.pointsRequired}點）`;
+/** 窄螢幕先顯示點數，店家限制另列。 */
+export function formatLineRewardLabel(r: RewardLabel): string {
+  const name = rewardDisplayName(r);
+  return r.isStoreCoupon ? `${r.pointsRequired} 點換 ${name}` : `${r.pointsRequired} 點｜${name}`;
+}
+
+export function formatRedeemButtonLabel(r: RewardLabel): string {
+  const label = formatLineRewardLabel(r);
   if (label.length <= 40) return label;
-  return `${r.rewardName.trim().slice(0, 24)}…（${r.pointsRequired}點）`;
+  return `${label.slice(0, 39)}…`;
 }
 
 export async function listActiveRewardsForLine(): Promise<LineRewardOption[]> {
@@ -40,16 +47,17 @@ export async function listActiveRewardsForLine(): Promise<LineRewardOption[]> {
     },
   });
 
-  return rows.map((row, i) => ({
-    index: i + 1,
-    id: row.id,
-    rewardCode: row.rewardCode,
-    rewardName:
-      row.rewardType === 'grooming_coupon' && row.pointsRequired === 10
-        ? 'NT$200 店家折價券（限綁定店家）'
-        : row.rewardName,
-    pointsRequired: row.pointsRequired,
-  }));
+  return rows.map((row, i) => {
+    const isStoreCoupon = row.rewardType === 'grooming_coupon' && row.pointsRequired === REFILL_REWARD_POINTS;
+    return {
+      index: i + 1,
+      id: row.id,
+      rewardCode: row.rewardCode,
+      isStoreCoupon,
+      rewardName: isStoreCoupon ? `NT$${REFILL_STORE_COUPON_DISCOUNT} 店家折價券` : row.rewardName,
+      pointsRequired: row.pointsRequired,
+    };
+  });
 }
 
 export function formatRewardMenuText(
@@ -65,7 +73,7 @@ export function formatRewardMenuText(
       ? `【可兌換獎勵】目前點數：${balance} 點\n`
       : '【可兌換獎勵】\n';
 
-  const lines = rewards.map((r) => `${r.index}. ${formatLineRewardLabel(r)}`);
+  const lines = rewards.map((r) => `${r.index}. ${formatLineRewardLabel(r)}${r.isStoreCoupon ? '（限綁定店家）' : ''}`);
 
   const redeemHint =
     rewards.length === 1

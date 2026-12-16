@@ -7,6 +7,7 @@ import {
 import { runAfterReply } from '@/lib/line/defer';
 import { handleLineWebhookEvent, type LineWebhookEvent } from '@/lib/line/handle-event';
 import { showLineLoadingAnimation } from '@/lib/line/loading';
+import { isMenuTabNavigation } from '@/lib/line/menu-tabs';
 import { replyLineFallback } from '@/lib/line/reply';
 import { verifyLineSignature } from '@/lib/line/verify-signature';
 import { claimLineWebhookEvent, releaseLineWebhookEvent } from '@/lib/line/webhook-dedupe';
@@ -33,7 +34,10 @@ function eventReplyToken(event: LineWebhookEvent): string | undefined {
 const FAST_SHOP_ACTION_RE = /^(?:線上購物|逛商品|購物|商城|買東西|逛零食|零食點心|逛玩具|玩具用品|逛禮品|禮品選物|禮品|逛生活用品|生活用品|日常用品|逛全部|全部商品)$/i;
 
 function shouldShowLoading(event: LineWebhookEvent): boolean {
-  if (event.type !== 'message') return event.type === 'postback';
+  if (event.type === 'postback' && 'postback' in event) {
+    return !isMenuTabNavigation(new URLSearchParams(event.postback?.data).get('jd'));
+  }
+  if (event.type !== 'message') return false;
   if (!('message' in event) || event.message?.type !== 'text') return true;
   return !FAST_SHOP_ACTION_RE.test(event.message.text?.trim() ?? '');
 }
@@ -45,7 +49,14 @@ function processLineWebhookEvent(event: LineWebhookEvent, eventId: string | unde
     } catch (e) {
       releaseLineWebhookEvent(eventId);
       console.error('[line/webhook] event error', e);
-      await replyLineFallback(eventReplyToken(event));
+      const action = event.type === 'postback' && 'postback' in event
+        ? new URLSearchParams(event.postback?.data).get('jd') : null;
+      const fallback = action === 'cp_groom_ok'
+        ? '小編暫時無法確認兌換結果，請先查看「我的優惠券」。若點數有扣、券卻沒出現，請直接留言，先別重複兌換喔。'
+        : action === 'cp_gift_ok'
+          ? '小編暫時無法確認贈品兌換結果，請先別再換一次。直接留言，我們會幫你查詢。'
+          : undefined;
+      await replyLineFallback(eventReplyToken(event), fallback);
     }
   })();
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { menuTabReply } from '../menu-tabs';
+import { isMenuTabNavigation, isSilentMenuTab, menuTabReply } from '../menu-tabs';
 
 const start = Date.parse('2026-12-27T06:00:00Z');
 it('uses the public signup form before the event without assuming membership', () => {
@@ -24,4 +24,19 @@ it('removes expired registration and does not intercept existing postbacks', () 
 
 it('routes existing web accounts to assistance without collecting credentials', () => {
   assert.match(JSON.stringify(menuTabReply('fm_bind')), /客服/);
+});
+
+it('does not send a new card on tab switches or repeat taps, but keeps failure navigation', () => {
+  for (const action of ['fm_shop', 'fm_refill']) {
+    assert.ok(isMenuTabNavigation(action));
+    assert.ok(isSilentMenuTab(action, 'SUCCESS'));
+    assert.ok(isSilentMenuTab(action));
+    assert.equal(isSilentMenuTab(action, 'RICHMENU_NOT_FOUND'), false);
+    assert.ok(menuTabReply(action));
+  }
+  assert.ok(isSilentMenuTab('fm_tab_idle'));
+  for (const action of ['fm_card', 'cp_list', 'jar_rewards', 'cp_groom_ok', 'cp_gift_ok']) {
+    assert.equal(isMenuTabNavigation(action), false);
+    assert.equal(isSilentMenuTab(action, 'SUCCESS'), false);
+  }
 });

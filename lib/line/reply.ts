@@ -33,6 +33,8 @@ export type LineReplyMessage = (
 };
 
 export type ReplyLineOptions = {
+  /** After an irreversible action, a failed Flex must not prompt the user to retry it. */
+  fallbackText?: string;
   /** 拆泡後超過 5 則時，其餘以 Push 接續（需 userId） */
   lineUserId?: string;
   /** 溢位 Push 改背景執行，讓 Reply 更快回到使用者（預設 true） */
@@ -84,6 +86,7 @@ async function postReplyLastResort(
   replyToken: string,
   batch: LineReplyMessage[],
   originalErr: unknown,
+  fallbackText?: string,
 ) {
   const texts = batch.filter((m) => m.type === 'text');
   try {
@@ -92,7 +95,7 @@ async function postReplyLastResort(
       return;
     }
     await postReply(replyToken, [
-      { type: 'text', text: '這邊剛卡一下，再點一次選單喔。' },
+      { type: 'text', text: fallbackText ?? '這邊剛卡一下，再點一次選單喔。' },
     ]);
   } catch (err2) {
     console.error('[line/reply] last-resort text also failed', err2);
@@ -190,12 +193,12 @@ export async function replyLineMessage(
         await postReply(replyToken, batch);
       } catch (err2) {
         console.error('[line/reply] retry failed, text-only fallback', err2);
-        await postReplyLastResort(replyToken, batch, err2);
+        await postReplyLastResort(replyToken, batch, err2, opts?.fallbackText);
       }
     } else {
       // Flex／其他錯誤：盡量保住文字，避免整段掉進「沒回成功」
       console.error('[line/reply] reply failed, text-only fallback', err);
-      await postReplyLastResort(replyToken, batch, err);
+      await postReplyLastResort(replyToken, batch, err, opts?.fallbackText);
     }
   }
   if (overflow.length > 0 && opts?.lineUserId) {
