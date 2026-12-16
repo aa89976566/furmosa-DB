@@ -19,7 +19,17 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
   const [q, setQuery] = useState(initialQuery), [group, setGroup] = useState('all'), [vendor, setVendor] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [desktopSize, setPageSize] = useState(50);
+  const [phoneSize, setPhoneSize] = useState(0);
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const phone = window.matchMedia('(max-width: 767px)');
+    const update = () => setPhoneSize(phone.matches ? (window.innerHeight < 740 ? 1 : 2) : 0);
+    update();
+    phone.addEventListener('change', update);
+    return () => phone.removeEventListener('change', update);
+  }, []);
+  const pageSize = phoneSize || desktopSize;
   const [sort, setSort] = useState('urgency');
   const [location, setLocation] = useState('hq');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -234,8 +244,15 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
         </div>
         {message ? <p role={message.ok ? 'status' : 'alert'} className={`rounded-lg border p-3 text-sm ${message.ok ? 'bg-muted/40' : 'border-destructive/30 bg-destructive/5 text-destructive'}`}>{message.text}</p> : null}
         {refreshFailed ? <Button variant="outline" className="min-h-11" onClick={() => window.location.reload()}>重新載入庫存</Button> : null}
-        {detail ? <><p className="text-sm text-muted-foreground">找到 1 項商品</p><RestockDetail key={detail.id} row={detail} supply={supply} canEdit={canEdit}/></> : <>
-        <p className="text-xs leading-relaxed text-muted-foreground">{location === 'hq' ? '主倉現存為帳面實存；尚未啟用獨立保留量，不推算可售量。偏低依商品補貨點判定。' : '店家庫存依規格以件數呈現，與總部克數分開，不跨單位加總；此處不包含在途貨。'}</p>
+        {detail ? <><p className="hidden text-sm text-muted-foreground md:block">找到 1 項商品</p><RestockDetail key={detail.id} row={detail} supply={supply} canEdit={canEdit}/></> : <>
+        {phoneSize > 0 && pageCount > 1 && <nav aria-label="手機商品換頁" className="flex items-center justify-between text-sm md:hidden">
+          <button type="button" className="min-h-11 px-2 disabled:opacity-40" disabled={currentPage === 1} onClick={() => setPage(currentPage-1)}>‹ 上一頁</button>
+          <select aria-label="跳到商品頁" className="min-h-11 rounded border bg-white text-base" value={currentPage} onChange={event => setPage(Number(event.target.value))}>
+            {Array.from({ length: pageCount }, (_, index) => <option key={index} value={index+1}>{index+1} / {pageCount}</option>)}
+          </select>
+          <button type="button" className="min-h-11 px-2 disabled:opacity-40" disabled={currentPage === pageCount} onClick={() => setPage(currentPage+1)}>下一頁 ›</button>
+        </nav>}
+        <p className="hidden text-xs leading-relaxed text-muted-foreground md:block">{location === 'hq' ? '主倉現存為帳面實存；尚未啟用獨立保留量，不推算可售量。偏低依商品補貨點判定。' : '店家庫存依規格以件數呈現，與總部克數分開，不跨單位加總；此處不包含在途貨。'}</p>
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table aria-label="全商品庫存" className="block w-full text-left text-sm md:table md:min-w-[800px]">
             <thead className="hidden bg-muted/40 text-xs md:table-header-group text-muted-foreground"><tr><th className="px-4 py-3 font-medium">商品</th><th className="px-3 py-3 font-medium">廠商</th><th className="whitespace-nowrap px-3 py-3 text-right font-medium">{location === 'merchant' ? '店家分布' : '主倉現存'}</th><th className="px-3 py-3 text-right font-medium">{location === 'hq' ? '保留量' : '其他庫存位置'}</th><th className="px-3 py-3 font-medium">狀態</th><th className="px-4 py-3 text-right font-medium">{editing ? '本次清點' : '操作'}</th></tr></thead>
@@ -274,8 +291,8 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
           </table>
           {!filtered.length ? <p className="p-10 text-center text-sm text-muted-foreground">找不到符合條件的商品。</p> : null}
         </div>
-        {filtered.length > 1 && <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground"><span>{filtered.length ? `顯示 ${(currentPage-1)*pageSize+1}–${Math.min(currentPage*pageSize,filtered.length)} 項 · ` : ''}{filtered.length} / {rows.length} 項商品</span><label className="flex items-center gap-2">每頁<select aria-label="每頁商品數" value={pageSize} className="min-h-11 rounded-lg border bg-background px-2 text-sm" onChange={e => setPageSize(Number(e.target.value))}><option value={10}>10 項</option><option value={25}>25 項</option><option value={50}>50 項</option><option value={Math.max(rows.length, 51)}>全部商品</option></select></label><div aria-label="庫存分頁" className="flex items-center gap-2"><Button size="sm" variant="outline" aria-label="上一頁" disabled={currentPage === 1} onClick={() => setPage(currentPage-1)}><ChevronLeft className="h-4 w-4"/></Button><span className="tabular-nums">{currentPage} / {pageCount}</span><Button size="sm" variant="outline" aria-label="下一頁" disabled={currentPage === pageCount} onClick={() => setPage(currentPage+1)}><ChevronRight className="h-4 w-4"/></Button></div></div>}</>}
-        {editing ? <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-background/95 p-4 shadow-lg backdrop-blur"><div><p className="text-sm font-semibold">{changes.length ? `${changes.length} 項數量將更新（含其他頁）` : '填入現場實際剩餘數量'}</p>{error ? <p role="alert" className="mt-1 text-sm text-destructive">{error}</p> : <p className="mt-1 text-xs text-muted-foreground">校正總量；空白不變，人員與時間自動記錄。</p>}</div><div className="flex gap-2"><Button variant="outline" disabled={blocked} onClick={cancel} className="min-h-11">取消</Button><Button disabled={blocked || !changes.length || !!error} onClick={save} className="min-h-11">{pending ? '儲存中…' : '儲存盤點'}</Button></div></div> : null}
+        {!phoneSize && filtered.length > 1 && <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground"><span>{filtered.length ? `顯示 ${(currentPage-1)*pageSize+1}–${Math.min(currentPage*pageSize,filtered.length)} 項 · ` : ''}{filtered.length} / {rows.length} 項商品</span><label className="flex items-center gap-2">每頁<select aria-label="每頁商品數" value={pageSize} className="min-h-11 rounded-lg border bg-background px-2 text-sm" onChange={e => setPageSize(Number(e.target.value))}><option value={10}>10 項</option><option value={25}>25 項</option><option value={50}>50 項</option><option value={Math.max(rows.length, 51)}>全部商品</option></select></label><div aria-label="庫存分頁" className="flex items-center gap-2"><Button size="sm" variant="outline" aria-label="上一頁" disabled={currentPage === 1} onClick={() => setPage(currentPage-1)}><ChevronLeft className="h-4 w-4"/></Button><span className="tabular-nums">{currentPage} / {pageCount}</span><Button size="sm" variant="outline" aria-label="下一頁" disabled={currentPage === pageCount} onClick={() => setPage(currentPage+1)}><ChevronRight className="h-4 w-4"/></Button></div></div>}</>}
+        {editing ? <div className="inventory-save sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-background/95 p-4 shadow-lg backdrop-blur"><div><p className="text-sm font-semibold">{changes.length ? `${changes.length} 項數量將更新（含其他頁）` : '填入現場實際剩餘數量'}</p>{error ? <p role="alert" className="mt-1 text-sm text-destructive">{error}</p> : <p className="mt-1 text-xs text-muted-foreground">校正總量；空白不變，人員與時間自動記錄。</p>}</div><div className="flex gap-2"><Button variant="outline" disabled={blocked} onClick={cancel} className="min-h-11">取消</Button><Button disabled={blocked || !changes.length || !!error} onClick={save} className="min-h-11">{pending ? '儲存中…' : '儲存盤點'}</Button></div></div> : null}
       </div>
     </div>
     <nav aria-label="手機庫存導覽" className="inventory-mobile-nav"><Link href="/inventory" onClick={navigateAway} aria-current="page"><Package size={20}/>總覽</Link>{canEdit ? <button type="button" disabled={blocked || editing} onClick={() => begin()}><ClipboardCheck size={20}/>盤點</button> : null}<Link href="/inventory/transactions" onClick={navigateAway}><ClipboardCheck size={20}/>紀錄</Link></nav>

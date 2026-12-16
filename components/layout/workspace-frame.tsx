@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 /** Route markers keep workspaces focused without changing other HQ screens. */
 export function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const inventory = pathname === '/inventory' || pathname === '/inventory/purchases' || pathname.startsWith('/inventory/purchase-orders/');
+  const inventory = pathname === '/inventory' || pathname === '/inventory/transactions' || pathname === '/inventory/purchases' || pathname.startsWith('/inventory/purchase-orders/');
   const orderWorkbench = pathname === '/orders/new';
 
   return (

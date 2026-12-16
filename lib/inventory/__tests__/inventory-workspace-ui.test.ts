@@ -239,3 +239,23 @@ test('receipt quantities keep the outstanding limit and Enter moves without subm
     assert.equal(document.activeElement, first);
   } finally { await act(async () => root.unmount()); }
 });
+
+test('mobile pages use tap controls and keep every row reachable', async () => {
+  const { MobilePages } = require('../../../app/(main)/inventory/mobile-pages');
+  const root = createRoot(document.getElementById('root')!);
+  const media = window.matchMedia;
+  window.matchMedia = (query: string) => Object.assign(new EventTarget(), { matches: query.includes('max-width'), media: query, onchange: null, addListener() {}, removeListener() {} });
+  try {
+    await act(async () => root.render(createElement(MobilePages, { size: 2 },
+      ['A','B','C'].map(value => createElement('details',{key:value},value)))));
+    const visible = () => Array.from(document.querySelectorAll('details')).map(el => el.textContent);
+    assert.deepEqual(visible(), ['A','B']);
+    const [prev,next] = Array.from(document.querySelectorAll('nav button')) as HTMLButtonElement[];
+    assert.ok(prev.disabled);
+    await act(async () => next.click());
+    assert.deepEqual(visible(), ['C']);
+    assert.ok(next.disabled);
+    await act(async () => prev.click());
+    assert.deepEqual(visible(), ['A','B']);
+  } finally { window.matchMedia = media; await act(async () => root.unmount()); }
+});
