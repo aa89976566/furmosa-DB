@@ -50,6 +50,8 @@ const STAGE_CHECKOUT_URL = 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckO
 export function getPreviewEcpayRelayUrl(): string | null {
   if (readEnv('APP_ENV') !== 'preview' || readEnv('VERCEL_ENV') !== 'preview') return null;
   const relayUrl = readEnv('ECPAY_PREVIEW_STAGE_RELAY_URL');
+  if (readEnv('ECPAY_PREVIEW_LIFF_ID') === '2011004252-lFGArUGj' && relayUrl &&
+      /^https:\/\/furmosa-payment-stage-check-g8jbgonsf-aa89976566s-projects\.vercel\.app\/[a-f0-9]{48}$/.test(relayUrl)) return relayUrl;
   return relayUrl && /^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/[a-f0-9]{48}$/.test(relayUrl)
     ? relayUrl
     : null;

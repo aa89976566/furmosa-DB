@@ -68,10 +68,17 @@ export function buildEcpayAioCheckout(input: {
     }
     const pair = input.merchantTradeNo + '/' + orderId;
     const tag = createHmac('sha256', dest.pathname.slice(1)).update(pair).digest('hex').slice(0, 40);
-    const root = dest.origin + '/' + tag + '/' + pair;
-    notification = root + '/callback';
-    browserResult = root + '/return';
-    clientBackUrl.href = root + '/back?orderId=' + orderId;
+    if (dest.hostname === 'furmosa-payment-stage-check-g8jbgonsf-aa89976566s-projects.vercel.app') {
+      const base = dest.origin + '/api/relay?k=' + tag + '&t=' + input.merchantTradeNo + '&o=' + orderId + '&m=';
+      notification = base + 'callback';
+      browserResult = base + 'return';
+      clientBackUrl.href = base + 'back';
+    } else {
+      const root = dest.origin + '/' + tag + '/' + pair;
+      notification = root + '/callback';
+      browserResult = root + '/return';
+      clientBackUrl.href = root + '/back?orderId=' + orderId;
+    }
   }
   const fields: Record<string, string | number> = {
     MerchantID: cfg.merchantId,

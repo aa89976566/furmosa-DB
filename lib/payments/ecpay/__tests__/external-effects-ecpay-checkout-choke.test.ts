@@ -322,6 +322,21 @@ it('binds a test relay to just one order and trade without exposing the signing 
   assert.notEqual(new URL(a.ReturnURL).pathname.split('/')[1], new URL(form('B').ReturnURL).pathname.split('/')[1]);
   assert.ok(!JSON.stringify(a).includes(tag));
   assert.throws(() => form('C', 99));
+  const companion = 'https://furmosa-payment-stage-check-g8jbgonsf-aa89976566s-projects.vercel.app/';
+  process.env.ECPAY_PREVIEW_STAGE_RELAY_URL = companion + tag;
+  const signed = form('A');
+  for (const [url, mode] of [[signed.ReturnURL, 'callback'], [signed.OrderResultURL, 'return'], [signed.ClientBackURL, 'back']]) {
+    const target = new URL(url);
+    assert.equal(target.origin + target.pathname, companion + 'api/relay');
+    assert.equal(target.searchParams.get('m'), mode);
+    assert.equal(target.searchParams.get('o'), 'A');
+    assert.equal(target.searchParams.get('t'), SYNTHETIC_TRADE_NO);
+    assert.match(target.searchParams.get('k') ?? '', /^[a-f0-9]{40}$/);
+    assert.ok(!url.includes(tag));
+  }
+  process.env.ECPAY_PREVIEW_STAGE_RELAY_URL = companion.replace('check-', 'other-') + tag;
+  assert.equal(isEcpayCheckoutAllowed(), false);
+  process.env.ECPAY_PREVIEW_STAGE_RELAY_URL = companion + tag;
   process.env.ECPAY_PREVIEW_UNTIL = '1';
   assert.equal(isEcpayCheckoutAllowed(), false);
 });
