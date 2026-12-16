@@ -37,6 +37,8 @@ export type LineShopCartItem = {
 
 export type LineShopDraft = {
   items: LineShopCartItem[];
+  /** Recent LINE shop_add webhook ids; bounded and stored with the cart for cross-instance dedupe. */
+  processedShopAddEventIds?: string[];
   checkoutKey?: string;
   checkoutHintStep?: string;
   editingCheckoutField?: 'name' | 'phone' | 'destination';

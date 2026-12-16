@@ -4,8 +4,10 @@ import type { LineShopDraft } from '@/lib/line/chat-session';
 import {
   LINE_SHOP_711_FEE,
   LINE_SHOP_FREE_SHIPPING_THRESHOLD,
+  buildLineShopAddConfirmation,
   computeLineShopCartSummary,
   buildLineShopCartMessages,
+  claimLineShopAddEvent,
   lineShopPaymentText,
   lineShopOrderCreationErrorText,
   isLineSessionUniqueConflict,
@@ -338,9 +340,74 @@ test('LINE session unique-conflict classifier only accepts P2002', () => {
   assert.equal(isLineSessionUniqueConflict(new Error('P2002')), false);
 });
 
-test('KNOWN LIMITATION: same webhookEventId redelivered across processes is not deduplicated', {
-  todo: 'durable idempotency is a separate follow-up task',
-}, () => {});
+test('LINE shop add confirmation stays compact and shows five-pack progress', () => {
+  const onePack = JSON.stringify(buildLineShopAddConfirmation({
+    items: [{
+      productId: 'p1', title: '雞霸', variantId: 'v1', variantTitle: '45g',
+      price: 165, quantity: 1, category: 'weekly',
+    }],
+  }, 'v1'));
+  assert.match(onePack, /已加入 1 包/);
+  assert.match(onePack, /本週優惠 1／5 包/);
+  assert.match(onePack, /再選 4 包享 9 折/);
+  assert.match(onePack, /jd=shop_weekly/);
+  assert.match(onePack, /jd=shop_cart/);
+  assert.doesNotMatch(onePack, /匠寵購物車/);
+  assert.doesNotMatch(onePack, /displayText/);
+
+  const fourPacks = JSON.stringify(buildLineShopAddConfirmation({
+    items: [{
+      productId: 'p1', title: '雞霸', variantId: 'v1', variantTitle: '45g',
+      price: 165, quantity: 4, category: 'weekly',
+    }],
+  }, 'v1'));
+  assert.match(fourPacks, /再選 1 包享 9 折/);
+
+  const fivePacks = JSON.stringify(buildLineShopAddConfirmation({
+    items: [{
+      productId: 'p1', title: '雞霸', variantId: 'v1', variantTitle: '45g',
+      price: 165, quantity: 5, category: 'weekly',
+    }],
+  }, 'v1'));
+  assert.match(fivePacks, /5 包九折已套用/);
+  assert.match(fivePacks, /已折抵 NT\$80/);
+  assert.match(fivePacks, /折後商品小計 NT\$745/);
+  assert.doesNotMatch(fivePacks, /再選/);
+});
+
+test('same shop_add webhook event is claimed only once with bounded history', () => {
+  const draft: LineShopDraft = { items: [] };
+  assert.equal(claimLineShopAddEvent(draft, 'evt-1'), true);
+  assert.equal(claimLineShopAddEvent(draft, 'evt-1'), false);
+  assert.deepEqual(draft.processedShopAddEventIds, ['evt-1']);
+
+  for (let index = 2; index <= 25; index += 1) {
+    assert.equal(claimLineShopAddEvent(draft, `evt-${index}`), true);
+  }
+  assert.equal(draft.processedShopAddEventIds?.length, 20);
+  assert.equal(draft.processedShopAddEventIds?.[0], 'evt-6');
+  assert.equal(draft.processedShopAddEventIds?.at(-1), 'evt-25');
+});
+
+test('same webhook redelivered across concurrent instances increments the cart once', async () => {
+  const store = fakeCartStore(1, true);
+  const add = () => runLineCartCas({
+    load: store.load,
+    mutate: (payload) => {
+      if (!claimLineShopAddEvent(payload, 'evt-same')) {
+        return { status: 'rejected' as const, result: 'duplicate' };
+      }
+      return cartAddMutation(payload);
+    },
+    commit: store.commit,
+    sleep: async () => {},
+  });
+  const results = await Promise.all([add(), add()]);
+
+  assert.deepEqual(results.map(result => result.status).sort(), ['committed', 'rejected']);
+  assert.equal(store.read()?.payload.items[0]?.quantity, 2);
+  assert.deepEqual(store.read()?.payload.processedShopAddEventIds, ['evt-same']);
+});
 
 
 test('adding the same weekly variant from another category keeps five-pack eligibility', () => {

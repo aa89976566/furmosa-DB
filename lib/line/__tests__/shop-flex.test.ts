@@ -86,10 +86,12 @@ describe('LINE hybrid shopping Flex', () => {
       assert.ok(cards[index].body.contents.some((component: { text?: string }) => component.text === product.description));
       const [add, offer] = cards[index].footer.contents;
       assert.equal(add.action.data, `jd=shop_add&variant=${product.variantId}&category=weekly`);
+      assert.equal(add.action.displayText, undefined);
       assert.equal(offer.action.type, 'uri');
       assert.equal(offer.action.uri, 'https://furmosa.com/pages/weekly-deals#deal-' + product.id);
       assert.equal(cards[index].hero.action.type, 'postback');
       assert.equal(cards[index].hero.action.data, `jd=shop_product&variant=${product.variantId}&category=weekly`);
+      assert.match(cards[index].hero.action.displayText, /看商品介紹/);
     }
     const other = JSON.stringify(buildShopProductMessages('chicken', products));
     assert.doesNotMatch(other, /"type":"uri"/);
