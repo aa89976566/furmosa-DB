@@ -26,12 +26,14 @@ export function purchaseInfo(product: {
   const vendor = product.vendor?.status === 'active' ? product.vendor : null;
   const direct = purchaseSource(product.notes);
   const channel = purchaseSource(vendor?.notes);
+  const isLine = direct.isLine || (!direct.url && channel.isLine);
   const tier = product.priceTiers.find(t => t.id === variantKey && t.status === 'active');
   return {
     vendor: vendor?.name || '供應商待確認',
     url: direct.url,
-    contact: direct.url || direct.isLine ? null : channel.url,
-    isLine: direct.isLine || (!direct.url && channel.isLine),
+    contact: direct.url || (direct.isLine && !channel.isLine) ? null : channel.url,
+    isLine,
+    missingSource: !direct.url && !isLine,
     cost: tier?.cost && tier.cost > 0 ? tier.cost : null,
     spec: tier ? [tier.variantName, tier.shopifySku,
       tier.weightGrams ? tier.weightGrams + ' g' : tier.unitQty + tier.unit].filter(Boolean).join(' · ') : '規格待核對',
