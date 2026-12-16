@@ -16,9 +16,15 @@ export function buildMerchantTradeNo(prefix = 'RF'): string {
   return `${prefix}${ts}${rand}`.slice(0, 20);
 }
 
-function formatTradeDate(d = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+const tradeDateFormatter = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Taipei',
+  dateStyle: 'short',
+  timeStyle: 'medium',
+  hourCycle: 'h23',
+});
+
+function formatTradeDate(date = new Date()): string {
+  return tradeDateFormatter.format(date).replaceAll('-', '/');
 }
 
 export function buildEcpayAioCheckout(input: {
@@ -43,6 +49,10 @@ export function buildEcpayAioCheckout(input: {
   const resultUrl = lineShop
     ? new URL('/api/payments/ecpay/line-shop/return', cfg.returnUrl).href
     : cfg.returnUrl;
+  const clientBackUrl = new URL(input.clientBackUrl ?? resultUrl);
+  if (!lineShop && !input.clientBackUrl && input.customField1) {
+    clientBackUrl.searchParams.set('orderId', input.customField1);
+  }
   const fields: Record<string, string | number> = {
     MerchantID: cfg.merchantId,
     MerchantTradeNo: input.merchantTradeNo,
@@ -55,7 +65,7 @@ export function buildEcpayAioCheckout(input: {
     ReturnURL: lineShop ? callbackUrl : getPreviewEcpayRelayUrl() ?? callbackUrl,
     // OrderResultURL is posted in the customer's browser and must redirect to LIFF.
     OrderResultURL: resultUrl,
-    ClientBackURL: input.clientBackUrl ?? resultUrl,
+    ClientBackURL: clientBackUrl.href,
     ChoosePayment: lineShop ? 'Credit' : 'ALL',
     EncryptType: 1,
     CustomField1: input.customField1 ?? '',

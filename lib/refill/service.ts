@@ -1,3 +1,5 @@
+import { isEcpayCheckoutAllowed, isEcpayConfigured } from '@/lib/payments/ecpay/config';
+import { blockingRefillPayments, isUnresolvedRefillPayment, refillPaymentState, type RefillPaymentSnapshot } from '@/lib/refill/payment-state';
 import { merchantCommercialPeriodStatus } from '@/lib/merchants/commercial-module-input';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -111,9 +113,7 @@ export async function cancelUnpaidRefillOrder(input: {
       where: { id: input.orderId },
       include: {
         payments: {
-          where: { status: { in: ['pending', 'paid'] } },
-          select: { id: true },
-          take: 1,
+          select: { status: true, callbackPayload: true },
         },
       },
     });
@@ -132,7 +132,7 @@ export async function cancelUnpaidRefillOrder(input: {
     if (
       !canCustomerCancelRefillOrder({
         status: order.status,
-        blockingPaymentCount: order.payments.length,
+        blockingPaymentCount: blockingRefillPayments(order),
       })
     ) {
       throw new RefillError(
@@ -187,9 +187,7 @@ async function refreshUnpaidOrderQualification(
       where: { id: orderId },
       include: {
         payments: {
-          where: { status: { in: ['pending', 'paid'] } },
-          select: { id: true },
-          take: 1,
+          select: { status: true, callbackPayload: true },
         },
       },
     });
@@ -200,7 +198,7 @@ async function refreshUnpaidOrderQualification(
     if (
       !canRefreshRefillQualification({
         status: order.status,
-        blockingPaymentCount: order.payments.length,
+        blockingPaymentCount: blockingRefillPayments(order),
       })
     ) {
       return order;
@@ -501,28 +499,32 @@ export async function createRefillOrder(input: {
     input.idempotencyKey?.trim() ||
     `refill:${input.customerId}:${merchantId}:${flavour.id}:${Date.now()}`;
 
-  const existingByKey = await prisma.refillOrder.findUnique({
-    where: { idempotencyKey: idem },
-  });
-  if (existingByKey) {
-    return { order: existingByKey, reused: true as const };
-  }
-
-  const active = await prisma.refillOrder.findFirst({
-    where: {
-      customerId: input.customerId,
-      merchantId,
-      requestedFlavourId: flavour.id,
-      orderType: input.requestedOrderType,
-      status: { in: [...REFILL_ACTIVE_STATUSES] },
-    },
-  });
-  if (active) {
-    return { order: active, reused: true as const };
+  const identity = {
+    customerId: input.customerId,
+    merchantId,
+    requestedFlavourId: flavour.id,
+    orderType: input.requestedOrderType,
+  };
+  function reuse<T extends { customerId: string; merchantId: string; requestedFlavourId: string | null; orderType: string }>(order: T) {
+    if (order.customerId !== identity.customerId || order.merchantId !== identity.merchantId ||
+        order.requestedFlavourId !== identity.requestedFlavourId || order.orderType !== identity.orderType) {
+      throw new RefillError('這次選擇與原預購不符，請重新確認。', 'ORDER_REQUEST_MISMATCH', 409);
+    }
+    return { order, reused: true as const };
   }
 
   try {
-    const order = await prisma.$transaction(async (tx) => {
+    return await prisma.$transaction(async (tx) => {
+      // Two tabs may generate different keys for the same checkout. Serialize
+      // their active-order check before reserving a jar or creating a draft.
+      await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${input.customerId} FOR NO KEY UPDATE`;
+      const existing = await tx.refillOrder.findUnique({ where: { idempotencyKey: idem } });
+      if (existing) return reuse(existing);
+      const active = await tx.refillOrder.findFirst({
+        where: { ...identity, status: { in: [...REFILL_ACTIVE_STATUSES] } },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (active) return reuse(active);
       const storeAccess = await requireRefillPreorderStore(merchantId, tx);
       const stock = await tx.merchantRefillStock.findFirst({
         where: {
@@ -601,18 +603,17 @@ export async function createRefillOrder(input: {
           clientAmountIgnored: input.clientAmount ?? null,
         },
       });
-      return created;
+      return { order: created, reused: false as const };
     });
-    return { order, reused: false as const };
   } catch (e) {
-    // unique idempotency race
+    if (!(e instanceof Prisma.PrismaClientKnownRequestError) || e.code !== 'P2002') throw e;
     const again = await prisma.refillOrder.findUnique({ where: { idempotencyKey: idem } });
-    if (again) return { order: again, reused: true as const };
+    if (again) return reuse(again);
     throw e;
   }
 }
 
-export async function getRefillOrderForCustomer(orderId: string, customerId: string) {
+async function loadCustomerOrder(orderId: string, customerId: string) {
   const order = await prisma.refillOrder.findUnique({
     where: { id: orderId },
     include: {
@@ -623,14 +624,53 @@ export async function getRefillOrderForCustomer(orderId: string, customerId: str
       requestedFlavour: { select: { id: true, name: true, weightGrams: true } },
       payments: {
         orderBy: { createdAt: 'desc' },
-        take: 5,
+        select: {
+          id: true, purpose: true, amount: true, status: true, provider: true,
+          merchantTradeNo: true, createdAt: true, updatedAt: true, callbackPayload: true,
+        },
       },
     },
   });
   if (!order || order.customerId !== customerId) {
     throw new RefillError('找不到這筆換罐訂單。', 'ORDER_NOT_FOUND', 404);
   }
-  return serializeOrder(order);
+  return order;
+}
+
+const REFILL_QUERY_INTERVAL_MS = 10 * 60_000;
+
+export async function getRefillOrderForCustomer(orderId: string, customerId: string) {
+  const order = await loadCustomerOrder(orderId, customerId);
+  const state = refillPaymentState(order);
+  if (!state.paymentPending || !isEcpayCheckoutAllowed() || !isEcpayConfigured()) {
+    return serializeOrder(order);
+  }
+
+  // Local UI refreshes are cheap. Only the server may request a reconciliation
+  // and a second tab must not issue another query during the provider cooldown.
+  const now = new Date();
+  const due = now.getTime() - REFILL_QUERY_INTERVAL_MS;
+  const attempt = order.payments.find(p =>
+    p.provider === 'ecpay' && isUnresolvedRefillPayment(p)
+    && p.createdAt.getTime() <= due && p.updatedAt.getTime() <= due);
+  if (!attempt) return serializeOrder(order);
+  const claimed = await prisma.paymentOrder.updateMany({
+    where: {
+      id: attempt.id, refillOrderId: order.id, merchantTradeNo: attempt.merchantTradeNo,
+      amount: attempt.amount, status: attempt.status, updatedAt: attempt.updatedAt,
+      refillOrder: { customerId, status: order.status },
+    },
+    data: { updatedAt: now },
+  });
+  if (claimed.count === 1) {
+    const { reconcileRefillTrade } = await import('@/lib/refill/callback');
+    await reconcileRefillTrade({
+      merchantTradeNo: attempt.merchantTradeNo, amount: attempt.amount, orderId: order.id,
+    });
+  }
+  // Both the signed query and an independent server callback may have settled
+  // this order while the customer was waiting. Never infer payment from a URL.
+  return serializeOrder(await loadCustomerOrder(orderId, customerId));
 }
 
 export function serializeOrder(order: {
@@ -656,11 +696,21 @@ export function serializeOrder(order: {
     serviceName: string;
   } | null;
   requestedFlavour?: { id: string; name: string; weightGrams: number } | null;
-  payments?: { id: string; purpose: string; amount: number; status: string; merchantTradeNo: string }[];
+  payments?: RefillPaymentSnapshot[];
 }) {
+  const payments = order.payments ?? [];
+  const { canPay, paymentPending, extraDueAmount } = refillPaymentState(order);
+  const canCancel = canCustomerCancelRefillOrder({
+    status: order.status,
+    blockingPaymentCount: blockingRefillPayments(order),
+  });
   return {
     id: order.id,
-    status: order.status,
+    status: paymentPending && order.status !== 'awaiting_extra_payment' ? 'payment_pending' : order.status,
+    paymentPending,
+    canPay,
+    canCancel,
+    extraDueAmount,
     orderType: order.orderType,
     deliveryMode: order.deliveryMode,
     baseAmount: order.baseAmount,
@@ -680,6 +730,10 @@ export function serializeOrder(order: {
     missingContainerNote: order.missingContainerNote,
     paidAt: order.paidAt?.toISOString() ?? null,
     completedAt: order.completedAt?.toISOString() ?? null,
-    payments: order.payments ?? [],
+    payments: payments.slice(0, 5).map(payment => ({
+      purpose: payment.purpose,
+      amount: payment.amount,
+      status: isUnresolvedRefillPayment(payment) ? 'pending' : payment.status,
+    })),
   };
 }

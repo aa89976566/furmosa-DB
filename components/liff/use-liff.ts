@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isLineIdTokenUsable } from '@/lib/line/id-token-client';
 
 // Start fetching the LIFF SDK as soon as this client module is evaluated.
@@ -10,7 +10,10 @@ const liffModulePromise = import('@line/liff');
 
 export type LiffState = 'loading' | 'slow' | 'ready' | 'error';
 
-export function useLiff(liffId: string, reconnectPath?: string) {
+const reconnectKey = 'furmosa:liff-reconnect-path';
+
+export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrder = false) {
+  const restoredOrder = useRef<string | null>(null);
   const [state, setState] = useState<LiffState>('loading');
   const [idToken, setIdToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -23,26 +26,35 @@ export function useLiff(liffId: string, reconnectPath?: string) {
 
     (async () => {
       try {
-        const reconnectUrl = new URL(
-          reconnectPath ?? window.location.pathname + window.location.search,
-          window.location.origin,
-        ).toString();
-        const reconnectKey = 'furmosa:liff-reconnect-path';
-        const expectedPath = new URL(reconnectUrl).pathname + new URL(reconnectUrl).search;
-
-        // `withLoginOnExternalBrowser` may redirect from inside `liff.init()`.
-        // Persist the intended sub-view before initialization so a shared LIFF
-        // endpoint can return to member centre / merchant binding instead of
-        // falling back to the default refill screen after OAuth.
         const currentUrl = new URL(window.location.href);
-        if (!currentUrl.searchParams.has('code') && expectedPath.startsWith('/liff/')) {
+        const oauth = currentUrl.searchParams.has('code');
+        // LIFF can rewrite location during init. Capture a lost order first,
+        // and never let a prior tab session override an explicit order URL.
+        restoredOrder.current = null;
+        if (restoreRefillOrder && oauth && reconnectPath === '/liff/refill') {
+          const saved = window.sessionStorage.getItem(reconnectKey);
+          if (saved && /^\/liff\/refill\?orderId=[a-zA-Z0-9_-]{1,128}(?:&(?:paid=1|returnType=result))?$/.test(saved)) {
+            restoredOrder.current = saved;
+          }
+        }
+        const target = new URL(
+          restoredOrder.current ?? reconnectPath ?? window.location.pathname + window.location.search,
+          window.location.origin,
+        );
+        const reconnectUrl = target.toString();
+        const expectedPath = target.pathname + target.search;
+        const isOrderReturn = restoreRefillOrder &&
+          (target.searchParams.has('orderId') || target.searchParams.has('returnType'));
+
+        // Persist before init, which may redirect during external browser login.
+        if (expectedPath.startsWith('/liff/') && (!oauth || isOrderReturn)) {
           window.sessionStorage.setItem(reconnectKey, expectedPath);
         }
 
         const liff = (await liffModulePromise).default;
         await liff.init({ liffId, withLoginOnExternalBrowser: true });
         if (cancelled) return;
-        const savedPath = window.sessionStorage.getItem(reconnectKey);
+        const savedPath = isOrderReturn ? expectedPath : window.sessionStorage.getItem(reconnectKey);
 
         if (!liff.isLoggedIn()) {
           // LINE can omit query parameters from the OAuth return URL. Keep the
@@ -52,7 +64,8 @@ export function useLiff(liffId: string, reconnectPath?: string) {
           return;
         }
 
-        if (savedPath?.startsWith('/liff/') && savedPath !== window.location.pathname + window.location.search) {
+        if (savedPath?.startsWith('/liff/') &&
+            (restoredOrder.current || savedPath !== window.location.pathname + window.location.search)) {
           window.sessionStorage.removeItem(reconnectKey);
           window.location.replace(new URL(savedPath, window.location.origin).toString());
           return;
@@ -79,10 +92,7 @@ export function useLiff(liffId: string, reconnectPath?: string) {
           // LINE OAuth codes are single-use. A refresh/back navigation can
           // replay the old code, so discard every OAuth query parameter and
           // restart from the canonical LIFF route.
-          const reconnectUrl = new URL(
-            reconnectPath ?? window.location.pathname,
-            window.location.origin,
-          );
+          const reconnectUrl = new URL(restoredOrder.current ?? reconnectPath ?? window.location.pathname, window.location.origin);
           window.location.replace(reconnectUrl.toString());
           return;
         }
@@ -97,13 +107,10 @@ export function useLiff(liffId: string, reconnectPath?: string) {
       cancelled = true;
       window.clearTimeout(slowTimer);
     };
-  }, [liffId, reconnectPath]);
+  }, [liffId, reconnectPath, restoreRefillOrder]);
 
   const retry = () => {
-    const reconnectUrl = new URL(
-      reconnectPath ?? window.location.pathname,
-      window.location.origin,
-    );
+    const reconnectUrl = new URL(restoredOrder.current ?? reconnectPath ?? window.location.pathname, window.location.origin);
     window.location.replace(reconnectUrl.toString());
   };
 

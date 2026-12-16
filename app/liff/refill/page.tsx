@@ -9,7 +9,9 @@ export default async function LiffRefillPage(
   props: {
     searchParams?: Promise<{
       storeId?: string;
-      orderId?: string;
+      orderId?: string | string[];
+      returnType?: string;
+      'liff.state'?: string;
       paid?: string;
       view?: string;
       mode?: string;
@@ -37,12 +39,29 @@ export default async function LiffRefillPage(
     );
   }
 
+  // The primary LIFF redirect may still have the original query in liff.state.
+  // Read only the order reference and entry type, never a destination URL.
+  const state = searchParams?.['liff.state'];
+  const nested = new URLSearchParams(typeof state === 'string' ? state.slice(state.indexOf('?') + 1) : '');
+  const nestedIds = nested.getAll('orderId');
+  const rawId = searchParams?.orderId ?? (nestedIds.length > 1 ? nestedIds : nestedIds[0]);
+  const orderId = typeof rawId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(rawId) ? rawId : null;
+  const returnType = searchParams?.returnType ?? nested.get('returnType');
+  const legacyReturn = searchParams?.paid === '1' || nested.get('paid') === '1';
+  const missingOrder = !orderId && (rawId !== undefined || !!returnType || legacyReturn);
+  const reconnect = new URLSearchParams();
+  if (orderId) reconnect.set('orderId', orderId);
+  if (returnType === 'result') reconnect.set('returnType', 'result');
+  else if (missingOrder) reconnect.set('returnType', 'back');
+  else if (legacyReturn) reconnect.set('paid', '1');
+  if (!orderId && !missingOrder && searchParams?.storeId) reconnect.set('storeId', searchParams.storeId);
+
   return (
     <LiffRefillClient
       liffId={liffId}
-      storeId={searchParams?.storeId ?? null}
-      orderId={searchParams?.orderId ?? null}
-      paidHint={searchParams?.paid === '1'}
+      orderId={orderId}
+      missingOrder={missingOrder}
+      reconnectPath={reconnect.size ? `/liff/refill?${reconnect}` : '/liff/refill'}
       paymentAvailable={isRefillPaymentAvailable()}
     />
   );

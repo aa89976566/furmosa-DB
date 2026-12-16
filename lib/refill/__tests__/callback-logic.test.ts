@@ -99,6 +99,9 @@ describe('ecpay callback duplicate payment guard', () => {
       .findUnique = async () => ({
         id: 'payment-loser',
         refillOrderId: 'refill-1',
+        provider: 'ecpay',
+        merchantTradeNo: 'RF-DUPLICATE-1',
+        providerTradeNo: null,
         purpose: 'refill',
         amount: 129,
         status: 'pending',
@@ -107,6 +110,8 @@ describe('ecpay callback duplicate payment guard', () => {
           merchantId: 'merchant-1',
           status: 'payment_pending',
           baseAmount: 129,
+          totalAmount: 129,
+          extraAmount: 0,
           customer: { id: 'customer-1', lineUserId: null, name: '測試會員' },
           merchant: { name: '測試店家' },
           appointment: null,
@@ -117,7 +122,9 @@ describe('ecpay callback duplicate payment guard', () => {
       $transaction: (fn: (tx: unknown) => Promise<unknown>) => Promise<unknown>;
     }).$transaction = async (fn) =>
       fn({
+        $queryRaw: async () => [],
         paymentOrder: {
+          findUnique: prisma.paymentOrder.findUnique,
           findFirst: async () => ({ id: 'payment-winner' }),
           updateMany: async ({ data }: { data: { status: string } }) => {
             statusUpdates.push(data.status);
@@ -139,6 +146,9 @@ describe('ecpay callback duplicate payment guard', () => {
       });
 
     const callback = {
+      MerchantID: 'duplicate-test-merchant',
+      CustomField1: 'refill-1',
+      SimulatePaid: '0',
       MerchantTradeNo: 'RF-DUPLICATE-1',
       TradeNo: 'ECPAY-DUPLICATE-1',
       RtnCode: '1',
@@ -175,6 +185,9 @@ describe('ecpay callback duplicate payment guard', () => {
       .findUnique = async () => ({
         id: 'payment-paid',
         refillOrderId: 'refill-paid',
+        provider: 'ecpay',
+        merchantTradeNo: 'RF-PAID-1',
+        providerTradeNo: null,
         purpose: 'refill',
         amount: 129,
         status: 'pending',
@@ -183,6 +196,8 @@ describe('ecpay callback duplicate payment guard', () => {
           merchantId: 'merchant-paid',
           status: 'payment_pending',
           baseAmount: 129,
+          totalAmount: 129,
+          extraAmount: 0,
           customer: { id: 'customer-paid', lineUserId: 'line-paid', name: '測試會員' },
           merchant: { name: '測試店家' },
           appointment: null,
@@ -193,7 +208,9 @@ describe('ecpay callback duplicate payment guard', () => {
       $transaction: (fn: (tx: unknown) => Promise<unknown>) => Promise<unknown>;
     }).$transaction = async (fn) =>
       fn({
+        $queryRaw: async () => [],
         paymentOrder: {
+          findUnique: prisma.paymentOrder.findUnique,
           findFirst: async () => null,
           updateMany: async () => {
             transactionSteps.push('payment');
@@ -255,6 +272,9 @@ describe('ecpay callback duplicate payment guard', () => {
     ).updateMany = async () => ({ count: 0 });
 
     const callback = {
+      MerchantID: 'paid-test-merchant',
+      CustomField1: 'refill-paid',
+      SimulatePaid: '0',
       MerchantTradeNo: 'RF-PAID-1',
       TradeNo: 'ECPAY-PAID-1',
       RtnCode: '1',

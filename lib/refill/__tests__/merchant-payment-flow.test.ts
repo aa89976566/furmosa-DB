@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict';
+import Module, { createRequire } from 'node:module';
+import { after, beforeEach, test, type TestContext } from 'node:test';
+import { generateCheckMacValue } from '@/lib/payments/ecpay/check-mac';
+import { classifyPaymentOrder, groupRefillReconciliations, type PaidPaymentSource } from '@/lib/pos/store-ledger';
+
+// Only synthetic orders, signatures and in-memory delegates. No real connection or LINE delivery.
+const load = createRequire(import.meta.url);
+const db = {};
+const path = load.resolve('@/lib/prisma');
+const fake = new Module(path);
+fake.exports = { prisma: db };
+fake.loaded = true;
+load.cache[path] = fake;
+const { markMissingContainer, completeRefillDelivery, listMerchantRefillOrders } =
+  load('@/lib/refill/merchant') as typeof import('@/lib/refill/merchant');
+const { initiateRefillPayment } = load('@/lib/refill/payment') as typeof import('@/lib/refill/payment');
+const { handleEcpayCallback } = load('@/lib/refill/callback') as typeof import('@/lib/refill/callback');
+const { getRefillOrderForCustomer } = load('@/lib/refill/service') as typeof import('@/lib/refill/service');
+const { loadCustomerDetail } = load('@/lib/customers/load-customer-detail') as typeof import('@/lib/customers/load-customer-detail');
+const { redeemJarCode } = load('@/lib/jar-exchange/redeem-code') as typeof import('@/lib/jar-exchange/redeem-code');
+const { recordJarExchangeSaleOnRedeem } = load('@/lib/jar-exchange/revenue') as typeof import('@/lib/jar-exchange/revenue');
+
+const env = process.env;
+const synthetic = {
+  NODE_ENV: 'test' as const, APP_ENV: 'production', EXTERNAL_EFFECTS_MODE: 'enabled', FINANCIAL_LEDGER_DUAL_WRITE: '1',
+  ECPAY_MERCHANT_ID: 'offline-store', ECPAY_HASH_KEY: 'offline-key', ECPAY_HASH_IV: 'offline-iv',
+  ECPAY_PAYMENT_URL: 'https://checkout.example.test/', NEXT_PUBLIC_APP_URL: 'https://app.example.test',
+};
+beforeEach((t) => {
+  const context = t as TestContext;
+  process.env = { ...synthetic };
+  const fetch = context.mock.method(globalThis, 'fetch', async () => { throw new Error('No external requests'); });
+  context.after(() => assert.equal(fetch.mock.callCount(), 0));
+});
+after(() => { process.env = env; });
+
+type Row = Record<string, unknown>;
+type Query = { where: Row };
+type Write = Query & { data: Row };
+type Payment = Pick<PaidPaymentSource, 'id' | 'provider' | 'purpose' | 'status' | 'amount' | 'createdAt' | 'paidAt' | 'refillOrderId'>
+  & { merchantTradeNo: string };
+
+function matches(row: Row, where: Row): boolean {
+  return Object.entries(where).every(([key, value]) => {
+    if (key === 'OR' && Array.isArray(value)) return value.some((sub) => matches(row, sub));
+    if (value && typeof value === 'object' && !(value instanceof Date)) {
+      if (Array.isArray(row[key])) {
+        if ('some' in value && !row[key].some((item) => matches(item, value.some as Row))) return false;
+        if ('none' in value && row[key].some((item) => matches(item, value.none as Row))) return false;
+        return 'some' in value || 'none' in value;
+      }
+      if ('in' in value && Array.isArray(value.in)) return value.in.includes(row[key]);
+      if ('not' in value) return row[key] !== value.not;
+      if ('gte' in value) return Number(row[key]) >= Number(value.gte);
+      throw new Error('Unsupported predicate: ' + key);
+    }
+    return row[key] === value;
+  });
+}
+
+function updateMany(rows: Row[], { where, data }: Write) {
+  const found = rows.filter((row) => matches(row, where));
+  for (const row of found) {
+    for (const [key, value] of Object.entries(data)) {
+      row[key] = value && typeof value === 'object' && 'decrement' in value
+        ? Number(row[key]) - Number(value.decrement) : value;
+    }
+  }
+  return { count: found.length };
+}
+
+const input = { orderId: 'refill-1', merchantId: 'store-1', actorId: 'staff-1', choice: 'topup' } as const;
+
+function fixture(type: 'first' | 'exchange' = 'exchange') {
+  const customer = { id: 'member-1', name: '測試會員', services: [], storeId: 'store-1' };
+  const merchant = { id: input.merchantId, merchantId: 'MER-1', name: '測試門市', status: 'active' };
+  const amount = type === 'first' ? 129 : 99;
+  const payments: Payment[] = [{
+    id: 'base', provider: 'ecpay', purpose: 'refill', status: 'paid', amount,
+    createdAt: new Date(), paidAt: new Date(), refillOrderId: input.orderId, merchantTradeNo: 'RFBASE',
+  }];
+  const order = {
+    id: input.orderId, merchantId: merchant.id, customerId: customer.id, merchant, customer,
+    orderType: type, deliveryMode: type, baseAmount: amount, totalAmount: amount, extraAmount: 0,
+    status: 'paid_waiting_return', createdAt: new Date(), paidAt: new Date() as Date | null,
+    oldContainerSerial: type === 'first' ? null : '11111111', newContainerSerial: null,
+    appointment: null, requestedFlavour: { id: 'flavour-1', name: '菜菜雞', weightGrams: 25 }, payments,
+  };
+  const audit: string[] = [];
+  const events: Row[] = [];
+  const points: Row[] = [];
+  const stockTxns: Row[] = [];
+  const productTxns: Row[] = [];
+  const jobs = new Set<string>();
+  const sales: Row[] = [];
+  const jar = { id: 'jar-1', code: '22222222', status: 'unused', redeemedByCustomerId: null, pointValue: 1 };
+  const oldJar = { id: 'old', code: '11111111', status: 'used', redeemedByCustomerId: customer.id, lockedByRefillOrderId: order.id };
+  const stock = { id: 'stock-1', flavourId: 'flavour-1', isAvailable: true, quantity: 3,
+    flavour: { ...order.requestedFlavour, isActive: true } };
+  const product = { id: 'stock-2', merchantId: merchant.id, productId: 'product-1', quantity: 3 };
+  const record = (rows: Row[]) => async ({ data }: Write) => {
+    const row = { ...data, id: String(rows.length + 1) };
+    rows.push(row);
+    return row;
+  };
+  const beforeWrite = { run: () => {} };
+  const updateOrder = (args: Write) => {
+    beforeWrite.run();
+    return updateMany([order], args);
+  };
+
+  Object.assign(db, {
+    $transaction: async (run: (tx: typeof db) => unknown) => run(db),
+    $queryRaw: async (query: { strings?: readonly string[] } | TemplateStringsArray, ...values: unknown[]) => {
+      const sql = ('strings' in query ? query.strings : query as TemplateStringsArray)?.join('?') ?? '';
+      if (sql.includes('refill_flavours')) return [{ product_id: product.productId }];
+      if (sql.includes('merchant_refill_stocks')) return [{ id: stock.id }];
+      if (sql.includes('jar_codes')) return [{ id: jar.id }];
+      if (sql.includes('pg_advisory_xact_lock')) return [{ ok: 1 }];
+      if (sql.includes('refill_orders')) return sql.includes('"merchant_id"') && values[1] !== merchant.id ? [] : [{ id: order.id }];
+      throw new Error('Unsupported transaction query');
+    },
+    customer: { findUnique: async ({ where }: Query) => matches(customer, where) ? customer : null },
+    customerService: {
+      findUnique: async ({ where }: { where: { customerId_serviceType: { serviceType: string } } }) =>
+        where.customerId_serviceType.serviceType === 'jar_exchange' ? { serviceStatus: 'active' } : null,
+    },
+    merchant: { findUnique: async ({ where }: Query) => matches(merchant, where) ? merchant : null, findMany: async () => [merchant] },
+    store: { findUnique: async () => ({ id: 's1', slug: 'mer_1', name: merchant.name }) },
+    appointment: { findMany: async () => [] },
+    groomingCoupon: { findMany: async () => [], count: async () => 0 },
+    order: { count: async () => sales.length, findFirst: async () => null, create: record(sales) },
+    product: { findFirst: async () => ({ id: product.productId, price: 129, name: '菜菜雞', sku: 'TEST' }) },
+    memberPointsLedger: {
+      findMany: async () => points, findFirst: async () => points.at(-1) ?? null,
+      aggregate: async () => ({ _sum: { pointsChange: null } }), create: record(points),
+    },
+    jarCode: {
+      findFirst: async ({ where }: Query) => matches(oldJar, where) ? oldJar : null,
+      findUnique: async ({ where }: Query) => matches(jar, where) ? { ...jar } : null,
+      updateMany: async (args: Write) => updateMany([jar], args),
+      findMany: async ({ where }: Query) => [jar].filter(row => matches(row, where)), count: async () => 0,
+    },
+    merchantRefillStock: { findUnique: async () => ({ ...stock }), updateMany: async (args: Write) => updateMany([stock], args) },
+    merchantStock: {
+      findMany: async ({ where }: Query) => matches(product, where) ? [{ ...product }] : [],
+      updateMany: async (args: Write) => updateMany([product], args),
+    },
+    refillStockTxn: { create: record(stockTxns) },
+    merchantStockTxn: { create: record(productTxns) },
+    automationJob: {
+      upsert: async ({ create }: { create: { jobKey: string } }) => {
+        jobs.add(create.jobKey);
+        return { id: create.jobKey };
+      },
+      updateMany: async () => ({ count: 0 }), // Keep jobs queued, never call LINE.
+    },
+    financialEvent: { findUnique: async ({ where }: Query) => events.find(row => matches(row, where)), create: record(events) },
+    refillOrder: {
+      findUnique: async ({ where }: Query) => matches(order, where) ? { ...order } : null,
+      findFirst: async ({ where }: Query) => matches(order, where) ? { id: order.id } : null,
+      findMany: async ({ where }: Query) => matches(order, where) ? [{ ...order }] : [],
+      updateMany: async (args: Write) => updateOrder(args),
+      update: async (args: Write) => {
+        assert.equal(updateOrder(args).count, 1);
+        return { ...order };
+      },
+    },
+    paymentOrder: {
+      create: async ({ data }: { data: Payment }) => {
+        const payment = { ...data, id: 'p' + payments.length, createdAt: new Date(), paidAt: null };
+        payments.push(payment);
+        return { ...payment };
+      },
+      findFirst: async ({ where }: Query) => payments.find((p) => matches(p, where)) ?? null,
+      findMany: async ({ where }: Query) => payments.filter((p) => matches(p, where)),
+      findUnique: async ({ where }: Query) => {
+        const payment = payments.find((p) => matches(p, where));
+        return payment ? { ...payment, refillOrder: { ...order } } : null;
+      },
+      updateMany: async (args: Write) => updateMany(payments, args),
+    },
+    refillAuditLog: { create: async ({ data }: Write) => audit.push(String(data.action)) },
+  });
+  return { order, payments, audit, beforeWrite, events, jobs, points, stock, product, stockTxns, productTxns, jar, sales };
+}
+
+test('POS 只標記原續罐單待補款，不代替會員建立交易，重送也不會重複稽核', async () => {
+  const { order, payments, audit } = fixture();
+  const result = await markMissingContainer(input);
+  assert.deepEqual(result, { ok: true, choice: 'topup', status: 'awaiting_extra_payment' });
+  assert.equal(order.status, 'awaiting_extra_payment');
+  assert.equal(order.totalAmount, 99);
+  assert.equal(order.extraAmount, 0);
+  await assert.rejects(markMissingContainer(input), { code: 'INVALID_STATUS' });
+  assert.deepEqual(payments.map(p => p.purpose), ['refill']);
+  assert.deepEqual(audit, ['missing_container_topup']);
+});
+
+test('已完成、他店、首罐、已補款、金額不符及未付款的訂單均不可標記待補款', async () => {
+  for (const change of [
+    { status: 'completed' }, { merchantId: 'elsewhere' }, { orderType: 'first' },
+    { deliveryMode: 'first' }, { totalAmount: 129 }, { baseAmount: 129 }, { extraAmount: 30 }, { paidAt: null },
+  ]) {
+    const { order, audit, payments } = fixture();
+    Object.assign(order, change);
+    const previous = { ...order };
+    await assert.rejects(markMissingContainer(input), { name: 'RefillError' });
+    assert.deepEqual(order, previous);
+    assert.deepEqual(audit, []);
+    assert.deepEqual(payments.map(p => p.purpose), ['refill']);
+  }
+});
+
+test('店員送出前另一台裝置已交付，原訂單維持完成且不留錯誤的補款紀錄', async () => {
+  const { order, beforeWrite, audit } = fixture();
+  beforeWrite.run = () => { order.status = 'completed'; };
+  await assert.rejects(markMissingContainer(input), { code: 'INVALID_STATUS' });
+  assert.equal(order.status, 'completed');
+  assert.deepEqual(audit, []);
+});
+
+test('保留下次領取維持付款狀態與原金額', async () => {
+  const { order, payments, audit } = fixture();
+  await markMissingContainer({ ...input, choice: 'keep' });
+  assert.equal(order.status, 'paid_waiting_return');
+  assert.equal(order.totalAmount, 99);
+  assert.deepEqual(audit, ['missing_container_keep']);
+  assert.deepEqual(payments.map(p => p.purpose), ['refill']);
+});
+
+test('只有時間戳記而缺少已付 99 元的原付款紀錄時不開放補款', async () => {
+  for (const change of [{ status: 'failed' }, { amount: 129 }, { purpose: 'extra_topup' }]) {
+    const { order, payments, audit } = fixture();
+    Object.assign(payments[0], change);
+    await assert.rejects(markMissingContainer(input), { name: 'RefillError' });
+    assert.equal(order.status, 'paid_waiting_return');
+    assert.deepEqual(audit, []);
+  }
+});
+
+test('已有處理中或已付的補款，不得再次標記待補款', async () => {
+  for (const status of ['paid', 'pending']) {
+    const { order, payments, audit } = fixture();
+    payments.push({ ...payments[0], id: 'existing', merchantTradeNo: 'XTEXISTING', purpose: 'extra_topup', amount: 30, status });
+    await assert.rejects(markMissingContainer(input), { code: 'INVALID_STATUS' });
+    assert.equal(order.status, 'paid_waiting_return');
+    assert.deepEqual(audit, []);
+  }
+});
+
+async function payAndReplay(customerId: string, purpose: Payment['purpose'], amount: number) {
+  const checkout = await initiateRefillPayment({ orderId: input.orderId, customerId, purpose });
+  assert.equal(checkout.amount, amount);
+  assert.equal(checkout.checkout.fields.TotalAmount, String(amount));
+  const fields = {
+    MerchantID: synthetic.ECPAY_MERCHANT_ID, MerchantTradeNo: checkout.merchantTradeNo,
+    TradeNo: 'gateway-' + checkout.paymentOrderId, CustomField1: input.orderId, TradeAmt: String(amount),
+    RtnCode: '1', SimulatePaid: '0', PaymentType: 'Credit_CreditCard',
+  };
+  const signed = { ...fields, CheckMacValue: generateCheckMacValue(fields, synthetic.ECPAY_HASH_KEY, synthetic.ECPAY_HASH_IV) };
+  assert.equal((await handleEcpayCallback(signed)).updated, true);
+  assert.equal((await handleEcpayCallback(signed)).updated, false);
+}
+
+for (const [type, topup, amount] of [['first', false, 129], ['exchange', false, 99], ['exchange', true, 99]] as const) {
+  test(`離線重送：${type} ${amount}${topup ? ' + 30' : ''}，會員、HQ、POS 同單，交付與序號登錄只生效一次`, async () => {
+    const { order, payments, audit, events, jobs, stock, product, stockTxns, productTxns, jar, points, sales } = fixture(type);
+    order.status = 'draft';
+    order.paidAt = null;
+    payments.length = 0;
+    const delivery = {
+      ...input, quantity: 1, flavourId: 'flavour-1', newSerialRaw: jar.code,
+      emptyJarConfirmed: type === 'exchange' && !topup,
+    };
+    await payAndReplay(order.customerId, 'refill', amount);
+    if (topup) {
+      await markMissingContainer(input);
+      const due = await getRefillOrderForCustomer(order.id, order.customerId);
+      assert.equal(due.extraDueAmount, 30);
+      assert.equal(due.canPay, true);
+      assert.equal(due.totalAmount, 99);
+      assert.equal(payments.length, 1);
+      await assert.rejects(completeRefillDelivery(delivery), { code: 'INVALID_STATUS' });
+      await assert.rejects(initiateRefillPayment({
+        orderId: order.id, customerId: 'wrong-member', purpose: 'extra_topup',
+      }), { code: 'ORDER_NOT_FOUND' });
+      await payAndReplay(order.customerId, 'extra_topup', 30);
+    }
+    const member = await getRefillOrderForCustomer(order.id, order.customerId);
+    const hq = (await loadCustomerDetail(order.customerId))?.openRefillOrders;
+    const pos = await listMerchantRefillOrders(order.merchantId, 'paid_open');
+    assert.equal(hq?.length, 1);
+    assert.equal(pos.length, 1);
+    assert.equal(pos[0].paid, true);
+    for (const row of [member, hq![0], pos[0]]) {
+      assert.equal(row.id, 'refill-1');
+      assert.equal(row.status, 'paid_waiting_return');
+      assert.equal(row.deliveryMode, topup ? 'first' : type);
+      assert.equal(row.totalAmount, topup ? 129 : amount);
+      assert.equal(row.extraAmount, topup ? 30 : 0);
+    }
+    assert.equal(member.canPay, false);
+    assert.equal(member.extraDueAmount, 0);
+    assert.equal(pos[0].productLabel, '菜菜雞');
+    assert.equal(hq![0].requestedFlavour?.name, member.requestedFlavour?.name);
+    assert.deepEqual(await listMerchantRefillOrders('wrong-store'), []);
+    assert.deepEqual([stock.quantity, product.quantity, points.length], [3, 3, 0]);
+    assert.deepEqual(events.map(row => row.amountTwd), topup ? [99, 30] : [amount]);
+    assert.equal(audit.filter(action => action === 'ecpay_payment_paid').length, topup ? 2 : 1);
+
+    if (type === 'exchange' && !topup) {
+      await assert.rejects(completeRefillDelivery({ ...delivery, emptyJarConfirmed: false }), { code: 'NEED_EMPTY_JAR' });
+    }
+    await assert.rejects(completeRefillDelivery({ ...delivery, merchantId: 'other-store' }), { code: 'STORE_NOT_READY' });
+    assert.equal((await completeRefillDelivery(delivery)).repeated, false);
+    assert.equal((await completeRefillDelivery(delivery)).repeated, true);
+    assert.deepEqual(await listMerchantRefillOrders(order.merchantId, 'paid_open'), []);
+    assert.deepEqual([stock.quantity, product.quantity, points.length], [2, 2, 0]);
+    assert.deepEqual(stockTxns.map(row => row.changeQty), [-1]);
+    assert.deepEqual(productTxns.map(row => [row.quantity, row.companyRevenue, row.settlementQuantity]), [[-1, 0, 0]]);
+    assert.equal(audit.filter(action => action === 'refill_delivered').length, 1);
+    assert.deepEqual([...jobs], ['line:refill-paid:refill-1', 'line:refill-completed:refill-1']);
+    assert.equal(jar.status, 'issued');
+    assert.equal(jar.redeemedByCustomerId, order.customerId);
+    assert.equal((await redeemJarCode(order.customerId, jar.code)).ok, true);
+    assert.equal((await redeemJarCode(order.customerId, jar.code)).ok, false);
+    assert.deepEqual(points.map(p => [p.sourceRefId, p.pointsChange, p.balanceAfter]), [['jar-1', 1, 1]]);
+    // The deferred revenue writer may be retried independently of LINE.
+    assert.equal(await recordJarExchangeSaleOnRedeem(order.customerId, jar.id, jar.code), null);
+    assert.equal(sales.length, 0);
+
+    const reconciled = groupRefillReconciliations(payments.map(payment => classifyPaymentOrder({
+      ...payment, refillDisplay: order.id, refillOrderType: type, storeId: order.merchantId,
+      customerId: order.customerId, customerName: order.customer.name, jarSerial: jar.code,
+    })!));
+    assert.deepEqual(payments.map(p => p.status), topup ? ['paid', 'paid'] : ['paid']);
+    assert.deepEqual(reconciled.map(row => [row.refillOrderId, row.refillFee, row.surcharge, row.storeCollected]),
+      [['refill-1', amount, topup ? 30 : null, 0]]);
+  });
+}
+
+test('未開啟財務流水時，原付款仍可對帳，不列入店家代收', async () => {
+  delete process.env.FINANCIAL_LEDGER_DUAL_WRITE;
+  const { order, payments, events } = fixture('first');
+  order.status = 'draft';
+  order.paidAt = null;
+  payments.length = 0;
+  await payAndReplay(order.customerId, 'refill', 129);
+  assert.deepEqual(events, []);
+  assert.deepEqual(payments.map(p => [p.status, p.amount]), [['paid', 129]]);
+  const entry = classifyPaymentOrder({
+    ...payments[0], refillDisplay: order.id, refillOrderType: 'first', storeId: order.merchantId,
+    customerId: order.customerId, customerName: order.customer.name, jarSerial: null,
+  });
+  assert.equal(entry?.fundDirection, 'NO_SETTLEMENT');
+  assert.equal(entry?.paymentCollector, 'FURMOSA');
+});

@@ -7,7 +7,10 @@ import { LiffStatus } from '@/components/liff/liff-status';
 import { Button } from '@/components/ui/button';
 import { REFILL_COPY } from '@/lib/refill/copy';
 
-type Props = { liffId: string; storeId: string | null; orderId: string | null; paidHint: boolean; paymentAvailable: boolean };
+type Props = {
+  liffId: string; reconnectPath: string; orderId: string | null;
+  missingOrder: boolean; paymentAvailable: boolean;
+};
 type Flavour = { id: string; available: boolean; code: string; name: string; imageUrl: string | null; size: string; description: string; fulfillmentNote: string };
 type Eligibility = {
   registered: boolean; customerName: string; petName: string | null; hasIssuedJar: boolean;
@@ -16,13 +19,25 @@ type Eligibility = {
   flavours: Flavour[]; openOrders: { id: string; status: string; totalAmount: number }[];
 };
 type OrderView = {
-  id: string; status: string; orderType: string; totalAmount: number; petName: string | null;
+  id: string; status: string; orderType: string; deliveryMode: string; totalAmount: number; petName: string | null;
+  canPay: boolean; canCancel: boolean; paymentPending: boolean; extraDueAmount: number;
   merchantName: string; requestedFlavour: { id: string; name: string; weightGrams: number } | null;
 };
-type Step = 'load' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'success' | 'confirming' | 'view' | 'error';
+type Step = 'load' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'confirming' | 'view' | 'closed' | 'error';
+type Lookup = { id: string; attempt: number; notice?: string };
 
-const resumableStatuses = ['draft', 'payment_pending', 'payment_failed'];
-const paidStatuses = ['paid_waiting_return', 'old_container_verified', 'completed'];
+// Only query our authenticated order detail endpoint. A browser return never
+// starts checkout or decides whether money was received.
+const refreshDelays = [3_000, 5_000, 10_000, 15_000, 30_000];
+
+function orderStep(order: OrderView): Step {
+  if (['cancelled', 'expired'].includes(order.status)) return 'closed';
+  if (order.status === 'awaiting_extra_payment') return order.extraDueAmount === 30 ? 'view' : 'error';
+  if (['paid_waiting_return', 'old_container_verified', 'completed'].includes(order.status)) return 'view';
+  if (order.paymentPending || order.status === 'payment_pending') return 'confirming';
+  if (['draft', 'payment_failed'].includes(order.status)) return 'resume';
+  return 'error';
+}
 
 function newCheckoutKey() {
   return `line-refill-${typeof crypto !== 'undefined' ? crypto.randomUUID() : Date.now()}`;
@@ -30,14 +45,16 @@ function newCheckoutKey() {
 
 export function LiffRefillClient(props: Props) {
   return (
-    <LiffShell liffId={props.liffId} title="換罐／買第一罐" reconnectPath="/liff/refill">
-      {({ idToken }) => <RefillFlow idToken={idToken} {...props} />}
+    <LiffShell liffId={props.liffId} title="換罐／買第一罐" reconnectPath={props.reconnectPath} restoreRefillOrder>
+      {({ idToken }) => <RefillFlow key={props.reconnectPath} idToken={idToken} {...props} />}
     </LiffShell>
   );
 }
 
-function RefillFlow({ idToken, orderId, paidHint, paymentAvailable }: Props & { idToken: string }) {
-  const [step, setStep] = useState<Step>(paidHint || orderId ? 'confirming' : 'load');
+function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props & { idToken: string }) {
+  const [step, setStep] = useState<Step>('load');
+  const [lookup, setLookup] = useState<Lookup | null>(orderId ? { id: orderId, attempt: 0 } : null);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [elig, setElig] = useState<Eligibility | null>(null);
   const [selectedOrderType, setSelectedOrderType] = useState<'first' | 'exchange' | null>(null);
@@ -66,41 +83,66 @@ function RefillFlow({ idToken, orderId, paidHint, paymentAvailable }: Props & { 
     return data as Eligibility;
   }, [idToken]);
 
-  const loadOrder = useCallback(async (id: string) => {
-    const res = await fetch(`/api/refill/orders/${id}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error ?? REFILL_COPY.genericError);
-    setOrder(data.order as OrderView);
-    return data.order as OrderView;
-  }, [idToken]);
+  useEffect(() => {
+    if (!lookup) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const { id, attempt } = lookup;
+    setChecking(true);
+    (async () => {
+      try {
+        const res = await fetch(`/api/refill/orders/${encodeURIComponent(id)}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const data = await res.json();
+        if (cancelled) return;
+        if (res.status === 401) {
+          setOrder(null);
+          setStep('reconnect');
+          return;
+        }
+        if (!res.ok || data.order?.id !== id) {
+          setOrder(null);
+          setStep('error');
+          setError(res.status === 404 ? '找不到這筆預購，請確認登入的 LINE 帳號。' : '無法確認原預購，請稍後再查詢。');
+          return;
+        }
+        const current = data.order as OrderView;
+        const nextStep = orderStep(current);
+        setError(nextStep === 'error' ? '暫時無法確認預購款項，請聯絡匠寵。' : lookup.notice ?? null);
+        setOrder(current);
+        setStep(nextStep);
+        const pending = nextStep === 'confirming' ||
+          (current.status === 'awaiting_extra_payment' && current.paymentPending);
+        if (pending && attempt < refreshDelays.length) {
+          timer = window.setTimeout(() => setLookup({ id, attempt: attempt + 1 }), refreshDelays[attempt]);
+        }
+      } catch {
+        if (!cancelled) {
+          setStep('error');
+          setError('暫時無法查詢原預購，請稍後更新付款狀態，請勿重複付款。');
+        }
+      } finally {
+        if (!cancelled) setChecking(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [idToken, lookup]);
 
   useEffect(() => {
+    if (orderId || missingOrder) return;
     let cancelled = false;
     (async () => {
       try {
-        if (orderId) {
-          const current = await loadOrder(orderId);
-          if (!cancelled) {
-            setStep(paidStatuses.includes(current.status)
-              ? 'success'
-              : current.status === 'payment_failed' || (!paidHint && resumableStatuses.includes(current.status))
-                ? 'resume'
-                : 'confirming');
-          }
-          return;
-        }
         const current = await loadEligibility();
         if (cancelled || !current) return;
         const existing = current.openOrders?.[0];
         if (existing) {
-          const existingOrder = await loadOrder(existing.id);
-          if (['paid_waiting_return', 'old_container_verified', 'awaiting_extra_payment'].includes(existingOrder.status)) {
-            setStep('view');
-          } else if (resumableStatuses.includes(existingOrder.status)) {
-            setStep('resume');
-          }
+          setLookup({ id: existing.id, attempt: 0 });
           return;
         }
         if (current.flavours.length === 0) {
@@ -112,10 +154,18 @@ function RefillFlow({ idToken, orderId, paidHint, paymentAvailable }: Props & { 
       }
     })();
     return () => { cancelled = true; };
-  }, [loadEligibility, loadOrder, orderId, paidHint]);
+  }, [loadEligibility, orderId, missingOrder]);
+
+  function checkOriginal(id: string, notice?: string) {
+    setStep('load');
+    setLookup({ id, attempt: 0, notice });
+  }
 
   async function goToPayment(existingOrder?: OrderView) {
     if (!paymentAvailable || paymentInFlight.current || (!existingOrder && (!selectedFlavourId || !selectedOrderType))) return;
+    const topup = existingOrder?.status === 'awaiting_extra_payment';
+    if (existingOrder && (checking || !existingOrder.canPay || existingOrder.paymentPending ||
+        orderStep(existingOrder) !== (topup ? 'view' : 'resume'))) return;
     paymentInFlight.current = true;
     setBusy(true); setError(null);
     let activeOrder = existingOrder;
@@ -144,13 +194,8 @@ function RefillFlow({ idToken, orderId, paidHint, paymentAvailable }: Props & { 
         const createdOrder = created.order as OrderView;
         activeOrder = createdOrder;
         setOrder(createdOrder);
-        if (paidStatuses.includes(createdOrder.status) || createdOrder.status === 'awaiting_extra_payment') {
-          setStep('view');
-          return;
-        }
-        if (!resumableStatuses.includes(createdOrder.status)) {
-          setError('原預購已結束，請重新開啟預購頁。');
-          setStep('error');
+        if (created.reused || createdOrder.status !== 'draft' || createdOrder.paymentPending || !createdOrder.canPay) {
+          checkOriginal(createdOrder.id);
           return;
         }
         if (createdOrder.requestedFlavour?.id !== selectedFlavourId ||
@@ -161,16 +206,26 @@ function RefillFlow({ idToken, orderId, paidHint, paymentAvailable }: Props & { 
           return;
         }
       }
-      const payRes = await fetch(`/api/refill/orders/${activeOrder.id}/payment`, {
+      const endpoint = topup ? 'extra-payment' : 'payment';
+      const payRes = await fetch(`/api/refill/orders/${encodeURIComponent(activeOrder.id)}/${endpoint}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
         signal: AbortSignal.timeout(15000),
       });
       const pay = await payRes.json();
-      if (!payRes.ok) throw new Error(pay.error ?? REFILL_COPY.genericError);
-      if (pay.amount !== activeOrder.totalAmount || pay.checkout.fields.TotalAmount !== String(activeOrder.totalAmount)) {
-        throw new Error('付款金額與預購總額不同，請聯絡匠寵確認。');
+      if (payRes.status === 409 && ['PAYMENT_PENDING', 'ALREADY_PAID', 'INVALID_STATUS'].includes(pay.code)) {
+        checkOriginal(activeOrder.id);
+        return;
       }
-      setStep('resume');
+      if (!payRes.ok) {
+        checkOriginal(activeOrder.id, pay.error ?? REFILL_COPY.genericError);
+        return;
+      }
+      const wrongAmount = topup ? pay.amount !== activeOrder.extraDueAmount : pay.amount !== activeOrder.totalAmount;
+      if (wrongAmount || pay.checkout.fields.TotalAmount !== String(pay.amount) ||
+          pay.checkout.fields.CustomField1 !== activeOrder.id) {
+        checkOriginal(activeOrder.id, '付款金額或訂單編號不符，請聯絡匠寵確認。');
+        return;
+      }
       document.getElementById('refill-ecpay-checkout')?.remove();
       const form = document.createElement('form');
       form.id = 'refill-ecpay-checkout';
@@ -181,9 +236,15 @@ function RefillFlow({ idToken, orderId, paidHint, paymentAvailable }: Props & { 
       }
       document.body.appendChild(form);
       form.submit();
+      // Back navigation can restore this page without remounting it.
+      checkOriginal(activeOrder.id);
     } catch (err) {
-      setError(err instanceof Error && err.name !== 'TimeoutError' ? err.message : '付款頁連線逾時，請再試一次。');
-      setStep(activeOrder ? 'resume' : 'confirm');
+      if (activeOrder) {
+        checkOriginal(activeOrder.id, '無法確認付款頁是否已開啟，請先查詢原預購。');
+      } else {
+        setError(err instanceof Error && err.name !== 'TimeoutError' ? err.message : '付款頁連線逾時，請再試一次。');
+        setStep('confirm');
+      }
     } finally {
       paymentInFlight.current = false;
       setBusy(false);
@@ -191,24 +252,42 @@ function RefillFlow({ idToken, orderId, paidHint, paymentAvailable }: Props & { 
   }
 
   async function onCancelExistingOrder() {
-    if (!order || !['draft', 'payment_failed'].includes(order.status)) return;
+    if (!order?.canCancel || orderStep(order) !== 'resume') return;
     setBusy(true); setError(null);
     try {
       const res = await fetch(`/api/refill/orders/${order.id}/cancel`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken, reason: 'customer_restart_selection' }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? REFILL_COPY.genericError);
+      if (!res.ok) {
+        checkOriginal(order.id, data.error ?? '無法取消預購，請確認原單狀態。');
+        return;
+      }
+      setLookup(null);
+      setStep('load');
       setOrder(null);
       setIdempotencyKey(newCheckoutKey());
       const current = await loadEligibility();
       if (current) setStep('pick');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : REFILL_COPY.genericError);
-      setStep('resume');
+    } catch {
+      checkOriginal(order.id, '暫時無法確認取消結果，請查看原預購狀態。');
     } finally { setBusy(false); }
   }
 
+  const refresh = lookup && (
+    <Button type="button" className="min-h-12 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white"
+      disabled={checking || busy} onClick={() => setLookup({ id: lookup.id, attempt: lookup.attempt })}>
+      {checking ? '正在查詢…' : '更新付款狀態'}
+    </Button>
+  );
+
+  if (missingOrder) return <LiffStatus message="缺少有效的原訂單編號，請從 LINE 的原預購連結開啟或聯絡匠寵。" variant="error" />;
+  if (step === 'reconnect' && lookup) return <div className="space-y-4">
+    <LiffStatus message="登入已過期，重新連線後會回到這筆預購。" />
+    <Button asChild className="min-h-12 w-full">
+      <a href={`/liff/refill?orderId=${encodeURIComponent(lookup.id)}`}>重新連線 LINE</a>
+    </Button>
+  </div>;
   if (step === 'register') {
     return <div className="space-y-4"><p className="text-sm text-muted-foreground">先完成會員註冊並選擇合作店家，就能繼續換罐。</p><Button asChild className="min-h-12 w-full"><a href={`/liff/register?return=${encodeURIComponent('/liff/refill')}`}>先去註冊</a></Button></div>;
   }
@@ -216,20 +295,64 @@ function RefillFlow({ idToken, orderId, paidHint, paymentAvailable }: Props & { 
     return <div className="space-y-4 rounded-[26px] border-2 border-[#87b7f4] bg-white p-5 text-[#173f78] shadow-[6px_6px_0_#ffd447]"><p className="text-xs font-bold tracking-widest text-[#5277a8]">會員資料還差一步</p><h2 className="text-2xl font-black">補上合作店家</h2><p className="text-sm leading-6">預購換罐需要知道由哪間合作店領取，完成後會自動回到這裡，不必建立其他預約，也不用重新註冊。</p><Button asChild className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white"><a href={`/liff/register?return=${encodeURIComponent('/liff/refill')}`}>補上合作店家</a></Button></div>;
   }
   if (step === 'load') return <p className="text-sm text-muted-foreground">幫你準備中…</p>;
-  if (step === 'confirming') return <LiffStatus message={error ?? REFILL_COPY.confirmingPayment} />;
-  if (step === 'error') return <LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />;
-  if (step === 'resume' && order) {
-    const canCancel = ['draft', 'payment_failed'].includes(order.status);
+  if (step === 'error') return <div className="space-y-4"><LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />{refresh}</div>;
+  if (step === 'closed' && order) return <div className="space-y-4 text-[#173f78]">
+    <h2 className="text-xl font-bold">{order.status === 'cancelled' ? '這筆預購已取消' : '這筆預購已過期'}</h2>
+    <Row label="訂單編號" value={order.id} />
+    <p className="text-sm">如有扣款疑問，請聯絡匠寵確認。</p>
+  </div>;
+  if ((step === 'resume' || step === 'confirming') && order) {
+    const pending = step === 'confirming';
     return <div className="space-y-5 text-[#173f78]">
-      <h2 className="text-2xl font-black">{order.status === 'payment_failed' ? '付款未完成' : '接續原預購'}</h2>
+      <h2 className="text-2xl font-black">{pending ? REFILL_COPY.confirmingPayment : order.status === 'payment_failed' ? '付款未完成' : '接續原預購'}</h2>
       <RefillSummary item={order.requestedFlavour?.name ?? '—'} store={order.merchantName} orderType={order.orderType} amount={order.totalAmount} />
+      <Row label="訂單編號" value={order.id} />
       {error && <LiffStatus message={error} variant="error" />}
-      <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable} onClick={() => goToPayment(order)}>{busy ? '正在開啟綠界…' : `繼續前往綠界付款 NT$${order.totalAmount}`}</Button>
-      {canCancel && <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button>}
+      {pending || !order.canPay ? <>
+        <LiffStatus message="請勿重複付款。若已扣款但狀態尚未更新，請聯絡匠寵確認。" />
+        {refresh}
+      </> : <>
+        {order.status === 'payment_failed' && <p className="text-sm">若已收到扣款通知，請先聯絡匠寵確認。</p>}
+        <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable} onClick={() => goToPayment(order)}>{busy ? '正在開啟綠界…' : `繼續前往綠界付款 NT$${order.totalAmount}`}</Button>
+      </>}
+      {!pending && order.canCancel && <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button>}
     </div>;
   }
-  if (step === 'success' || step === 'view') {
-    return <div className="space-y-4"><h2 className="text-xl font-bold text-[#173f78]">{REFILL_COPY.payDone}</h2><dl className="space-y-2 text-sm"><Row label="毛孩" value={order?.petName ?? '—'} /><Row label="綁定店家" value={order?.merchantName ?? '—'} /><Row label="預購品項" value={order?.requestedFlavour?.name ?? '—'} /><Row label="已付款" value={`NT$${order?.totalAmount ?? 0}`} /><Row label="訂單編號" value={order?.id.slice(0, 8).toUpperCase() ?? '—'} /></dl><p className="rounded-2xl bg-[#fff4c4] p-4 text-sm text-[#173f78]">{order?.orderType === 'first' ? '第一罐不用帶空罐，到綁定店家領取即可。' : '續罐記得帶完整空罐，到綁定店家完成換罐。'}</p><p className="rounded-2xl bg-[#eef5ff] p-4 text-sm font-bold text-[#173f78]">領到新罐後，回 LINE 聊天室輸入新罐的 8 位序號，驗證成功才會累積 1 點。</p></div>;
+  if (step === 'view' && order) {
+    const topup = order.status === 'awaiting_extra_payment';
+    const completed = order.status === 'completed';
+    const pickup = order.status === 'old_container_verified' ? '空罐已確認，請向店員領取新罐。'
+      : order.orderType === 'first' || order.deliveryMode === 'first'
+        ? '不用帶空罐，到綁定店家領取即可。' : '續罐記得帶完整空罐，到綁定店家完成換罐。';
+    return <div className="space-y-4">
+      <h2 className="text-xl font-bold text-[#173f78]">{topup ? '待補差額' : completed ? '已領取' : `${REFILL_COPY.payDone}，待領取`}</h2>
+      <dl className="space-y-2 text-sm">
+        <Row label="毛孩" value={order.petName ?? '—'} />
+        <Row label="綁定店家" value={order.merchantName} />
+        <Row label="預購品項" value={order.requestedFlavour?.name ?? '—'} />
+        <Row label="已付款" value={`NT$${order.totalAmount}`} />
+        {topup && <Row label="待補差額" value={`NT$${order.extraDueAmount}`} />}
+        <Row label="訂單編號" value={order.id} />
+      </dl>
+      {topup ? <>
+        <p className="rounded-2xl bg-[#fff4c4] p-4 text-sm text-[#173f78]">
+          {order.paymentPending ? '正在確認補款，請勿重複付款。' : '未帶空罐，補付差額後即可領取新罐。'}
+          若已扣款，請先更新付款狀態或聯絡匠寵。
+        </p>
+        {error && <LiffStatus message={error} variant="error" />}
+        {!order.paymentPending && order.canPay && (
+          <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white"
+            disabled={busy || checking || !paymentAvailable} onClick={() => goToPayment(order)}>
+            {busy ? '正在開啟綠界…' : `補付 NT$${order.extraDueAmount}`}
+          </Button>
+        )}
+        {refresh}
+      </> : <>
+        {!completed && <p className="rounded-2xl bg-[#fff4c4] p-4 text-sm text-[#173f78]">{pickup}</p>}
+        <p className="rounded-2xl bg-[#eef5ff] p-4 text-sm font-bold text-[#173f78]">領到新罐後，回 LINE 聊天室輸入新罐的 8 位序號，驗證成功才會累積 1 點。</p>
+        {!completed && refresh}
+      </>}
+    </div>;
   }
   if (step === 'pick' && elig) {
     return <div className="space-y-5 text-[#173f78]">
@@ -264,4 +387,4 @@ function RefillSummary({ item, store, orderType, amount }: { item: string; store
 }
 
 function Info({ label, value }: { label: string; value: string }) { return <div className="rounded-2xl bg-[#eef5ff] p-3"><p className="text-xs text-[#5277a8]">{label}</p><p className="mt-1 font-bold">{value}</p></div>; }
-function Row({ label, value }: { label: string; value: string }) { return <div className="flex justify-between gap-3 border-b border-[#dbe9fb] py-3 last:border-0"><dt className="text-[#5277a8]">{label}</dt><dd className="text-right font-bold">{value}</dd></div>; }
+function Row({ label, value }: { label: string; value: string }) { return <div className="flex justify-between gap-3 border-b border-[#dbe9fb] py-3 last:border-0"><dt className="text-[#5277a8]">{label}</dt><dd className="min-w-0 break-all text-right font-bold">{value}</dd></div>; }

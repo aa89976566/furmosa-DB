@@ -7,12 +7,13 @@ type Props = {
   liffId: string;
   title: string;
   reconnectPath?: string;
+  restoreRefillOrder?: boolean;
   variant?: 'default' | 'sunny';
   children: (ctx: { idToken: string }) => ReactNode;
 };
 
-export function LiffShell({ liffId, title, reconnectPath, variant = 'default', children }: Props) {
-  const { state, idToken, error, retry } = useLiff(liffId, reconnectPath);
+export function LiffShell({ liffId, title, reconnectPath, restoreRefillOrder, variant = 'default', children }: Props) {
+  const { state, idToken, error, retry } = useLiff(liffId, reconnectPath, restoreRefillOrder);
   const sunny = variant === 'sunny';
 
   return (

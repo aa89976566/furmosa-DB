@@ -12,11 +12,12 @@ import {
 } from '@/lib/automation/line-jobs';
 import {
   REFILL_PAID_OPEN_STATUSES,
+  REFILL_PRICES,
+  amountsForOrderType,
   refillDeliveryRequiresEmptyJar,
   type RefillOrderStatus,
 } from '@/lib/refill/constants';
 import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
-import { initiateRefillPayment } from '@/lib/refill/payment';
 import { resolveCouponStoreForMerchant } from '@/lib/coupons/merchant-store-access';
 
 export type MerchantJarExchangeMember = {
@@ -92,16 +93,17 @@ export async function listMerchantJarExchangeMembers(
   }));
 }
 
-export async function listMerchantRefillOrders(merchantId: string) {
-  const rows = await prisma.refillOrder.findMany({
-    where: {
-      merchantId,
-      status: {
-        in: [...REFILL_PAID_OPEN_STATUSES, 'payment_pending', 'completed'],
-      },
-    },
-    orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
-    take: 50,
+export async function listMerchantRefillOrders(
+  merchantId: string,
+  scope: 'all' | 'paid_open' = 'all',
+) {
+  if (!merchantId) return [];
+
+  const limit = 50;
+  const findOrders = (statuses: RefillOrderStatus[], take: number) => prisma.refillOrder.findMany({
+    where: { merchantId, status: { in: statuses } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    take,
     include: {
       appointment: {
         select: { startsAt: true, petName: true, serviceName: true },
@@ -115,7 +117,16 @@ export async function listMerchantRefillOrders(merchantId: string) {
     },
   });
 
-  return rows.map((o) => ({
+  // 先保留本店待處理名額，避免已完成或待付款紀錄擠掉待領單。
+  const open = await findOrders(REFILL_PAID_OPEN_STATUSES, limit);
+  const rows = new Map(open.map((row) => [row.id, row]));
+  if (scope === 'all' && open.length < limit) {
+    const recent = await findOrders(['payment_pending', 'completed'], limit - open.length);
+    // 兩次讀取之間可能剛好交付，保留同一訂單較新的狀態。
+    for (const row of recent) rows.set(row.id, row);
+  }
+
+  return Array.from(rows.values(), (o) => ({
     id: o.id,
     status: o.status,
     orderType: o.orderType,
@@ -849,59 +860,48 @@ export async function markMissingContainer(input: {
   if (order.status !== 'paid_waiting_return') {
     throw new RefillError('這筆訂單目前不能標記忘帶空罐。', 'INVALID_STATUS', 409);
   }
-  if (order.deliveryMode === 'first') {
+  if (order.orderType !== 'exchange' || order.deliveryMode !== 'exchange') {
     throw new RefillError('這筆已是首罐路徑，不需收空罐。', 'NO_OLD_JAR_NEEDED', 400);
   }
 
-  if (input.choice === 'keep') {
-    await prisma.$transaction(async (tx) => {
-      await tx.refillOrder.update({
-        where: { id: order.id },
-        data: {
-          missingContainerNote: '顧客未帶空罐',
-        },
-      });
-      await writeRefillAudit(tx, {
-        refillOrderId: order.id,
-        action: 'missing_container_keep',
-        actorType: 'merchant',
-        actorId: input.actorId,
-        merchantId: input.merchantId,
-      });
-    });
-    return { ok: true as const, choice: 'keep' as const, status: order.status };
-  }
-
-  // topup
+  // POS 只標記原單。會員在 LINE 確認補款時才建立付款交易。
+  const topup = input.choice === 'topup';
+  if (topup) assertTransition('paid_waiting_return', 'awaiting_extra_payment');
   await prisma.$transaction(async (tx) => {
-    assertTransition('paid_waiting_return', 'awaiting_extra_payment');
-    await tx.refillOrder.update({
-      where: { id: order.id },
-      data: {
-        status: 'awaiting_extra_payment',
-        missingContainerNote: '顧客未帶空罐，改補差額',
+    const changed = await tx.refillOrder.updateMany({
+      where: {
+        id: order.id,
+        merchantId: input.merchantId,
+        status: 'paid_waiting_return',
+        orderType: 'exchange',
+        deliveryMode: 'exchange',
+        ...(topup ? {
+          ...amountsForOrderType('exchange'),
+          paidAt: { not: null },
+          payments: {
+            some: { purpose: 'refill', status: 'paid', amount: REFILL_PRICES.exchange },
+            none: { purpose: 'extra_topup', status: { in: ['pending', 'paid'] } },
+          },
+        } : {}),
       },
+      data: topup
+        ? { status: 'awaiting_extra_payment', missingContainerNote: '顧客未帶空罐，改補差額' }
+        : { missingContainerNote: '顧客未帶空罐' },
     });
+    if (changed.count !== 1) {
+      throw new RefillError('訂單或付款狀態已變更，請重新整理確認。', 'INVALID_STATUS', 409);
+    }
     await writeRefillAudit(tx, {
       refillOrderId: order.id,
-      action: 'missing_container_topup',
+      action: topup ? 'missing_container_topup' : 'missing_container_keep',
       actorType: 'merchant',
       actorId: input.actorId,
       merchantId: input.merchantId,
     });
   });
-
-  // Create payment checkout for customer (store shows QR / link)
-  const payment = await initiateRefillPayment({
-    orderId: order.id,
-    customerId: order.customerId,
-    purpose: 'extra_topup',
-  });
-
   return {
     ok: true as const,
-    choice: 'topup' as const,
-    status: 'awaiting_extra_payment' as const,
-    payment,
-  };
+    choice: input.choice,
+    status: topup ? 'awaiting_extra_payment' : 'paid_waiting_return',
+  } as const;
 }

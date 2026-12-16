@@ -43,17 +43,20 @@ describe('refill payment retry', () => {
       originalTransaction;
   });
 
-  it('creates a fresh MerchantTradeNo for every explicit checkout retry', async () => {
+  it('blocks repeat clicks until a confirmed failure, then opens a fresh attempt on the same order', async () => {
     let status = 'draft';
     let sequence = 0;
     const tradeNos: string[] = [];
+    const payments: { status: string; purpose: string; amount: number }[] = [];
 
     (prisma as unknown as { $transaction: TransactionMock }).$transaction = async (
       fn: (tx: unknown) => Promise<unknown>,
     ) => {
       const tx = {
+        $queryRaw: async () => [{ id: 'refill-1' }],
         paymentOrder: {
-          create: async ({ data }: { data: { merchantTradeNo: string } }) => {
+          create: async ({ data }: { data: { merchantTradeNo: string; status: string; purpose: string; amount: number } }) => {
+            payments.push({ ...data });
             tradeNos.push(data.merchantTradeNo);
             sequence += 1;
             return {
@@ -76,9 +79,10 @@ describe('refill payment retry', () => {
             status,
             oldContainerSerial: null,
             merchant: { name: '測試店家' },
+            payments: [...payments],
           }),
-          update: async () => {
-            status = 'payment_pending';
+          update: async ({ data }: { data: { status: string } }) => {
+            status = data.status;
             return {};
           },
         },
@@ -92,15 +96,64 @@ describe('refill payment retry', () => {
       orderId: 'refill-1',
       customerId: 'customer-1',
     });
+    await assert.rejects(
+      initiateRefillPayment({ orderId: 'refill-1', customerId: 'customer-1' }),
+      { code: 'PAYMENT_PENDING', status: 409 },
+    );
+    assert.equal(tradeNos.length, 1);
+    status = 'payment_failed';
+    payments[0].status = 'failed';
     const retry = await initiateRefillPayment({
       orderId: 'refill-1',
       customerId: 'customer-1',
     });
 
+    assert.equal(status, 'payment_pending');
     assert.equal(tradeNos.length, 2);
     assert.notEqual(first.paymentOrderId, retry.paymentOrderId);
     assert.notEqual(first.merchantTradeNo, retry.merchantTradeNo);
     assert.equal(first.amount, 129);
     assert.equal(retry.amount, 129);
+    assert.equal(first.checkout.fields.TotalAmount, '129');
+    assert.equal(first.checkout.fields.ClientBackURL, 'https://app.example.test/return?orderId=refill-1');
+    assert.equal(first.checkout.fields.OrderResultURL, 'https://app.example.test/return');
+  });
+
+  it('protects unresolved legacy payments, paid orders and pending top-ups under the order lock', async () => {
+    const customer = { orderId: 'refill-1', customerId: 'customer-1' };
+    let locks = 0;
+    const base = { purpose: 'refill', amount: 99, status: 'paid' };
+    const order = {
+      id: 'refill-1', customerId: 'customer-1', merchantId: 'merchant-1',
+      status: 'payment_failed', orderType: 'first', deliveryMode: 'first',
+      baseAmount: 129, extraAmount: 0, totalAmount: 129,
+      payments: [{ purpose: 'refill', amount: 129, status: 'failed',
+        callbackPayload: { RtnCode: '10300066' } }] as unknown[],
+    };
+    (prisma as unknown as { $transaction: TransactionMock }).$transaction = async fn =>
+      fn({
+        $queryRaw: async () => { locks++; return [{ id: order.id }]; },
+        refillOrder: { findUnique: async () => order },
+        paymentOrder: { create: async ({ data }: { data: object }) => ({ ...data, id: 'payment-2' }) },
+        refillAuditLog: { create: async () => ({}) },
+      });
+    await assert.rejects(initiateRefillPayment(customer), { code: 'PAYMENT_PENDING' });
+    order.payments = [{ ...base, amount: 129 }];
+    await assert.rejects(initiateRefillPayment(customer), { code: 'ALREADY_PAID' });
+    await assert.rejects(initiateRefillPayment({ ...customer, customerId: 'other' }), { code: 'ORDER_NOT_FOUND' });
+    Object.assign(order, {
+      status: 'awaiting_extra_payment', orderType: 'exchange', deliveryMode: 'exchange',
+      baseAmount: 99, totalAmount: 99, paidAt: new Date(),
+    });
+    const extra = { ...customer, purpose: 'extra_topup' as const };
+    order.payments = [base, { purpose: 'extra_topup', amount: 30, status: 'pending' }];
+    await assert.rejects(initiateRefillPayment(extra), { code: 'PAYMENT_PENDING' });
+    order.payments = [];
+    await assert.rejects(initiateRefillPayment(extra), { code: 'INVALID_TOPUP' });
+    order.payments = [base];
+    const topup = await initiateRefillPayment(extra);
+    assert.equal(topup.checkout.fields.TotalAmount, '30');
+    assert.equal(topup.amount, 30);
+    assert.equal(locks, 6);
   });
 });

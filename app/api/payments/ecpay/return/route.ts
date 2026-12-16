@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 /**
- * 顧客瀏覽器導回。可帶 CustomField1（refillOrderId）導向 LIFF 成功頁。
+ * 瀏覽器返回只提供查單位置。回傳方式、付款代碼都不能當成入帳結果。
  * 仍會嘗試處理 callback（冪等），但付款真相以 server callback 為準。
  */
 async function handleReturn(req: Request) {
@@ -22,10 +22,11 @@ async function handleReturn(req: Request) {
       await handleEcpayCallback(params);
     } else {
       const url = new URL(req.url);
-      orderId = url.searchParams.get('orderId') || url.searchParams.get('CustomField1');
+      const ids = [...url.searchParams.getAll('orderId'), ...url.searchParams.getAll('CustomField1')];
+      if (ids.length === 1) orderId = ids[0];
     }
-  } catch (e) {
-    console.error('[ecpay.return]', e);
+  } catch {
+    console.error('[ecpay.return] 無法處理付款回傳');
   }
 
   const previewHost = process.env.VERCEL_BRANCH_URL;
@@ -41,8 +42,9 @@ async function handleReturn(req: Request) {
   const target = new URL(liffId
     ? `https://liff.line.me/${liffId}`
     : `${appUrl || new URL(req.url).origin}/liff/refill`);
-  if (orderId) target.searchParams.set('orderId', orderId);
-  target.searchParams.set('paid', '1');
+  if (orderId && /^[a-zA-Z0-9_-]{1,128}$/.test(orderId)) target.searchParams.set('orderId', orderId);
+  if (req.method === 'POST') target.searchParams.set('returnType', 'result');
+  else if (!target.searchParams.has('orderId')) target.searchParams.set('returnType', 'back');
 
   return NextResponse.redirect(target, 303);
 }

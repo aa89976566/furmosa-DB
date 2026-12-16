@@ -1,21 +1,28 @@
 import { generateCheckMacValue, verifyCheckMacValue } from '@/lib/payments/ecpay/check-mac';
-import { getEcpayConfig } from '@/lib/payments/ecpay/config';
+import { getEcpayConfig, isEcpayCheckoutAllowed, isEcpayConfigured } from '@/lib/payments/ecpay/config';
 
-/**
- * TradeStatus=0 may still be awaiting the issuer. Only a signed, matching
- * terminal failure can release the original order for another card attempt.
- */
-export async function isLineShopTradeClosedUnpaid(merchantTradeNo: string, amount: number) {
-  const config = getEcpayConfig();
-  const url = new URL('/Cashier/QueryTradeInfo/V5', config.paymentUrl);
-  if (url.origin !== 'https://payment.ecpay.com.tw') return false;
-  const request = {
-    MerchantID: config.merchantId,
-    MerchantTradeNo: merchantTradeNo,
-    TimeStamp: String(Math.floor(Date.now() / 1000)),
-  };
-  const checkMac = generateCheckMacValue(request, config.hashKey, config.hashIV);
+// Keep the shop's production-only gate. The existing restricted Preview
+// checkout configuration may query only the stage endpoint for refill.
+async function queryTrade(
+  merchantTradeNo: string,
+  amount: number,
+  orderId?: string,
+): Promise<Record<string, string> | null> {
+  const refill = orderId !== undefined;
+  if (!isEcpayCheckoutAllowed({ allowPreviewStage: refill }) || !isEcpayConfigured()) return null;
   try {
+    const config = getEcpayConfig();
+    const url = new URL('/Cashier/QueryTradeInfo/V5', config.paymentUrl);
+    const origin = refill && process.env.APP_ENV?.trim() === 'preview'
+      ? 'https://payment-stage.ecpay.com.tw'
+      : 'https://payment.ecpay.com.tw';
+    if (url.origin !== origin || url.username || url.password) return null;
+    const request = {
+      MerchantID: config.merchantId,
+      MerchantTradeNo: merchantTradeNo,
+      TimeStamp: String(Math.floor(Date.now() / 1000)),
+    };
+    const checkMac = generateCheckMacValue(request, config.hashKey, config.hashIV);
     const response = await fetch(url.href, {
       method: 'POST',
       body: new URLSearchParams({ ...request, CheckMacValue: checkMac }),
@@ -23,17 +30,32 @@ export async function isLineShopTradeClosedUnpaid(merchantTradeNo: string, amoun
       cache: 'no-store',
       signal: AbortSignal.timeout(6000),
     });
-    if (!response.ok) return false;
+    if (!response.ok) return null;
     const entries = [...new URLSearchParams(await response.text())];
     const trade = Object.fromEntries(entries);
-    return entries.length === Object.keys(trade).length
-      && verifyCheckMacValue(trade, config.hashKey, config.hashIV)
-      && trade.MerchantID === config.merchantId
-      && trade.MerchantTradeNo === merchantTradeNo
-      && trade.TradeAmt === String(amount)
-      && trade.TradeStatus === '10200095'
-      && trade.SimulatePaid !== '1';
+    if (entries.length !== Object.keys(trade).length
+      || !verifyCheckMacValue(trade, config.hashKey, config.hashIV)
+      || trade.MerchantID !== config.merchantId
+      || trade.MerchantTradeNo !== merchantTradeNo
+      || trade.TradeAmt !== String(amount)
+      || (refill && (!orderId || trade.CustomField1 !== orderId))
+      || (trade.SimulatePaid !== undefined && trade.SimulatePaid !== '0')) return null;
+    return trade;
   } catch {
-    return false;
+    return null;
   }
+}
+
+// TradeStatus=0 may still be awaiting the issuer. It never allows a retry.
+export async function isLineShopTradeClosedUnpaid(merchantTradeNo: string, amount: number) {
+  return (await queryTrade(merchantTradeNo, amount))?.TradeStatus === '10200095';
+}
+
+export async function queryVerifiedRefillTrade(input: {
+  merchantTradeNo: string;
+  amount: number;
+  orderId: string;
+}) {
+  if (!input.orderId) return null;
+  return queryTrade(input.merchantTradeNo, input.amount, input.orderId);
 }

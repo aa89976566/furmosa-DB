@@ -255,7 +255,7 @@ export async function loadMerchantRefillDashboard(
     prisma.jarCode.count({
       where: { AND: [where, { redeemedAt: { gte: range.last30DaysStartedAt } }] },
     }),
-    listMerchantRefillOrders(merchantId),
+    listMerchantRefillOrders(merchantId, 'paid_open'),
   ]);
 
   const skus = [...new Set(codes.map((row) => row.productSku).filter(Boolean))] as string[];
@@ -289,7 +289,7 @@ export async function loadMerchantRefillDashboard(
       quantity: stock.quantity,
       isAvailable: stock.isAvailable,
     })),
-    pendingOrders: orders.filter((order) => order.paid && order.status !== 'completed'),
+    pendingOrders: orders.filter((order) => order.paid),
     transactions: codes.map((row) => ({
       id: row.id,
       occurredAt: row.redeemedAt!.toISOString(),

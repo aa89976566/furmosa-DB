@@ -82,6 +82,7 @@ test('菜菜雞首罐：綠界回傳、回跳、HQ／POS 同筆訂單與重送�
     MerchantTradeNo: order.payments[0].merchantTradeNo,
     TradeNo: `CI${key}`,
     RtnCode: '1',
+    SimulatePaid: '0',
     TradeAmt: '129',
     CustomField1: order.id,
   };
@@ -100,7 +101,7 @@ test('菜菜雞首罐：綠界回傳、回跳、HQ／POS 同筆訂單與重送�
 
   const returned = await browserReturn(request('/api/payments/ecpay/return'));
   assert.equal(returned.status, 303);
-  assert.equal(returned.headers.get('location'), `${origin}/liff/refill?orderId=${order.id}&paid=1`);
+  assert.equal(returned.headers.get('location'), `${origin}/liff/refill?orderId=${order.id}&returnType=result`);
   const retry = await callback(request('/api/payments/ecpay/callback'));
   assert.equal(await retry.text(), '1|OK');
 

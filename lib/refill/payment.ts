@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { refillPaymentState } from '@/lib/refill/payment-state';
 import { prisma } from '@/lib/prisma';
 import { assertTransition } from '@/lib/refill/transitions';
 import { RefillError } from '@/lib/refill/errors';
@@ -81,24 +83,32 @@ export async function initiateRefillPayment(input: {
   }
 
   const purpose: PaymentPurpose = input.purpose ?? 'refill';
-  // ECPay rejects a MerchantTradeNo after it has already received that checkout,
-  // even when the customer leaves or the hosted page expires before payment.
-  // Therefore every explicit checkout request is a new payment attempt. Older
-  // pending attempts remain available for their signed callback and audit trail.
-  const { order, payment } = await prisma.$transaction(async (tx) => {
+  // Serialize checkout with cancellation and settlement. Never hold the lock
+  // over a gateway request. A new trade number requires a terminal old attempt.
+  const { payment, checkout } = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw(
+      Prisma.sql`SELECT id FROM refill_orders WHERE id = ${input.orderId} AND customer_id = ${input.customerId} FOR UPDATE`,
+    );
     const order = await tx.refillOrder.findUnique({
       where: { id: input.orderId },
-      include: { merchant: { select: { name: true } } },
+      include: { payments: { select: { purpose: true, status: true, amount: true, callbackPayload: true } } },
     });
     if (!order || order.customerId !== input.customerId) {
       throw new RefillError('找不到這筆換罐訂單。', 'ORDER_NOT_FOUND', 404);
+    }
+    const state = refillPaymentState(order);
+    if (state.alreadyPaid) {
+      throw new RefillError('這筆款項已付清，請查看原訂單。', 'ALREADY_PAID', 409);
+    }
+    if (state.paymentPending) {
+      throw new RefillError('正在確認付款，請查看原訂單，勿重複付款。', 'PAYMENT_PENDING', 409);
     }
 
     if (purpose === 'refill') {
       if (['paid_waiting_return', 'old_container_verified', 'completed'].includes(order.status)) {
         throw new RefillError('這筆換罐已經付款，不需要再付一次。', 'ALREADY_PAID', 409);
       }
-      if (!['draft', 'payment_pending', 'payment_failed'].includes(order.status)) {
+      if (!['draft', 'payment_failed'].includes(order.status)) {
         throw new RefillError('這筆訂單目前不能付款。', 'INVALID_STATUS', 409);
       }
 
@@ -125,8 +135,10 @@ export async function initiateRefillPayment(input: {
         totalAmount: order.totalAmount,
         hasValidReservation,
       });
-    } else if (order.status !== 'awaiting_extra_payment') {
+    } else if (purpose !== 'extra_topup' || order.status !== 'awaiting_extra_payment') {
       throw new RefillError('這筆訂單目前不需要補差額。', 'INVALID_STATUS', 409);
+    } else if (!state.canPay) {
+      throw new RefillError('無法確認原本的續罐款項，請聯絡匠寵。', 'INVALID_TOPUP', 409);
     }
 
     const amount =
@@ -143,7 +155,7 @@ export async function initiateRefillPayment(input: {
       },
     });
 
-    if (purpose === 'refill' && order.status === 'draft') {
+    if (purpose === 'refill') {
       assertTransition(order.status as RefillOrderStatus, 'payment_pending');
       await tx.refillOrder.update({
         where: { id: order.id },
@@ -160,22 +172,22 @@ export async function initiateRefillPayment(input: {
       merchantId: order.merchantId,
       detail: { purpose, amount, merchantTradeNo: created.merchantTradeNo },
     });
-    return { order, payment: created };
-  });
+    // A bad form configuration must roll back, not strand a pending order.
+    const itemName =
+      purpose === 'extra_topup'
+        ? '換罐補差額（忘帶空罐）'
+        : order.orderType === 'exchange'
+          ? '換罐計畫 NT$99'
+          : '首罐 NT$129';
 
-  const itemName =
-    purpose === 'extra_topup'
-      ? '換罐補差額（忘帶空罐）'
-      : order.orderType === 'exchange'
-        ? '換罐計畫 NT$99'
-        : '首罐 NT$129';
-
-  const checkout = buildEcpayAioCheckout({
-    merchantTradeNo: payment.merchantTradeNo,
-    amount: payment.amount,
-    itemName,
-    tradeDesc: `FurmosaRefill-${order.id.slice(0, 8)}`,
-    customField1: order.id,
+    const checkout = buildEcpayAioCheckout({
+      merchantTradeNo: created.merchantTradeNo,
+      amount: created.amount,
+      itemName,
+      tradeDesc: `FurmosaRefill-${order.id.slice(0, 8)}`,
+      customField1: order.id,
+    });
+    return { payment: created, checkout };
   });
 
   return {

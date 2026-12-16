@@ -1,0 +1,267 @@
+import assert from 'node:assert/strict';
+import Module, { createRequire } from 'node:module';
+import { test, type TestContext } from 'node:test';
+
+// Keep the real React effects, buttons and HTTP handlers. Stub only external
+// boundaries so returning from checkout cannot contact LINE, ECPay or a DB.
+const require = createRequire(import.meta.url);
+const { JSDOM } = require('jsdom');
+const origin = 'https://refill.example.test';
+const dom = new JSDOM('<div id="root"></div>', { url: origin + '/liff/refill' });
+const React = require('react');
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, React, IS_REACT_ACT_ENVIRONMENT: true });
+const { act } = React;
+const { createRoot } = require('react-dom/client');
+const internal = Module as typeof Module & { _load: (...args: unknown[]) => unknown };
+const originalLoad = internal._load.bind(Module);
+const callbacks: string[] = [];
+let reconnectPath: string;
+internal._load = (request, ...rest) => {
+  if (request === '@/components/liff/liff-shell') return {
+    LiffShell: (props: { reconnectPath: string; children: (ctx: { idToken: string }) => unknown }) => {
+      reconnectPath = props.reconnectPath;
+      return props.children({ idToken: 'offline' });
+    },
+  };
+  if (request === '@/lib/line/liff-config') return { getLiffIdIfConfigured: () => 'offline-liff' };
+  if (request === '@/lib/refill/payment') return { isRefillPaymentAvailable: () => true };
+  if (request === '../profile/profile-client') return {};
+  if (request === '@/lib/refill/callback') return {
+    parseEcpayFormBody: (body: string) => Object.fromEntries(new URLSearchParams(body)),
+    handleEcpayCallback: async (params: { CustomField1: string }) => { callbacks.push(params.CustomField1); },
+  };
+  return originalLoad(request, ...rest);
+};
+const page = require('../../../app/liff/refill/page').default;
+const { GET, POST } = require('../../../app/api/payments/ecpay/return/route');
+internal._load = originalLoad;
+
+test('manual return and browser result preserve the original order but never assert payment', async (t) => {
+  t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected network request'); });
+  const originalEnv = process.env.VERCEL_ENV;
+  process.env.VERCEL_ENV = 'test';
+  t.after(() => {
+    if (originalEnv === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = originalEnv;
+  });
+  const url = origin + '/api/payments/ecpay/return?orderId=A&paid=1';
+  const manual = await GET(new Request(url));
+  assert.equal(manual.status, 303);
+  assert.equal(manual.headers.get('location'), 'https://liff.line.me/offline-liff?orderId=A');
+  assert.deepEqual(callbacks, []);
+  const auto = await POST(new Request(url, { method: 'POST', body: 'CustomField1=B&RtnCode=0' }));
+  assert.equal(auto.status, 303);
+  assert.equal(auto.headers.get('location'), 'https://liff.line.me/offline-liff?orderId=B&returnType=result');
+  assert.deepEqual(callbacks, ['B']);
+});
+
+async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }) {
+  const calls: string[] = [];
+  const submissions: string[] = [];
+  const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' } };
+  t.mock.method(window.HTMLFormElement.prototype, 'submit', function (this: HTMLFormElement) {
+    submissions.push(String(new window.FormData(this).get('TotalAmount')));
+    this.remove();
+  });
+  const timers = new Map<number, () => void>();
+  let seq = 0;
+  t.mock.method(window, 'setTimeout', (fn: () => void) => {
+    timers.set(++seq, fn);
+    return seq;
+  });
+  t.mock.method(window, 'clearTimeout', (id: number) => timers.delete(id));
+  const order = {
+    id: 'A', status, paymentPending: status === 'payment_pending', orderType: 'exchange', deliveryMode: 'exchange',
+    canPay: status === 'payment_failed' || status === 'awaiting_extra_payment', canCancel: status === 'payment_failed',
+    totalAmount: 99, extraDueAmount: 30, merchantName: '測試店', requestedFlavour: { id: 'x', name: '測試口味' },
+  };
+  t.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
+    calls.push(url);
+    assert.equal(opts.method, 'POST');
+    if (url === '/api/refill/orders/A/cancel') {
+      assert.deepEqual(JSON.parse(String(opts.body)), { idToken: 'offline', reason: 'customer_restart_selection' });
+      Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
+      return Response.json({ code: 'PAYMENT_PENDING' }, { status: 409 });
+    }
+    assert.deepEqual(JSON.parse(String(opts.body)), { idToken: 'offline' });
+    if (url === '/api/refill/orders/A/extra-payment') {
+      Object.assign(order, { paymentPending: true, canPay: false });
+      return Response.json({
+        amount: checkout.amount,
+        checkout: { paymentUrl: 'https://checkout.invalid', fields: checkout.fields },
+      });
+    }
+    if (url === '/api/refill/eligibility') return Response.json({ openOrders: [{ id: 'A' }], flavours: [] });
+    if (url === '/api/refill/orders/A/payment') {
+      Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
+      return Response.json({ code: 'PAYMENT_PENDING' }, { status: 409 });
+    }
+    assert.equal(url, '/api/refill/orders/A');
+    if (order.status === 'login-expired') return Response.json({ code: 'LINE_TOKEN_EXPIRED' }, { status: 401 });
+    if (order.status === 'denied') return Response.json({ code: 'ORDER_NOT_FOUND' }, { status: 404 });
+    return Response.json({ order });
+  });
+  const container = document.getElementById('root')!;
+  const root = createRoot(container);
+  t.after(async () => { await act(async () => root.unmount()); });
+  await act(async () => root.render(await page({ searchParams: Promise.resolve(searchParams) })));
+  return {
+    order, calls, timers, submissions, checkout,
+    visible: () => container.textContent!,
+    next: async () => {
+      const first = timers.entries().next().value;
+      assert.ok(first, 'missing follow-up status check');
+      timers.delete(first[0]);
+      await act(async () => first[1]());
+    },
+    click: async (text: RegExp, repeat = false) => {
+      const button = [...container.querySelectorAll('button')].find((item) => text.test(item.textContent!));
+      assert.ok(button && !button.disabled, 'missing action ' + text);
+      await act(async () => { button.click(); if (repeat) button.click(); });
+    },
+  };
+}
+
+test('reconnect preserves A, waits for late confirmation and stops after payment', async (t) => {
+  const view = await fixture(t, 'payment_pending');
+  assert.equal(new URL(reconnectPath, origin).searchParams.get('orderId'), 'A');
+  assert.match(view.visible(), /請勿重複付款/);
+  assert.doesNotMatch(view.visible(), /綠界付款|取消這筆|付款完成啦/);
+  Object.assign(view.order, { status: 'paid_waiting_return', paymentPending: false });
+  await view.next();
+  assert.match(view.visible(), /待領取|等待到店領取/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
+  assert.equal(view.timers.size, 0);
+});
+
+test('automatic checks are bounded and manual refresh still checks only the same order', async (t) => {
+  const view = await fixture(t, 'payment_pending', { orderId: 'A' });
+  assert.ok(view.timers.size);
+  for (let i = 0; i < 10 && view.timers.size; ++i) await view.next();
+  assert.equal(view.timers.size, 0);
+  const count = view.calls.length;
+  assert.ok(count > 1 && count <= 10);
+  Object.assign(view.order, { status: 'completed', paymentPending: false });
+  await view.click(/更新付款狀態/);
+  assert.match(view.visible(), /已領取/);
+  assert.doesNotMatch(view.visible(), /記得帶完整空罐|待領取|綠界付款/);
+  assert.deepEqual(view.calls, Array(count + 1).fill('/api/refill/orders/A'));
+});
+
+test('a concurrent checkout conflict returns to status lookup and never resubmits', async (t) => {
+  const view = await fixture(t, 'payment_failed');
+  assert.match(view.visible(), /付款未完成|付款失敗/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+  await view.click(/綠界付款/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/payment', '/api/refill/orders/A']);
+  assert.match(view.visible(), /請勿重複付款/);
+  assert.doesNotMatch(view.visible(), /綠界付款|取消這筆/);
+});
+
+test('ordinary entry distinguishes paid amount from the extra payment at the store', async (t) => {
+  const view = await fixture(t, 'awaiting_extra_payment', {});
+  assert.match(view.visible(), /已付款\s*NT\$99/);
+  assert.match(view.visible(), /待補[^0-9]*NT\$30/);
+  assert.doesNotMatch(view.visible(), /付款完成啦|前往綠界付款/);
+  Object.assign(view.order, { status: 'paid_waiting_return', deliveryMode: 'first', totalAmount: 129, extraDueAmount: 0 });
+  await view.click(/更新付款狀態/);
+  assert.match(view.visible(), /已付款\s*NT\$129/);
+  assert.doesNotMatch(view.visible(), /記得帶完整空罐|待補/);
+});
+
+for (const status of ['cancelled', 'expired']) {
+  test(status + ' cannot be paid or presented as pending', async (t) => {
+    const view = await fixture(t, status);
+    assert.match(view.visible(), /已取消|已過期|已逾期/);
+    assert.doesNotMatch(view.visible(), /正在確認付款|付款完成啦|綠界付款/);
+    assert.equal(view.timers.size, 0);
+  });
+}
+
+test('a malformed or missing return order never selects the latest order', async (t) => {
+  const view = await fixture(t, 'payment_failed', { returnType: 'result' });
+  assert.deepEqual(view.calls, []);
+  assert.doesNotMatch(view.visible(), /綠界付款/);
+});
+
+test('only an explicit top-up click opens the original NT$30 checkout, once even on double-click', async (t) => {
+  const view = await fixture(t, 'awaiting_extra_payment');
+  assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+  await view.click(/補付 NT\$30/, true);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/extra-payment', '/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, ['30']);
+  assert.match(view.visible(), /請勿重複付款/);
+  assert.doesNotMatch(view.visible(), /補付 NT\$30/);
+  assert.equal(view.timers.size, 1);
+});
+
+for (const mismatch of ['amount', 'TotalAmount', 'CustomField1']) {
+  test('top-up checkout rejects mismatched ' + mismatch, async (t) => {
+    const view = await fixture(t, 'awaiting_extra_payment');
+    if (mismatch === 'amount') view.checkout.amount = 99;
+    if (mismatch === 'TotalAmount') view.checkout.fields.TotalAmount = '99';
+    if (mismatch === 'CustomField1') view.checkout.fields.CustomField1 = 'B';
+    await view.click(/補付 NT\$30/);
+    assert.deepEqual(view.submissions, []);
+    assert.match(view.visible(), /不符|不同/);
+    assert.doesNotMatch(view.visible(), /補付 NT\$30/);
+  });
+}
+
+test('invalid top-up data never suggests a zero balance or gives permission to pay', async (t) => {
+  const view = await fixture(t, 'awaiting_extra_payment');
+  view.order.extraDueAmount = 0;
+  await view.click(/更新付款狀態/);
+  assert.doesNotMatch(view.visible(), /NT\$0|補付 NT|付款完成啦/);
+  assert.match(view.visible(), /聯絡匠寵/);
+});
+
+test('if cancellation races checkout, return to that order without offering another charge', async (t) => {
+  const view = await fixture(t, 'payment_failed');
+  await view.click(/取消這筆/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/cancel', '/api/refill/orders/A']);
+  assert.match(view.visible(), /請勿重複付款/);
+  assert.doesNotMatch(view.visible(), /綠界付款|取消這筆/);
+});
+
+test('customer can discover a store-initiated top-up from the waiting screen without reopening checkout', async (t) => {
+  const view = await fixture(t, 'paid_waiting_return');
+  assert.match(view.visible(), /待領取/);
+  assert.match(view.visible(), /帶完整空罐/);
+  assert.equal(view.timers.size, 0);
+  Object.assign(view.order, { status: 'awaiting_extra_payment', canPay: true });
+  await view.click(/更新付款狀態/);
+  assert.match(view.visible(), /補付 NT\$30/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('first jar and already checked containers do not ask for another empty jar', async (t) => {
+  const view = await fixture(t, 'old_container_verified');
+  assert.match(view.visible(), /空罐已確認/);
+  assert.doesNotMatch(view.visible(), /記得帶完整空罐/);
+  Object.assign(view.order, { status: 'paid_waiting_return', orderType: 'first', deliveryMode: 'first', totalAmount: 129 });
+  await view.click(/更新付款狀態/);
+  assert.match(view.visible(), /不用帶空罐/);
+  assert.match(view.visible(), /已付款\s*NT\$129/);
+  assert.doesNotMatch(view.visible(), /記得帶完整空罐|補付 NT|綠界付款/);
+});
+
+test('expired session offers LINE reconnect for the original order only', async (t) => {
+  const view = await fixture(t, 'payment_pending');
+  view.order.status = 'login-expired';
+  await view.next();
+  assert.match(view.visible(), /重新連線 LINE/);
+  assert.equal(document.querySelector('a')?.getAttribute('href'), '/liff/refill?orderId=A');
+  assert.doesNotMatch(view.visible(), /測試店|綠界付款/);
+  assert.equal(view.timers.size, 0);
+});
+
+test('missing or foreign order cannot fall back to another order', async (t) => {
+  const view = await fixture(t, 'denied');
+  assert.match(view.visible(), /找不到這筆預購/);
+  assert.doesNotMatch(view.visible(), /測試店|綠界付款/);
+  await view.click(/更新付款狀態/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
+});
