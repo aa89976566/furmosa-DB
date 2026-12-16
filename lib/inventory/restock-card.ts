@@ -32,9 +32,3 @@ export function restockGap(row: InventoryRow, incoming: number | null) {
       row.reorderPoint == null || incoming === null || isMadeToOrderHqProduct(row.hqSku)) return null;
   return Math.max(0, row.reorderPoint - row.quantity - incoming);
 }
-
-export function linePeers(row: InventoryRow, rows: InventoryRow[], supply: Record<string, SupplyInfo>) {
-  if (!row.vendorId || !supply[row.id]?.isLine) return [];
-  return rows.filter(other => other.id !== row.id && other.vendorId === row.vendorId &&
-    supply[other.id]?.isLine && (restockGap(other, supply[other.id].incoming) ?? 0) > 0);
-}

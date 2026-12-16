@@ -1,34 +1,22 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
-import { Copy, History, MessageCircle, Package, Plus, Store } from 'lucide-react';
+import { History, MessageCircle, Package, Plus, Store } from 'lucide-react';
 import { inventoryStateLabels, inventoryStockState, inventoryPackEstimates, type InventoryRow } from '@/lib/inventory/workbench';
-import { linePeers, restockGap, type SupplyInfo } from '@/lib/inventory/restock-card';
+import { restockGap, type SupplyInfo } from '@/lib/inventory/restock-card';
 
 const clean = (row: InventoryRow) => row.name.replace(/[◈◇◆]/g, '').replace(/\s+/g,' ').trim();
 const format = (n: number | null) => n === null ? '—' : n.toLocaleString('zh-TW');
 
-export function RestockDetail({ row, rows, supply, canEdit }: {
-  row: InventoryRow; rows: InventoryRow[]; supply: Record<string, SupplyInfo>; canEdit: boolean;
+export function RestockDetail({ row, supply, canEdit }: {
+  row: InventoryRow; supply: Record<string, SupplyInfo>; canEdit: boolean;
 }) {
   const info = supply[row.id];
   const state = inventoryStockState(row);
   const gap = restockGap(row, info.incoming);
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [copied, setCopied] = useState('');
-  const [fallback, setFallback] = useState(false);
-  const peers = linePeers(row, rows, supply);
-  const selected = [row, ...peers.filter(p => values[p.id] !== undefined)];
-  const amount = (p: InventoryRow) => values[p.id] ?? String(restockGap(p, supply[p.id].incoming) || '');
-  const valid = selected.every(p => /^[1-9]\d{0,9}$/.test(amount(p)) && Number(amount(p)) <= 2147483647);
-  const message = '您好，想追加以下商品，請協助確認庫存及到貨日，謝謝！\n' +
-    selected.map(p => clean(p) + ' × ' + (amount(p) || '＿＿') + ' ' + p.unit).join('\n');
   const channel = info.isLine ? 'LINE 叫貨' : info.url ? '前往採購' : '待確認';
   const estimates = inventoryPackEstimates(row);
   const params = new URLSearchParams({ productId: row.id });
-  const first = amount(row);
-  if (/^[1-9]\d{0,9}$/.test(first)) params.set(row.unit === '隻' ? 'pieces' : 'quantityGrams', first);
-  const line = canEdit && info.isLine && row.vendorId && row.canCount && row.vendorName;
+  if (gap && gap > 0) params.set(row.unit === '隻' ? 'pieces' : 'quantityGrams', String(gap));
   return <div className="restock-detail">
     <article>
       <div className="stock-intro">
@@ -51,31 +39,9 @@ export function RestockDetail({ row, rows, supply, canEdit }: {
         {estimates.length > 0 && ' 約可裝 ' + estimates.slice(0,2).map(p=>p.weight+'g × '+p.packs+'包').join(' 或 ')}
       </p>
       <div className="stock-actions">
-        {info.purchasable && canEdit && <Link className="stock-primary" href={'/inventory/purchase-orders/new?' + params}><Plus size={19}/>{selected.length > 1 ? '建立單品補貨單' : '建立補貨單'}</Link>}
+        {info.purchasable && canEdit && <Link className="stock-primary" href={'/inventory/purchase-orders/new?' + params}><Plus size={19}/>建立補貨單</Link>}
         <Link href={'/inventory/transactions?product=' + encodeURIComponent(row.id)}><History size={18}/>異動紀錄</Link>
       </div>
     </article>
-    {line && <article>
-      <div className="stock-draft-head"><h3><MessageCircle size={20}/>供應商合併叫貨</h3><b>{row.vendorName}</b></div>
-      <div className="stock-message">
-        <p>您好，想追加以下商品，請協助確認庫存及到貨日，謝謝！</p>
-        {selected.map(p => <label key={p.id}>{clean(p)} ×
-          <input aria-label={clean(p)+'叫貨數量'} inputMode="numeric" placeholder="數量" value={amount(p)}
-            onChange={e => setValues({...values, [p.id]:e.target.value})}/>{p.unit}
-          {p.id !== row.id && <button type="button" onClick={()=>{const next={...values}; delete next[p.id]; setValues(next);}}>移除</button>}
-        </label>)}
-      </div>
-      {peers.length > 0 && <details><summary>同廠商其他待補貨商品（{peers.length}）</summary>
-        {peers.map(p => <button key={p.id} type="button" disabled={values[p.id] !== undefined}
-          onClick={()=>setValues({...values,[p.id]:amount(p)})}>{values[p.id] === undefined ? '＋ 加入' : '已加入'} {clean(p)} · {amount(p)}{p.unit}</button>)}
-      </details>}
-      <div className="stock-copy"><span role="status">{!valid ? '請填寫正整數數量' : copied === message ? '已複製・尚未送出' : '草稿・尚未送出'}</span>
-        <button type="button" disabled={!valid} onClick={async()=>{
-          try { await navigator.clipboard.writeText(message); setCopied(message); setFallback(false); }
-          catch { setCopied(''); setFallback(true); }
-        }}><Copy size={17}/>複製 LINE 叫貨內容</button>
-      </div>
-      {fallback && valid && <label>無法自動複製，請手動複製<textarea readOnly onFocus={e=>e.target.select()} value={message}/></label>}
-    </article>}
   </div>;
 }

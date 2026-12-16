@@ -187,7 +187,7 @@ test('overview defaults to urgency, filters low stock, and separates merchant co
 });
 
 
-test('single SKU shows vendor and combines only chosen LINE items, with no count or order submitted', async () => {
+test('single SKU shows vendor and keeps the channel without a LINE draft, with no count or order submitted', async () => {
   const container = document.getElementById('root')!;
   const root = createRoot(container);
   const item = {...base, vendorId:'shop', vendorName:'寵物村', unit:'隻', name:'鵪鶉', hqSku:'FUR-0031',
@@ -195,8 +195,6 @@ test('single SKU shows vendor and combines only chosen LINE items, with no count
   const list = [item,{...item,id:'same',hqSku:'B',name:'雞丁'}, {...item,id:'web',hqSku:'C',name:'網購'},
     {...item,id:'other',hqSku:'D',name:'別家',vendorId:'other'}];
   const supply = Object.fromEntries(list.map(p=>[p.id,{incoming:2,isLine:p.id!=='web',url:null,purchasable:true}]));
-  let clipboard = '';
-  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async (s:string)=>{clipboard=s;}}});
   const count = submissions.length;
   const click = async (label:string) => {
     const button = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes(label));
@@ -207,11 +205,37 @@ test('single SKU shows vendor and combines only chosen LINE items, with no count
     assert.equal(container.querySelector('[aria-label="庫存分頁"]'),null);
     assert.ok(container.querySelector('a[href="/inventory/purchase-orders/new?productId=bulk&pieces=3"]'));
     assert.match(container.textContent!,/LINE 叫貨/);
-    await click('加入'); await click('複製 LINE');
-    assert.match(clipboard,/鵪鶉 × 3 隻\n雞丁 × 3 隻/);
-    assert.doesNotMatch(clipboard,/網購|別家/);
+    assert.match(container.textContent!,/寵物村/);
+    assert.doesNotMatch(container.textContent!,/供應商合併叫貨|複製 LINE|待處理事項|成本與進階管理/);
+    assert.equal(container.querySelectorAll('a[href="/inventory/purchases?view=pending"]').length,1);
     await click('開始盤點');
     assert.ok(container.querySelector('#inventory-count-bulk'));
     assert.equal(submissions.length,count);
   } finally { await act(async()=>root.unmount()); }
+});
+
+test('receipt quantities keep the outstanding limit and Enter moves without submitting', async () => {
+  const { ReceiptQuantity } = require('../../../app/(main)/inventory/purchase-orders/receipt-quantity');
+  const container = document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(createElement('form', null,
+      createElement(ReceiptQuantity, { product: '牛肝', unit: 'g', remaining: 80 }),
+      createElement(ReceiptQuantity, { product: '鵪鶉', unit: '隻', remaining: 3 }))));
+    const [first, second] = Array.from(container.querySelectorAll('input'));
+    assert.equal(first.value, '');
+    first.value = '81';
+    assert.equal(first.validity.rangeOverflow, true);
+    first.value = '80';
+    assert.equal(first.checkValidity(), true);
+    assert.equal(second.max, '3');
+    assert.match(second.getAttribute('aria-label')!, /隻/);
+    const enter = (shiftKey = false) => new dom.window.KeyboardEvent('keydown', { key: 'Enter', shiftKey, bubbles: true, cancelable: true });
+    first.focus();
+    assert.equal(first.dispatchEvent(enter()), false);
+    assert.equal(document.activeElement, second);
+    assert.equal(second.dispatchEvent(enter()), false);
+    assert.equal(second.dispatchEvent(enter(true)), false);
+    assert.equal(document.activeElement, first);
+  } finally { await act(async () => root.unmount()); }
 });
