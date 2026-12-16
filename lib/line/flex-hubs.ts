@@ -946,14 +946,14 @@ export function buildPointsCouponsMessages(
   if (canRedeem) {
     items.push({
       label: '兌換 NT$200 折價券',
-      action: { type: 'postback', data: 'jd=cp_groom', displayText: '兌換 NT$200 折價券' },
+      action: { type: 'postback', data: 'jd=cp_groom' },
       style: 'primary',
     });
   }
   items.push(
     {
       label: '我的折價券',
-      action: { type: 'postback', data: 'jd=cp_list', displayText: '我的折價券' },
+      action: { type: 'postback', data: 'jd=cp_list' },
       style: 'primary',
     },
     {

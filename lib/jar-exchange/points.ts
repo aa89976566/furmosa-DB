@@ -3,13 +3,27 @@ import type { LedgerSourceType } from '@/lib/jar-exchange/constants';
 
 type Db = Prisma.TransactionClient;
 
-export async function getPointsBalance(db: Db, customerId: string): Promise<number> {
+export async function getPointsSnapshot(db: Db, customerId: string) {
   const last = await db.memberPointsLedger.findFirst({
     where: { customerId },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { balanceAfter: true },
+    select: { id: true, balanceAfter: true },
   });
-  return last?.balanceAfter ?? 0;
+  return { pointsBalance: last?.balanceAfter ?? 0, ledgerId: last?.id ?? null };
+}
+
+export async function getPointsBalance(db: Db, customerId: string): Promise<number> {
+  return (await getPointsSnapshot(db, customerId)).pointsBalance;
+}
+
+// Use the same transaction lock before accepting a review and before appending a ledger entry.
+export async function lockMemberPoints(db: Db, customerId: string) {
+  await db.$queryRaw`
+    SELECT 1
+    FROM (
+      SELECT pg_advisory_xact_lock(hashtextextended(${`member-points:${customerId}`}, 0))
+    ) AS member_points_lock
+  `;
 }
 
 export async function appendPointsLedger(
@@ -26,12 +40,7 @@ export async function appendPointsLedger(
   // A LINE user can submit multiple serials in quick succession. Serialize
   // balance reads/writes per customer so concurrent transactions cannot both
   // calculate the same balanceAfter value.
-  await db.$queryRaw`
-    SELECT 1
-    FROM (
-      SELECT pg_advisory_xact_lock(hashtextextended(${`member-points:${input.customerId}`}, 0))
-    ) AS member_points_lock
-  `;
+  await lockMemberPoints(db, input.customerId);
 
   const balance = await getPointsBalance(db, input.customerId);
   const balanceAfter = balance + input.pointsChange;

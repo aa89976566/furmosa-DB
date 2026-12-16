@@ -23,11 +23,14 @@ describe('parseLineUserText', () => {
     assert.deepEqual(parseLineUserText('逛全部'), { kind: 'shop_category', category: 'all' });
   });
 
-  it('formats redeem button label with gift name and points', () => {
+  it('shows points before the name even when a reward label is truncated', () => {
     assert.equal(
       formatRedeemButtonLabel({ rewardName: '洗澡折 250', pointsRequired: 10 }),
-      '洗澡折 250（10點）',
+      '10 點｜洗澡折 250',
     );
+    const longLabel = formatRedeemButtonLabel({ rewardName: '贈品'.repeat(30), pointsRequired: 5 });
+    assert.match(longLabel, /^5 點｜贈品.*…$/);
+    assert.ok(longLabel.length <= 40);
   });
 
   it('recognizes bind commands', () => {

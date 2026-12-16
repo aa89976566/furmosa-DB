@@ -4,6 +4,8 @@ import {
   redeemGroomingCouponForCustomer,
 } from '@/lib/coupons/service';
 import { redeemRewardForCustomer } from '@/lib/jar-exchange/redeem-reward';
+import { getPointsSnapshot } from '@/lib/jar-exchange/points';
+import { claimLineRewardDecision, makeLineRewardReview, STALE_REVIEW } from '@/lib/jar-exchange/line-reward-review';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
 import {
@@ -15,9 +17,13 @@ import {
 } from '@/lib/line/campaigns/jiba-unbox/flow';
 import {
   buildCouponListMessages,
+  buildGiftConfirmMessages,
   buildGroomingRedeemConfirmMessages,
-  formatGroomingRedeemSuccessMessage,
+  buildRewardReceiptMessages,
+  buildStoreReceiptMessages,
+  couponReviewTag,
 } from '@/lib/line/coupon-menu';
+import { friendOfferMessages } from './friend-offer';
 import {
   formatHistoryStatusMessage,
   rewardProgress,
@@ -44,11 +50,13 @@ import { resolveLineMemberContext } from '@/lib/line/member-context';
 import { handleRegisterPostback } from '@/lib/line/register-from-chat';
 import { clearLineChatSession } from '@/lib/line/chat-session';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
-import { replyLineTextWithMenu, replyMenuHub } from '@/lib/line/reply-menu';
+import { replyMenuHub } from '@/lib/line/reply-menu';
 import { replyTriggerOnce } from '@/lib/line/trigger-throttle';
 import {
   listActiveRewardsForLine,
   resolveRewardFromLineInput,
+  rewardDisplayName,
+  type LineRewardOption,
 } from '@/lib/line/reward-menu';
 import { buildPartnerStoresMessages } from '@/lib/line/partner-stores-flex';
 import { listPartnerStoresFromDb } from '@/lib/stores/partner-stores';
@@ -141,6 +149,27 @@ function resolveCustomerStore(
   return { storeId, storeName };
 }
 
+export async function replyFriendOffer(replyToken: string, lineUserId: string, requested = false) {
+  const member = await resolveLineMemberContext(lineUserId).catch(() => null);
+  const state = !member ? 'unavailable' : !member.customer ? 'guest' : requested ? 'requested' : 'member';
+  await replyLineMessage(replyToken, friendOfferMessages(state));
+}
+
+export async function replyRewardPicker(
+  replyToken: string, customerId: string, rewards?: LineRewardOption[], notice?: string,
+) {
+  const [items, snapshot, availableCount] = await Promise.all([
+    rewards ?? listActiveRewardsForLine(),
+    getPointsSnapshot(prisma, customerId),
+    prisma.groomingCoupon.count({
+      where: { customerId, status: 'available', expiresAt: { gte: new Date() } },
+    }).catch(() => undefined),
+  ]);
+  await replyLineMessage(replyToken, buildRedeemPickerMessages(items, snapshot.pointsBalance, {
+    availableCount, notice,
+  }));
+}
+
 export async function handleLinePostback(
   replyToken: string,
   lineUserId: string,
@@ -148,6 +177,12 @@ export async function handleLinePostback(
 ): Promise<void> {
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
+  if (action === 'fm_tab_idle') return;
+  if (action === 'fm_share') return replyFriendOffer(replyToken, lineUserId);
+  if (action === 'cp_wait' && !params.has('review')) {
+    await replyLineText(replyToken, '好，這次先不換，沒有扣點。等你要去店裡之前，再來「兌換獎勵」就好囉！');
+    return;
+  }
   // Old cached menus sent fm_card for BOTH banner labels. Don't infer intent from a link.
   if (action === 'fm_join' || action === 'fm_overview' || action === 'fm_card') {
     await replyLineMessage(replyToken, buildClubInvitation(clubInviteUrl(), action !== 'fm_join'));
@@ -449,7 +484,9 @@ export async function handleLinePostback(
 
   if (action === 'cp_list') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages());
+      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+        returnIntent: 'profile', reason: 'savings',
+      }));
       return;
     }
     const groups = await listCouponsForCustomer(customer.id);
@@ -457,10 +494,49 @@ export async function handleLinePostback(
     return;
   }
 
-  if (action === 'cp_groom') {
+  if (action === 'cp_wait' || action === 'rd' || action === 'cp_gift_ok' || action === 'cp_groom' || action === 'cp_groom_ok') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages());
+      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+        returnIntent: 'profile', reason: 'savings',
+      }));
       return;
+    }
+    if (action === 'cp_wait') {
+      const cancelled = await claimLineRewardDecision(prisma, customer.id, params.get('review') ?? '', 'cancel');
+      return replyRewardPicker(replyToken, customer.id, undefined, cancelled ? '好，這次先不換，沒有扣點。' : STALE_REVIEW);
+    }
+    // A choice or a typed command can only open a review. Never act on a cached gift index.
+    const rewardId = params.get('rid');
+    const nonce = params.get('n');
+    if (action === 'rd' || action === 'cp_gift_ok' || rewardId !== null) {
+      const rewards = await listActiveRewardsForLine();
+      const reward = rewardId
+        ? rewards.find(r => r.id === rewardId)
+        : await resolveRewardFromLineInput(params.get('i') ?? '', rewards);
+      if (!reward || (reward.isStoreCoupon && action === 'cp_gift_ok')
+          || (!reward.isStoreCoupon && (!rewardId || (action !== 'rd' && action !== 'cp_gift_ok')))) {
+        return replyRewardPicker(replyToken, customer.id, rewards);
+      }
+      if (!reward.isStoreCoupon) {
+        const snapshot = await getPointsSnapshot(prisma, customer.id);
+        if (snapshot.pointsBalance < reward.pointsRequired) return replyRewardPicker(replyToken, customer.id, rewards);
+        const item = JSON.stringify(['gift', reward.id, reward.rewardCode, reward.rewardName, reward.pointsRequired]);
+        const review = makeLineRewardReview(customer.id, snapshot, item, nonce);
+        if (action !== 'cp_gift_ok' || nonce !== review.nonce || params.get('review') !== review.tag) {
+          const threshold = rewards.find(r => r.isStoreCoupon)?.pointsRequired;
+          return replyLineMessage(replyToken, buildGiftConfirmMessages(reward, snapshot.pointsBalance, threshold, review));
+        }
+        const result = await redeemRewardForCustomer(customer.id, reward.id, undefined, {
+          ...review, rewardId: reward.id, rewardName: reward.rewardName, pointsRequired: reward.pointsRequired,
+        });
+        if (!result.ok) {
+          if (result.error === STALE_REVIEW) return replyRewardPicker(replyToken, customer.id, undefined, STALE_REVIEW);
+          await replyLineText(replyToken, result.error);
+          return;
+        }
+        await replyLineMessage(replyToken, buildRewardReceiptMessages(rewardDisplayName(reward), result));
+        return;
+      }
     }
     const { storeId, storeName } = resolveCustomerStore(customer);
     if (!storeId || !storeName) {
@@ -471,49 +547,39 @@ export async function handleLinePostback(
       }));
       return;
     }
-    const stats = await getJarExchangeStatsForCustomer(customer.id);
+    const stats = await getPointsSnapshot(prisma, customer.id);
     if (stats.pointsBalance < GROOMING_COUPON_POINTS) {
-      const { progressLine } = rewardProgress(stats.pointsBalance);
-      await replyLineText(
-        replyToken,
-        `還差一點。需 ${GROOMING_COUPON_POINTS} 點（目前 ${stats.pointsBalance}）。\n${progressLine}`,
-      );
+      await replyLineMessage(replyToken, [{
+        type: 'text',
+        text: `${GROOMING_COUPON_POINTS} 點換 NT$${getRefillStoreCouponDiscount(storeId, storeName)} 店家折價券\n目前有 ${stats.pointsBalance} 點，再集 ${GROOMING_COUPON_POINTS - stats.pointsBalance} 點就能換囉。已經換好的券，可以到「我的優惠券」查看。`,
+        quickReply: { items: [{ type: 'action', action: { type: 'postback', label: LINE_BTN.myCoupons, data: 'jd=cp_list' } }] },
+      }]);
       return;
     }
-    await replyLineMessage(
-      replyToken,
-      buildGroomingRedeemConfirmMessages({
-        storeId,
-        storeName,
-        pointsBalance: stats.pointsBalance,
-        discountAmount: getRefillStoreCouponDiscount(storeId, storeName),
-      }),
-    );
-    return;
-  }
-
-  if (action === 'cp_groom_ok') {
-    if (!customer) {
-      await replyLineText(replyToken, JAR_ENTER_BLOCKED_GUEST);
+    const review = {
+      storeId, storeName, pointsBalance: stats.pointsBalance,
+      discountAmount: getRefillStoreCouponDiscount(storeId, storeName),
+      rewardId: rewardId || undefined,
+    };
+    const key = makeLineRewardReview(customer.id, stats, couponReviewTag(review), nonce);
+    if (action !== 'cp_groom_ok' || nonce !== key.nonce || params.get('review') !== key.tag) {
+      await replyLineMessage(replyToken, buildGroomingRedeemConfirmMessages(review, key));
       return;
     }
-    const result = await redeemGroomingCouponForCustomer(customer.id);
+    const result = await redeemGroomingCouponForCustomer(customer.id, { ...review, ...key });
     if (!result.ok) {
+      if (result.error === STALE_REVIEW) return replyRewardPicker(replyToken, customer.id, undefined, STALE_REVIEW);
       await replyLineText(replyToken, result.error);
       return;
     }
-    await replyLineTextWithMenu(
-      replyToken,
-      lineUserId,
-      formatGroomingRedeemSuccessMessage({
-        couponCode: result.coupon.couponCode,
-        storeName: result.coupon.storeName,
-        discountAmount: result.coupon.discountAmount,
-        expiresAt: result.coupon.expiresAt,
-        balanceAfter: result.balanceAfter,
-      }),
-      { registered: true },
-    );
+    await replyLineMessage(replyToken, buildStoreReceiptMessages({
+      couponCode: result.coupon.couponCode,
+      storeName: result.coupon.storeName,
+      discountAmount: result.coupon.discountAmount,
+      expiresAt: result.coupon.expiresAt,
+      pointsSpent: result.pointsSpent,
+      balanceAfter: result.balanceAfter,
+    }), { fallbackText: '折價券已換好，請到「換罐與服務」的「我的優惠券」查看，不用再兌換一次喔。' });
     return;
   }
 
@@ -522,28 +588,7 @@ export async function handleLinePostback(
       await replyLineMessage(replyToken, buildRegisterGateMessages());
       return;
     }
-    const rewards = await listActiveRewardsForLine();
-    const stats = await getJarExchangeStatsForCustomer(customer.id);
-    await replyLineMessage(replyToken, buildRedeemPickerMessages(rewards, stats.pointsBalance));
-    return;
-  }
-
-  if (action === 'rd' && customer) {
-    const rewards = await listActiveRewardsForLine();
-    const reward = await resolveRewardFromLineInput(params.get('i') ?? '', rewards);
-    if (!reward) {
-      await replyLineText(replyToken, `找不到這個，再點「${LINE_BTN.redeem}」試試。`);
-      return;
-    }
-    const result = await redeemRewardForCustomer(customer.id, reward.id);
-    if (!result.ok) {
-      await replyLineText(replyToken, result.error);
-      return;
-    }
-    await replyLineText(
-      replyToken,
-      `換到了：${reward.rewardName}\n花 ${result.pointsSpent} 點，剩 ${result.balanceAfter}\n券碼：${result.couponCode}`,
-    );
+    await replyRewardPicker(replyToken, customer.id);
     return;
   }
 

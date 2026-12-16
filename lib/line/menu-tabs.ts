@@ -8,6 +8,8 @@ const JARS = 'https://cdn.shopify.com/s/files/1/0989/6316/1465/files/raw_9c00584
 /** These commands must not be interpreted as names or checkout fields. */
 export function memberMenuAction(kind: string) {
   switch (kind) {
+    case 'friend_offer': return 'fm_share';
+    case 'my_coupons': return 'cp_list';
     case 'club_invite': return 'fm_join';
     case 'status': return 'fm_member';
     case 'bind':
@@ -15,6 +17,17 @@ export function memberMenuAction(kind: string) {
     case 'member_bind_request': return 'fm_bind_request';
     default: return null;
   }
+}
+
+export function isMenuTabNavigation(action: string | null) {
+  return action === 'fm_tab_idle' || action === 'fm_member_tab' || action === 'fm_club' ||
+    action === 'fm_shop' || action === 'fm_refill';
+}
+
+// Active tabs are inert. Keep the existing fallback cards when LINE fails to switch.
+export function isSilentMenuTab(action: string | null, status?: string) {
+  return action === 'fm_tab_idle' ||
+    (status === 'SUCCESS' && (action === 'fm_shop' || action === 'fm_refill'));
 }
 
 export function menuTabReply(action: string | null, now = Date.now()): LineReplyMessage[] | null {
