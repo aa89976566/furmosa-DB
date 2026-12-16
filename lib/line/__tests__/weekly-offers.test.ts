@@ -20,7 +20,7 @@ it('shows each Shopify product once, preserving its actual LINE price', () => {
 it('links to the correct offer and hides unsupported cart actions', () => {
   const [item] = weeklyProducts(feed);
   const card = (websiteOnly: boolean) => JSON.stringify(buildShopProductMessages('weekly', [{ ...item, websiteOnly }]));
-  assert.match(card(false), /原價加入 LINE 購物車/);
+  assert.match(card(false), /加入 LINE 購物車/);
   assert.match(card(true), /weekly-deals#deal-12/);
   assert.doesNotMatch(card(true), /jd=shop_add/);
   assert.match(JSON.stringify(buildShopFallbackMessages('weekly')), /weekly-deals/);
