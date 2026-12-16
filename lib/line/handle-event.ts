@@ -157,7 +157,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       return;
     }
 
-    await handleLinePostback(pb.replyToken, lineUserId, pb.postback.data);
+    await handleLinePostback(pb.replyToken, lineUserId, pb.postback.data, pb.webhookEventId);
     return;
   }
 

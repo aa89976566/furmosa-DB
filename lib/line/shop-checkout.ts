@@ -47,6 +47,7 @@ type CheckoutStep = 'ASK_NAME' | 'ASK_PHONE' | 'ASK_DESTINATION' | 'CONFIRM_ORDE
 type ShopStep = 'CART' | CheckoutStep | `PAUSED_${CheckoutStep}`;
 const EXPLICIT_CART_RECOVERY_MS = 24 * 60 * 60 * 1000;
 const LINE_CART_CAS_MAX_ATTEMPTS = 3;
+const LINE_SHOP_ADD_EVENT_HISTORY_LIMIT = 20;
 
 export type LineCartCasResult<R> =
   | { status: 'committed'; payload: LineShopDraft; attempts: number }
@@ -380,6 +381,64 @@ export function buildLineShopCartMessages(
   }];
 }
 
+export function buildLineShopAddConfirmation(
+  draft: LineShopDraft,
+  variantId: string,
+): LineReplyMessage[] {
+  const summary = computeLineShopCartSummary(draft.items);
+  const added = draft.items.find(item => item.variantId === variantId);
+  const totalQuantity = draft.items.reduce((sum, item) => sum + item.quantity, 0);
+  const discountApplied = summary.eligibleQuantity >= LINE_SHOP_FIVE_PACK_MIN_QUANTITY;
+  const remaining = Math.max(0, LINE_SHOP_FIVE_PACK_MIN_QUANTITY - summary.eligibleQuantity);
+  const title = discountApplied ? '🎉 5 包九折已套用' : '✓ 已加入 1 包';
+  const progress = discountApplied
+    ? `本週優惠 ${summary.eligibleQuantity} 包｜已折抵 ${money(summary.discount)}`
+    : summary.eligibleQuantity > 0
+      ? `本週優惠 ${summary.eligibleQuantity}／${LINE_SHOP_FIVE_PACK_MIN_QUANTITY} 包｜再選 ${remaining} 包享 9 折`
+      : `購物車目前 ${totalQuantity} 件`;
+  const detail = discountApplied
+    ? `折後商品小計 ${money(summary.subtotal)}`
+    : `${added?.title ?? '商品'}｜購物車共 ${totalQuantity} 件`;
+  const actionBox = (label: string, data: string, primary = false) => ({
+    type: 'box', layout: 'vertical', flex: 1, height: '40px', cornerRadius: '8px',
+    justifyContent: 'center', backgroundColor: primary ? CART_YELLOW : '#F4F1EA',
+    action: { type: 'postback', label, data },
+    contents: [{ type: 'text', text: label, color: CART_INK, size: 'sm', weight: 'bold', align: 'center' }],
+  });
+
+  return [{
+    type: 'flex',
+    altText: discountApplied
+      ? `已達 ${summary.eligibleQuantity} 包，九折已套用`
+      : `已加入購物車，本週優惠 ${summary.eligibleQuantity}／${LINE_SHOP_FIVE_PACK_MIN_QUANTITY} 包`,
+    contents: {
+      type: 'bubble', size: 'kilo',
+      styles: { body: { backgroundColor: '#FFFFFF' }, footer: { backgroundColor: '#FFFFFF' } },
+      body: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '16px', contents: [
+        { type: 'text', text: title, size: 'lg', color: CART_INK, weight: 'bold', wrap: true },
+        { type: 'text', text: progress, size: 'sm', color: CART_INK, wrap: true },
+        { type: 'text', text: detail, size: 'sm', color: '#6E675D', wrap: true },
+      ] },
+      footer: { type: 'box', layout: 'horizontal', spacing: 'sm', paddingAll: '16px', paddingTop: '0px', contents: [
+        actionBox('繼續選品', 'jd=shop_weekly'),
+        actionBox('查看購物車', 'jd=shop_cart', true),
+      ] },
+    },
+  }];
+}
+
+/** Internal cart-payload idempotency guard; exported for deterministic node:test coverage. */
+export function claimLineShopAddEvent(draft: LineShopDraft, eventId: string | null | undefined): boolean {
+  const key = eventId?.trim();
+  if (!key) return true;
+  const recent = Array.isArray(draft.processedShopAddEventIds)
+    ? draft.processedShopAddEventIds.filter(value => typeof value === 'string' && value.trim()).slice(-LINE_SHOP_ADD_EVENT_HISTORY_LIMIT)
+    : [];
+  if (recent.includes(key)) return false;
+  draft.processedShopAddEventIds = [...recent, key].slice(-LINE_SHOP_ADD_EVENT_HISTORY_LIMIT);
+  return true;
+}
+
 async function save(lineUserId: string, step: ShopStep, draft: LineShopDraft) {
   return upsertLineChatSession(lineUserId, 'shop', step, draft);
 }
@@ -464,6 +523,7 @@ export async function addLineShopItem(
   lineUserId: string,
   variantId: string,
   category: LineShopListing = 'all',
+  webhookEventId?: string,
 ) {
   if (await findPendingLineShopCardPayment(lineUserId)) {
     return { ok: false as const, error: '你有一筆待付款訂單。輸入「繼續結帳」即可接回原訂單。' };
@@ -473,7 +533,7 @@ export async function addLineShopItem(
   if (!await isLineShopVariantCheckoutReady(variantId)) {
     return { ok: false as const, refresh: true as const, error: '這張商品卡已更新，目前無法加入購物車。' };
   }
-  const outcome = await runLineCartCas<Awaited<ReturnType<typeof getLineChatSession>>, never>({
+  const outcome = await runLineCartCas<Awaited<ReturnType<typeof getLineChatSession>>, { draft: LineShopDraft }>({
     load: async () => {
       const session = await getLineChatSession(lineUserId);
       const payload = session?.flow === 'shop' && isLineSessionRecent(session)
@@ -482,6 +542,9 @@ export async function addLineShopItem(
       return { snapshot: session, payload };
     },
     mutate: (draft) => {
+      if (!claimLineShopAddEvent(draft, webhookEventId)) {
+        return { status: 'rejected', result: { draft } };
+      }
       const existing = draft.items.find((item) => item.variantId === variantId);
       if (existing) {
         existing.quantity += 1;
@@ -542,8 +605,10 @@ export async function addLineShopItem(
       error: '購物車剛好同時有更新，這次沒有加入，請再點一次商品的「加入」。',
     };
   }
-  if (outcome.status === 'rejected') return outcome.result;
-  return { ok: true as const, draft: outcome.payload };
+  if (outcome.status === 'rejected') {
+    return { ok: true as const, draft: outcome.result.draft, deduplicated: true as const };
+  }
+  return { ok: true as const, draft: outcome.payload, deduplicated: false as const };
 }
 
 export async function changeLineShopCartQuantity(

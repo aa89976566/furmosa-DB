@@ -53,6 +53,7 @@ import { listPartnerStoresFromDb } from '@/lib/stores/partner-stores';
 import { prisma } from '@/lib/prisma';
 import {
   addLineShopItem,
+  buildLineShopAddConfirmation,
   currentShopHomeMessages,
   refreshedShopMessages,
   buildLineShopCartMessages,
@@ -143,6 +144,7 @@ export async function handleLinePostback(
   replyToken: string,
   lineUserId: string,
   data: string,
+  webhookEventId?: string,
 ): Promise<void> {
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
@@ -279,7 +281,7 @@ export async function handleLinePostback(
     const variantId = params.get('variant') ?? '';
     const category = parseShopCategory(params.get('category')) ?? 'all';
     try {
-      const result = await addLineShopItem(lineUserId, variantId, category);
+      const result = await addLineShopItem(lineUserId, variantId, category, webhookEventId);
       if (!result.ok) {
         if ('refresh' in result && result.refresh) {
           await replyLineMessage(replyToken, await refreshedShopMessages());
@@ -290,7 +292,8 @@ export async function handleLinePostback(
         }]);
         return;
       }
-      await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));
+      if (result.deduplicated) return;
+      await replyLineMessage(replyToken, buildLineShopAddConfirmation(result.draft, variantId));
     } catch (err) {
       console.error('[line/shop] add item failed', err);
       await replyLineMessage(replyToken, buildShopFallbackMessages('all'));

@@ -270,7 +270,7 @@ function productPostback(product: LineShopProduct, category: LineShopListing, ac
     type: 'postback',
     label,
     data: `jd=${action}&variant=${encodeURIComponent(product.variantId)}&category=${category}`,
-    displayText: `${label}：${product.title}`.slice(0, 120),
+    ...(action === 'shop_product' ? { displayText: `${label}：${product.title}`.slice(0, 120) } : {}),
   };
 }
 
