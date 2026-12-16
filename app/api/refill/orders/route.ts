@@ -13,6 +13,7 @@ export async function POST(req: Request) {
       requestedOrderType?: 'first' | 'exchange';
       amount?: number;
       idempotencyKey?: string;
+      previewPriorOrderId?: string;
     };
     if (!body.requestedFlavourId?.trim()) {
       return NextResponse.json({ error: '請選擇換罐品項。' }, { status: 400 });
@@ -27,6 +28,7 @@ export async function POST(req: Request) {
       requestedOrderType: body.requestedOrderType,
       clientAmount: body.amount,
       idempotencyKey: body.idempotencyKey,
+      previewPriorOrderId: body.previewPriorOrderId,
     });
     const detail = await getRefillOrderForCustomer(order.id, customer.customerId);
     return NextResponse.json({ order: detail, reused }, { status: reused ? 200 : 201 });

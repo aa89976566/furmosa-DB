@@ -55,7 +55,7 @@ test('manual return and browser result preserve the original order but never ass
   assert.deepEqual(callbacks, ['B']);
 });
 
-async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean }) {
+async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }) {
   const calls: string[] = [];
   const submissions: string[] = [];
   const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' } };
@@ -75,6 +75,10 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
     canPay: status === 'payment_failed' || status === 'awaiting_extra_payment', canCancel: status === 'payment_failed',
     totalAmount: 99, extraDueAmount: 30, merchantName: '測試店', requestedFlavour: { id: 'x', name: '測試口味' },
   };
+  if (cardTrial?.priorOrderId) Object.assign(order, {
+    merchantName: '好好寵物美容', orderType: 'first', deliveryMode: 'first', totalAmount: 129,
+    requestedFlavour: { id: 'y', name: '菜菜雞' },
+  });
   t.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     calls.push(url);
     assert.equal(opts.method, 'POST');
@@ -82,6 +86,10 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       const request = JSON.parse(String(opts.body));
       assert.equal(request.requestedFlavourId, 'y');
       assert.equal(request.requestedOrderType, 'first');
+      if (cardTrial?.priorOrderId) {
+        assert.equal(request.previewPriorOrderId, 'A');
+        return Response.json({ reused: false, order: { ...order, id: 'B', status: 'draft', canPay: true } });
+      }
       throw new DOMException('Timed out after insert', 'TimeoutError');
     }
     if (url === '/api/refill/orders/A/cancel') {
@@ -98,7 +106,10 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       });
     }
     if (url === '/api/refill/eligibility') return Response.json({
-      cardTrial, store: { name: cardTrial ? '好好寵物美容' : '測試店', merchantId: 'store' }, openOrders: cardTrial ? [] : [
+      cardTrial, store: { name: cardTrial ? '好好寵物美容' : '測試店', merchantId: 'store' }, openOrders: cardTrial?.priorOrderId ? [
+        { id: 'A', merchantId: 'store', status, requestedFlavourId: 'y', totalAmount: 129 },
+        { id: 'PAST', merchantId: 'store', status: 'draft', requestedFlavourId: 'x', totalAmount: 129 },
+      ] : cardTrial ? [] : [
         { id: 'A', merchantId: 'store', requestedFlavourId: 'x', totalAmount: 99 },
         ...(calls.includes('/api/refill/orders') ? [
           { id: 'OTHER', merchantId: 'other', requestedFlavourId: 'y', totalAmount: 129, status: 'draft' },
@@ -111,6 +122,10 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
       return Response.json({ code: 'PAYMENT_PENDING' }, { status: 409 });
     }
+    if (url === '/api/refill/orders/B/payment') return Response.json({
+      amount: 129, checkout: { paymentUrl: 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5',
+        fields: { TotalAmount: '129', CustomField1: 'B' } },
+    });
     if (url === '/api/refill/orders/B') return Response.json({ order: {
       ...order, id: 'B', orderType: 'first', deliveryMode: 'first', status: 'draft',
       totalAmount: 129, requestedFlavour: { id: 'y', name: '菜菜雞' },
@@ -306,6 +321,35 @@ test('select a different flavour without charging or cancelling the old pre-orde
   assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A']);
   assert.deepEqual(view.submissions, []);
 });
+
+const priorTrial = { member: 'furmosa-9903', allowed: true, priorOrderId: 'A' };
+test('a paid Preview order stays read-only and a separate card test needs two deliberate steps', async t => {
+  const view = await fixture(t, 'paid_waiting_return', {}, priorTrial);
+  assert.match(view.visible(), /待領取/);
+  assert.match(view.visible(), /furmosa-9903/);
+  await view.click(/另開一次綠界測試/);
+  assert.match(view.visible(), /確認新測試單/);
+  assert.match(view.visible(), /請勿使用真卡/);
+  assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A']);
+  await view.click(/返回原訂單/);
+  await view.click(/另開一次綠界測試/);
+  await view.click(/前往綠界付款/, true);
+  assert.equal(view.calls.filter(c => c === '/api/refill/orders').length, 1);
+  assert.deepEqual(view.calls.filter(c => /payment|cancel/.test(c)), ['/api/refill/orders/B/payment']);
+  assert.deepEqual(view.submissions, ['129']);
+});
+
+for (const [label, params, trial] of [
+  ['explicit return', { orderId: 'A', returnType: 'result' }, priorTrial],
+  ['wrong account', {}, { ...priorTrial, allowed: false }],
+  ['different order', {}, { ...priorTrial, priorOrderId: 'C' }],
+] as const) {
+  test('no new trial on ' + label, async t => {
+    const view = await fixture(t, 'paid_waiting_return', params, trial);
+    assert.doesNotMatch(view.visible(), /另開一次綠界測試|前往綠界付款/);
+    assert.deepEqual(view.submissions, []);
+  });
+}
 
 for (const allowed of [false, true]) {
   test('Preview card trial shows the signed-in member and gates new checkout, allowed=' + allowed, async t => {

@@ -15,6 +15,7 @@ import {
 } from '@/lib/payments/ecpay/create';
 import { isEcpayCheckoutAllowed, isEcpayConfigured } from '@/lib/payments/ecpay/config';
 import type { RefillOrderStatus } from '@/lib/refill/constants';
+import { priorCardTrialId, trialKey } from '@/lib/refill/preview-card';
 
 
 export function isRefillPaymentAvailable(): boolean {
@@ -97,7 +98,9 @@ export async function initiateRefillPayment(input: {
       throw new RefillError('找不到這筆換罐訂單。', 'ORDER_NOT_FOUND', 404);
     }
     if (process.env.VERCEL_ENV === 'preview' && process.env.ECPAY_PREVIEW_LIFF_ID) {
+      const prior = priorCardTrialId();
       const eligible = order.status === 'draft' && order.orderType === 'first' && purpose === 'refill' &&
+        (!prior || (order.id !== prior && order.idempotencyKey === trialKey(input.customerId, prior))) &&
         order.baseAmount === 129 && order.totalAmount === 129 && !order.payments.length &&
         Date.now() - order.createdAt.getTime() < 60 * 60_000 &&
         await tx.refillOrder.findFirst({

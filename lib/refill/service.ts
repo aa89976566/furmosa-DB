@@ -18,6 +18,7 @@ import { assertTransition } from '@/lib/refill/transitions';
 import { listActiveRefillFlavours } from '@/lib/jar-exchange/refill-flavours';
 import { REFILL_INTRO_PRODUCTS } from '@/lib/jar-exchange/refill-plan-content';
 import { resolveCustomerJarMerchantId } from '@/lib/jar-exchange/customer-store-attribution';
+import { priorCardTrialId, trialConflict, trialKey, trialPrefix } from '@/lib/refill/preview-card';
 
 /**
  * Count jar ownership evidence for refill pricing.
@@ -461,6 +462,7 @@ export async function createRefillOrder(input: {
   /** 前端傳入金額一律忽略 */
   clientAmount?: number;
   idempotencyKey?: string | null;
+  previewPriorOrderId?: string;
 }) {
   const customer = await prisma.customer.findUnique({
     where: { id: input.customerId },
@@ -502,8 +504,11 @@ export async function createRefillOrder(input: {
     throw new RefillError('本次僅開放指定測試會員預購好好寵物美容的菜菜雞首罐。', 'PREVIEW_ORDER_SCOPE', 409);
   }
 
-  const idem =
-    input.idempotencyKey?.trim() ||
+  const prior = priorCardTrialId();
+  if ((input.previewPriorOrderId !== undefined && (!prior || prior !== input.previewPriorOrderId)) ||
+      input.idempotencyKey?.trim().startsWith(trialPrefix)) throw trialConflict();
+  const separate = prior && input.previewPriorOrderId === prior;
+  const idem = separate ? trialKey(input.customerId, prior) : input.idempotencyKey?.trim() ||
     `refill:${input.customerId}:${merchantId}:${flavour.id}:${Date.now()}`;
 
   const identity = {
@@ -527,10 +532,25 @@ export async function createRefillOrder(input: {
       await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${input.customerId} FOR NO KEY UPDATE`;
       const existing = await tx.refillOrder.findUnique({ where: { idempotencyKey: idem } });
       if (existing) return reuse(existing);
+      if (separate) {
+        const source = await tx.refillOrder.findUnique({
+          where: { id: prior },
+          include: { payments: { select: { provider: true, purpose: true, status: true, amount: true } } },
+        });
+        const receipt = source?.payments[0];
+        if (!source || source.customerId !== input.customerId || source.merchantId !== merchantId ||
+            source.requestedFlavourId !== flavour.id || source.status !== 'paid_waiting_return' ||
+            source.orderType !== 'first' || source.deliveryMode !== 'first' || !source.paidAt ||
+            source.baseAmount !== 129 || source.totalAmount !== 129 || source.extraAmount !== 0 ||
+            source.payments.length !== 1 || receipt?.provider !== 'ecpay' || receipt.purpose !== 'refill' ||
+            receipt.status !== 'paid' || receipt.amount !== 129) throw trialConflict();
+      }
       const active = await tx.refillOrder.findFirst({
-        where: { ...identity, status: { in: [...REFILL_ACTIVE_STATUSES] } },
+        where: { ...identity, status: { in: [...REFILL_ACTIVE_STATUSES] },
+          ...(separate ? { id: { not: prior } } : {}) },
         orderBy: { createdAt: 'desc' },
       });
+      if (prior && (separate ? active : !active)) throw trialConflict();
       if (active) return reuse(active);
       const storeAccess = await requireRefillPreorderStore(merchantId, tx);
       const stock = await tx.merchantRefillStock.findFirst({
