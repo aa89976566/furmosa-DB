@@ -112,3 +112,58 @@ it('binds loaders to the expectation captured before asynchronous reads',async()
 
   assert.equal(await loadVerifiedWeeklySources(run.loaders,mutableExpected),null);
 });
+
+it('rejects an own cross-source field instead of allowing a later spread to overwrite it',async()=>{
+  const data=fixtures();
+  const run=loaders({hq:async()=>({
+    ...data.hq,
+    data:{tiers:[],currency:'USD'},
+  }) as never});
+
+  assert.equal(await loadVerifiedWeeklySources(run.loaders,expected),null);
+});
+
+it('rejects symbol fields that cannot be represented by the source contract',async()=>{
+  const data=fixtures();
+  const hidden=Symbol('unowned');
+  const supplierData=Object.assign({terms:[]},{[hidden]:'synthetic'});
+  const run=loaders({supplier:async()=>({
+    ...data.supplier,
+    data:supplierData,
+  }) as never});
+
+  assert.equal(await loadVerifiedWeeklySources(run.loaders,expected),null);
+});
+
+it('rejects inherited required fields instead of assembling an incomplete snapshot',async()=>{
+  const data=fixtures();
+  const inherited=Object.create({tiers:[]});
+  const run=loaders({hq:async()=>({
+    ...data.hq,
+    data:inherited,
+  }) as never});
+
+  assert.equal(await loadVerifiedWeeklySources(run.loaders,expected),null);
+});
+
+it('rejects a non-enumerable required field that object spread would omit',async()=>{
+  const data=fixtures();
+  const hidden=Object.defineProperty({},'tiers',{value:[],enumerable:false});
+  const run=loaders({hq:async()=>({
+    ...data.hq,
+    data:hidden,
+  }) as never});
+
+  assert.equal(await loadVerifiedWeeklySources(run.loaders,expected),null);
+});
+
+it('rejects accessor-backed source fields instead of evaluating loader-controlled getters',async()=>{
+  const data=fixtures();
+  const accessor=Object.defineProperty({},'terms',{get:()=>[],enumerable:true});
+  const run=loaders({supplier:async()=>({
+    ...data.supplier,
+    data:accessor,
+  }) as never});
+
+  assert.equal(await loadVerifiedWeeklySources(run.loaders,expected),null);
+});

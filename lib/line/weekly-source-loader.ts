@@ -23,6 +23,20 @@ const record=(value:unknown):value is Record<string,unknown>=>
 
 const nullableRecord=(value:unknown)=>value===null || record(value);
 
+const exactOwnKeys=(value:Record<string,unknown>,allowed:readonly string[])=>{
+  const keys=Reflect.ownKeys(value);
+  return keys.length===allowed.length &&
+    keys.every(key=>typeof key==='string' && allowed.includes(key)) &&
+    allowed.every(key=>{
+      const descriptor=Object.getOwnPropertyDescriptor(value,key);
+      return descriptor?.enumerable===true && 'value' in descriptor;
+    });
+};
+
+const shopifyKeys=['currency','variants','sales','salesComplete','previous','campaigns'] as const;
+const hqKeys=['tiers'] as const;
+const supplierKeys=['terms'] as const;
+
 export async function loadVerifiedWeeklySources(
   loaders:WeeklySourceLoaders,
   expected:WeeklySourceExpectation,
@@ -42,6 +56,8 @@ export async function loadVerifiedWeeklySources(
     ]);
     if (!record(shopify) || !record(hq) || !record(supplier) ||
         !record(shopify.data) || !record(hq.data) || !record(supplier.data) ||
+        !exactOwnKeys(shopify.data,shopifyKeys) || !exactOwnKeys(hq.data,hqKeys) ||
+        !exactOwnKeys(supplier.data,supplierKeys) ||
         shopify.receipt?.source!=='shopify' || hq.receipt?.source!=='hq' ||
         supplier.receipt?.source!=='supplier' ||
         typeof shopify.data.currency!=='string' || !shopify.data.currency.trim() ||
