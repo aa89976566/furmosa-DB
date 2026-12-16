@@ -8,6 +8,8 @@
 - Parent：`f77eb1c4d1a2c11bf18e70bfdb86629a3b4ed807`（#800 head）
 - 實作 commit：`d31e5a87036dfdae9c4879694a25affa797275aa`
 - 審查紀錄 commit：`816a32bc822dcec16e370ce861bfccbdabfb432f`
+- 遠端單一交付 commit：`7b5c93c341c62c7c7ae657eb6154538c13d8d0cb`
+- Draft PR：#807，base 為 `feat/fm-member-w1-source-field-ownership`
 - 未修改：schema、migration、正式資料、環境、權限、佈景、購物車、結帳與部署
 
 ## Claude 能力與 briefing
@@ -51,7 +53,7 @@
 - LINE 全組：646 pass、1 skip、0 fail。
 - `npm run typecheck`：通過。
 - 測試中的 Prisma `DATABASE_URL` 警告由既有 partner-store fallback 觸發；整組仍 0 fail，未連正式資料庫。
-- 遠端 CI：尚未建立 PR，待推送後確認。
+- 遠端 CI：#807 mergeable；Vercel Preview 建置中，尚未宣稱通過。
 
 ## 未驗證與阻塞
 
