@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { VendorBatchError } from './vendor-batches';
 import { loadVendorBatches } from './vendor-batch-store';
-import { vendorBatchPrefill } from './vendor-batch-prefill';
+import { batchStockSelection, vendorBatchPrefill } from './vendor-batch-prefill';
 
 type PurchaseDb = Pick<PrismaClient, 'user' | 'vendor' | 'product' | 'purchaseReceipt' | 'purchaseOrder' | 'statusAuditLog'>;
 type PreparedOrder = {
@@ -37,7 +37,7 @@ export async function loadVendorBatchOrder(
       db.vendor.findFirst({ where: { id: vendorId, status: 'active' }, select: { name: true } }),
       db.product.findMany({
         where: { id: { in: batch.items.map(item => item.productId) }, vendorId, status: 'active', productCategory: 'STANDARD' },
-        select: { id: true, name: true, sku: true, unit: true, vendorId: true, notes: true },
+        select: { ...batchStockSelection, id: true, name: true, sku: true, unit: true, vendorId: true, notes: true },
       }),
     ]);
     if (!vendor) return { error: '此供應商已停用或不存在。' };

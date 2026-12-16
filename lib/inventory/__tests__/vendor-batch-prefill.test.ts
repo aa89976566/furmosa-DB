@@ -38,3 +38,17 @@ test('拒絕缺少換算、公克與隻混用、錯誤進貨規格和溢位', ()
     { ...second, rule: { ...second.rule, contents: { unit: '件', quantity: 1 } } },
   ]) assert.ok('error' in vendorBatchPrefill({ ...batch, items: [bad] }, [stock, order]));
 });
+
+test('整箱叫貨依原箱入數換算為瓶，不因新規格改變', () => {
+  const box = { ...second, rule: { ...second.rule, contents: { unit: '瓶', quantity: 12 } } };
+  const bottle = { ...order, unit: '瓶', notes: '[HQ供貨] order\n[HQ進貨] 箱 1 1 - 瓶 20' };
+  assert.deepEqual(vendorBatchPrefill({ ...batch, items: [box] }, [bottle]), {
+    items: [{ productId: bottle.id, quantity: 24 }],
+  });
+});
+
+test('共用其他庫存、依規格庫存與組合商品不可直接入主商品庫存', () => {
+  for (const product of [{ ...stock, inventorySourceProductId: 'other' }, { ...stock, priceTiers: [{ id: 'tier' }] }]) {
+    assert.ok('error' in vendorBatchPrefill(batch, [product, order]));
+  }
+});

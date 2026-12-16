@@ -1,7 +1,21 @@
+import type { Prisma } from '@prisma/client';
 import { supplyMode } from './supply';
+import { inventoryUnit } from './workbench';
 import { batchMeasure, vendorQuantityIssue, type VendorBatch } from './vendor-batches';
 
+// An order for a parent SKU does not identify a variant, bundle component or shared source.
+export const batchStockSelection = {
+  inventorySourceProductId: true,
+  priceTiers: {
+    where: { OR: [
+      { inventoryPolicy: 'variant' }, { inventorySourceTierId: { not: null } }, { bundleComponents: { some: {} } },
+    ] },
+    select: { id: true }, take: 1,
+  },
+} satisfies Prisma.ProductSelect;
+
 type BatchProduct = {
+  inventorySourceProductId?: string | null; priceTiers?: { id: string }[];
   id: string; sku: string; unit: string; notes: string | null; vendorId: string | null;
   status?: string; productCategory?: string;
 };
@@ -20,12 +34,15 @@ export function vendorBatchPrefill(batch: VendorBatch, products: readonly BatchP
       || (product.productCategory && product.productCategory !== 'STANDARD')) {
       return { error: line.name + ' 已停用、未上架或已變更供應商，請先核對。' };
     }
+    if (product.inventorySourceProductId || product.priceTiers?.length) {
+      return { error: line.name + ' 涉及共用庫存、規格或組合品，請先核對實際入庫品項。' };
+    }
     if (seen.has(product.id)) return { error: line.name + ' 在同一批重複，請先核對。' };
     seen.add(product.id);
     const mode = supplyMode(product.sku, product.notes);
     if (mode !== 'stock' && mode !== 'order') return { error: line.name + ' 目前不適用主倉採購。' };
-    if (product.unit !== 'g' && product.unit !== '隻') {
-      return { error: line.name + ' 的庫存單位為「' + product.unit + '」，目前採購單只支援克與隻。' };
+    if (!product.unit || inventoryUnit(product.unit) !== product.unit) {
+      return { error: line.name + ' 的庫存單位尚未確認，請先核對商品。' };
     }
     const { rule } = line;
     if (rule && (rule.unit !== line.unit || (rule.contents && rule.packGrams !== null)

@@ -35,9 +35,14 @@ type Entry = z.infer<typeof entry>;
 type Event = Extract<Entry, { kind: 'delivery' }>;
 
 // Separate keys let a supplier reuse an order number on their first packing slip.
+export function vendorJournalId(vendorId: string, kind: 'order' | 'delivery', number: string) {
+  const normalized = number.trim().normalize('NFKC').toUpperCase();
+  return createHash('sha256').update(JSON.stringify([entityType, vendorId, kind, normalized])).digest('hex');
+}
+
 function entryId(vendorId: string, value: Entry) {
   const number = value.kind === 'order' ? value.number : value.document;
-  return createHash('sha256').update(JSON.stringify([entityType, vendorId, value.kind, number.toUpperCase()])).digest('hex');
+  return vendorJournalId(vendorId, value.kind, number);
 }
 
 function openBatch(vendorId: string, id: string, date: string, value: Exclude<Entry, Event>): VendorBatch {

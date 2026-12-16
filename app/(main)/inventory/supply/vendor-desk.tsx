@@ -94,20 +94,29 @@ function complete(batch: VendorBatch) {
   return batch.items.every(i => (batch.direct ? i.shipped : i.received) === batchMeasure(i).quantity);
 }
 
-function BatchCard({ batch, vendor, editable, onSaved, prefill }: {
+export type BatchProgress = { status: string; posted: Record<string, number> };
+
+function BatchCard({ batch, vendor, editable, onSaved, prefill, progress }: {
+  progress?: BatchProgress;
   batch: VendorBatch; vendor: Vendor; editable: boolean; onSaved: (batch: VendorBatch) => void; prefill?: string;
 }) {
   const [editing, setEditing] = useState(false);
   const done = complete(batch);
+  const closed = progress?.status === 'received' || progress?.status === 'cancelled';
+  const review = batch.items.some(i => i.received > (progress?.posted[i.productId] ?? 0));
   const label = done ? (batch.direct ? '已寄齊' : '已收齊')
     : batch.items.some(i => i.received) ? '部分到貨'
     : batch.items.some(i => i.shipped) ? (batch.direct ? '部分寄出' : '待收貨') : '待寄出';
-  return <section aria-label={'叫貨批次 ' + batch.number} className="min-w-0 rounded-2xl border bg-card p-4 text-sm sm:p-5 [overflow-wrap:anywhere]">
+  return <section id={'batch-' + batch.id} aria-label={'叫貨批次 ' + batch.number} className="min-w-0 rounded-2xl border bg-card p-4 text-sm sm:p-5 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-lg font-bold">{batch.number}</h3>
           <span className={'rounded-md px-2 py-1 font-bold ' + (done ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-100 text-amber-950')}>{label}</span>
+          {editable && !batch.direct && <span className="font-semibold">
+            {progress?.status === 'conflict' ? '單據待核對' : progress?.status === 'cancelled' ? '採購單已作廢'
+              : closed ? '已入庫' : review ? '待核對入庫' : null}
+          </span>}
         </div>
         <p className="mt-1 text-muted-foreground">{time.format(new Date(batch.created))} · {batch.direct ? '廠商直寄' : '送到匠寵'} · {batch.items.length} 項</p>
       </div>
@@ -118,6 +127,7 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill }: {
     </div>
     <ul className="my-3 divide-y border-y">{batch.items.map(item => {
       const { quantity, unit } = batchMeasure(item);
+      const posted = progress?.posted[item.productId];
       const left = quantity - (batch.direct ? item.shipped : item.received);
       return <li key={item.productId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 tabular-nums">
         <div><h4 className="font-bold">{batchItemLabel(batch.items, item)}</h4>
@@ -126,6 +136,10 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill }: {
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           <span>已寄 {amount(item.shipped, unit)}</span>
           {!batch.direct && <span>實收 {amount(item.received, unit)}</span>}
+          {posted !== undefined && progress?.status !== 'cancelled' && <>
+            <span>已入庫 {amount(posted, unit)}</span>
+            {item.received > posted && <strong>待入庫 {amount(item.received - posted, unit)}</strong>}
+          </>}
           {left > 0 && <strong className="text-amber-800 dark:text-amber-300">{batch.direct ? '未寄 ' : '未收 '}{amount(left, unit)}</strong>}
         </div>
       </li>;
@@ -152,13 +166,14 @@ function BatchCard({ batch, vendor, editable, onSaved, prefill }: {
       ? <DeliveryForm key={batch.id} batch={batch} vendor={vendor} onSaved={saved => { setEditing(false); onSaved(saved); }} onCancel={() => setEditing(false)} />
       : <div className="flex flex-wrap items-center gap-3">
         {!done && editable && <Button type="button" className="min-h-11" onClick={() => setEditing(true)}>{batch.direct ? '登記直寄' : '登記寄出／實收'}</Button>}
-        {editable && !batch.direct && prefill === '' && <a className="py-2 font-semibold underline" href={'/inventory/purchase-orders/new?vendor=' + encodeURIComponent(batch.vendorId) + '&batch=' + encodeURIComponent(batch.id)}>帶入或查看採購單</a>}
+        {editable && vendor.active && !batch.direct && (!prefill || progress) && <a className="py-2 font-semibold underline" href={'/inventory/purchase-orders/new?vendor=' + encodeURIComponent(batch.vendorId) + '&batch=' + encodeURIComponent(batch.id)}>{closed ? '查看採購單' : review ? '核對採購入庫' : '帶入或查看採購單'}</a>}
         {prefill && <span className="text-muted-foreground">{prefill}</span>}
       </div>}
   </section>;
 }
 
-export function VendorDesk({ vendor, products: serverProducts, initial, editable, prefill }: {
+export function VendorDesk({ vendor, products: serverProducts, initial, editable, prefill, progress }: {
+  progress: Record<string, BatchProgress>;
   vendor: Vendor; products: OrderProduct[]; initial: VendorBatch[]; editable: boolean; prefill: Record<string, string>;
 }) {
   const canCreate = editable && vendor.active;
@@ -208,12 +223,12 @@ export function VendorDesk({ vendor, products: serverProducts, initial, editable
     {canCreate && composing && eligible > 0 && <BatchComposer vendorName={vendor.name} vendorId={vendor.id} products={products} onSaved={saved} onCancel={() => setComposing(false)}
       outstanding={new Set(batches.filter(b => !complete(b)).flatMap(b => b.items.filter(i => (b.direct ? i.shipped : i.received) < batchMeasure(i).quantity).map(i => i.productId)))} />}
     <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-      <h2 className="text-lg font-bold">叫貨紀錄 <span className="text-sm font-normal text-muted-foreground">{batches.filter(b => !complete(b)).length} 批待追蹤</span></h2>
+      <h2 className="text-lg font-bold">叫貨紀錄 <span className="text-sm font-normal text-muted-foreground">{batches.filter(b => !complete(b)).length} 批待寄出或收貨</span></h2>
       {batches.length > 0 && <Input type="search" className="min-w-0 text-base sm:max-w-xs" aria-label="搜尋叫貨紀錄" value={search} onChange={e => setSearch(e.target.value)} placeholder="批號、單據編號或品名" />}
     </div>
-    <p className="text-sm text-muted-foreground">寄出與實收只供核對。入庫請另在採購單確認，廠商直寄請回訂單備貨更新進度。</p>
+    <p className="text-sm text-muted-foreground">登記實收後，選「核對採購入庫」，確認才會增加庫存。廠商直寄只登記寄出，出貨進度請回訂單更新。</p>
     {!editable && <p className="text-sm text-muted-foreground">目前為檢視模式，請由倉管或管理員登記。</p>}
-    {shown.map(b => <BatchCard key={b.id} batch={b} vendor={vendor} editable={editable} onSaved={saved} prefill={prefill[b.id]} />)}
+    {shown.map(b => <BatchCard key={b.id} batch={b} vendor={vendor} editable={editable} onSaved={saved} prefill={prefill[b.id]} progress={progress[b.id]} />)}
     {!shown.length && <p className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">{key ? '沒有符合的批次。' : '還沒有叫貨紀錄。'}</p>}
   </div>;
 }

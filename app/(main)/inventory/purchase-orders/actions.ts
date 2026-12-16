@@ -76,6 +76,7 @@ async function submitPurchaseOrder(formData: FormData, source?: { vendorId: stri
       }
     }
     const order = await createPurchaseOrder(prisma, {
+      vendorBatchId: source?.batchId,
       vendorId,
       warehouseId: String(formData.get('warehouseId') ?? '').trim(),
       supplierDocumentNumber,
@@ -111,8 +112,12 @@ export async function confirmPurchaseOrderReceipt(formData: FormData) {
     const user = await requireInventoryUser();
     const lineIds = formData.getAll('lineId').map(String);
     const quantities = formData.getAll('receivedGrams').map(String);
+    if (lineIds.length !== quantities.length || formData.getAll('batchVersion').length > 1) {
+      throw new Error('入庫品項不完整，請重新核對。');
+    }
     const result = await receivePurchaseOrder(prisma, id, user.userId, {
       key: submissionKey,
+      batchVersion: String(formData.get('batchVersion') ?? '') || undefined,
       lines: lineIds.map((lineId,index) => ({ lineId, quantityGrams: Number(quantities[index] ?? '') })),
     });
     await refreshInventoryViews();

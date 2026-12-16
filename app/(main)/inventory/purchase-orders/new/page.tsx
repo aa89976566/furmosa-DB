@@ -47,7 +47,7 @@ export default async function NewPurchaseOrderPage(props: { searchParams: Promis
     <form action={submit} className="mx-auto max-w-6xl space-y-6 p-4 md:p-6">
       {error ? <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</p> : null}
       {batch && <p className="rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm">
-        已帶入批次 {batch.number} 的全部 {batch.items.length} 項原訂購量。請核對換算數量，填寫各品項總金額後再建立。寄貨單的實收紀錄不會自動入庫。
+        已帶入批次 {batch.number} 的全部 {batch.items.length} 項原訂購量。請核對換算數量，填寫各品項總金額後再建立。建立後再核對已點收的數量，確認入庫才會增加庫存。
       </p>}
       {suggestedProduct ? <p className="rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm">已帶入 {suggestedProduct.name} 的採購建議，請確認數量、供應商與金額後再建立。</p> : null}
       <Card className="grid gap-4 p-5 md:grid-cols-2">

@@ -592,3 +592,100 @@ test('vendor sheets, combined ordering and partial deliveries stay separate from
   expect(await db.inventoryBalance.count({ where: { productId: { in: [jerky.id, rinse.id] } } })).toBe(0);
   expect(await db.purchaseOrder.count({ where: { vendorId: vendor.id } })).toBe(0);
 });
+
+test('vendor batch receipt confirms only newly counted stock in two deliveries', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const number = `receive-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${number}@example.invalid`;
+  const password = randomUUID();
+  await db.user.create({ data: { email, name: '實收入庫驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const vendor = await db.vendor.create({ data: { vendorId: number, name: `隔離廠商-${number}`, status: 'active' } });
+  const warehouse = await db.warehouse.create({ data: { code: number, name: '隔離收貨倉' } });
+  const product = await db.product.create({ data: {
+    productId: number, sku: number, name: '隔離分批肉乾', unit: 'g', vendorId: vendor.id,
+    notes: '[HQ供貨] order\n[HQ叫貨] line\n[HQ進貨] g 1000 100 -',
+    category: 'other', productCategory: 'STANDARD', status: 'active', price: 180, cost: 100,
+  } });
+  const vendorPath = `/inventory/supply?tab=vendors&vendor=${vendor.id}`;
+  const button = name => page.getByRole('button', { name, exact: true });
+  const field = name => page.getByLabel(name, { exact: true });
+  const batch = page.getByRole('region', { name: '叫貨批次 ' + number, exact: true });
+  const openOrder = batch.getByRole('link', { name: '核對採購入庫', exact: true });
+  const confirm = button('確認本次實收並入庫');
+  const grams = page.locator('input[name="receivedGrams"][type="number"]');
+  const checkStock = async (quantity, entries) => {
+    const balance = await db.inventoryBalance.findMany({ where: { productId: product.id },
+      select: { quantity: true, warehouseId: true, unit: true } });
+    expect(balance).toEqual(quantity ? [{ quantity, warehouseId: warehouse.id, unit: 'g' }] : []);
+    expect(await db.inventoryTransaction.count({ where: { productId: product.id } })).toBe(entries);
+    expect(await db.purchaseReceipt.count({ where: { vendorId: vendor.id } })).toBe(entries);
+  };
+
+  await page.goto('/login?next=' + encodeURIComponent(vendorPath));
+  await field('Email').fill(email);
+  await field('密碼').fill(password);
+  await button('登入').click();
+  await expect(page).toHaveURL(vendorPath);
+  await expect(field('叫貨批號')).toHaveValue(/^BH-/);
+  await field('叫貨批號').fill(number);
+  await field(product.name + '叫貨量').fill('1000');
+  await button('登記已叫貨').click();
+
+  await button('登記寄出／實收').click();
+  await field('單據編號').fill('SHIP-01');
+  await field(product.name + '本次寄出').fill('1000');
+  await field(product.name + '本次實收').fill('800');
+  await button('儲存本次紀錄').click();
+  await expect(batch).toContainText('未收 200 克');
+  await checkStock(0, 0);
+
+  // The order always covers the full cost and quantity. Confirmation only covers the counted portion.
+  await openOrder.click();
+  await expect(page).toHaveURL(/\/inventory\/purchase-orders\/new\?/);
+  await expect(page.locator('input[name="quantityGrams"]')).toHaveValue('1000');
+  await page.locator('select[name="warehouseId"]').selectOption(warehouse.id);
+  await page.locator('input[name="rawAmount"]').fill('100.01');
+  await button('確認建立採購單').click();
+  await expect(grams).toHaveValue('800');
+  await expect(grams).toHaveJSProperty('readOnly', true);
+  const order = await db.purchaseOrder.findUniqueOrThrow({
+    where: { vendorId_supplierDocumentNumber: { vendorId: vendor.id, supplierDocumentNumber: number } },
+  });
+  const orderPath = '/inventory/purchase-orders/' + order.id;
+  expect(new URL(page.url()).pathname).toBe(orderPath);
+  expect(order.warehouseId).toBe(warehouse.id);
+  await checkStock(0, 0);
+  await confirm.click();
+  await expect(page).toHaveURL(/\/inventory\/purchases\/[\w-]+\?received=1/);
+  await checkStock(800, 1);
+
+  await page.goto(orderPath);
+  await expect(page.getByRole('heading', { name: '採購單 ' + order.orderNumber, exact: true })).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  expect((await db.purchaseOrder.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('pending_receipt');
+
+  await page.goto(vendorPath);
+  await expect(batch).toContainText('已入庫 800 克');
+  await button('登記寄出／實收').click();
+  await field('單據編號').fill('RECEIVE-02');
+  await expect(field(product.name + '本次寄出')).toBeDisabled();
+  await field(product.name + '本次實收').fill('200');
+  await button('儲存本次紀錄').click();
+  await expect(batch).toContainText('已收齊');
+  await expect(batch).toContainText('待入庫 200 克');
+  await openOrder.click();
+  await expect(grams).toHaveValue('200');
+  await expect(grams).toHaveJSProperty('readOnly', true);
+  expect(new URL(page.url()).pathname).toBe(orderPath);
+  await checkStock(800, 1);
+  await confirm.click();
+  await expect(page).toHaveURL(/\/inventory\/purchases\/[\w-]+\?received=1/);
+  await checkStock(1000, 2);
+
+  const completed = await db.purchaseOrder.findUniqueOrThrow({ where: { id: order.id },
+    include: { receipts: { orderBy: { createdAt: 'asc' }, include: { items: true } } } });
+  expect(completed.status).toBe('received');
+  expect(await db.purchaseOrder.count({ where: { vendorId: vendor.id } })).toBe(1);
+  expect(completed.receipts.map(r => [r.items.map(i => i.quantityGrams), r.totalAmount.toFixed(2)]))
+    .toEqual([[[800], '80.00'], [[200], '20.01']]);
+});
