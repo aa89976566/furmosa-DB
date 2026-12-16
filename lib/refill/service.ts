@@ -1,4 +1,4 @@
-import { isEcpayCheckoutAllowed, isEcpayConfigured } from '@/lib/payments/ecpay/config';
+import { isEcpayCheckoutAllowed, isEcpayConfigured, isPreviewCardRun, previewCardMemberAllowed } from '@/lib/payments/ecpay/config';
 import { blockingRefillPayments, isUnresolvedRefillPayment, refillPaymentState, type RefillPaymentSnapshot } from '@/lib/refill/payment-state';
 import { merchantCommercialPeriodStatus } from '@/lib/merchants/commercial-module-input';
 import { Prisma } from '@prisma/client';
@@ -465,6 +465,7 @@ export async function createRefillOrder(input: {
   const customer = await prisma.customer.findUnique({
     where: { id: input.customerId },
     select: {
+      customerId: true,
       petName: true,
       signupStore: true,
       storeId: true,
@@ -482,7 +483,7 @@ export async function createRefillOrder(input: {
     }
     throw new RefillError('會員尚未綁定合作店家。', 'STORE_NOT_BOUND', 409);
   }
-  await requireRefillPreorderStore(merchantId);
+  const preorderStore = await requireRefillPreorderStore(merchantId);
   const flavour = await prisma.refillFlavour.findFirst({
     where: {
       id: input.requestedFlavourId,
@@ -493,6 +494,12 @@ export async function createRefillOrder(input: {
   });
   if (!flavour) {
     throw new RefillError('請選擇目前可預購的換罐品項。', 'FLAVOUR_NOT_AVAILABLE', 400);
+  }
+
+  if (isPreviewCardRun() && (!previewCardMemberAllowed(customer.customerId) ||
+      input.requestedOrderType !== 'first' || flavour.name !== '菜菜雞' ||
+      preorderStore.merchantName !== '好好寵物美容' || amountsForOrderType('first').totalAmount !== 129)) {
+    throw new RefillError('本次僅開放指定測試會員預購好好寵物美容的菜菜雞首罐。', 'PREVIEW_ORDER_SCOPE', 409);
   }
 
   const idem =

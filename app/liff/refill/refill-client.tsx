@@ -13,6 +13,7 @@ type Props = {
 };
 type Flavour = { id: string; available: boolean; code: string; name: string; imageUrl: string | null; size: string; description: string; fulfillmentNote: string };
 type Eligibility = {
+  cardTrial?: { member: string; allowed: boolean };
   registered: boolean; customerName: string; petName: string | null; hasIssuedJar: boolean;
   orderType: 'first' | 'exchange'; amount: number; message: string | null;
   store: { merchantId: string; merchantCode: string; name: string };
@@ -398,13 +399,19 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     </div>;
   }
   const selected = elig?.flavours.find((flavour) => flavour.id === selectedFlavourId);
+  const trial = elig?.cardTrial;
+  const trialBlocked = !!trial && (!trial.allowed || selectedOrderType !== 'first' ||
+    selected?.name !== '菜菜雞' || elig?.store.name !== '好好寵物美容');
   const amount = selectedOrderType === 'exchange' ? 99 : 129;
   return <div className="space-y-5 text-[#173f78]">
     <h2 className="text-2xl font-black">確認預購</h2>
     <RefillSummary item={selected?.name ?? '—'} store={elig?.store.name ?? '—'} orderType={selectedOrderType} amount={amount} />
     {error && <LiffStatus message={error} variant="error" />}
     {!paymentAvailable && <LiffStatus message="此環境目前無法線上付款。" />}
-    <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable || !selectedFlavourId || !selectedOrderType} onClick={() => goToPayment()}>{busy ? '正在開啟綠界…' : '前往綠界付款'}</Button>
+    {trial && paymentAvailable && <LiffStatus message={trialBlocked
+      ? `測試會員 ${trial.member}｜請確認測試帳號、好好寵物美容及菜菜雞首罐。`
+      : `綠界測試站｜${trial.member}。僅用測試 Visa，逐格輸入卡號，等畫面顯示發卡銀行再送出。請勿使用真卡。`} />}
+    <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable || trialBlocked || !selectedFlavourId || !selectedOrderType} onClick={() => goToPayment()}>{busy ? '正在開啟綠界…' : '前往綠界付款'}</Button>
     <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={() => setStep('pick')}>修改預購</button>
   </div>;
 }

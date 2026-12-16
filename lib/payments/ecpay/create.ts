@@ -55,6 +55,7 @@ export function buildEcpayAioCheckout(input: {
     clientBackUrl.searchParams.set('orderId', input.customField1);
   }
   const relay = lineShop ? null : getPreviewEcpayRelayUrl();
+  const previewCard = Boolean(relay && process.env.ECPAY_PREVIEW_LIFF_ID);
   let notification = relay ?? callbackUrl;
   let browserResult = resultUrl;
   if (relay && process.env.ECPAY_PREVIEW_LIFF_ID) {
@@ -68,7 +69,7 @@ export function buildEcpayAioCheckout(input: {
     }
     const pair = input.merchantTradeNo + '/' + orderId;
     const tag = createHmac('sha256', dest.pathname.slice(1)).update(pair).digest('hex').slice(0, 40);
-    if (dest.hostname === 'furmosa-payment-stage-check-g8jbgonsf-aa89976566s-projects.vercel.app') {
+    if (dest.hostname === 'furmosa-payment-stage-check-20ii9937h-aa89976566s-projects.vercel.app') {
       const base = dest.origin + '/api/relay?k=' + tag + '&t=' + input.merchantTradeNo + '&o=' + orderId + '&m=';
       notification = base + 'callback';
       browserResult = base + 'return';
@@ -93,7 +94,9 @@ export function buildEcpayAioCheckout(input: {
     // OrderResultURL is posted in the customer's browser and must redirect to LIFF.
     OrderResultURL: browserResult,
     ClientBackURL: clientBackUrl.href,
-    ChoosePayment: lineShop ? 'Credit' : 'ALL',
+    ChoosePayment: lineShop || previewCard ? 'Credit' : 'ALL',
+    // Only the isolated, opt-in trial uses the ordinary one-time card form.
+    ...(previewCard ? { UnionPay: 2 } : {}),
     EncryptType: 1,
     CustomField1: input.customField1 ?? '',
   };

@@ -55,7 +55,7 @@ test('manual return and browser result preserve the original order but never ass
   assert.deepEqual(callbacks, ['B']);
 });
 
-async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }) {
+async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean }) {
   const calls: string[] = [];
   const submissions: string[] = [];
   const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' } };
@@ -98,7 +98,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       });
     }
     if (url === '/api/refill/eligibility') return Response.json({
-      store: { name: '測試店', merchantId: 'store' }, openOrders: [
+      cardTrial, store: { name: cardTrial ? '好好寵物美容' : '測試店', merchantId: 'store' }, openOrders: cardTrial ? [] : [
         { id: 'A', merchantId: 'store', requestedFlavourId: 'x', totalAmount: 99 },
         ...(calls.includes('/api/refill/orders') ? [
           { id: 'OTHER', merchantId: 'other', requestedFlavourId: 'y', totalAmount: 129, status: 'draft' },
@@ -306,6 +306,24 @@ test('select a different flavour without charging or cancelling the old pre-orde
   assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A']);
   assert.deepEqual(view.submissions, []);
 });
+
+for (const allowed of [false, true]) {
+  test('Preview card trial shows the signed-in member and gates new checkout, allowed=' + allowed, async t => {
+    const member = allowed ? 'furmosa-9904' : 'furmosa-9903';
+    const view = await fixture(t, 'draft', {}, { member, allowed });
+    await view.click(/第一次買罐/);
+    await view.click(/菜菜雞/);
+    await view.click(/確認這一罐/);
+    assert.ok(view.visible().includes(member));
+    const button = [...document.querySelectorAll('button')].find(x => x.textContent?.includes('前往綠界付款'));
+    assert.ok(button);
+    assert.equal(button.disabled, !allowed);
+    if (allowed) assert.match(view.visible(), /請勿使用真卡/);
+    else button.click();
+    assert.deepEqual(view.calls, ['/api/refill/eligibility']);
+    assert.deepEqual(view.submissions, []);
+  });
+}
 
 test('Preview browser return stays on the branch unless explicitly bound to the isolated test app', async t => {
   const saved = { ...process.env };

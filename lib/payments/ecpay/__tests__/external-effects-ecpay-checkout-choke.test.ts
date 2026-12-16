@@ -4,8 +4,9 @@
  */
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { isEcpayCheckoutAllowed } from '@/lib/payments/ecpay/config';
+import { isEcpayCheckoutAllowed, previewCardMemberAllowed } from '@/lib/payments/ecpay/config';
 import { buildEcpayAioCheckout } from '@/lib/payments/ecpay/create';
+import { verifyCheckMacValue } from '@/lib/payments/ecpay/check-mac';
 
 const SYNTHETIC_MERCHANT_ID = 'synthetic-merchant-DO-NOT-LEAK';
 const SYNTHETIC_HASH_KEY = 'synthetic-hash-key-DO-NOT-LEAK';
@@ -157,6 +158,8 @@ describe('ECPay checkout choke (buildEcpayAioCheckout)', () => {
     });
 
     assert.ok(checkout.paymentUrl);
+    assert.equal(checkout.fields.ChoosePayment, 'ALL');
+    assert.equal(checkout.fields.UnionPay, undefined);
     assert.equal(typeof checkout.fields.CheckMacValue, 'string');
     assert.ok(checkout.fields.CheckMacValue.length > 0);
     assert.equal(checkout.fields.MerchantTradeNo, SYNTHETIC_TRADE_NO);
@@ -322,9 +325,19 @@ it('binds a test relay to just one order and trade without exposing the signing 
   assert.notEqual(new URL(a.ReturnURL).pathname.split('/')[1], new URL(form('B').ReturnURL).pathname.split('/')[1]);
   assert.ok(!JSON.stringify(a).includes(tag));
   assert.throws(() => form('C', 99));
-  const companion = 'https://furmosa-payment-stage-check-g8jbgonsf-aa89976566s-projects.vercel.app/';
+  const companion = 'https://furmosa-payment-stage-check-20ii9937h-aa89976566s-projects.vercel.app/';
   process.env.ECPAY_PREVIEW_STAGE_RELAY_URL = companion + tag;
   const signed = form('A');
+  process.env.ECPAY_PREVIEW_TEST_MEMBERS = 'furmosa-9904';
+  assert.equal(previewCardMemberAllowed('furmosa-9904'), true);
+  assert.equal(previewCardMemberAllowed('furmosa-9903'), false);
+  assert.equal(previewCardMemberAllowed(''), false);
+  assert.equal(signed.ChoosePayment, 'Credit');
+  assert.equal(signed.UnionPay, '2');
+  assert.ok(verifyCheckMacValue(signed, SYNTHETIC_HASH_KEY, SYNTHETIC_HASH_IV));
+  assert.ok(!verifyCheckMacValue({ ...signed, ChoosePayment: 'ALL' }, SYNTHETIC_HASH_KEY, SYNTHETIC_HASH_IV));
+  assert.equal(signed.CreditInstallment, undefined);
+  assert.equal(signed.PeriodAmount, undefined);
   for (const [url, mode] of [[signed.ReturnURL, 'callback'], [signed.OrderResultURL, 'return'], [signed.ClientBackURL, 'back']]) {
     const target = new URL(url);
     assert.equal(target.origin + target.pathname, companion + 'api/relay');
@@ -339,4 +352,5 @@ it('binds a test relay to just one order and trade without exposing the signing 
   process.env.ECPAY_PREVIEW_STAGE_RELAY_URL = companion + tag;
   process.env.ECPAY_PREVIEW_UNTIL = '1';
   assert.equal(isEcpayCheckoutAllowed(), false);
+  assert.equal(previewCardMemberAllowed('furmosa-9904'), false);
 });
