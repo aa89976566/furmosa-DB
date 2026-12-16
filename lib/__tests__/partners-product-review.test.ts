@@ -494,3 +494,54 @@ test('staff queue and detail withhold a revision-one draft check from a revised 
     } finally { dom.window.close() }
   }
 })
+
+test('offline Shopify visibility reaches the draft guard without synthesizing private channel rows', async () => {
+  const { evaluateShopifyReadback } = await import('../partners/shopify-readback.ts')
+  const { io, rows, attempt } = sandbox()
+  const ref = 'gid://shopify/Product/7'
+  const shop = 'gid://shopify/Shop/1'
+  const publication = 'gid://shopify/Publication/8'
+  const approved = run(submit, approve).prepareDraft(target, v1, curator)
+  assert.equal(approved.code, 'READY')
+  if (approved.code !== 'READY') throw Error('fixture not approved')
+  const { code: _, ...copy } = approved
+  rows.push({ ...copy, ref, key: JSON.stringify([target.tenant, target.id, copy.approvalDigest]) })
+  let creates = 0, binds = 0
+  io.create = async () => { creates++ }
+  io.bind = async () => { binds++; return true }
+  let stage: 'quiet' | 'staged' | 'active' | 'foreign' = 'quiet'
+  io.visibility = async probe => {
+    const make = (kind: 'inventory' | 'product', offset: number, nodes: unknown[], status = 'DRAFT') => {
+      const edges = nodes.map((node, i) => ({ node, cursor: 'synthetic-' + i }))
+      const conn = { edges, pageInfo: { hasNextPage: false, endCursor: edges.at(-1)?.cursor ?? null } }
+      return { request: { kind, productId: kind === 'inventory' ? null : ref, after: null, before: null, first: 10,
+        last: null, reverse: false, catalogType: null, onlyPublished: kind === 'product' ? false : null },
+      startedAt: probe.checkedAt + offset, finishedAt: probe.checkedAt + offset + 1,
+      response: { data: { shop: { id: stage === 'foreign' ? 'gid://shopify/Shop/2' : shop },
+        ...(kind === 'inventory' ? { publications: conn } : { product: { id: ref, status, resourcePublicationsV2: conn } }) } } }
+    }
+    const nodes = stage === 'staged' || stage === 'foreign' ?
+      [{ publication: { id: publication }, publishable: { id: ref }, isPublished: false, publishDate: null }] : []
+    const evidence = { probe: { ...probe }, scopes: ['read_products', 'read_publications'],
+      passes: [-20, -10].map(offset => ({
+        inventory: [make('inventory', offset, [{ id: publication }])],
+        product: [make('product', offset + 2, nodes, stage === 'active' ? 'ACTIVE' : 'DRAFT')],
+      })) }
+    const result = evaluateShopifyReadback(probe, shop, evidence, 100)
+    if (stage === 'quiet') assert.equal(result.reason, 'NOT_SEEN_IN_OBSERVATION')
+    if (stage === 'staged') assert.equal(result.reason, 'STAGED')
+    if (stage === 'active') {
+      assert.equal(result.reason, 'NON_DRAFT')
+      assert.equal(result.observations[0]?.published, null)
+      assert.equal(result.observations[0]?.scheduled, null)
+    }
+    return result.observations
+  }
+  for (const [mode, code] of [['quiet', 'PENDING'], ['staged', 'CONFLICT'], ['active', 'CONFLICT'], ['foreign', 'PENDING']] as const) {
+    stage = mode
+    assert.deepEqual(await attempt(), { code })
+  }
+  assert.equal(rows.length, 1)
+  assert.equal(creates, 0)
+  assert.equal(binds, 0)
+})

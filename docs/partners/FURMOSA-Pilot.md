@@ -131,3 +131,37 @@ node_modules/.bin/tsc --noEmit --strict --module esnext --moduleResolution bundl
 - 本人明確已歸屬但有整筆證據暫緩、或等待證據內部不一致，保守回 409，不顯示任何金額或原因明細。來源讀取或批次核對失敗沿用 503。這是待補審的隔離呈現策略，不是正式財務政策；既有逐行試算仍保留。
 
 新增同一已持久化歷史三種文字、同時有成熟與待滿期、本人未交付證據、他人不可推知及錯誤模板的回歸。依 [W3C WCAG 2.2 色彩使用](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color) 用實際文字區分，不靠顏色變化；不宣稱已全面通過無障礙認證。第 28 輪實測、SHA、Claude 尚待補審與 CI 證據見 Draft PR 交接。
+
+## Shopify 草稿唯讀回讀轉接（第 29 輪，2026-12-16）
+
+基準 `4d0502975ed5801c65d04b6d691c16b8a77249f1`，[第 28 輪 CI 49708366557](https://github.com/aa89976566/furmosa-DB/actions/runs/49708366557/job/153122493002) 同版成功（型別、完整測試、建置與 Partners 合成桌機／手機瀏覽器步驟皆成功；正式檢查跳過）。第 27 輪實際複製連結證據仍有效，但不是本輪新成果。
+
+新增 `lib/partners/shopify-readback.ts`，只判讀合成 GraphQL 回應，不建立 HTTP 客戶端、不持憑證、不查實店、不建立或修改草稿。測試端須獨立提供預期店別、已核准版本鍵、商品 GID、查核批次與時間；每頁核對 `shop.id`、商品及關聯 ID。價格相同或同商品編號不是店別證據。輸入的查詢參數、讀取權限及時間是**合成擷取中繼資料**，不代表已核實實店權限。
+
+- 已能歸屬的發布關聯優先回 `CONFLICT/PUBLISHED` 或 `CONFLICT/STAGED`；時間不明、跨午夜、清冊失敗、缺頁不能消除已知衝突。確定為非 DRAFT 的狀態也獨立回 `CONFLICT/NON_DRAFT`，不說成已發布。
+- `read_products`、`read_publications`、不限制 `catalogType` 的清冊，以及明確 `onlyPublished:false` 的商品關聯，須有完整游標鏈和合成時效證據才能描述觀察範圍。缺權限、空清冊、重頁、缺頁、錯誤路徑不明、時效不足等回 `PENDING/INCOMPLETE`。異店或批次／版本錯配不能採認；已知只影響發布日期的錯誤不抹去可歸屬的關聯。
+- 兩次依序掃描完整且一致、未見關聯，最多回 `PENDING/NOT_SEEN_IN_OBSERVATION`；跨頁清冊改變回 `PENDING/SCAN_CHANGED`。擷取期限由測試傳入，非正式時效承諾。現有合成 `previewDraft` 接收正向衝突或空觀察，絕不以兩筆捏造的未發布旗標觸發 VERIFIED。整合測試先置入一個已核准草稿，四種回讀結果均無新建或綁定。
+
+官方資料以 2026-10 latest 讀到的 [Product](https://shopify.dev/docs/api/admin-graphql/latest/objects/Product)、[ResourcePublicationV2](https://shopify.dev/docs/api/admin-graphql/latest/objects/ResourcePublicationV2)、[publications](https://shopify.dev/docs/api/admin-graphql/latest/queries/publications)、[Publication](https://shopify.dev/docs/api/admin-graphql/latest/objects/Publication)、[分頁](https://shopify.dev/docs/api/usage/pagination-graphql)、[ProductStatus](https://shopify.dev/docs/api/admin-graphql/latest/enums/ProductStatus) 為依據。特別注意 onlyPublished 預設 true，V2 只包含已發布或待發布關聯，false 不是未發布保證。清冊無原子快照保證，欄位與 API 權限仍須日後以隔離店核查。依原 Claude 45–50（原串可見第 29–30 則更正）採用兩次一致仍待確認、可歸屬待發布即衝突；未重發已審題目，沒有讓 Claude 審閱原碼。
+
+實測 Node 24.24.0：改前台北／里斯本各 133/133；新測試首次因尚無模組而 RED，補實作後商品審核及轉接 32/32；改後兩時區各 145/145，嚴格型別通過。本輪沒有介面修改；既有 JSDOM 回歸含員工清單，真 Chromium／完整 CI 待本輪同版結果。本地只使用隔離最小測試套件，lock 指定 PGlite 0.3.14、jsdom 26.1.0，沒有執行會連正式環境的 npm scripts。
+
+### 本輪角色／環境驗收
+
+| 角色 | 新增或保留證據 | 未驗 |
+| --- | --- | --- |
+| 商家 | 同一已審版本及單一草稿模擬回讀，缺證不綁定，跨店同價不能採認 | 真實開發店建檔、價格與圖片指紋回讀、正式綁定 |
+| 營運 | 已發布／待發布／非 DRAFT 衝突、清冊缺頁或錯誤待確認，原因碼可查 | 實際授權、通路及目錄範圍、排程查詢、UI 對接新增原因碼 |
+| 飼主／異常 | 既有分享及 PGlite 合成回歸保留，第 28 輪 CI 通過 | 新程序重建原始證據、正式登入、跨裝置、真實商城與 LINE |
+
+專指開發店且經證明的唯讀連線本輪仍未取得，故未查商品 10522038304987。先前人工 NT$390、DRAFT、零通路／零目錄只是人工觀察，不代表自動接通或沒有排程。沒有正式資料、schema、webhook、發款、入帳、發布、部署或合併。如需回復本輪，只回復離線轉接、guard 型別及相關測試，不需回復任何店家或資料庫。
+
+### 第 28 輪收益補審結果與下一步
+
+本輪僅補原串尚未完成的第二輪（實際可見第 33 則提問、第 34 則完整回答，兩輪完成）。Claude 指出：
+- 同毫秒／微秒截斷、時鐘倒退及退款同刻都仍需要來源精度與時鐘政策。既有合成 WAIT＋成熟是兩筆不同訂單，對照測試已證實，不改最後一件交付門檻。
+- 無法分攤退款須整單暫緩，保留 v1.1；對成熟單與證據暫緩單並存，Claude 建議顯示成熟金額加「處理中」，目前仍保留較保守的 409 不顯示額，待營運／財務確認，不擅改政策。
+- 會員端目前只顯示台北截至日、整數元與狀態，不顯示等待到期日。小名單、差額變化可推知退款，不能稱匿名，需另審更新頻率與揭露政策。
+- 第 27–28 輪是同程序內 PGlite 關閉再開；不能證明服務冷重啟後獨立從原始事件重建。採為下一個可獨立驗證項：新程序只讀合成不可變事件與雜湊重建，逐行比對；任一位元改動要兩畫面拒絕，不以記憶體 fixture 代替回讀。資料庫仍只限獨立合成庫。
+
+待批及四週試行表不變。下一輪先讀同版 CI 與本交接，優先選冷重啟獨立重建（先核對既有測試是否涵蓋，按新工作包兩輪去識別審查），其後才補其他商家、飼主、作者及購物金缺口。

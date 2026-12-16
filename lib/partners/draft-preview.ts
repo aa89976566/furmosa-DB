@@ -9,14 +9,14 @@ export type DraftEvidence = Omit<Copy, 'status'> & { status: string; ref: string
 
 // A synthetic observation, not a Shopify API response. Never infer absence
 // of a schedule from an unpublished flag or an empty publication list.
-type Probe = { key: string; ref: string; batch: string; checkedAt: number }
-type Observation = Probe & { channel: string; published: boolean | null; scheduled: boolean | null }
+export type DraftProbe = { key: string; ref: string; batch: string; checkedAt: number }
+export type DraftObservation = DraftProbe & { channel: string; published: boolean | null; scheduled: boolean | null; conflict?: 'NON_DRAFT_STATUS' }
 const channels = ['test-store', 'test-catalog']
 
-function visibilityState(probe: Probe, rows: readonly Observation[]) {
+function visibilityState(probe: DraftProbe, rows: readonly DraftObservation[]) {
   const matching = rows.filter(row => row?.key === probe.key && row.ref === probe.ref &&
     row.batch === probe.batch && row.checkedAt === probe.checkedAt)
-  if (matching.some(row => row.published === true || row.scheduled === true)) return 'CONFLICT'
+  if (matching.some(row => row.published === true || row.scheduled === true || row.conflict === 'NON_DRAFT_STATUS')) return 'CONFLICT'
   if (rows.length !== channels.length || matching.length !== rows.length ||
       !channels.every(channel => matching.some(row => row.channel === channel &&
         row.published === false && row.scheduled === false))) return 'PENDING'
@@ -28,7 +28,7 @@ function visibilityState(probe: Probe, rows: readonly Observation[]) {
 export type DraftSandbox = {
   current(): { events: readonly ProductEvent[]; asOf: number; grant: ProductEvent['grant'] }
   reserve(key: string, checkedAt: number): Promise<boolean>
-  visibility(probe: Readonly<Probe>): Promise<readonly Observation[]>
+  visibility(probe: Readonly<DraftProbe>): Promise<readonly DraftObservation[]>
   bind(key: string, ref: string): Promise<boolean>
   lookup(key: string): Promise<readonly DraftEvidence[]>
   create(copy: Copy): Promise<void>
