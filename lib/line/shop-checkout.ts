@@ -319,6 +319,8 @@ export function buildLineShopCartMessages(
   requestedPage = 1,
 ): LineReplyMessage[] {
   const summary = computeLineShopCartSummary(draft.items);
+  const fivePackLabel = draft.items.some(item => item.fixedWeekly || item.category === 'five_pack')
+    ? '九折專區商品' : '本週優惠商品';
   if (draft.items.length === 0) return [{
     type: 'flex',
     altText: '購物車目前是空的｜回商品分類逛逛',
@@ -363,7 +365,7 @@ export function buildLineShopCartMessages(
           ...(page < pageCount ? [{ type: 'button', height: 'sm', action: cartPostback('下一頁', `jd=shop_cart&page=${page + 1}`) }] : []),
         ] }] : []),
         ...(summary.eligibleQuantity > 0 && summary.eligibleQuantity < LINE_SHOP_FIVE_PACK_MIN_QUANTITY ? [{
-          type: 'text', text: `再選 ${LINE_SHOP_FIVE_PACK_MIN_QUANTITY - summary.eligibleQuantity} 包本週優惠商品，即享任選 5 包 9 折`,
+          type: 'text', text: `再選 ${LINE_SHOP_FIVE_PACK_MIN_QUANTITY - summary.eligibleQuantity} 包${fivePackLabel}，即享任選 5 包 9 折`,
           size: 'sm', color: CART_INK, wrap: true,
         }] : []),
         { type: 'text', text: summary.freeShippingGap ? `再買 ${money(summary.freeShippingGap)} 即享宅配免運` : '已享宅配免運',
