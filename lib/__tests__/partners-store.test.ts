@@ -11,7 +11,7 @@ import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { acceptedBody, canonicalDigest, directoryDigest, engineDigest } from './partners-cold-replay.ts'
+import { acceptedBody, canonicalDigest, directoryDigest, engineDigest, readColdSnapshot } from './partners-cold-replay.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
@@ -191,7 +191,7 @@ async function checkPersistedMemberBrowser(url:string, credentials:readonly stri
   } finally {await browser.close()}
 }
 
-type ColdStage = {at:number;statuses:number[];hq:(string|null)[]|null;own:string|null;heading:string|null;
+type ColdStage = {at:number;statuses:number[];diagnostics:(string|null)[];hq:(string|null)[]|null;own:string|null;heading:string|null;
   other:string|null;history:boolean;digests:string[]}
 async function checkColdRestart(dir:string, expected:Map<number,string>, code:string) {
   const worker=fileURLToPath(new URL('./partners-cold-replay-worker.ts',import.meta.url))
@@ -208,6 +208,7 @@ async function checkColdRestart(dir:string, expected:Map<number,string>, code:st
   for(const [i,row] of normal.entries()) {
     assert.equal(row.at,[cutoff-1,cutoff,cutoff+day][i])
     assert.deepEqual(row.statuses,[200,200,200])
+    assert.deepEqual(row.diagnostics,[null,null,null])
     assert.deepEqual(row.hq,[i===0?'hold':'ok',i===0?'WAIT':'TRIAL',[null,'28','26'][i]])
     assert.equal(row.own,['0','28','26'][i])
     assert.equal(row.heading,i===0?'有推薦訂單尚待滿期':'目前試算結果')
@@ -256,6 +257,7 @@ async function checkColdRestart(dir:string, expected:Map<number,string>, code:st
       } finally {await copy.close()}
       for(const row of await cold(damaged)) {
         assert.deepEqual(row.statuses,[503,503,503],kind)
+        assert.deepEqual(row.diagnostics,['STAFF_EVIDENCE_INCONSISTENT',null,null],kind)
         assert.deepEqual([row.hq,row.own,row.other,row.heading],[null,null,null,null],kind)
         assert.deepEqual(row.digests,[],kind)
       }
@@ -849,4 +851,38 @@ test('cold review uses a separate unequal-price allocation counterexample', () =
   changed.evidence.basket.lines=changed.evidence.basket.lines.map((l,i)=>i===0?{...l,cost:l.cost!+1}:l)
   assert.equal(reconcileHq([{member:'A',code:'FUR001',from:0,until:null}],[changed],cutoff).preview.totalTwd,36)
   assert.notEqual(canonicalDigest(row),canonicalDigest(changed))
+})
+
+test('closed isolated database yields only an authorized HQ read-unavailable code; members receive an identical generic failure', async () => {
+  const db=new PGlite()
+  await db.query('select 1')
+  await db.close()
+  const tenant='synthetic-diagnostics'
+  const grant={tenant,subject:'staff-demo',scope:'partners:staff-preview',expiresAt:cutoff+1}
+  const load=(tenant:string)=>readColdSnapshot(db,tenant,cutoff)
+  const staff=await startSyntheticStaffPreview({tenant,now:()=>cutoff,load,
+    template:readFileSync('docs/partners/FURMOSA-Reconciliation.html','utf8'),
+    grants:[grant,{...grant,scope:'partners:read-own'},{...grant,tenant:'other'},{...grant,expiresAt:cutoff}]})
+  const memberServer=await startSyntheticMemberEarningsPreview({tenant,now:()=>cutoff,load,
+    template:readFileSync('docs/partners/FURMOSA-Earnings-ReadOnly.html','utf8'),
+    grants:['member-a','member-b'].map(subject=>({tenant,subject,scope:'partners:read-own',expiresAt:cutoff+1}))})
+  try {
+    const read=(url:string,authorization?:string)=>fetch(url,{headers:authorization?{Authorization:authorization}:{}})
+    const response=await read(staff.url,staff.credentials[0])
+    assert.equal(response.status,503)
+    assert.equal(response.headers.get('x-partners-preview-diagnostic'),'STAFF_READ_UNAVAILABLE')
+    assert.equal(await response.text(),'測試資料暫時無法讀取（STAFF_READ_UNAVAILABLE）')
+    for(const credential of [undefined,...staff.credentials.slice(1)]) {
+      const denied=await read(staff.url,credential)
+      assert.equal(denied.status,403)
+      assert.equal(denied.headers.get('x-partners-preview-diagnostic'),null)
+      assert.doesNotMatch(await denied.text(),/STAFF_|NT\$/)
+    }
+    for(const credential of memberServer.credentials) {
+      const refused=await read(memberServer.url,credential)
+      assert.equal(refused.status,503)
+      assert.equal(refused.headers.get('x-partners-preview-diagnostic'),null)
+      assert.equal(await refused.text(),'測試收益暫時無法讀取')
+    }
+  } finally {await memberServer.close();await staff.close()}
 })

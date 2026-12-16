@@ -49,7 +49,7 @@ async function run() {
           const body=await response.text()
           assert.doesNotMatch(body,/buyer-private|sig=|DEMO26|PARTNER1|member-\d+|external-1|synthetic-extra|batch-/)
           if(response.status!==200) assert.doesNotMatch(body,/NT\$|id="amount"|data-twd=/)
-          return {status:response.status,body}
+          return {status:response.status,body,diagnostic:response.headers.get('x-partners-preview-diagnostic')}
         }
         const results=[]
         for(const at of stages) {
@@ -58,10 +58,11 @@ async function run() {
           const hq=await request(staff.url,staff.credentials[0])
           const own=await request(member.url,member.credentials[0])
           const other=await request(member.url,member.credentials[1])
-          if(hq.status===503) assert.equal(hq.body,'測試資料暫時無法讀取')
+          if(hq.status===503) assert.equal(hq.body,'測試對帳證據不一致，已暫緩顯示（STAFF_EVIDENCE_INCONSISTENT）')
           for(const result of [own,other]) if(result.status===503)
             assert.equal(result.body,'測試收益暫時無法讀取')
           results.push({at,statuses:[hq.status,own.status,other.status],
+            diagnostics:[hq.diagnostic,own.diagnostic,other.diagnostic],
             hq: hq.body.match(/data-state="([^"]+)" data-reason="([^"]+)"(?: data-twd="(\d+)")?>/)?.slice(1).map(x=>x??null)??null,
             own:own.body.match(/<span id="amount">(\d+)<\/span>/)?.[1]??null,
             heading:own.body.match(/<h2 id="heading">([^<]+)<\/h2>/)?.[1]??null,

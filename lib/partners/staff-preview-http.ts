@@ -15,6 +15,6 @@ export async function startSyntheticStaffPreview(options: SyntheticOptions) {
   const { tenant, now, load, template } = options
   return startSyntheticPreviewHttp({
     path: '/partners/staff/reconciliation', grants: options.grants,
-    read: grant => readStaffPreview(grant, tenant, now(), load, template),
+    read: grant => readStaffPreview(grant, tenant, now, load, template),
   })
 }

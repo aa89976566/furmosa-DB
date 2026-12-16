@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { readStaffPreview, type StaffPreviewSnapshot } from '../partners/staff-reconciliation.ts'
+import { readStaffPreview, StaffEvidenceInconsistent, type StaffPreviewSnapshot } from '../partners/staff-reconciliation.ts'
 import { createPreviewSigner } from '../partners/signed-share.ts'
 import { rehearseCheckout, type PreviewCheckout } from '../partners/shop-preview.ts'
 import { catalog, member } from './share-fixture.ts'
@@ -250,13 +250,47 @@ test('staff read boundary denies before loading and renders partial estimates wi
   for (const bad of [wrongTenant, wrongTotal, duplicate, unsafe, wrongHistory]) {
     const refused = await readStaffPreview(grant,directory.tenant,cutoff,async () => bad,template)
     assert.equal(refused.status,409)
+    assert.equal(refused.headers.get('x-partners-preview-diagnostic'),'STAFF_EVIDENCE_INCONSISTENT')
     assert.doesNotMatch(await refused.text(), /測試單|NT\$14|<img/)
   }
   const unavailable = await readStaffPreview(grant,directory.tenant,cutoff,async () => {
     throw new Error('test-private-reader-error')
   },template)
   assert.equal(unavailable.status,503)
+  assert.equal(unavailable.headers.get('x-partners-preview-diagnostic'),'STAFF_READ_UNAVAILABLE')
   assert.doesNotMatch(await unavailable.text(), /test-private-reader-error/)
+})
+
+test('HQ diagnostic is allowlisted, not inferred from error strings, and expiry or clock rollback hides it', async () => {
+  const grant={tenant:directory.tenant,subject:'staff-demo',scope:'partners:staff-preview',expiresAt:cutoff+1}
+  const template=readFileSync('docs/partners/FURMOSA-Reconciliation.html','utf8')
+  const snapshot:StaffPreviewSnapshot={tenant:directory.tenant,report:rehearse([delivery('verified')]),history:[]}
+  const typed=new StaffEvidenceInconsistent()
+  const spoofed=Object.assign(new Error('STAFF_EVIDENCE_INCONSISTENT private-message'),{
+    code:'STAFF_EVIDENCE_INCONSISTENT',detail:'private-order'
+  })
+  for(const [error,diagnostic] of [[typed,'STAFF_EVIDENCE_INCONSISTENT'],[spoofed,'STAFF_READ_UNAVAILABLE']] as const) {
+    const response=await readStaffPreview(grant,directory.tenant,()=>cutoff,async()=>{throw error},template)
+    assert.equal(response.status,503)
+    assert.equal(response.headers.get('x-partners-preview-diagnostic'),diagnostic)
+    const body=await response.text()
+    assert.ok(body.includes(diagnostic))
+    assert.doesNotMatch(body,/private-message|private-order|NT\$|data-twd=|<details/)
+  }
+  for(const changed of [grant.expiresAt,cutoff-1]) {
+    for(const outcome of ['verified','integrity','read'] as const) {
+      let now=cutoff
+      const response=await readStaffPreview(grant,directory.tenant,()=>now,async()=>{
+        now=changed
+        if(outcome==='integrity')throw typed
+        if(outcome==='read')throw spoofed
+        return snapshot
+      },template)
+      assert.equal(response.status,403)
+      assert.equal(response.headers.get('x-partners-preview-diagnostic'),null)
+      assert.doesNotMatch(await response.text(),/STAFF_|NT\$|<details/)
+    }
+  }
 })
 
 // Use the same isolated browser job as the checkout and HQ rehearsals.

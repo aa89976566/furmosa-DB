@@ -158,21 +158,46 @@ const headers = {
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
 }
-const reply = (status: number, body: string) => new Response(body, { status, headers })
+type StaffDiagnostic = 'STAFF_EVIDENCE_INCONSISTENT' | 'STAFF_READ_UNAVAILABLE'
+
+// Trusted, local verifier signal only. Never infer it from raw database
+// messages, SQLSTATE guesses, exception names or request-supplied strings.
+export class StaffEvidenceInconsistent extends Error {
+  constructor() { super('STAFF_EVIDENCE_INCONSISTENT') }
+}
+const reply = (status: number, body: string, diagnostic?: StaffDiagnostic) =>
+  new Response(diagnostic ? body + '（' + diagnostic + '）' : body, {
+    status,
+    headers: diagnostic ? { ...headers, 'X-Partners-Preview-Diagnostic': diagnostic } : headers,
+  })
+const allowed = (grant: StaffPreviewGrant | null, tenant: string, at: number) =>
+  !!grant && grant.scope === 'partners:staff-preview' && key(grant.subject) &&
+  key(tenant) && grant.tenant === tenant && time(at) && time(grant.expiresAt) && grant.expiresAt > at
 
 // The template is the repository's existing synthetic reconciliation page,
 // never caller-provided HTML. Only the date and article are replaced.
 export async function readStaffPreview(
-  grant: StaffPreviewGrant | null, tenant: string, now: number,
+  grant: StaffPreviewGrant | null, tenant: string, now: number | (() => number),
   load: (tenant: string) => Promise<StaffPreviewSnapshot>, template: string,
 ) {
-  if (!grant || grant.scope !== 'partners:staff-preview' || !key(grant.subject) ||
-      !key(tenant) || grant.tenant !== tenant || !time(now) || !time(grant.expiresAt) ||
-      grant.expiresAt <= now) return reply(403, '沒有隔離對帳讀取權限')
+  // A number is the existing fixed synthetic clock for direct fixture reads.
+  // HTTP uses a callback to recheck authorization after asynchronous I/O.
+  const clock = typeof now === 'function' ? now : () => now
+  const started = clock()
+  const denied = () => reply(403, '沒有隔離對帳讀取權限')
+  if (!allowed(grant, tenant, started)) return denied()
   let snapshot: StaffPreviewSnapshot
-  try { snapshot = await load(tenant) } catch { return reply(503, '測試資料暫時無法讀取') }
+  try { snapshot = await load(tenant) } catch (error) {
+    const finished = clock()
+    if (finished < started || !allowed(grant, tenant, finished)) return denied()
+    return error instanceof StaffEvidenceInconsistent
+      ? reply(503, '測試對帳證據不一致，已暫緩顯示', 'STAFF_EVIDENCE_INCONSISTENT')
+      : reply(503, '測試資料暫時無法讀取', 'STAFF_READ_UNAVAILABLE')
+  }
+  const finished = clock()
+  if (finished < started || !allowed(grant, tenant, finished)) return denied()
   try {
-    const view = project(snapshot, tenant, now)
+    const view = project(snapshot, tenant, finished)
     const cutoff = /<p id="cutoff">[^<]*<\/p>/g
     const article = /<article aria-label="測試訂單">[^]*?<\/article>/g
     if ([...template.matchAll(cutoff)].length !== 1 || [...template.matchAll(article)].length !== 1) return invalid()
@@ -180,5 +205,5 @@ export async function readStaffPreview(
       .replace(article, () => '<article aria-label="測試訂單">' +
         view.rows.map(card).join('\n') + '</article>')
     return reply(200, html)
-  } catch { return reply(409, '測試對帳資料不一致，已暫緩顯示') }
+  } catch { return reply(409, '測試對帳資料不一致，已暫緩顯示', 'STAFF_EVIDENCE_INCONSISTENT') }
 }
