@@ -67,13 +67,15 @@ ul{list-style:none;padding:0;margin:0}li+li{border-top:1px solid var(--line)}
 <script type="application/json" id="review-fixtures">[
   {"id":"walk-bag","merchant":"測試店家 A","title":"慢慢散步袋","stage":"pending","revision":2,"priceTwd":410,"approvedRevision":1,"approvedPriceTwd":390,"draftState":"WRONG_STAGE"},
   {"id":"sniff-mat","merchant":"測試店家 A","title":"嗅聞找找墊","stage":"approved","revision":1,"priceTwd":280,"approvedRevision":null,"approvedPriceTwd":null,"draftState":"PENDING"},
-  {"id":"slow-bowl","merchant":"測試店家 A","title":"慢食碗","stage":"approved","revision":1,"priceTwd":350,"approvedRevision":null,"approvedPriceTwd":null,"draftState":"VERIFIED","checkedAt":1797300000050},
+  {"id":"slow-bowl","merchant":"測試店家 A","title":"慢食碗","stage":"approved","revision":1,"priceTwd":350,"approvedRevision":null,"approvedPriceTwd":null,"draftState":"VERIFIED","checkedAt":1797300000050,"checkedRevision":1},
   {"id":"waste-pouch","merchant":"測試店家 A","title":"散步拾便包","stage":"approved","revision":1,"priceTwd":190,"approvedRevision":null,"approvedPriceTwd":null,"draftState":"CONFLICT"}
 ]</script>
 <script>
 const byId = id => document.getElementById(id)
 const fixtures = JSON.parse(byId('review-fixtures').textContent).map(record => {
-  if (record.draftState === 'VERIFIED' && (!Number.isSafeInteger(record.checkedAt) ||
+  if (record.stage === 'pending') return { ...record, draftState: 'WRONG_STAGE' }
+  if (record.draftState === 'VERIFIED' && (record.checkedRevision !== record.revision ||
+      !Number.isSafeInteger(record.checkedAt) ||
       record.checkedAt < 0 || !Number.isFinite(new Date(record.checkedAt).getTime()))) {
     return { ...record, draftState: 'PENDING' }
   }
@@ -88,7 +90,7 @@ const draftLabels = {
   CONFLICT: '需人工核對'
 }
 const draftNotes = {
-  PENDING: '送出結果尚未確認。先查既有草稿紀錄，避免重複建立。',
+  PENDING: '本版草稿尚待確認。先查既有草稿紀錄，避免重複建立。',
   VERIFIED: '模擬網店與目錄均未公開，兩個通路均無發布排程。',
   CONFLICT: '草稿內容、數量或通路發布狀態有異常。請先核對原商品。'
 }

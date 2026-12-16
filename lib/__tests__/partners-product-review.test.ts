@@ -259,7 +259,8 @@ test('staff review shows simulated draft outcomes separately from approval witho
     return { id: record.id, merchant: '測試店家 A', title, stage: current.stage,
       revision: record.revision, priceTwd, approvedRevision: prior?.record.revision ?? null,
       approvedPriceTwd: prior ? JSON.parse(prior.record.content).priceTwd : null,
-      draftState: result.code, ...(result.code === 'VERIFIED' ? { checkedAt: result.checkedAt } : {}) }
+      draftState: result.code, ...(result.code === 'VERIFIED'
+        ? { checkedAt: result.checkedAt, checkedRevision: result.checkedRevision } : {}) }
   }))
   assert.deepEqual(rows.map(row => row.draftState), ['WRONG_STAGE', 'PENDING', 'VERIFIED', 'CONFLICT'])
   assert.deepEqual(JSON.parse(fixtures[1]), rows)
@@ -315,8 +316,8 @@ test('lost response binds only exact DRAFT readback, never creates again', async
   const { io, rows, attempt } = sandbox()
   const save = io.create
   io.create = async copy => { await save(copy); throw Error('lost') }
-  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50 })
-  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50 })
+  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50, checkedRevision: 1 })
+  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50, checkedRevision: 1 })
   assert.equal(rows.length, 1)
   const [original] = rows
   for (const bad of [{ status: 'ACTIVE' }, { key: 'other' }, { revision: 2 },
@@ -378,7 +379,7 @@ test('PGlite reservations survive races, timeout and restart before delayed read
     assert.deepEqual(await attempt(), { code: 'PENDING' })
     assert.equal(rows.length, 1)
     io.lookup = lookup
-    assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: tomorrow })
+    assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: tomorrow, checkedRevision: 1 })
     rows[0].ref = 'replaced'
     assert.deepEqual(await attempt(), { code: 'CONFLICT' })
     assert.deepEqual((await db.query('select ref from binding')).rows, [{ ref: 'd1' }])
@@ -391,7 +392,7 @@ test('PGlite reservations survive races, timeout and restart before delayed read
 
 test('same item in another tenant cannot adopt a foreign receipt', async () => {
   const { io, rows, attempt } = sandbox()
-  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50 })
+  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50, checkedRevision: 1 })
   const other = { ...target, tenant: 'shop-b' }
   const offered = { ...submit, ...other, grant: { ...vendor, tenant: other.tenant } }
   const digest = run(offered).history[0].digest
@@ -431,7 +432,7 @@ test('private draft requires complete same-probe channel evidence before binding
   assert.deepEqual(await attempt(), { code: 'PENDING' })
   assert.equal(binds, 0)
   io.visibility = async probe => [...await read(probe)].reverse()
-  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50 })
+  assert.deepEqual(await attempt(), { code: 'VERIFIED', ref: 'd1', checkedAt: t + 50, checkedRevision: 1 })
   io.visibility = async () => []
   assert.deepEqual(await attempt(), { code: 'PENDING' })
   assert.equal(binds, 1)
@@ -464,4 +465,32 @@ test('staff preview never substitutes the browser clock for missing verification
     assert.equal(doc.getElementById('draft-status')!.textContent, '待確認')
     assert.doesNotMatch(doc.getElementById('detail')!.textContent!, /查核時間|已確認未公開/)
   } finally { dom.window.close() }
+})
+
+test('staff queue and detail withhold a revision-one draft check from a revised product', () => {
+  const page = readFileSync('docs/partners/FURMOSA-Staff-Review.html', 'utf8')
+  const { JSDOM } = createRequire(import.meta.url)('jsdom')
+  for (const [stage, label] of [['pending', '等待審核'], ['approved', '待確認']]) {
+    const dom = new JSDOM(page, { runScripts: 'outside-only' })
+    try {
+      const doc: Document = dom.window.document
+      const fixtures = doc.getElementById('review-fixtures')!
+      const [bag, ...other] = JSON.parse(fixtures.textContent!)
+      fixtures.textContent = JSON.stringify([{
+        ...bag, stage, draftState: 'VERIFIED', checkedAt: t + 5, checkedRevision: 1,
+      }, ...other])
+      dom.window.eval(doc.querySelector('script:not([type])')!.textContent!)
+      const [revised, , verified] = doc.querySelectorAll<HTMLButtonElement>('#submissions button')
+      assert.match(revised.textContent!, new RegExp(label))
+      assert.doesNotMatch(revised.textContent!, /已確認未公開|台北查核時間/)
+      verified.click()
+      assert.match(doc.getElementById('review-note')!.textContent!, /台北查核時間/)
+      doc.getElementById('back')!.click()
+      revised.click()
+      assert.equal(doc.getElementById('draft-status')!.textContent, label)
+      assert.doesNotMatch(doc.getElementById('detail')!.textContent!, /已確認未公開|台北查核時間/)
+      assert.equal(doc.getElementById('previous')!.textContent, 'NT$390')
+      assert.equal(doc.getElementById('current')!.textContent, 'NT$410')
+    } finally { dom.window.close() }
+  }
 })

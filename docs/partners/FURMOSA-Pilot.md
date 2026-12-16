@@ -113,3 +113,9 @@ node_modules/.bin/tsc --noEmit --strict --module esnext --moduleResolution bundl
 員工清單與明細的「已確認未公開」只涵蓋台北查核時間當下的合成網店與目錄。核准版本與唯一草稿相符後，兩通路須各有一筆同次、同商品版本鍵、同草稿、同時間的明確未公開且無排程證據。缺漏、重複、過期、查詢失敗或缺時間均待確認。同批已公開或已排程優先轉人工核對。不得重新建稿。實際店家、其他通路與之後的狀態未驗。
 
 [Shopify ProductStatus](https://shopify.dev/docs/api/admin-graphql/latest/enums/ProductStatus) 與 [ResourcePublicationV2](https://shopify.dev/docs/api/admin-graphql/latest/objects/ResourcePublicationV2) 僅用於辨別商品狀態、發布狀態與發布時間。isPublished 為 false 仍可能是待發布。模擬的排程旗標與查核批次由測試提供，未假設 Shopify 提供相同欄位或原子快照。
+
+查核結果攜帶實際核對的版本。預覽清單和明細遇到改價後待審的第 2 版，只顯示等待審核；第 2 版通過審核後，若只有第 1 版草稿查核，顯示待確認。兩者皆不顯示舊查核時間，仍保留先前核准的價格供對照。
+
+### 開發店實測紀錄
+
+2026-12-16 於 **Furmosa Member Dev** 後台手動建立一件合成商品「【測試・勿販售】夥伴送審慢慢散步袋」。重新查詢出現一筆，NT$390、Draft、銷售通路 0、商品目錄 0。一般商品網址導向開發店密碼頁。以上是人工儲存及重開的觀察，未將該商品綁入合成流程，亦未驗證自動建檔、發布排程查詢或通過密碼後的商品頁。[測試草稿](https://admin.shopify.com/store/furmosa-member-dev/products/10522038304987)

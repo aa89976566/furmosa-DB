@@ -82,7 +82,7 @@ export async function previewDraft(io: DraftSandbox, { tenant, id }: Target, exp
     const bound = await io.bind(key, ref)
     const final = check()
     if (final.code !== 'READY') return final
-    return bound ? { code: 'VERIFIED', ref, checkedAt: probe.checkedAt } as const : conflict
+    return bound ? { code: 'VERIFIED', ref, checkedAt: probe.checkedAt, checkedRevision: revision } as const : conflict
   } catch {
     return pending
   }
