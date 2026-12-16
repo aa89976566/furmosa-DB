@@ -9,7 +9,6 @@ import {
   formatQuickBalanceMessage,
   rewardProgress,
 } from '@/lib/line/jar-deposit-copy';
-import { buildRedeemPickerMessages } from '@/lib/line/flex-menu';
 import {
   buildJarExplainTopicMessages,
   buildJarStartMessages,
@@ -39,7 +38,7 @@ import {
   lineBindRequiredText,
 } from '@/lib/line/messages';
 import { getOnboardingPromptFlags } from '@/lib/line/prompt-throttle';
-import { handleLinePostback, replyFriendOffer } from '@/lib/line/postback-actions';
+import { handleLinePostback, replyFriendOffer, replyRewardPicker } from '@/lib/line/postback-actions';
 import { parseLineUserText } from '@/lib/line/parse-message';
 import { handleRegisterFlowMessage, startRegisterFlow } from '@/lib/line/register-from-chat';
 import {
@@ -510,8 +509,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       });
       return;
     }
-    const stats = await getJarExchangeStatsForCustomer(customer.id);
-    await replyLineMessage(replyToken, buildRedeemPickerMessages(rewards, stats.pointsBalance));
+    await replyRewardPicker(replyToken, customer.id, rewards);
     return;
   }
 

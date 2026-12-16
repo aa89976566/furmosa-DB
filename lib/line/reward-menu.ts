@@ -12,9 +12,14 @@ export type LineRewardOption = {
 
 type RewardLabel = Pick<LineRewardOption, 'rewardName' | 'pointsRequired' | 'isStoreCoupon'>;
 
+export function rewardDisplayName(r: RewardLabel): string {
+  const name = r.rewardName.trim();
+  return !r.isStoreCoupon && /^免費\s*50\s*g$/iu.test(name) ? '50g 贈品' : name;
+}
+
 /** 窄螢幕先顯示點數，店家限制另列。 */
 export function formatLineRewardLabel(r: RewardLabel): string {
-  const name = r.rewardName.trim();
+  const name = rewardDisplayName(r);
   return r.isStoreCoupon ? `${r.pointsRequired} 點換 ${name}` : `${r.pointsRequired} 點｜${name}`;
 }
 

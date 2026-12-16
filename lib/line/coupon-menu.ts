@@ -5,6 +5,8 @@ import { GROOMING_COUPON_POINTS, GROOMING_COUPON_VALIDITY_DAYS } from '@/lib/cou
 import { buildJarDialogueBubble } from '@/lib/line/jar-dialogue-shell';
 import { LINE_BTN, LINE_COUPON_VERIFY_HINT } from '@/lib/line/line-copy';
 import type { LineReplyMessage } from '@/lib/line/reply';
+import { rewardDisplayName, type LineRewardOption } from './reward-menu';
+import type { LineRewardReview } from '@/lib/jar-exchange/line-reward-review';
 
 const taipei = new Intl.DateTimeFormat('zh-TW', {
   timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -140,6 +142,8 @@ export function buildCouponListMessages(groups: {
           },
           ...rows,
         ],
+        footerContents: [{ type: 'button', style: 'link', height: 'sm', color: '#52422D',
+          action: { type: 'postback', label: '回到兌換好康', data: 'jd=jar_rewards' } }],
       }),
     },
   ];
@@ -161,48 +165,78 @@ export function couponReviewTag(opts: ConfirmStore) {
   ])).digest('hex').slice(0, 20);
 }
 
-export function buildGroomingRedeemConfirmMessages(opts: ConfirmStore): LineReplyMessage[] {
-  const data = new URLSearchParams({ jd: 'cp_groom_ok', review: couponReviewTag(opts) });
+type ReviewKey = Pick<LineRewardReview, 'tag' | 'nonce'>;
+
+function buildReviewCard(opts: {
+  action: 'cp_groom_ok' | 'cp_gift_ok';
+  key: ReviewKey;
+  title: string;
+  detail: string;
+  balance: number;
+  cost: number;
+  rewardId?: string;
+  note?: string;
+}): LineReplyMessage[] {
+  const data = new URLSearchParams({ jd: opts.action, review: opts.key.tag });
   if (opts.rewardId) data.set('rid', opts.rewardId);
-  return [
-    {
-      type: 'flex',
-      altText: '先確認使用門市，還沒扣點喔',
-      contents: buildJarDialogueBubble({
-        spacing: 'md',
-        bodyContents: [
-          { type: 'text', text: `${GROOMING_COUPON_POINTS} 點換 NT$${opts.discountAmount} 店家折價券`, weight: 'bold', size: 'lg', wrap: true },
-          { type: 'text', text: '辛苦存的點數，先幫你確認一下。下次會去這間店嗎？', size: 'sm', color: '#403B33', wrap: true },
-          { type: 'text', text: `僅限 ${opts.storeName} 使用`, size: 'md', weight: 'bold', wrap: true },
-          {
-            type: 'text',
-            text: [
-              `目前 ${opts.pointsBalance} 點，換完還有 ${opts.pointsBalance - GROOMING_COUPON_POINTS} 點。`,
-              `換好後 ${GROOMING_COUPON_VALIDITY_DAYS} 天內要用完，每張限用一次。`,
-            ].join('\n'),
-            size: 'sm',
-            color: '#444444',
-            wrap: true,
-          },
-        ],
-        footerContents: [
-          {
-            type: 'button',
-            style: 'primary',
-            color: '#25231F',
-            height: 'sm',
-            action: {
-              type: 'postback',
-              label: `確認用 ${GROOMING_COUPON_POINTS} 點兌換`,
-              data: data.toString(),
-            },
-          },
-          { type: 'button', style: 'link', color: '#52422D', height: 'sm',
-            action: { type: 'postback', label: '先不換', data: 'jd=cp_wait' } },
-        ],
-      }),
-    },
-  ];
+  data.set('n', opts.key.nonce);
+  const amount = (label: string, value: number) => ({
+    type: 'box', layout: 'vertical', flex: 1, contents: [
+      { type: 'text', text: label, align: 'center', size: 'xs', color: '#655C4C' },
+      { type: 'text', text: `${value} 點`, align: 'center', size: 'lg', weight: 'bold', wrap: true, color: '#272318' },
+    ],
+  });
+  const sign = (text: string) => ({ type: 'text', text, flex: 0, size: 'md', color: '#655C4C' });
+  return [{
+    type: 'flex',
+    altText: opts.action === 'cp_groom_ok' ? '先確認使用門市，還沒扣點喔' : '先確認贈品與點數，還沒扣點喔',
+    contents: buildJarDialogueBubble({
+      spacing: 'md',
+      bodyContents: [
+        { type: 'text', text: '確認兌換', weight: 'bold', size: 'lg', color: '#272318' },
+        { type: 'box', layout: 'vertical', backgroundColor: '#FFFFFF', cornerRadius: '14px', paddingAll: '14px', spacing: 'md', contents: [
+          { type: 'text', text: opts.title, size: 'md', weight: 'bold', color: '#272318', wrap: true },
+          { type: 'text', text: opts.detail, size: 'sm', color: '#504839', wrap: true },
+          { type: 'separator', color: '#E8E2D7' },
+          { type: 'box', layout: 'horizontal', alignItems: 'center', contents: [
+            amount('目前', opts.balance), sign('−'), amount('使用', opts.cost), sign('='), amount('剩下', opts.balance - opts.cost),
+          ] },
+          ...(opts.note ? [{ type: 'box', layout: 'vertical', backgroundColor: '#FFF3BE', cornerRadius: '8px', paddingAll: '9px', contents: [
+            { type: 'text', text: opts.note, size: 'sm', wrap: true, color: '#664D0C' },
+          ] }] : []),
+        ] },
+      ],
+      footerContents: [
+        { type: 'button', style: 'primary', color: '#25231F', height: 'sm',
+          action: { type: 'postback', label: `確認用 ${opts.cost} 點兌換`, data: data.toString() } },
+        { type: 'button', style: 'link', color: '#52422D', height: 'sm',
+          action: { type: 'postback', label: '先不換', data: `jd=cp_wait&review=${opts.key.tag}` } },
+      ],
+    }),
+  }];
+}
+
+export function buildGroomingRedeemConfirmMessages(opts: ConfirmStore, key: ReviewKey): LineReplyMessage[] {
+  return buildReviewCard({
+    action: 'cp_groom_ok', key, rewardId: opts.rewardId,
+    title: `${GROOMING_COUPON_POINTS} 點換 NT$${opts.discountAmount} 店家折價券`,
+    detail: `僅限 ${opts.storeName} 使用`,
+    balance: opts.pointsBalance, cost: GROOMING_COUPON_POINTS,
+    note: `換好後 ${GROOMING_COUPON_VALIDITY_DAYS} 天內要用完，每張限用一次。`,
+  });
+}
+
+export function buildGiftConfirmMessages(
+  reward: LineRewardOption, balance: number, couponThreshold: number | undefined, key: ReviewKey,
+): LineReplyMessage[] {
+  const after = balance - reward.pointsRequired;
+  return buildReviewCard({
+    action: 'cp_gift_ok', key, rewardId: reward.id,
+    title: rewardDisplayName(reward), detail: '領取時，請向店員出示兌換訊息。',
+    balance, cost: reward.pointsRequired,
+    note: couponThreshold && balance >= couponThreshold && after < couponThreshold
+      ? `換完要再集 ${couponThreshold - after} 點，才能換店家折價券。` : undefined,
+  });
 }
 
 type StoreReceipt = {
@@ -243,6 +277,9 @@ export function buildStoreReceiptMessages(opts: StoreReceipt): LineReplyMessage[
       footerContents: [{
         type: 'button', style: 'primary', color: '#25231F', height: 'sm',
         action: { type: 'postback', label: LINE_BTN.myCoupons, data: 'jd=cp_list' },
+      }, {
+        type: 'button', style: 'link', color: '#52422D', height: 'sm',
+        action: { type: 'postback', label: '回到兌換好康', data: 'jd=jar_rewards' },
       }],
     }),
   }];
@@ -254,7 +291,10 @@ export function buildRewardReceiptMessages(name: string, result: {
   return [{
     type: 'text',
     text: `幫你換好「${name}」囉！謝謝你帶著空罐回來 💛\n本次使用 ${result.pointsSpent} 點，還有 ${result.balanceAfter} 點。\n券碼：${result.couponCode}\n請留好這則訊息，領取時出示給店員。`,
-    quickReply: { items: [{ type: 'action', action: { type: 'postback', label: '聯繫客服', data: 'jd=shop_support' } }] },
+    quickReply: { items: [
+      { type: 'action', action: { type: 'postback', label: '回到兌換好康', data: 'jd=jar_rewards' } },
+      { type: 'action', action: { type: 'postback', label: '聯繫客服', data: 'jd=shop_support' } },
+    ] },
   }];
 }
 
