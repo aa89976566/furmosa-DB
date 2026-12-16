@@ -167,3 +167,149 @@ it('rejects accessor-backed source fields instead of evaluating loader-controlle
 
   assert.equal(await loadVerifiedWeeklySources(run.loaders,expected),null);
 });
+
+function nestedFixture() {
+  const data=fixtures();
+  const productIds=['101'];
+  const previous={startsAt:startsAt-604800000,productIds};
+  const campaigns={startsAt,checked:true,excludedProducts:[],excludedVariants:[],fivePackProducts:productIds};
+  const shopify={receipt:data.shopify.receipt,data:{...data.shopify.data,previous,campaigns}};
+  return {...data,shopify,previous,campaigns,productIds};
+}
+
+it('detaches nested shared data without freezing the loader-owned objects',async()=>{
+  const f=nestedFixture();
+  const run=loaders({shopify:async()=>f.shopify});
+  const result=await loadVerifiedWeeklySources(run.loaders,expected);
+  assert.ok(result);
+  f.productIds.push('102');
+  f.previous.startsAt=0;
+  assert.deepEqual(result.previous,{startsAt:startsAt-604800000,productIds:['101']});
+  assert.deepEqual(result.campaigns?.fivePackProducts,['101']);
+  assert.notEqual(result.previous?.productIds,result.campaigns?.fivePackProducts);
+  assert.ok(Object.isFrozen(result));
+  assert.ok(Object.isFrozen(result.previous));
+  assert.ok(Object.isFrozen(result.previous?.productIds));
+  assert.equal(Object.isFrozen(f.previous),false);
+  assert.equal(Object.isFrozen(f.productIds),false);
+});
+
+it('captures an early source data AND receipt before the other loaders resolve',async()=>{
+  const f=nestedFixture();
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  const run=loaders({shopify:async()=>f.shopify,hq:async()=>{await pending;return f.hq;}});
+  const loading=loadVerifiedWeeklySources(run.loaders,expected);
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  f.productIds.push('102');
+  f.shopify.receipt.revision='later';
+  release();
+  const result=await loading;
+  assert.ok(result);
+  assert.deepEqual(result.previous?.productIds,['101']);
+});
+
+it('does not allow a stale early receipt to become current while another source is pending',async()=>{
+  const f=nestedFixture();
+  f.shopify.receipt.revision='stale';
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  const run=loaders({shopify:async()=>f.shopify,hq:async()=>{await pending;return f.hq;}});
+  const loading=loadVerifiedWeeklySources(run.loaders,expected);
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  f.shopify.receipt.revision=expected.revisions.shopify;
+  release();
+  assert.equal(await loading,null);
+});
+
+it('rejects nested accessors and receipt accessors without invoking them',async()=>{
+  for(const field of ['nested','receipt','envelope'] as const) {
+    const f=nestedFixture();
+    let reads=0;
+    if(field==='nested') Object.defineProperty(f.previous,'productIds',{get(){reads++;return [];},enumerable:true});
+    if(field==='receipt') Object.defineProperty(f.shopify.receipt,'revision',{get(){reads++;return expected.revisions.shopify;},enumerable:true});
+    if(field==='envelope') Object.defineProperty(f.shopify,'data',{get(){reads++;return {};},enumerable:true});
+    assert.equal(await loadVerifiedWeeklySources(loaders({shopify:async()=>f.shopify}).loaders,expected),null,field);
+    assert.equal(reads,0,field);
+  }
+});
+
+it('rejects malformed nested trees without normalization or invoking proxy traps',async()=>{
+  let traps=0;
+  const proxy=new Proxy({}, {ownKeys(){traps++;return [];}, getPrototypeOf(){traps++;return Object.prototype;}});
+  const cyclic:Record<string,unknown>={}; cyclic.child=cyclic;
+  const invalid=[cyclic,[,'101'],Object.assign(['101'],{extra:'x'}),Object.assign({},{[Symbol('x')]:'x'}),Object.defineProperty({},'hidden',{value:1}),proxy,new Date(0)];
+  for(const bad of invalid) {
+    const f=nestedFixture();
+    Object.defineProperty(f.previous,'productIds',{value:bad,enumerable:true});
+    assert.equal(await loadVerifiedWeeklySources(loaders({shopify:async()=>f.shopify}).loaders,expected),null);
+  }
+  assert.equal(traps,0);
+});
+
+it('rejects fake promise-like loaders without running their then getter',async()=>{
+  let calls=0;
+  const thenable=Object.defineProperty({},'then',{get(){calls++;return (resolve:(v:unknown)=>void)=>resolve(null);}});
+  const run=loaders({shopify:(()=>thenable) as never});
+  assert.equal(await loadVerifiedWeeklySources(run.loaders,expected),null);
+  assert.equal(calls,0);
+});
+
+it('rejects array fake indices, hidden keys, accessor elements and huge sparse lengths',async()=>{
+  let reads=0;
+  const accessor=Object.defineProperty(['101'],'0',{get(){reads++;return '101';},enumerable:true});
+  const invalid=[Object.assign(['101'],{'01':'101'}),Object.assign(['101'],{'4294967295':'101'}),Object.defineProperty(['101'],'hidden',{value:1}),Object.assign(['101'],{[Symbol('extra')]:1}),accessor,new Array(1000000000)];
+  for(const bad of invalid) {
+    const f=nestedFixture();
+    Object.defineProperty(f.previous,'productIds',{value:bad,enumerable:true});
+    assert.equal(await loadVerifiedWeeklySources(loaders({shopify:async()=>f.shopify}).loaders,expected),null);
+  }
+  assert.equal(reads,0);
+});
+
+it('copies a literal __proto__ field as data without changing the new prototype',async()=>{
+  const f=nestedFixture();
+  Object.defineProperty(f.previous,'__proto__',{value:{unexpected:true},enumerable:true});
+  const result=await loadVerifiedWeeklySources(loaders({shopify:async()=>f.shopify}).loaders,expected);
+  assert.ok(result?.previous);
+  assert.equal(Object.getPrototypeOf(result.previous),Object.prototype);
+  assert.ok(Object.hasOwn(result.previous,'__proto__'));
+  assert.deepEqual(Object.getOwnPropertyDescriptor(result.previous,'__proto__')?.value,{unexpected:true});
+  assert.equal('unexpected' in result.previous,false);
+});
+
+it('an unsuccessful read returns no partial snapshot and never freezes the source',async()=>{
+  const f=nestedFixture();
+  for(const sync of [false,true]) {
+    const run=loaders({shopify:async()=>f.shopify,supplier:()=>{
+      if(sync) throw new Error('synthetic sync failure');
+      return Promise.reject(new Error('synthetic async failure'));
+    }});
+    assert.equal(await loadVerifiedWeeklySources(run.loaders,expected),null);
+    assert.equal(Object.isFrozen(f.shopify),false);
+    assert.equal(Object.isFrozen(f.shopify.receipt),false);
+    assert.equal(Object.isFrozen(f.shopify.data),false);
+    assert.equal(Object.isFrozen(f.previous),false);
+    assert.equal(Object.isFrozen(f.productIds),false);
+  }
+  const result=await loadVerifiedWeeklySources(loaders({shopify:async()=>f.shopify}).loaders,expected);
+  assert.ok(result);
+  const check=(v:unknown,frozen:boolean)=>{
+    if(v===null || typeof v!=='object') return;
+    assert.equal(Object.isFrozen(v),frozen);
+    Object.values(v).forEach(child=>check(child,frozen));
+  };
+  check(result,true);
+  check(f,false);
+});
+
+it('does not normalize finite negative zero or accept non-JSON scalar payloads',async()=>{
+  const f=nestedFixture();
+  f.previous.startsAt=-0;
+  const valid=await loadVerifiedWeeklySources(loaders({shopify:async()=>f.shopify}).loaders,expected);
+  assert.ok(valid?.previous && Object.is(valid.previous.startsAt,-0));
+  for(const bad of [NaN,Infinity,-Infinity,1n,undefined,Symbol('x'),()=>0]) {
+    Object.defineProperty(f.previous,'startsAt',{value:bad,enumerable:true});
+    assert.equal(await loadVerifiedWeeklySources(loaders({shopify:async()=>f.shopify}).loaders,expected),null);
+  }
+});
