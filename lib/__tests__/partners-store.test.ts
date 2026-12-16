@@ -7,7 +7,11 @@ import { type StaffEstimateHistory } from '../partners/staff-reconciliation.ts'
 import { startSyntheticStaffPreview } from '../partners/staff-preview-http.ts'
 import { startSyntheticMemberEarningsPreview } from '../partners/member-earnings-preview.ts'
 import { startSyntheticMemberSharePreview } from '../partners/member-share-preview.ts'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdtemp, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
+import { acceptedBody, canonicalDigest, directoryDigest, engineDigest } from './partners-cold-replay.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
@@ -26,6 +30,7 @@ const schema = `
   insert into sandbox_guard values ('partners-synthetic-1');
   create table invite (
     tenant text not null, subject text not null, code text primary key check (code ~ '^[A-Z0-9]{6,24}$'),
+    from_at bigint not null check (from_at>=0), until_at bigint check (until_at>from_at),
     unique (tenant, subject), unique (tenant, code)
   );
   create table registration (
@@ -51,6 +56,8 @@ const schema = `
   create table checkout_proof (
     tenant text not null, source text not null, shop text not null, event_id text not null,
     hq text not null, source_at bigint not null, digest text not null check (digest ~ '^[a-f0-9]{64}$'),
+    body_digest text not null check (body_digest ~ '^[a-f0-9]{64}$'),
+    body jsonb not null check (jsonb_typeof(body)='object'),
     primary key (tenant,source,shop,event_id),
     foreign key (tenant,hq) references attribution
   );
@@ -62,21 +69,23 @@ const schema = `
     constraint estimate_batch_version_key unique (tenant,hq,as_of,rule),
     foreign key (tenant,hq,as_of,rule) references estimate
   );
+  create table replay_manifest (
+    tenant text not null, batch_id text not null, directory_digest text not null check (directory_digest ~ '^[a-f0-9]{64}$'),
+    engine_digest text not null check (engine_digest ~ '^[a-f0-9]{64}$'),
+    report_digest text not null check (report_digest ~ '^[a-f0-9]{64}$'),
+    body_proofs jsonb not null check (jsonb_typeof(body_proofs)='array'),
+    primary key (tenant,batch_id), foreign key (tenant,batch_id) references estimate_batch
+  );
   create function deny_edit() returns trigger language plpgsql as $$
     begin raise exception 'immutable preview'; end $$;
-  ${['invite','registration','attribution','estimate','checkout_proof','estimate_batch'].map(table =>
+  ${['invite','registration','attribution','estimate','checkout_proof','estimate_batch','replay_manifest'].map(table =>
     'create trigger locked before update or delete or truncate on ' + table +
     ' for each statement execute function deny_edit();').join('\n')}
 `
 
 // Exact synthetic event content only. Object field order and delivery order
 // are immaterial; array order inside a delivery remains part of the proof.
-function eventDigest(event: PreviewCheckout) {
-  const json = JSON.stringify(event, (_key, value) =>
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value)
-  return createHash('sha256').update(json).digest('hex')
-}
+const eventDigest = canonicalDigest
 
 // The checkout gets exactly what this member copies from the HTTP share page.
 // Local Node tests exercise the real page script with a DOM clipboard double;
@@ -182,6 +191,79 @@ async function checkPersistedMemberBrowser(url:string, credentials:readonly stri
   } finally {await browser.close()}
 }
 
+type ColdStage = {at:number;statuses:number[];hq:(string|null)[]|null;own:string|null;heading:string|null;
+  other:string|null;history:boolean;digests:string[]}
+async function checkColdRestart(dir:string, expected:Map<number,string>, code:string) {
+  const worker=fileURLToPath(new URL('./partners-cold-replay-worker.ts',import.meta.url))
+  const cold=async (path:string)=>{
+    const {stdout}=await promisify(execFile)(process.execPath,['--experimental-strip-types',worker,path],{
+      env:{TZ:process.env.TZ??'UTC',NODE_ENV:'test'},timeout:30000,maxBuffer:1024*1024,
+    })
+    const result=JSON.parse(stdout) as {pid:number;results:ColdStage[]}
+    assert.notEqual(result.pid,process.pid)
+    assert.equal(result.results.length,3)
+    return result.results
+  }
+  const normal=await cold(dir)
+  for(const [i,row] of normal.entries()) {
+    assert.equal(row.at,[cutoff-1,cutoff,cutoff+day][i])
+    assert.deepEqual(row.statuses,[200,200,200])
+    assert.deepEqual(row.hq,[i===0?'hold':'ok',i===0?'WAIT':'TRIAL',[null,'28','26'][i]])
+    assert.equal(row.own,['0','28','26'][i])
+    assert.equal(row.heading,i===0?'有推薦訂單尚待滿期':'目前試算結果')
+    assert.equal(row.other,'0')
+    assert.deepEqual(row.digests,Array(3).fill(expected.get(row.at)))
+  }
+  assert.equal(normal[2].history,true)
+  // Attack the copies only; disable fixture triggers deliberately to model
+  // storage corruption, not an available application write operation.
+  for(const kind of ['missing','one-byte','body-and-hash','same-total-line','rule-engine'] as const) {
+    const damaged=await mkdtemp(join(tmpdir(),'partners-synthetic-damage-'))
+    try {
+      await cp(dir,damaged,{recursive:true})
+      const copy=new PGlite(damaged)
+      try {
+        if(kind==='rule-engine') {
+          await copy.exec('alter table replay_manifest disable trigger locked')
+          await copy.query('update replay_manifest set engine_digest=$1',['0'.repeat(64)])
+        } else if(kind==='same-total-line') {
+          await copy.exec('alter table replay_manifest disable trigger locked')
+          // A different detail with the same total is not an accepted version.
+          const input=lateRefund()
+          input.evidence.clicks=input.evidence.clicks!.map(c=>({...c,code}))
+          const report=reconcileHq(catalog.invites,[input],cutoff+day)
+          assert.equal(canonicalDigest(report),expected.get(cutoff+day))
+          const lines=report.preview.orders[0].detail!.trial!.rows
+          lines[0].twd++;lines[1].twd--
+          assert.equal(lines.reduce((sum,l)=>sum+l.twd,0),26)
+          await copy.query('update replay_manifest set report_digest=$1 where batch_id=$2',
+            [canonicalDigest(report),'batch-'+(cutoff+day)])
+        } else {
+          await copy.exec('alter table checkout_proof disable trigger locked')
+          if(kind==='missing') await copy.exec("delete from checkout_proof where source='line'")
+          else {
+            // Exactly one ASCII digit in accepted normalized cost changes.
+            const before=(await copy.query<{body:unknown;body_digest:string}>(`select body,body_digest from checkout_proof where source='line'`)).rows[0]
+            await copy.exec(`update checkout_proof set body=jsonb_set(body,'{input,evidence,basket,lines,0,cost}','6501') where source='line'`)
+            const after=(await copy.query<{body:unknown;body_digest:string}>(`select body,body_digest from checkout_proof where source='line'`)).rows[0]
+            assert.equal(JSON.stringify(before.body).replace('6500','6501'),JSON.stringify(after.body))
+            assert.equal(before.body_digest,after.body_digest)
+            assert.notEqual(canonicalDigest(after.body),after.body_digest)
+            if(kind==='body-and-hash') await copy.query("update checkout_proof set body_digest=$1 where source='line'",[canonicalDigest(after.body)])
+          }
+        }
+        assert.deepEqual((await copy.query('select amount from estimate order by as_of')).rows,[{amount:0},{amount:28},{amount:26}])
+      } finally {await copy.close()}
+      for(const row of await cold(damaged)) {
+        assert.deepEqual(row.statuses,[503,503,503],kind)
+        assert.deepEqual([row.hq,row.own,row.other,row.heading],[null,null,null,null],kind)
+        assert.deepEqual(row.digests,[],kind)
+      }
+    } finally {await rm(damaged,{recursive:true,force:true})}
+  }
+  console.info('Partners cold replay: fresh process reconstructed three versions; five damaged-copy cases refused on HQ and both member views')
+}
+
 test('isolated store binds copied signed link to one HQ order and retains refund history across restart', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'partners-synthetic-'))
   let db = new PGlite(dir)
@@ -203,10 +285,10 @@ test('isolated store binds copied signed link to one HQ order and retains refund
     web.evidence.clicks = [click]
     assert.ok(currentShareMatches(catalog, article, member, click.at, url))
     assert.equal(currentShareMatches(catalog, article, member, click.at, url.replace(code,'PARTNER1')), false)
-    const insert = 'insert into invite values ($1,$2,upper(trim($3)))'
-    for (const i of catalog.invites) await db.query(insert, [tenant,i.member,i.code])
+    const insert = 'insert into invite values ($1,$2,upper(trim($3)),$4,$5)'
+    for (const i of catalog.invites) await db.query(insert, [tenant,i.member,i.code,i.from,i.until])
     for (const shop of [tenant,'other'])
-      await assert.rejects(db.query(insert,[shop,'replacement',' demo26 ']), /unique constraint/)
+      await assert.rejects(db.query(insert,[shop,'replacement',' demo26 ',0,null]), /unique constraint/)
     await db.query('insert into registration values ($1,$2,$3,$4)',[tenant,code,id,digest])
     const sql = 'insert into attribution values ($1,$2,$3,$4,$5,$6,$7) on conflict do nothing returning hq'
     const { externalStore, externalOrderId, id: hq } = web.order
@@ -236,6 +318,7 @@ test('isolated store binds copied signed link to one HQ order and retains refund
         touch: { ...click, buyer: click.buyer!, target: article, url: link },
       }
     }
+    const coldExpected = new Map<number,string>()
     const save = async (rows: typeof web[], asOf: number, batchId = 'batch-' + asOf,
       events = rows.map(delivery)) => {
       const report = rehearseCheckout({ tenant, catalog }, signer.verify, events, asOf)
@@ -256,7 +339,8 @@ test('isolated store binds copied signed link to one HQ order and retains refund
       assert.equal(report.preview.orders.length, 1)
       assert.equal(report.blocked.length, 0)
       // The replay engine validated the cumulative snapshots. Keep the latest
-      // refund evidence, never buyer identities, URLs or the raw checkout.
+      // refund evidence. Separately keep only accepted synthetic replay inputs,
+      // not the raw checkout URL or signing key.
       const latest = snapshots.reduce((a,b) =>
         a.evidence.sourceUpdatedAt! > b.evidence.sourceUpdatedAt! ? a : b)
       const refunds = latest.evidence.basket.refunds
@@ -267,9 +351,13 @@ test('isolated store binds copied signed link to one HQ order and retains refund
       ])]))
       assert.equal(order.sourceUpdatedAt, latest.evidence.sourceUpdatedAt)
       const args = [tenant,hq,asOf,order.detail.trial.version,view.estimateTwd,order.sourceUpdatedAt,JSON.stringify(evidence)]
-      const proofs = [...new Set(events.map(e => JSON.stringify([
+      const bodies = new Map(events.map(e => [JSON.stringify([
         e.input.evidence.source, externalStore, e.eventId, e.input.evidence.sourceUpdatedAt, eventDigest(e),
-      ])))].sort()
+      ]),acceptedBody(e,code,digest,linkDigest)]))
+      const proofs=[...bodies.keys()].sort()
+      const bodyProofs=proofs.map(proof=>JSON.stringify([proof,canonicalDigest(bodies.get(proof))])).sort()
+      const reportDigest=canonicalDigest(report)
+      const manifestArgs=[tenant,batchId,directoryDigest(catalog.invites),engineDigest(),reportDigest,JSON.stringify(bodyProofs)]
       const batchArgs = [tenant,batchId,hq,asOf,order.detail.trial.version,JSON.stringify(proofs)]
       return db.transaction(async tx => {
         const inserted = await tx.query(`
@@ -286,13 +374,14 @@ test('isolated store binds copied signed link to one HQ order and retains refund
         if (conflicts.rows.length) throw new Error('REFUND_HISTORY_CONFLICT')
         for (const proof of proofs) {
           const [source,shop,eventId,sourceAt,hash] = JSON.parse(proof)
-          const eventArgs = [tenant,source,shop,eventId,hq,sourceAt,hash]
+          const body=bodies.get(proof)!
+          const eventArgs = [tenant,source,shop,eventId,hq,sourceAt,hash,canonicalDigest(body),JSON.stringify(body)]
           await tx.query(`
-            insert into checkout_proof values ($1,$2,$3,$4,$5,$6,$7)
+            insert into checkout_proof values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
             on conflict do nothing`, eventArgs)
           const match = await tx.query(`
             select 1 from checkout_proof where tenant=$1 and source=$2 and shop=$3 and
-              event_id=$4 and hq=$5 and source_at=$6 and digest=$7`, eventArgs)
+              event_id=$4 and hq=$5 and source_at=$6 and digest=$7 and body_digest=$8 and body=$9::jsonb`, eventArgs)
           if (!match.rows.length) throw new Error('CHECKOUT_EVENT_CONFLICT')
         }
         await tx.query(`
@@ -306,8 +395,12 @@ test('isolated store binds copied signed link to one HQ order and retains refund
         // even newly inserted checkout proof rows. A new ID at the same
         // version is not a retry (reuse the original ID).
         if (!match.rows.length) throw new Error('BATCH_CONFLICT')
+        await tx.query(`insert into replay_manifest values ($1,$2,$3,$4,$5,$6::jsonb) on conflict do nothing`,manifestArgs)
+        const accepted=await tx.query(`select 1 from replay_manifest where tenant=$1 and batch_id=$2 and
+          directory_digest=$3 and engine_digest=$4 and report_digest=$5 and body_proofs=$6::jsonb`,manifestArgs)
+        if(!accepted.rows.length) throw new Error('REPLAY_MANIFEST_CONFLICT')
         return inserted.rows.length ? 'INSERTED' : 'REPLAY'
-      })
+      }).then(result=>{coldExpected.set(asOf,reportDigest);return result})
     }
     const unsigned = delivery(web)
     unsigned.touch!.url = unsigned.touch!.url.split('&sig=')[0]
@@ -368,13 +461,19 @@ test('isolated store binds copied signed link to one HQ order and retains refund
     await assert.rejects(save([backfill],cutoff + 1), /REFUND_HISTORY_CONFLICT/)
     await assert.rejects(db.exec("update estimate set refunds='{}'"), /immutable preview/)
     await assert.rejects(db.exec('truncate estimate'), /foreign key constraint/)
-    await assert.rejects(db.exec('truncate estimate, estimate_batch'), /immutable preview/)
+    await assert.rejects(db.exec('truncate estimate, estimate_batch, replay_manifest'), /immutable preview/)
     await assert.rejects(db.exec('delete from checkout_proof'), /immutable preview/)
     await assert.rejects(db.exec('update estimate_batch set batch_id=batch_id'), /immutable preview/)
     await assert.rejects(db.exec('update invite set subject=subject'), /immutable preview/)
     await assert.rejects(db.exec('delete from estimate'), /immutable preview/)
+    await assert.rejects(db.exec('update checkout_proof set body=body'), /immutable preview/)
+    await assert.rejects(db.exec('delete from replay_manifest'), /immutable preview/)
+    const rawBodies=await db.query('select body::text from checkout_proof')
+    assert.doesNotMatch(JSON.stringify(rawBodies.rows),/sig=|https?:/)
     await db.close()
-    db = new PGlite(dir)
+    // Cold restart: the child receives only a temporary data directory. No
+    // original fixture, signing key, report or expected amount crosses IPC.
+    try { await checkColdRestart(dir,coldExpected,code) } finally { db = new PGlite(dir) }
     assert.deepEqual((await db.query('select id from sandbox_guard')).rows,[{ id: 'partners-synthetic-1' }])
     assert.equal(await save([refund,web,chat,refund],cutoff + day), 'REPLAY')
     await assert.rejects(save([refund,web],cutoff+day,'alias-after-restart'), /BATCH_CONFLICT/)
@@ -713,4 +812,41 @@ test('distinct verified parcels may share a receipt timestamp', () => {
   const amount = (t: number) => reconcileHq([{member:'A',code:'FUR001',from:0,until:null}], [row], t).preview.totalTwd
   assert.equal(amount(cutoff - 1),0)
   assert.equal(amount(cutoff),28)
+})
+
+test('cold review uses a separate unequal-price allocation counterexample', () => {
+  // Separate arithmetic check, not a replacement of the copied-link journey.
+  const row=sample()
+  row.order={...row.order,subtotal:373,discount:27,total:433,
+    items:row.order.items.map((item,i)=>({...item,subtotal:[137,263][i]}))}
+  row.evidence.basket={...row.evidence.basket,merchandisePaid:37300,discount:2700,
+    lines:row.evidence.basket.lines.map((line,i)=>({...line,gross:[13700,26300][i]}))}
+  const twin=structuredClone(row)
+  twin.evidence.source='line'
+  const report=reconcileHq([{member:'A',code:'FUR001',from:0,until:null}],[twin,row,twin],cutoff)
+  assert.equal(report.preview.orders.length,1)
+  assert.deepEqual(report.preview.orders[0].detail?.trial?.rows,[
+    {id:'a',reason:'TRIAL',twd:12},{id:'b',reason:'TRIAL',twd:24},
+  ])
+  assert.equal(report.preview.totalTwd,36)
+  assert.deepEqual(report.preview.orders[0].detail?.allocations,[
+    {id:'a',discount:925,paid:12775,shipping:0,refunded:0},
+    {id:'b',discount:1775,paid:24525,shipping:0,refunded:0},
+  ])
+  const missingDiscount=structuredClone(row)
+  missingDiscount.evidence.basket.discount=null
+  const missing=reconcileHq([{member:'A',code:'FUR001',from:0,until:null}],[missingDiscount],cutoff)
+  assert.deepEqual(missing.blocked,[{hqOrder:row.order.id,reasons:['HOLD_HQ_TOTAL']}])
+  assert.equal(missing.preview.totalTwd,0)
+  const missingGross=structuredClone(row)
+  missingGross.evidence.basket.lines=missingGross.evidence.basket.lines.map((l,i)=>i===0?{...l,gross:null}:l)
+  const unknown=reconcileHq([{member:'A',code:'FUR001',from:0,until:null}],[missingGross],cutoff)
+  assert.deepEqual(unknown.blocked,[{hqOrder:row.order.id,reasons:['HOLD_HQ_ITEMS']}])
+  assert.equal(unknown.preview.totalTwd,0)
+  // A one-bit cost edit need not change the estimate: the accepted body, not
+  // only the calculated amount, is covered by its own digest.
+  const changed=structuredClone(row)
+  changed.evidence.basket.lines=changed.evidence.basket.lines.map((l,i)=>i===0?{...l,cost:l.cost!+1}:l)
+  assert.equal(reconcileHq([{member:'A',code:'FUR001',from:0,until:null}],[changed],cutoff).preview.totalTwd,36)
+  assert.notEqual(canonicalDigest(row),canonicalDigest(changed))
 })
