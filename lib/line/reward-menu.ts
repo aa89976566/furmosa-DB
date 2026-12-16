@@ -5,6 +5,7 @@ export type LineRewardOption = {
   id: string;
   rewardCode: string;
   rewardName: string;
+  isStoreCoupon?: boolean;
   pointsRequired: number;
 };
 
@@ -44,6 +45,7 @@ export async function listActiveRewardsForLine(): Promise<LineRewardOption[]> {
     index: i + 1,
     id: row.id,
     rewardCode: row.rewardCode,
+    isStoreCoupon: row.rewardType === 'grooming_coupon' && row.pointsRequired === 10,
     rewardName:
       row.rewardType === 'grooming_coupon' && row.pointsRequired === 10
         ? 'NT$200 店家折價券（限綁定店家）'

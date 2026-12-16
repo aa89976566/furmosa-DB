@@ -1,12 +1,16 @@
 import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes';
 import { isJibaUnboxEntryIntent } from '@/lib/line/campaigns/jiba-unbox/intent';
 import { parseCanonicalLineIntent } from '@/lib/line/canonical-intents';
+import { OFFER_REQUEST } from './friend-offer';
 
 export type ParsedLineText =
   | { kind: 'jar_code'; code: string }
   | { kind: 'bind'; identifier: string }
   | { kind: 'bind_help' }
   | { kind: 'club_invite' }
+  | { kind: 'friend_offer' }
+  | { kind: 'friend_request' }
+  | { kind: 'my_coupons' }
   | { kind: 'member_bind' }
   | { kind: 'member_bind_request' }
   | { kind: 'balance' }
@@ -106,6 +110,9 @@ export function parseLineUserText(raw: string): ParsedLineText {
   if (text === '申請合作' && canonicalIntent === 'partner_apply') return { kind: 'partner_apply' };
 
   // Match exact navigation before the legacy "綁定 + identifier" syntax.
+  if (/^(我的)?專屬優惠碼$/.test(text)) return { kind: 'friend_offer' };
+  if (text === OFFER_REQUEST) return { kind: 'friend_request' };
+  if (/^我的(優惠|折價)[券卷]$/.test(text)) return { kind: 'my_coupons' };
   if (/^(加入\s*LINE\s*社群|匠子俱樂部|加入匠子俱樂部|加入匠子群|加入匠子星探社|匠子星探社)$/i.test(text)) return { kind: 'club_invite' };
   if (text === '協助綁定官網會員') return { kind: 'member_bind_request' };
   if (STATUS_RE.test(text)) return { kind: 'status' };

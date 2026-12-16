@@ -29,8 +29,7 @@
       },
       "action": {
         "type": "postback",
-        "data": "jd=fm_member",
-        "displayText": "會員中心"
+        "data": "jd=fm_tab_idle"
       }
     },
     {
@@ -80,8 +79,8 @@
       },
       "action": {
         "type": "postback",
-        "data": "jd=cp_list",
-        "displayText": "我的優惠券"
+        "data": "jd=fm_share",
+        "label": "專屬優惠碼"
       }
     },
     {

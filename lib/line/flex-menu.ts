@@ -1,4 +1,4 @@
-import { formatRedeemButtonLabel, type LineRewardOption } from '@/lib/line/reward-menu';
+import type { LineRewardOption } from '@/lib/line/reward-menu';
 import { formatLineStorePickerLabel } from '@/lib/coupons/constants';
 import { listPartnerStoresFromDb } from '@/lib/stores/partner-stores';
 import { buildThreeWorldsMenuMessages } from '@/lib/line/flex-hubs';
@@ -177,14 +177,28 @@ export function buildRedeemPickerMessages(
     return [
       {
         type: 'text',
-        text: '現在沒有可換的東西，晚點再來晃。',
+        text: '目前沒有開放兌換的獎勵。想查已換好的店家券，請點「我的優惠券」。',
       },
     ];
   }
 
   const pick = rewards.slice(0, 4).map((r) => {
-    const label = formatRedeemButtonLabel(r);
-    return pbBtn(label, `jd=rd&i=${r.index}`, 'secondary');
+    const missing = r.pointsRequired - balance;
+    const label = r.isStoreCoupon ? '查看折價券' : `用 ${r.pointsRequired} 點兌換`;
+    return {
+      type: 'box', layout: 'vertical', spacing: 'sm', margin: 'md',
+      backgroundColor: '#FFFFFF', cornerRadius: '12px', paddingAll: '14px',
+      contents: [
+        { type: 'text', text: r.rewardName, size: 'md', weight: 'bold', wrap: true, color: '#25231F' },
+        { type: 'text', size: 'sm', wrap: true, color: '#60574B', text: missing > 0
+          ? `需要 ${r.pointsRequired} 點，再集 ${missing} 點就能換囉。`
+          : r.isStoreCoupon ? `${r.pointsRequired} 點・確認店家後才會扣點` : `需 ${r.pointsRequired} 點` },
+        ...(missing > 0 ? [] : [{
+          type: 'button', style: 'primary', color: '#25231F', height: 'sm',
+          action: { type: 'postback', label, data: 'jd=rd&rid=' + encodeURIComponent(r.id) },
+        }]),
+      ],
+    };
   });
 
   return [
@@ -202,12 +216,15 @@ export function buildRedeemPickerMessages(
           },
           {
             type: 'text',
-            text: `目前罐庫點數：${balance}`,
+            text: `目前有 ${balance} 點`,
             size: 'sm',
             wrap: true,
           },
         ],
-        footerContents: pick,
+        footerContents: [...pick, {
+          type: 'button', style: 'link', color: '#52422D', height: 'sm',
+          action: { type: 'postback', label: '我的優惠券', data: 'jd=cp_list' },
+        }],
       }),
     },
   ];

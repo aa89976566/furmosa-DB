@@ -16,8 +16,7 @@
       },
       "action": {
         "type": "postback",
-        "data": "jd=fm_shop",
-        "displayText": "逛匠寵"
+        "data": "jd=fm_tab_idle"
       }
     },
     {

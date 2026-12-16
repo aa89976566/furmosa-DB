@@ -4,7 +4,8 @@ import { it } from 'node:test';
 import { parseLineUserText } from '../parse-message';
 import { buildRegisterGateMessages, buildClubInvitation } from '../flex-hubs';
 import { clubInviteUrl } from '../brand-links';
-import { memberMenuAction } from '../menu-tabs';
+import { isMenuTabNavigation, isSilentMenuTab, memberMenuAction } from '../menu-tabs';
+import { friendOfferMessages, OFFER_REQUEST } from '../friend-offer';
 import { buildGuestWelcomeText, LINE_WELCOME_TEXT } from '../messages';
 
 const invitation = 'https://line.me/ti/g2/test_only-abcdefgh?utm_source=invitation&utm_medium=link_copy&utm_campaign=default';
@@ -56,23 +57,68 @@ it('has only one community entry, below the six shopping actions', () => {
   assert.doesNotMatch(JSON.stringify(refill.menu), /fm_join/);
 });
 
-it('uses one full-width membership action in both states and keeps all four service shortcuts', () => {
+it('keeps the membership banner and separates the sharing shortcut from personal coupons', () => {
   for (const name of ['club', 'member']) {
     const { menu, at } = readMenu(name);
     assert.equal(menu.name, 'fm-20261214-' + name);
     assert.equal(menu.areas.length, 9);
     assert.doesNotMatch(JSON.stringify(menu), /fm_join|社群|俱樂部/);
-    assert.equal(at(1250, 160)[0].action.data, 'jd=fm_member');
+    assert.equal(at(1250, 160)[0].action.data, 'jd=fm_tab_idle');
     for (const x of [0, 625, 1250, 1875, 2499]) {
       const action = at(x, 530)[0].action;
       assert.equal(action.data, 'jd=fm_member');
       assert.equal(action.displayText, name === 'club' ? '啟用會員卡' : '我的會員卡');
     }
     assert.equal(at(625, 900)[0].action.uri, 'https://furmosa.com/account/orders');
-    assert.equal(at(1875, 900)[0].action.data, 'jd=cp_list');
+    assert.equal(at(1875, 900)[0].action.data, 'jd=fm_share');
+    assert.doesNotMatch(JSON.stringify(menu), /jd=cp_list/);
     assert.equal(at(625, 1200)[0].action.data, 'jd=fm_events');
     assert.equal(at(1875, 1200)[0].action.data, 'jd=fm_signup');
     assert.equal(at(1200, 1600)[0].action.data, 'jd=shop_support');
+  }
+  const { at, menu } = readMenu('refill');
+  assert.equal(at(412, 1289)[0].action.data, 'jd=jar_history');
+  assert.equal(at(1250, 1289)[0].action.data, 'jd=jar_rewards');
+  assert.equal(at(2087, 1289)[0].action.data, 'jd=cp_list');
+  assert.doesNotMatch(JSON.stringify(menu), /jd=fm_share/);
+});
+
+it('does not echo page changes, retains error and membership handlers', () => {
+  for (const name of ['shop', 'club', 'member', 'refill']) {
+    const { menu } = readMenu(name);
+    for (const { action } of menu.areas.slice(0, 3)) {
+      assert.equal(action.displayText, undefined);
+      const jd = new URLSearchParams(action.data).get('jd');
+      assert.ok(isMenuTabNavigation(jd));
+      if (jd === 'fm_member_tab') assert.equal(isSilentMenuTab(jd), false);
+      else assert.ok(isSilentMenuTab(jd, 'SUCCESS'));
+    }
+  }
+  for (const jd of ['fm_shop', 'fm_refill']) assert.equal(isSilentMenuTab(jd, 'FAILED'), false);
+  assert.ok(isSilentMenuTab('fm_tab_idle'));
+  assert.equal(isSilentMenuTab('cp_list', 'SUCCESS'), false);
+  for (const jd of ['cp_list', 'cp_groom_ok', 'fm_share', 'fm_member', 'rd', 'jar_rewards', 'shop_cart']) {
+    assert.equal(isMenuTabNavigation(jd), false);
+  }
+});
+
+it('only a deliberate member message requests a code, and no card promises an issued code', () => {
+  const route = (text: string) => memberMenuAction(parseLineUserText(text).kind);
+  assert.equal(route('我的專屬優惠碼'), 'fm_share');
+  assert.equal(route('專屬優惠碼'), 'fm_share');
+  assert.equal(route('我的優惠卷'), 'cp_list');
+  assert.equal(route('我的優惠券'), 'cp_list');
+  assert.equal(parseLineUserText('兌換優惠券').kind, 'redeem_coupon');
+  assert.equal(parseLineUserText(OFFER_REQUEST).kind, 'friend_request');
+  assert.equal(route('我想問專屬優惠碼怎麼用'), null);
+  const show = (state: Parameters<typeof friendOfferMessages>[0]) => JSON.stringify(friendOfferMessages(state));
+  assert.match(show('guest'), /jd=fm_member/);
+  assert.ok(!show('guest').includes(OFFER_REQUEST));
+  assert.ok(show('member').includes(OFFER_REQUEST));
+  assert.match(show('requested'), /確認參加資格/);
+  assert.doesNotMatch(show('unavailable'), /jd=fm_member|收到你的申請/);
+  for (const body of [show('guest'), show('member'), show('requested'), show('unavailable')]) {
+    assert.doesNotMatch(body, /cp_groom|jd=rd|FURMOSA-|NT\$|已核准|分潤比例|折扣碼已生效/);
   }
 });
 
