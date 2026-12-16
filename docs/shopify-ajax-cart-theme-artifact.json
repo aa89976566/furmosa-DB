@@ -1,0 +1,238 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-15T21:22:00Z",
+  "purpose": "FURMOSA Shopify Ajax Cart unpublished-theme release gate",
+  "pullRequest": {
+    "repository": "aa89976566/furmosa-DB",
+    "number": 769,
+    "branch": "fix/line-five-pack-native-cart-1214",
+    "headShaBeforeArtifact": "1b5a057ebc46904b18e9a40319515cf4828a3f7e",
+    "baseBranch": "main",
+    "baseSha": "d35e7dbb477c2f5d5e227bd27919dd00ee348d54",
+    "merged": false,
+    "headShaBeforeInteractiveGate": "260159fe1204628feda1c1c240323f1628baaba4",
+    "headShaBeforeVersionedAssetGate": "e54f0538f80de4370161d9d6f6fb286e9bd8e2e2",
+    "headShaBeforeSavedVersionGateCorrection": "cb7b2cbb2faea3f51718fd68805d6f318e2f1670"
+  },
+  "shopifyTheme": {
+    "id": "gid://shopify/OnlineStoreTheme/203888034169",
+    "name": "匠寵｜四欄首頁新版預覽",
+    "role": "MAIN",
+    "savedHistoryVersion": "866614adbe5354a9293e6869c7fd99806f02ae8e",
+    "publishedByAutomation": false,
+    "pendingEdits": [],
+    "files": [
+      {
+        "path": "assets/fm-commerce.js",
+        "bytes": 22763,
+        "sha256": "e839eb3f81511fe45bc82170fed931b0c5f4f2c103d969b6795f89e7ed7b0be7"
+      },
+      {
+        "path": "snippets/fm-commerce-shell.liquid",
+        "bytes": 12099,
+        "sha256": "a82d145bb8d8ae9850fe9aa8b1c64d9df64d8fe84340cc551e9040e1caec198d"
+      },
+      {
+        "path": "locales/zh-TW.json",
+        "bytes": 33920,
+        "sha256": "7752cd68a147ddcfee55b7589654066421f330991a2bd92fb35d7dc7ccdd76d9"
+      },
+      {
+        "path": "locales/en.default.json",
+        "bytes": 29059,
+        "sha256": "357b6cffdc61dfd8a3b1eba3a3fd2c910c2b36acbded72a5f1495d1f4cda7c72"
+      },
+      {
+        "path": "assets/fm-commerce-ajax-v2.js",
+        "bytes": 22763,
+        "sha256": "e839eb3f81511fe45bc82170fed931b0c5f4f2c103d969b6795f89e7ed7b0be7"
+      }
+    ]
+  },
+  "sourceAssertions": {
+    "nativeFormFallback": "Liquid keeps valid id/quantity; runtime now repairs blank legacy fields only from one numeric same-card canonical variant and otherwise exits before preventDefault",
+    "ajaxEndpoint": "root-aware cart/add.js occurs once in shared commerce asset",
+    "successMessage": "已加入，可繼續選購",
+    "fallbackMessage": "改用一般方式加入",
+    "noRedirectOrScrollMutationInQuickAdd": true,
+    "localeJsonValid": true,
+    "result": "blocked_main_saved_history_is_not_an_interactive_storefront_preview"
+  },
+  "automatedEvidence": {
+    "themeBehaviorTests": {
+      "passed": 5,
+      "failed": 0,
+      "cases": [
+        "success stays in place and publishes cart state",
+        "known Shopify error exposes native-form fallback",
+        "ambiguous network outcome waits for explicit native retry",
+        "rapid duplicate submit creates one add request",
+        "quick-add block has no location or scroll mutation"
+      ],
+      "fixtureGap": "tests did not cover blank hidden id/quantity with a canonical same-card ?variant= link"
+    },
+    "liquidValidation": {
+      "passed": 2,
+      "failed": 0
+    },
+    "githubActions": {
+      "runNumber": 1741,
+      "conclusion": "success",
+      "headSha": "97d8fe8f6496506037106c9ce0c1669b9ba09973"
+    },
+    "vercelPreview": {
+      "state": "READY",
+      "deploymentId": "dpl_AL5khurtWWZ8Es1tS8KhAthTJhJo"
+    },
+    "interactivePreview": {
+      "result": "failed",
+      "themePreviewBar": "匠寵｜四欄首頁新版預覽",
+      "product": "菜菜雞｜單支小禮包",
+      "scrollYBefore": 1872,
+      "urlBefore": "/",
+      "urlAfter": "/cart",
+      "successMessageVisible": false,
+      "liveRegionUpdatedInPlace": false,
+      "observedForm": {
+        "action": "/cart/add",
+        "method": "post",
+        "variantId": "",
+        "quantity": "",
+        "sameCardVariantQuery": "65334426239353"
+      },
+      "checkoutOpened": false,
+      "orderCreated": false
+    },
+    "legacyCardRegression": {
+      "resolverPassed": 9,
+      "staticSafetyPassed": 2,
+      "exactAssetSyntax": "passed",
+      "cases": [
+        "existing id and quantity remain valid",
+        "blank id and quantity recover one same-card numeric variant",
+        "missing canonical link preserves native fallback",
+        "non-numeric variant preserves native fallback",
+        "ambiguous same-card variants preserve native fallback",
+        "unexpected quantity preserves native fallback",
+        "delegated submit covers cards inserted after asset initialization",
+        "fallback exits before preventDefault",
+        "static one-time form binding removed"
+      ]
+    },
+    "pendingThemeRender": {
+      "desktop": true,
+      "mobile": true,
+      "layoutRegressionObserved": false
+    },
+    "remediation": {
+      "savedHistoryVersion": "99ab9d5cc78884771eb0f74bd3d79a00395ed0b5",
+      "filesChanged": [
+        "assets/fm-commerce.js"
+      ],
+      "published": false,
+      "interactiveRetest": "failed_cdn_stale"
+    },
+    "interactiveRetestVersion99ab": {
+      "result": "failed_cdn_stale",
+      "previewVersion": "99ab9d5cc78884771eb0f74bd3d79a00395ed0b5",
+      "previewBar": "匠寵｜四欄首頁新版預覽",
+      "product": "菜菜雞｜單支小禮包",
+      "cartItemCountBefore": 6,
+      "cartItemCountAfter": 7,
+      "productQuantityBefore": 2,
+      "productQuantityAfter": 3,
+      "urlBefore": "/?preview_version_id=99ab9d5cc78884771eb0f74bd3d79a00395ed0b5",
+      "urlAfter": "/cart",
+      "successMessageVisible": false,
+      "checkoutOpened": false,
+      "orderCreated": false,
+      "themeSourceHasDelegatedQuickAdd": true,
+      "servedAssetVersion": "54635974095449434561796354219",
+      "servedAssetHasDelegatedQuickAdd": false,
+      "themeConsoleErrorObserved": false,
+      "diagnosis": "Saved Theme preview served an older CDN asset than the committed theme source."
+    },
+    "forcedResaveCdnRetest": {
+      "result": "failed_cdn_stale",
+      "previewVersion": "5bcb2e448372127e894b29e29de6afca66bdc312",
+      "previewBar": "匠寵｜四欄首頁新版預覽",
+      "themeSourceMarker": "shell.dataset.ajaxCart = 'ready'",
+      "runtimeMarkerObserved": null,
+      "servedAssetVersion": "54635974095449434561796354219",
+      "checkoutOpened": false,
+      "orderCreated": false,
+      "clickSkipped": true,
+      "diagnosis": "A new saved Theme history version still served the same older CDN asset before any add-to-cart click."
+    },
+    "versionedAssetPreview": {
+      "result": "failed_cdn_stale_before_click",
+      "previewVersion": "866614adbe5354a9293e6869c7fd99806f02ae8e",
+      "previewUrl": "/?preview_version_id=866614adbe5354a9293e6869c7fd99806f02ae8e",
+      "intendedAsset": "assets/fm-commerce-ajax-v2.js",
+      "sourceMarker": "shell.dataset.ajaxCart = 'ready'",
+      "runtimeMarkerObserved": null,
+      "servedAsset": "fm-commerce.js?v=54635974095449434561796354219",
+      "intendedAssetLoaded": false,
+      "formAction": "/cart/add",
+      "clickSkipped": true,
+      "checkoutOpened": false,
+      "orderCreated": false,
+      "themeConsoleErrorObserved": false,
+      "diagnosis": "The exact saved Theme history preview still rendered the older layout reference and CDN asset before any add-to-cart action."
+    },
+    "versionedAssetSource": {
+      "savedHistoryVersion": "866614adbe5354a9293e6869c7fd99806f02ae8e",
+      "filesChanged": [
+        "assets/fm-commerce-ajax-v2.js",
+        "layout/theme.liquid"
+      ],
+      "assetBytes": 22763,
+      "assetSha256": "e839eb3f81511fe45bc82170fed931b0c5f4f2c103d969b6795f89e7ed7b0be7",
+      "liquidValidation": "passed",
+      "pendingEditsAfterSave": [],
+      "published": false
+    },
+    "savedVersionPreviewPathAudit": {
+      "checkedAt": "2026-12-15T21:22:00Z",
+      "mainThemeId": "gid://shopify/OnlineStoreTheme/203888034169",
+      "mainThemeSourceReference": "assets/fm-commerce-ajax-v2.js",
+      "sourceAssetSha256": "e839eb3f81511fe45bc82170fed931b0c5f4f2c103d969b6795f89e7ed7b0be7",
+      "pendingEdits": [],
+      "officialThemeScreenshotRendered": true,
+      "interactivePreviewUrlReturned": false,
+      "publicStorefrontStillServedAsset": "fm-commerce.js?v=54635974095449434561796354219",
+      "claudeEvaluator": "login_required_no_data_sent",
+      "otherAutomationThemeObserved": {
+        "id": "gid://shopify/OnlineStoreTheme/204760449401",
+        "name": "匠寵｜首頁團購區修補預覽 1215",
+        "touched": false
+      },
+      "duplicateThemeCreated": false,
+      "themePublished": false,
+      "productionDataChanged": false,
+      "conclusion": "Saved MAIN Theme history is not a valid interactive Ajax acceptance surface in the current connection."
+    }
+  },
+  "moneyRegressionGate": {
+    "fivePackThreshold": 5,
+    "regularSubtotalTwd": 825,
+    "discountTwd": 80,
+    "discountedSubtotalTwd": 745,
+    "shippingFeeTwd": 60,
+    "payableTotalTwd": 805,
+    "freeShippingThresholdTwd": 1199,
+    "hqAndLineSubtotalParity": true,
+    "staleCardRecovery": true,
+    "unlinkedHqVariantStopsOrderCreation": true,
+    "errorRecoveryCovered": true
+  },
+  "production": {
+    "platform": "railway",
+    "service": "furmosa-hq",
+    "sourceBranch": "main",
+    "deployedSha": "d35e7dbb477c2f5d5e227bd27919dd00ee348d54",
+    "status": "SUCCESS",
+    "pr769NotDeployed": true
+  },
+  "nextGate": "After explicit approval, create a dedicated unpublished acceptance theme from the then-current MAIN exact source; do not reuse another automation's theme. Verify the versioned asset filename and SHA, then run desktop, mobile, and LINE WebView Ajax acceptance before any MAIN publish request."
+}
