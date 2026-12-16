@@ -681,6 +681,10 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   await confirm.click();
   await expect(page).toHaveURL(/\/inventory\/purchases\/[\w-]+\?received=1/);
   await checkStock(1000, 2);
+  await page.getByRole('link', { name: '回叫貨批次查看入庫進度', exact: true }).click();
+  await expect(batch).toContainText('已入庫 1,000 克');
+  await expect(openOrder).toHaveCount(0);
+  await expect(batch.getByRole('link', { name: '查看採購單', exact: true })).toBeVisible();
 
   const completed = await db.purchaseOrder.findUniqueOrThrow({ where: { id: order.id },
     include: { receipts: { orderBy: { createdAt: 'asc' }, include: { items: true } } } });
