@@ -6,6 +6,7 @@ import { request as httpRequest } from 'node:http'
 import { type StaffEstimateHistory } from '../partners/staff-reconciliation.ts'
 import { startSyntheticStaffPreview } from '../partners/staff-preview-http.ts'
 import { startSyntheticMemberEarningsPreview } from '../partners/member-earnings-preview.ts'
+import { startSyntheticMemberSharePreview } from '../partners/member-share-preview.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -77,7 +78,110 @@ function eventDigest(event: PreviewCheckout) {
   return createHash('sha256').update(json).digest('hex')
 }
 
-test('isolated store binds verified member and revision, retains HQ refund history across restart', async () => {
+// The checkout gets exactly what this member copies from the HTTP share page.
+// Local Node tests exercise the real page script with a DOM clipboard double;
+// the existing explicit CI mode instead requires the actual Chromium clipboard.
+async function copyArticleLink(signer: ReturnType<typeof createPreviewSigner>, at: number) {
+  const tenant = article.tenant
+  const share = await startSyntheticMemberSharePreview({tenant, signer,
+    now: () => at - 1, expires: () => at + 1,
+    grants: [{tenant, subject: member, scope: 'partners:share-own', expiresAt: at}],
+    template: readFileSync('docs/partners/FURMOSA-Share.html','utf8'),
+    load: async requested => { assert.equal(requested,tenant); return {tenant,catalog} },
+  })
+  try {
+    const [credential] = share.credentials
+    if (process.env.PARTNERS_BROWSER_ACCEPTANCE === '1') {
+      const {chromium} = await import('playwright-core')
+      const browser = await chromium.launch({headless:true})
+      try {
+        const context = await browser.newContext({viewport:{width:375,height:900},
+          isMobile:true,hasTouch:true,serviceWorkers:'block'})
+        try {
+          const unexpected: string[] = []
+          await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(share.url).origin})
+          await context.route('**/*',async route => {
+            const req = route.request()
+            if (req.url()===share.url && req.method()==='GET' && req.resourceType()==='document')
+              await route.continue({headers:{...req.headers(),authorization:credential}})
+            else { unexpected.push(req.resourceType()); await route.abort() }
+          })
+          const page=await context.newPage()
+          page.setDefaultTimeout(5000)
+          assert.equal((await page.goto(share.url))?.status(),200)
+          await page.locator('#story').tap()
+          await page.locator('#open').tap()
+          await page.locator('#copy').tap()
+          await page.getByText('已複製推薦連結。',{exact:true}).waitFor()
+          const raw=await page.evaluate(()=>navigator.clipboard.readText())
+          assert.ok(raw && raw===await page.locator('#link').inputValue())
+          assert.deepEqual(unexpected,[])
+          console.info('Partners integrated journey: Chromium copied one signed article link')
+          return raw
+        } finally { await context.close() }
+      } finally { await browser.close() }
+    }
+    const response=await fetch(share.url,{headers:{Authorization:credential}})
+    assert.equal(response.status,200)
+    const {JSDOM}=createRequire(import.meta.url)('jsdom')
+    const dom=new JSDOM(await response.text(),{runScripts:'outside-only'})
+    try {
+      const doc:Document=dom.window.document
+      const panel=doc.querySelector('dialog')!
+      panel.showModal=()=>{panel.open=true}
+      panel.close=()=>{panel.open=false}
+      let copied=''
+      Object.defineProperty(dom.window.navigator,'clipboard',{value:{writeText:async (raw:string)=>{copied=raw}}})
+      dom.window.eval(doc.querySelector('script')!.textContent!)
+      doc.getElementById('story')!.click()
+      doc.getElementById('open')!.click()
+      await doc.getElementById('copy')!.onclick!(new dom.window.MouseEvent('click'))
+      assert.match(doc.getElementById('status')!.textContent!,/已複製/)
+      assert.ok(copied && copied===(doc.getElementById('link') as HTMLInputElement).value)
+      return copied
+    } finally { dom.window.close() }
+  } finally { await share.close() }
+}
+
+// Read from the same post-restart HTTP endpoint, not the standalone member
+// earnings fixture. Different contexts ensure no cross-member credentials.
+async function checkPersistedMemberBrowser(url:string, credentials:readonly string[], select:(at:number)=>void) {
+  const {chromium}=await import('playwright-core')
+  const browser=await chromium.launch({headless:true})
+  try {
+    for (const width of [1280,375,320]) {
+      for (const [index,credential] of credentials.entries()) {
+        const context=await browser.newContext({viewport:{width,height:900},
+          isMobile:width<540,hasTouch:width<540,serviceWorkers:'block'})
+        try {
+          const unexpected:string[]=[]
+          await context.route('**/*',async route=>{
+            const req=route.request()
+            if(req.url()===url && req.method()==='GET' && req.resourceType()==='document')
+              await route.continue({headers:{...req.headers(),authorization:credential}})
+            else {unexpected.push(req.resourceType()); await route.abort()}
+          })
+          const page=await context.newPage()
+          page.setDefaultTimeout(5000)
+          for (const [stage,asOf] of [cutoff-1,cutoff,cutoff+day].entries()) {
+            select(asOf)
+            const response=stage===0?await page.goto(url):await page.reload()
+            assert.equal(response?.status(),200)
+            assert.equal(response?.headers()['cache-control'],'no-store')
+            assert.equal(await page.locator('#amount').innerText(),String(index===0?[0,28,26][stage]:0))
+            assert.equal(await page.locator('#day').innerText(),stage===2?'2026-12-25':'2026-12-24')
+            assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true)
+            assert.doesNotMatch(await page.content(),/buyer-private|external-1|sig=|batch-|DEMO26|PARTNER1/)
+          }
+          assert.deepEqual(unexpected,[])
+        } finally {await context.close()}
+      }
+      console.info('Partners integrated journey: persisted member views '+width+'px PASS')
+    }
+  } finally {await browser.close()}
+}
+
+test('isolated store binds copied signed link to one HQ order and retains refund history across restart', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'partners-synthetic-'))
   let db = new PGlite(dir)
   try {
@@ -88,8 +192,9 @@ test('isolated store binds verified member and revision, retains HQ refund histo
     const web = sample()
     const at = web.evidence.clicks![0].at
     const signer = createPreviewSigner(randomBytes(32))
-    const session = { tenant, subject: member, scope: 'partners:share-own', expiresAt: at }
-    const link = signer.issue({ tenant, catalog }, article, session, at - 1, at + 1)!
+    const link = await copyArticleLink(signer,at)
+    // Never call issue again or reconstruct the clipboard text.
+    const linkDigest = createHash('sha256').update(link).digest('hex')
     const verified = signer.verify({ tenant, catalog }, article, link, at)
     assert.ok(verified && verified.member === member)
     const { code, url } = verified
@@ -138,10 +243,12 @@ test('isolated store binds verified member and revision, retains HQ refund histo
       assert.ok(events.every(e => e.input.order.id === hq &&
         e.input.order.externalStore === externalStore && e.input.order.externalOrderId === externalOrderId &&
         e.touch?.target.id === id && e.touch.target.tenant === tenant &&
-        e.touch.target.kind === article.kind && signer.verify({ tenant, catalog }, article, e.touch.url, e.touch.at)?.code === code))
+        e.touch.target.kind === article.kind &&
+        createHash('sha256').update(e.touch.url).digest('hex') === linkDigest &&
+        signer.verify({ tenant, catalog }, article, e.touch.url, e.touch.at)?.code === code))
       const snapshots = events.map(e => e.input)
       const [order] = report.preview.orders
-      assert.equal(order.reason, 'TRIAL')
+      assert.equal(order.reason, asOf === cutoff-1 ? 'WAIT' : 'TRIAL')
       assert.equal(order.partner, member)
       const view = memberEarnings({ scope: 'partners:read-own', subject: member, expiresAt: asOf + 1 },report,asOf)
       assert.ok(view && order.detail?.trial)
@@ -207,9 +314,14 @@ test('isolated store binds verified member and revision, retains HQ refund histo
     const wrongBuyer = delivery(web)
     wrongBuyer.touch!.buyer = 'other-test-buyer'
     await assert.rejects(save([web],cutoff,'mismatch',[wrongBuyer]), /UNVERIFIED_BUYER/)
+    const decorated = delivery(web)
+    decorated.touch!.url += '&utm_source=synthetic'
+    await assert.rejects(save([web],cutoff,'changed-clipboard',[decorated]), /INVALID_SHARE_LINK/)
     assert.deepEqual((await db.query('select amount from estimate')).rows, [])
     assert.deepEqual((await db.query('select batch_id from estimate_batch')).rows, [])
     assert.deepEqual((await db.query('select event_id from checkout_proof')).rows, [])
+    // Persist the pre-maturity version before advancing the trusted clock.
+    assert.equal(await save([web,chat,web],cutoff-1),'INSERTED')
     // Two first attempts at the same batch share one committed estimate.
     assert.deepEqual((await Promise.all([
       save([web,chat],cutoff),save([chat,web,web],cutoff),
@@ -229,7 +341,7 @@ test('isolated store binds verified member and revision, retains HQ refund histo
     assert.equal(rehearseCheckout({tenant,catalog},signer.verify,extraEvents,cutoff+day).preview.totalTwd,26)
     await assert.rejects(save([web,chat,refund],cutoff+day,'alias-extra',extraEvents), /BATCH_CONFLICT/)
     assert.equal((await db.query('select 1 from checkout_proof where event_id=$1',['synthetic-extra'])).rows.length,0)
-    assert.equal((await db.query('select 1 from estimate_batch')).rows.length,2)
+    assert.equal((await db.query('select 1 from estimate_batch')).rows.length,3)
     const concurrent = await Promise.allSettled([
       save([chat,refund,web],cutoff+day),
       save([web,refund],cutoff+day,'alias-concurrent'),
@@ -268,13 +380,14 @@ test('isolated store binds verified member and revision, retains HQ refund histo
     await assert.rejects(save([moved],cutoff + day), /REFUND_HISTORY_CONFLICT/)
     const history = await db.query('select refunds from estimate order by as_of')
     assert.deepEqual(history.rows, [
-      { refunds: {} }, { refunds: { r: JSON.stringify([2000,[JSON.stringify(['a',2000])]]) } },
+      { refunds: {} }, { refunds: {} }, { refunds: { r: JSON.stringify([2000,[JSON.stringify(['a',2000])]]) } },
     ])
     const batches = await db.query('select batch_id, proofs from estimate_batch order by as_of')
     const persisted = await db.query('select source, event_id, source_at::text, digest from checkout_proof order by source,source_at')
     const expectedProofs = (rows: typeof web[]) => [...new Set(rows.map(delivery).map(e =>
       JSON.stringify([e.input.evidence.source,externalStore,e.eventId,e.input.evidence.sourceUpdatedAt,eventDigest(e)])))].sort()
     assert.deepEqual(batches.rows, [
+      { batch_id: 'batch-' + (cutoff-1), proofs: expectedProofs([web,chat]) },
       { batch_id: 'batch-' + cutoff, proofs: expectedProofs([web,chat]) },
       { batch_id: 'batch-' + (cutoff + day), proofs: expectedProofs([web,chat,refund]) },
     ])
@@ -282,19 +395,25 @@ test('isolated store binds verified member and revision, retains HQ refund histo
     const audit = JSON.stringify([batches.rows,persisted.rows])
     assert.doesNotMatch(audit, /buyer-private|sig=|DEMO26|https?:/)
     assert.deepEqual((await db.query('select source_at::text from estimate order by as_of')).rows, [
-      { source_at: String(web.evidence.sourceUpdatedAt) }, { source_at: String(refund.evidence.sourceUpdatedAt) },
+      { source_at: String(web.evidence.sourceUpdatedAt) }, { source_at: String(web.evidence.sourceUpdatedAt) },
+      { source_at: String(refund.evidence.sourceUpdatedAt) },
     ])
     const read = (subject: string) => db.query(`
       select amount, amount - lag(amount) over (partition by tenant,hq,rule order by as_of) as delta
       from estimate join attribution using (tenant,hq) join invite using (tenant,code)
       where tenant=$1 and subject=$2 order by as_of`,[tenant,subject])
-    assert.deepEqual((await read(member)).rows,[{amount:28,delta:null},{amount:26,delta:-2}])
+    assert.deepEqual((await read(member)).rows,[{amount:0,delta:null},{amount:28,delta:28},{amount:26,delta:-2}])
     assert.deepEqual((await read('member-1')).rows,[])
     const reports = [
+      rehearseCheckout({tenant,catalog},signer.verify,[web,chat].map(delivery),cutoff-1),
       rehearseCheckout({tenant,catalog},signer.verify,[web,chat].map(delivery),cutoff),
       rehearseCheckout({tenant,catalog},signer.verify,[web,refund,chat].map(delivery),cutoff + day),
     ]
-    const report = reports[1]
+    const report = reports[2]
+    // Only the original trusted synthetic source events are retained in memory.
+    // After database restart, derive the replay input from the read batch proofs,
+    // not from a hard-coded stage or a pre-rendered report.
+    const sourceEvents = new Map([web,chat,refund].map(delivery).map(event => [eventDigest(event),event]))
     const template = readFileSync('docs/partners/FURMOSA-Reconciliation.html','utf8')
     const grant = { tenant, subject: 'staff-demo', scope: 'partners:staff-preview', expiresAt: cutoff + day + 1 }
     let reads = 0
@@ -308,10 +427,11 @@ test('isolated store binds verified member and revision, retains HQ refund histo
         await tx.exec("set transaction isolation level repeatable read read only")
         assert.deepEqual((await tx.query("select id from sandbox_guard")).rows,
           [{id:'partners-synthetic-1'}])
-        const saved = await tx.query(`select batch_id,as_of::text,rule,proofs
+        const saved = await tx.query<{batch_id:string;as_of:string;rule:string;proofs:string[]}>(`select batch_id,as_of::text,rule,proofs
           from estimate_batch where tenant=$1 and hq=$2 order by as_of`,[authorizedTenant,hq])
         const rule = report.preview.orders[0].detail!.trial!.version
         assert.deepEqual(saved.rows,[
+          {batch_id:'batch-'+(cutoff-1),as_of:String(cutoff-1),rule,proofs:expectedProofs([web,chat])},
           {batch_id:'batch-'+cutoff,as_of:String(cutoff),rule,proofs:expectedProofs([web,chat])},
           {batch_id:'batch-'+(cutoff+day),as_of:String(cutoff+day),rule,proofs:expectedBatch},
         ])
@@ -333,9 +453,19 @@ test('isolated store binds verified member and revision, retains HQ refund histo
         // The proof list above pins the synthetic events. Independently
         // replay them in another order, including refund retries, so even
         // equal totals cannot conceal a changed line or shifted allocation.
-        const inputs = asOf === cutoff ? [chat,web] : [chat,web,refund,refund]
-        assert.deepEqual(currentReport,rehearseCheckout({tenant,catalog},signer.verify,
-          inputs.map(delivery),asOf))
+        const storedBatch = saved.rows.find(b=>Number(b.as_of)===asOf)
+        assert.ok(storedBatch)
+        const inputs = storedBatch.proofs.map(proof=>{
+          const [source,shop,eventId,sourceAt,hash]=JSON.parse(proof)
+          const event=sourceEvents.get(hash)
+          assert.ok(event && eventDigest(event)===hash)
+          assert.deepEqual([event.input.evidence.source,event.input.order.externalStore,event.eventId,event.input.evidence.sourceUpdatedAt],
+            [source,shop,eventId,sourceAt])
+          assert.equal(createHash('sha256').update(event.touch!.url).digest('hex'),linkDigest)
+          return event
+        })
+        const replayed = rehearseCheckout({tenant,catalog},signer.verify,inputs.reverse(),asOf)
+        assert.deepEqual(currentReport,replayed)
         const binding = await tx.query(`select subject from attribution join invite using (tenant,code)
           where tenant=$1 and hq=$2`,[authorizedTenant,hq])
         assert.deepEqual(binding.rows,[{subject:member}])
@@ -347,7 +477,9 @@ test('isolated store binds verified member and revision, retains HQ refund histo
             sourceUpdatedAt: order.sourceUpdatedAt, rule: order.detail!.trial!.version, amount: order.totalTwd,
           }
         }))
-        return { tenant: authorizedTenant, report: currentReport, history: history.filter(h => h.asOf <= asOf) }
+        assert.equal(replayed.preview.orders.length,1)
+        assert.equal(replayed.preview.totalTwd,history.find(h=>h.asOf===asOf)?.amount)
+        return { tenant: authorizedTenant, report: replayed, history: history.filter(h => h.asOf <= asOf) }
       })
     }
     const server = await startSyntheticStaffPreview({
@@ -440,7 +572,7 @@ test('isolated store binds verified member and revision, retains HQ refund histo
       assert.equal((await earningsRequest(staffCredential)).status,403)
       assert.equal((await earningsRequest(ownCredential,'?subject='+otherMember)).status,404)
       assert.equal(memberReads,0)
-      for (const [asOf,amount,date] of [[cutoff,28,'2026-12-24'],[cutoff+day,26,'2026-12-25']] as const) {
+      for (const [asOf,amount,date] of [[cutoff-1,0,'2026-12-24'],[cutoff,28,'2026-12-24'],[cutoff+day,26,'2026-12-25']] as const) {
         memberNow = asOf
         for (const [credential,expected] of [[ownCredential,amount],[otherCredential,0]] as const) {
           const earnings = await earningsRequest(credential)
@@ -452,25 +584,42 @@ test('isolated store binds verified member and revision, retains HQ refund histo
           assert.doesNotMatch(body,privateEvidence)
         }
       }
-      assert.equal(memberReads,4)
+      assert.equal(memberReads,6)
+      // Verify HQ waiting vs matured from the same saved history.
+      now = cutoff-1
+      const waiting = await request(staff)
+      assert.equal(waiting.status,200)
+      const waitingBody=await waiting.text()
+      assert.match(waitingBody,/等待交付滿 14 天/)
+      assert.match(waitingBody,/data-state="hold" data-reason="WAIT"/)
+      now = cutoff
+      const eligible=await request(staff)
+      assert.equal(eligible.status,200)
+      assert.match(await eligible.text(),/data-state="ok" data-reason="TRIAL" data-twd="28"/)
+      now=cutoff+day
+      if(process.env.PARTNERS_BROWSER_ACCEPTANCE==='1') {
+        await checkPersistedMemberBrowser(earningsServer.url,[ownCredential,otherCredential],asOf=>{memberNow=asOf})
+        assert.equal(memberReads,6+18)
+      }
+      const memberReadsBeforeDamage=memberReads
       const rule = report.preview.orders[0].detail!.trial!.version
       const unsafeInsert = () => db.query('insert into estimate_batch values ($1,$2,$3,$4,$5,$6::jsonb)',
         [tenant,'unexpected-batch',hq,cutoff+day,rule,JSON.stringify(expectedProofs([web,refund]))])
       // A raw SQL bypass is now blocked by the database itself.
       await assert.rejects(unsafeInsert(), /estimate_batch_version_key/)
-      assert.equal((await db.query('select 1 from estimate_batch')).rows.length,2)
+      assert.equal((await db.query('select 1 from estimate_batch')).rows.length,3)
       const afterRejectedWrite = await request(staff)
       assert.equal(afterRejectedWrite.status,200)
       assert.equal(await afterRejectedWrite.text(),html)
-      assert.equal(reads,3)
+      assert.equal(reads,5)
       // Explicit CI Chromium mode exercises the actual read-only PGlite HTTP
       // response, not the static HTML. Each viewport opens a fresh context.
       if (process.env.PARTNERS_BROWSER_ACCEPTANCE === '1') {
         const { checkReconciliationBrowser } = await import('./partners-browser-check.ts')
         await checkReconciliationBrowser(server.url,staff,{hold:0,ok:1,skip:0},'persisted refund')
-        assert.equal(reads,6)
+        assert.equal(reads,8)
       }
-      // Mutate only a disposable copy. The stored events and both
+      // Mutate only a disposable copy. The stored events and three
       // immutable estimates remain intact for subsequent reads.
       const damaged = ['owner','version','line','split'] as const
       for (const kind of damaged) {
@@ -487,7 +636,7 @@ test('isolated store binds verified member and revision, retains HQ refund histo
           lines[1].twd--
         }
         assert.equal(lines.reduce((sum,line) => sum + line.twd,0),26)
-        reports[1] = copy
+        reports[2] = copy
         try {
           for (const response of await Promise.all([
             request(staff),earningsRequest(ownCredential),earningsRequest(otherCredential),
@@ -497,13 +646,13 @@ test('isolated store binds verified member and revision, retains HQ refund histo
             assert.doesNotMatch(body,privateEvidence)
             assert.doesNotMatch(body,/NT\$|id="amount"|wrong-line/)
           }
-        } finally { reports[1] = report }
+        } finally { reports[2] = report }
       }
       assert.equal(await (await request(staff)).text(),html)
       assert.match(await (await earningsRequest(ownCredential)).text(),/<span id="amount">26<\/span>/)
       const beforeDamage = memberReads
-      assert.equal(beforeDamage,4 + damaged.length*2 + 1)
-      console.info('Partners persisted replay: owner/version/line/split held on all three reads; restored 26')
+      assert.equal(beforeDamage,memberReadsBeforeDamage + damaged.length*2 + 1)
+      console.info('Partners integrated journey: one copied link, one HQ order, persisted 0/28/26; owner/version/line/split held on all three reads')
       const readsBeforeDamagedSnapshot = reads
 
       // Preserve round 22's read-side failure case: deliberately simulate
@@ -526,7 +675,7 @@ test('isolated store binds verified member and revision, retains HQ refund histo
       assert.equal((await earningsRequest(ownCredential)).status,403)
       assert.equal(memberReads,beforeDamage+2)
       assert.deepEqual((await db.query('select amount from estimate order by as_of')).rows,
-        [{amount:28},{amount:26}])
+        [{amount:0},{amount:28},{amount:26}])
       now = grant.expiresAt
       assert.equal((await request(staff)).status,403)
       assert.equal(reads,readsBeforeDamagedSnapshot+1)
