@@ -185,3 +185,49 @@ test('overview defaults to urgency, filters low stock, and separates merchant co
     assert.match(container.querySelector('tbody')!.textContent!, /0 件 · 缺貨/);
   } finally { await act(async () => root.unmount()); }
 });
+
+
+test('single SKU shows vendor and combines only chosen LINE items, with no count or order submitted', async () => {
+  const container = document.getElementById('root')!;
+  const root = createRoot(container);
+  const item = {...base, vendorId:'shop', vendorName:'寵物村', unit:'隻', name:'鵪鶉', hqSku:'FUR-0031',
+    quantity:5, reorderPoint:10, lastCountedAt:'2026-10-01'};
+  const list = [item,{...item,id:'same',hqSku:'B',name:'雞丁'}, {...item,id:'web',hqSku:'C',name:'網購'},
+    {...item,id:'other',hqSku:'D',name:'別家',vendorId:'other'}];
+  const supply = Object.fromEntries(list.map(p=>[p.id,{incoming:2,isLine:p.id!=='web',url:null,purchasable:true}]));
+  let clipboard = '';
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async (s:string)=>{clipboard=s;}}});
+  const count = submissions.length;
+  const click = async (label:string) => {
+    const button = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes(label));
+    assert.ok(button); await act(async()=>button.click());
+  };
+  try {
+    await act(async()=>root.render(createElement(InventoryWorkbench,{rows:list,supply,canEdit:true,initialQuery:item.hqSku})));
+    assert.equal(container.querySelector('[aria-label="庫存分頁"]'),null);
+    assert.ok(container.querySelector('a[href="/inventory/purchase-orders/new?productId=bulk&pieces=3"]'));
+    assert.match(container.textContent!,/LINE 叫貨/);
+    await click('加入'); await click('複製 LINE');
+    assert.match(clipboard,/鵪鶉 × 3 隻\n雞丁 × 3 隻/);
+    assert.doesNotMatch(clipboard,/網購|別家/);
+    await click('開始盤點');
+    assert.ok(container.querySelector('#inventory-count-bulk'));
+    assert.equal(submissions.length,count);
+  } finally { await act(async()=>root.unmount()); }
+});
+
+test('合併叫貨按原規格換算，避免 200 克缺口被直接填成叫貨量', async () => {
+  const container = document.getElementById('root')!;
+  const root = createRoot(container);
+  const item = {...base, id:'jerky', vendorId:'shop', vendorName:'測試廠商', unit:'g', name:'雞肉乾',
+    hqSku:'TEST-DRY', supplyMode:'stock', quantity:500, reorderPoint:1000, lastCountedAt:'2026-10-01'};
+  const supply = { jerky: { incoming: 300, isLine: false, url: null, purchasable: false,
+    rule: {unit:'g',minimum:1000,step:100,packGrams:null} } };
+  try {
+    await act(async()=>root.render(createElement(InventoryWorkbench,{rows:[item],supply,canEdit:true,canViewSupply:true,initialQuery:item.hqSku})));
+    assert.match(container.textContent!,/最低可訂 1,000 克/);
+    assert.ok(container.querySelector('a[href="/inventory/supply?tab=vendors&vendor=shop"]'));
+    assert.equal(container.querySelector('a[href^="/inventory/purchase-orders/new?productId"]'), null);
+    assert.equal(container.querySelector('input[aria-label="雞肉乾叫貨數量"]'), null);
+  } finally { await act(async()=>root.unmount()); }
+});

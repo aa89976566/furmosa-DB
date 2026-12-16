@@ -13,7 +13,7 @@ import { formatTaipeiCalendarDate, isPurchaseOrderUnit } from '@/lib/inventory/p
 
 export const dynamic = 'force-dynamic';
 
-export default async function NewPurchaseOrderPage(props: { searchParams: Promise<{ error?: string; productId?: string; quantityGrams?: string; vendor?: string; batch?: string }> }) {
+export default async function NewPurchaseOrderPage(props: { searchParams: Promise<{ error?: string; productId?: string; quantityGrams?: string; pieces?: string; vendor?: string; batch?: string }> }) {
   const user = await getCurrentUser();
   if (!user || !COUNT_ROLES.includes(user.role)) return <>
     <PageHeader title="新增進貨" description="此操作需要進貨入庫權限。" />
@@ -37,9 +37,9 @@ export default async function NewPurchaseOrderPage(props: { searchParams: Promis
     batch ? [] : prisma.product.findMany({ where: { status: { not: 'inactive' }, productCategory: 'STANDARD' }, orderBy: { name: 'asc' }, select: { id: true, name: true, sku: true, unit: true, vendorId: true } }),
   ]);
   const { error } = query;
-  const suggestedProduct = products.find(product => product.id === query.productId && product.unit === 'g');
-  const amount = Number(query.quantityGrams);
-  const suggestedGrams = suggestedProduct && Number.isSafeInteger(amount) && amount > 0 && amount <= 2147483647 ? amount : undefined;
+  const suggestedProduct = products.find(product => product.id === query.productId && isPurchaseOrderUnit(product.unit));
+  const amount = Number(suggestedProduct?.unit === '隻' ? query.pieces : query.quantityGrams);
+  const suggestedQuantity = suggestedProduct && Number.isSafeInteger(amount) && amount > 0 && amount <= 2147483647 ? amount : undefined;
   return <>
     <PageHeader title="新增採購單" description="建立後不會增加庫存，到貨後需另行確認實收。" actions={<Button variant="outline" asChild>{batch
       ? <Link href={'/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(batch.vendorId)}>返回合併叫貨</Link>
@@ -69,7 +69,7 @@ export default async function NewPurchaseOrderPage(props: { searchParams: Promis
               <p className="mt-1 text-muted-foreground">原叫貨量 {line.ordered}</p>
               <input type="hidden" name="productId" value={line.productId} />
             </div> : <label className="min-w-0 text-sm">商品<select defaultValue={index === 0 ? suggestedProduct?.id ?? '' : ''} name="productId" className="mt-1 min-h-11 min-w-0 w-full rounded-md border bg-background px-3"><option value="">選擇商品</option>{products.filter(p => isPurchaseOrderUnit(p.unit)).map(p => <option key={p.id} value={p.id}>{p.name} · {p.sku}（{p.unit}）</option>)}</select></label>}
-            <label className="text-sm">訂購數量（{line?.unit ?? '依商品單位'}）<Input className="mt-1 min-h-11 min-w-0 text-base" name="quantityGrams" readOnly={!!line} defaultValue={line?.quantity ?? (index === 0 ? suggestedGrams : undefined)} type="number" min="1" step="1" /></label>
+            <label className="text-sm">訂購數量（{line?.unit ?? '依商品單位'}）<Input className="mt-1 min-h-11 min-w-0 text-base" name="quantityGrams" readOnly={!!line} defaultValue={line?.quantity ?? (index === 0 ? suggestedQuantity : undefined)} type="number" min="1" step="1" /></label>
             <label className="text-sm">品項總金額（NT$）<Input className="mt-1 min-h-11 min-w-0 text-base" name="rawAmount" required={!!line} type="number" min="0.01" step="0.01" /></label>
           </div>;
         })}</div>

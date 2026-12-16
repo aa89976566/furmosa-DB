@@ -1,4 +1,4 @@
-import { FormSubmitButton } from '@/components/shared/form-submit-button';
+import { BatchReceiptForm } from '../batch-receipt-form';
 import { loadBatchReceipt } from '@/lib/inventory/vendor-batch-receipt';
 import { VendorBatchError } from '@/lib/inventory/vendor-batches';
 import { getCurrentUser } from '@/lib/auth';
@@ -57,7 +57,7 @@ export default async function PurchaseOrderDetailPage(props: { params: Promise<{
           <p className="text-sm text-muted-foreground">本次入庫量為累計實收扣除已入庫量。如需補登實收，請回原批次。</p>
           <a className="inline-block py-1 text-sm font-semibold underline [overflow-wrap:anywhere]" href={vendorUrl + '#batch-' + plan.batchId}>查看叫貨批次 {plan.number}</a>
         </div>
-        <form action={confirmPurchaseOrderReceipt}>
+        <BatchReceiptForm key={plan.version} canPost={!!canPost} orderId={order.id}>
           <input type="hidden" name="purchaseOrderId" value={order.id} />
           <input type="hidden" name="submissionKey" value={submissionKey} />
           <input type="hidden" name="batchVersion" value={plan.version} />
@@ -81,10 +81,7 @@ export default async function PurchaseOrderDetailPage(props: { params: Promise<{
               </label> : <span className="text-sm text-muted-foreground">{line.counted ? '已點收量皆已入庫' : '尚未點收'}</span>}
             </div>;
           })}</div>
-          <div className="border-t p-4 sm:p-5">{canPost
-            ? <FormSubmitButton pendingLabel="入庫中…">確認本次實收並入庫</FormSubmitButton>
-            : <p role="status" className="text-sm">目前沒有待入庫的數量。下次到貨後，請先回叫貨批次登記實收。</p>}</div>
-        </form>
+        </BatchReceiptForm>
       </Card> :
       <Card className="overflow-hidden"><div className="border-b p-5"><h2 className="font-semibold">{pending ? '本次收貨' : '採購明細'}</h2>{pending && <p className="text-sm text-muted-foreground">只填本次實際收到的數量，未到貨留空。</p>}</div>
         <form action={confirmPurchaseOrderReceipt}>

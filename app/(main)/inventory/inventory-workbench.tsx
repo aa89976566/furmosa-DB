@@ -2,14 +2,15 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Search, ClipboardCheck, Plus, Package, ChevronLeft, ChevronRight, Pencil, History } from 'lucide-react';
+import { ScanBarcode, SlidersHorizontal, X, Search, ClipboardCheck, Plus, Package, ChevronLeft, ChevronRight, Pencil, History } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { productCategoryLabel } from '@/lib/labels';
 import { isNonStock, modeLabel, type SupplyMode } from '@/lib/inventory/supply';
 import { inventoryGroup, parseCountQuantity, inventoryStockState, inventoryStateLabels, compareInventoryUrgency, inventoryPackEstimates, type InventoryRow } from '@/lib/inventory/workbench';
 import { saveInventoryQuantities } from './quantity-actions';
-
+import { RestockDetail } from './restock-detail';
+import type { SupplyInfo } from '@/lib/inventory/restock-card';
 const number = (value: number) => value.toLocaleString('zh-TW');
 const selectClass = 'min-h-11 min-w-0 rounded-lg border bg-background px-3 text-base text-foreground';
 export function InventorySupplyBadge({ id, mode = 'unknown', canViewSupply, onClick }: {
@@ -22,8 +23,8 @@ export function InventorySupplyBadge({ id, mode = 'unknown', canViewSupply, onCl
   </div>;
 }
 
-export function InventoryWorkbench({ rows, canEdit, canViewSupply = false, canVerifyUnits = false, initialQuery = '', pendingCount = 0, purchaseAlerts = [], settingsView = false }: {
-  settingsView?: boolean; pendingCount?: number; purchaseAlerts?: { id: string; title: string; detail: string }[]; rows: InventoryRow[]; canEdit: boolean; canViewSupply?: boolean; canVerifyUnits?: boolean; initialQuery?: string;
+export function InventoryWorkbench({ supply = {}, rows, canEdit, canViewSupply = false, canVerifyUnits = false, initialQuery = '', pendingCount = 0, purchaseAlerts = [], settingsView = false }: {
+  supply?: Record<string, SupplyInfo>; settingsView?: boolean; pendingCount?: number; purchaseAlerts?: { id: string; title: string; detail: string }[]; rows: InventoryRow[]; canEdit: boolean; canViewSupply?: boolean; canVerifyUnits?: boolean; initialQuery?: string;
 }) {
   const router = useRouter();
   const [q, setQuery] = useState(initialQuery), [group, setGroup] = useState('all'), [vendor, setVendor] = useState('all');
@@ -58,7 +59,7 @@ export function InventoryWorkbench({ rows, canEdit, canViewSupply = false, canVe
   const showStatus = (status: string) => { setStatusFilter(status); setLocation('hq'); setPage(1); };
   useEffect(() => { setPage(1); }, [q, group, vendor, category, pageSize, sort, location]);
   const filtered = activeRows.filter(row => (statusFilter === 'inactive' ? row.status === 'inactive' : row.status !== 'inactive') &&
-    (location !== 'hq' || statusFilter === 'all' || statusFilter === 'inactive' || inventoryStockState(row) === statusFilter) && (group === 'all' || inventoryGroup(row) === group) &&
+    (location !== 'hq' || statusFilter === 'all' || (statusFilter === 'restock' && ['low','zero'].includes(inventoryStockState(row))) || statusFilter === 'inactive' || inventoryStockState(row) === statusFilter) && (group === 'all' || inventoryGroup(row) === group) &&
     (vendor === 'all' || (vendor === 'unknown' ? !row.vendorId : row.vendorId === vendor)) && (category === 'all' || row.category === category) &&
     `${row.name} ${row.sku} ${row.hqSku} ${row.productCode} ${row.vendorName} ${modeLabel[row.supplyMode ?? 'unknown']} ${(row.merchantStocks ?? []).map(stock => stock.merchantName).join(' ')}`.toLowerCase().includes(q.trim().toLowerCase()))
     .filter(row => location !== 'merchant' || (row.merchantStocks ?? []).length > 0)
@@ -66,6 +67,20 @@ export function InventoryWorkbench({ rows, canEdit, canViewSupply = false, canVe
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const visibleRows = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const detail = !editing && location === 'hq' && filtered.length === 1 && q.trim() &&
+    filtered[0].canCount && supply[filtered[0].id] ? filtered[0] : null;
+  const [scanHint, setScanHint] = useState('');
+  const scanFile = useRef<HTMLInputElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  async function scan(file?: File) {
+    if (!file) return;
+    const Detector = (window as unknown as {BarcodeDetector: new () => {detect: (file: Blob) => Promise<{rawValue:string}[]>}}).BarcodeDetector;
+    try {
+      const codes = await new Detector().detect(file);
+      if (codes.length !== 1) throw new Error();
+      setQuery(codes[0].rawValue); setScanHint('');
+    } catch { setScanHint('無法辨識單一條碼，請輸入 SKU 或使用掃描槍。'); }
+  }
   const navigateAway = (event: React.MouseEvent) => { if (hasDraft && !window.confirm('離開會放棄尚未儲存的盤點，確定繼續？')) event.preventDefault(); };
   const changes: { row: InventoryRow; quantity: number }[] = [];
   let error = '';
@@ -177,10 +192,10 @@ export function InventoryWorkbench({ rows, canEdit, canViewSupply = false, canVe
     </div>
   </section>;
 
-  return <section aria-label="庫存工作台" className="inventory-reference space-y-5">
+  return <section aria-label="庫存工作台" data-detail={!!detail} className="inventory-reference space-y-5">
     <div className="inventory-heading flex flex-wrap items-start justify-between gap-3"><Link href="/dashboard" onClick={navigateAway} className="inventory-back">‹ 返回</Link>
-      <div><p className="mb-1 text-xs text-muted-foreground">商品與供應 / 庫存</p><h1 className="text-2xl font-semibold tracking-tight">庫存總覽</h1><p className="mt-1 text-sm text-muted-foreground">所有商品，一眼掌握。</p></div>
-      <details className="inventory-mobile-more"><summary>更多</summary><div><button type="button" onClick={exportInventory}>匯出庫存</button>{canEdit ? <Link href="/inventory/new" onClick={navigateAway}>新增入庫</Link> : null}<Link href="/inventory/purchases" onClick={navigateAway}>進貨與收貨</Link></div></details><div className="inventory-actions flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={exportInventory} className="min-h-11">匯出</Button>{canEdit && !editing ? <Button onClick={() => begin()} disabled={blocked} variant="outline" className="min-h-11"><ClipboardCheck className="mr-2 h-4 w-4"/>盤點庫存</Button> : null}{canEdit ? <Button asChild className="min-h-11 bg-[#245744] text-white hover:bg-[#1b4435]"><Link href="/inventory/new" onClick={navigateAway}><Plus className="mr-2 h-4 w-4"/>新增進貨</Link></Button> : null}</div>
+      <h1 className="font-semibold tracking-tight">{detail ? '庫存管理' : '庫存總覽'}</h1>
+      <details className="inventory-mobile-more"><summary>更多</summary><div><button type="button" onClick={exportInventory}>匯出庫存</button>{canEdit ? <Link href="/inventory/new" onClick={navigateAway}>新增入庫</Link> : null}<Link href="/inventory/purchases" onClick={navigateAway}>進貨與收貨</Link></div></details><div className="inventory-actions flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={exportInventory} className="min-h-11">匯出</Button>{canEdit && !editing ? <Button onClick={() => begin(detail?.id)} disabled={blocked} variant="outline" className="stock-count min-h-11"><ClipboardCheck className="mr-2 h-4 w-4"/>{detail ? '開始盤點' : '盤點庫存'}</Button> : null}{canEdit ? <Button asChild className="min-h-11 bg-[#245744] text-white hover:bg-[#1b4435]"><Link href="/inventory/new" onClick={navigateAway}><Plus className="mr-2 h-4 w-4"/>新增進貨</Link></Button> : null}</div>
     </div>
     <div className="flex flex-wrap gap-1 rounded-xl border bg-card p-1" aria-label="庫存摘要">
       {([['all', '全部', stockCounts.all], ['in_stock', '充足', stockCounts.in_stock], ['low', '偏低', stockCounts.low], ['zero', '缺貨', stockCounts.zero], ['negative', '異常', stockCounts.negative], ['needs_setup', '待設定', needsSetup.length]] as const).map(([value, label, count]) =>
@@ -190,25 +205,43 @@ export function InventoryWorkbench({ rows, canEdit, canViewSupply = false, canVe
     </div>
     <div className="grid items-start gap-5">
       <div className="min-w-0 space-y-3">
-        <nav aria-label="庫存流程" className="flex gap-6 border-b text-sm"><Link onClick={navigateAway} href="/inventory" aria-current="page" className="border-b-2 border-foreground px-1 py-3 font-semibold">目前庫存</Link><Link onClick={navigateAway} href="/inventory/purchases" className="py-3 text-muted-foreground">進貨與收貨</Link><Link onClick={navigateAway} href="/inventory/transactions" className="py-3 text-muted-foreground">異動紀錄</Link></nav>
+        <nav aria-label="庫存流程" className="stock-tabs">
+          <button type="button" aria-pressed={statusFilter !== 'restock'} onClick={()=>{showStatus('all');setQuery('');}}>庫存總覽</button>
+          <button type="button" aria-pressed={statusFilter === 'restock'} onClick={()=>{showStatus('restock'); setQuery('');}}>待補貨</button>
+          <Link onClick={navigateAway} href="/inventory/purchases?view=pending">待收貨 <span>{pendingCount}</span></Link>
+          <Link onClick={navigateAway} href="/inventory/transactions?type=stocktake">盤點紀錄</Link>
+        </nav>
         <div className="inventory-controls sticky top-0 z-20 space-y-3 bg-background/95 py-2 backdrop-blur">
-          <nav aria-label="庫存位置" className="flex gap-4 border-b text-sm">{[['hq','總部現存'],['merchant','店家寄賣'],['all','全通路分布']].map(([value,label]) => <button key={value} type="button" disabled={editing} aria-pressed={location === value} onClick={() => setLocation(value)} className={`min-h-11 border-b-2 px-2 ${location === value ? 'border-[#245744] font-semibold text-[#245744]' : 'border-transparent text-muted-foreground'}`}>{label}</button>)}</nav>
+
         {editing ? <div className="rounded-lg border bg-muted/30 px-4 py-3"><h2 className="font-semibold">盤點庫存</h2><p className="mt-1 text-sm text-muted-foreground">填現場剩餘總量；空白不更動，填 0 表示歸零。切換頁碼會保留草稿。</p></div> : null}
-        <div className="inventory-toolbar grid gap-2 md:grid-cols-[minmax(160px,1fr)_auto]">
-          <div className="relative"><Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-muted-foreground"/><Input aria-label="搜尋商品或廠商" value={q} onChange={e => setQuery(e.target.value)} placeholder="搜尋商品、SKU、廠商或店家" className="min-h-11 rounded-lg pl-9 text-sm"/></div>
-          <Button type="button" variant="outline" className="min-h-11 md:hidden" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>篩選與排序</Button>
-          <div className={`${filtersOpen ? 'grid' : 'hidden'} inventory-extra-filters grid-cols-1 gap-2 md:col-span-2 md:grid md:grid-cols-4`}>
+        <div className="stock-search">
+          <select aria-label="庫存位置" value={location} disabled={editing} onChange={e=>{setLocation(e.target.value); setStatusFilter('all');}}>
+            <option value="hq">總部主倉</option><option value="merchant">店家寄賣</option><option value="all">全通路分布</option>
+          </select>
+          <div className="relative"><Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-muted-foreground"/><Input ref={search} aria-label="搜尋商品或廠商" value={q} onChange={e => setQuery(e.target.value)} placeholder="搜尋商品、SKU、廠商或店家" className="min-h-11 rounded-lg pl-9 pr-9 text-sm"/>{q && <button className="absolute right-0 top-0 grid h-11 w-9 place-items-center" aria-label="清除搜尋" onClick={()=>setQuery('')}><X size={16}/></button>}</div>
+          <button type="button" aria-label="掃描商品條碼" onClick={()=>{
+            if ('BarcodeDetector' in window) scanFile.current?.click();
+            else { search.current?.select(); setScanHint('請以掃描槍讀取 SKU 或手動輸入商品編號。'); }
+          }}><ScanBarcode size={21}/></button>
+          <input type="file" hidden ref={scanFile} accept="image/*" capture="environment" onChange={e=>{void scan(e.target.files?.[0]);e.target.value='';}}/>
+          <button type="button" aria-label="篩選與排序" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(!filtersOpen)}><SlidersHorizontal size={19}/></button>
+        </div>
+        {scanHint && <p role="status" className="text-sm">{scanHint}</p>}
+        <div hidden={!filtersOpen}>
+          <nav aria-label="庫存位置" className="flex gap-4 border-b text-sm">{[['hq','總部現存'],['merchant','店家寄賣'],['all','全通路分布']].map(([value,label]) => <button key={value} type="button" disabled={editing} aria-pressed={location === value} onClick={() => setLocation(value)} className={`min-h-11 border-b-2 px-2 ${location === value ? 'border-[#245744] font-semibold text-[#245744]' : 'border-transparent text-muted-foreground'}`}>{label}</button>)}</nav>
+          <div className="grid gap-2 sm:grid-cols-3">
           <select aria-label="商品分類" className={selectClass + ' text-sm'} value={group} onChange={e => setGroup(e.target.value)}><option value="all">全部商品</option><option value="bulk">散裝克數</option><option value="vendor">廠商成品</option><option value="other">其他庫存</option></select>
           <select aria-label="商品類別" className={selectClass + ' text-sm'} value={category} onChange={e => setCategory(e.target.value)}><option value="all">全部類別</option>{categories.map(value => <option key={value} value={value}>{productCategoryLabel[value] ?? value}</option>)}</select>
           <select aria-label="依廠商篩選" className={selectClass + ' text-sm'} value={vendor} onChange={e => setVendor(e.target.value)}><option value="all">全部廠商</option>{suppliers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}<option value="unknown">未指定廠商</option></select>
           <select aria-label="庫存排序" className={selectClass + ' text-sm'} value={sort} onChange={e => setSort(e.target.value)}><option value="urgency">急需處理優先</option><option value="name">商品名稱排序</option></select>
-          <select aria-label="庫存狀態" className={selectClass + ' text-sm'} value={statusFilter} onChange={e => showStatus(e.target.value)}>{[['all','全部狀態'],['in_stock','充足'],['low','偏低'],['zero','缺貨'],['negative','異常'],['needs_setup','待設定'],['non_stock','不備貨'],['inactive','已停用']].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
+          <select aria-label="庫存狀態" className={selectClass + ' text-sm'} value={statusFilter} onChange={e => showStatus(e.target.value)}>{[['all','全部狀態'],['restock','待補貨'],['in_stock','充足'],['low','偏低'],['zero','缺貨'],['negative','異常'],['needs_setup','待設定'],['non_stock','不備貨'],['inactive','已停用']].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
           </div>
         </div>
         <div aria-label="庫存狀態篩選" className="flex gap-2 overflow-x-auto pb-1">{[['all','使用中'],['in_stock','充足'],['zero','無庫存'],['low','低於補貨點'],['needs_setup','待設定'],['negative','負庫存'],['non_stock','不備貨'],['inactive','已停用']].map(([value,label]) => <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => showStatus(value)} className={`min-h-11 shrink-0 whitespace-nowrap rounded-full border px-4 text-sm transition-colors ${statusFilter === value ? 'border-foreground bg-foreground text-background' : 'bg-card hover:bg-muted'}`}>{label}</button>)}</div>
         </div>
         {message ? <p role={message.ok ? 'status' : 'alert'} className={`rounded-lg border p-3 text-sm ${message.ok ? 'bg-muted/40' : 'border-destructive/30 bg-destructive/5 text-destructive'}`}>{message.text}</p> : null}
         {refreshFailed ? <Button variant="outline" className="min-h-11" onClick={() => window.location.reload()}>重新載入庫存</Button> : null}
+        {detail ? <><p className="text-sm text-muted-foreground">找到 1 項商品</p><InventorySupplyBadge id={detail.id} mode={detail.supplyMode} canViewSupply={canViewSupply} onClick={navigateAway} /><RestockDetail key={detail.id} row={detail} rows={rows} supply={supply} canEdit={canEdit}/></> : <>
         <p className="text-xs leading-relaxed text-muted-foreground">{location === 'hq' ? '主倉現存為帳面實存；尚未啟用獨立保留量，不推算可售量。偏低依商品補貨點判定。' : '店家庫存依規格以件數呈現，與總部克數分開，不跨單位加總；此處不包含在途貨。'}</p>
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table aria-label="全商品庫存" className="block w-full text-left text-sm md:table md:min-w-[800px]">
@@ -237,6 +270,7 @@ export function InventoryWorkbench({ rows, canEdit, canViewSupply = false, canVe
                 <td className="col-start-2 row-start-2 pb-1 text-right md:max-w-44 md:px-3 md:py-3 md:text-left"><span data-stock-badge={state} className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${tone}`}>{location === 'merchant' ? '店家持有' : label}</span>{state !== 'non_stock' && <span aria-hidden="true" className="inventory-level"><i /></span>}{!row.canCount && editing ? <p className="mt-1 max-w-40 text-xs leading-relaxed text-muted-foreground">{row.countBlockedReason ?? '庫存單位尚未確認'}</p> : null}</td>
                 <td className="col-span-2 flex items-center justify-end border-t border-dashed pt-2 text-right md:table-cell md:w-48 md:border-0 md:px-4 md:py-3">
                   {editing && row.canCount && !isInactive ? <div><label className="flex items-center justify-end gap-1"><Input id={`inventory-count-${row.id}`} aria-label={`${row.name}本次清點數量（${row.unit}）`} type="text" inputMode="numeric" pattern="[0-9]*" placeholder="不更動" value={draft[row.id] ?? ''} disabled={blocked} onChange={e => setDraft(d => ({ ...d, [row.id]: e.target.value }))} className={`min-h-11 w-24 text-right text-base tabular-nums ${change ? 'border-foreground' : ''}`}/><span className="text-xs text-muted-foreground">{row.unit}</span></label>{change && row.quantity !== null ? <p className="mt-1 text-xs text-muted-foreground">差異 {change.quantity > row.quantity ? '+' : ''}{number(change.quantity-row.quantity)} {row.unit}</p> : null}</div> : <div className="flex flex-wrap justify-end gap-2">
+                    {!editing && location === 'hq' && row.canCount && supply[row.id] && <Button variant="ghost" type="button" onClick={()=>setQuery(row.hqSku)}>詳情</Button>}
                     {canEdit && !isInactive && !editing ? row.canCount ? <Button type="button" variant="outline" className="min-h-10 px-3 text-xs" onClick={() => begin(row.id)}><Pencil className="mr-1 h-3.5 w-3.5"/>修改庫存</Button> : row.canConfirmUnit ? <Button asChild variant="outline" className="min-h-10 px-3 text-xs"><Link href={`/inventory/confirm-unit/${row.id}`} onClick={navigateAway}><Pencil className="mr-1 h-3.5 w-3.5"/>修改庫存</Link></Button> : <Button type="button" variant="outline" disabled title={row.countBlockedReason ?? '此商品目前無法修改庫存'} className="min-h-10 px-3 text-xs"><Pencil className="mr-1 h-3.5 w-3.5"/>修改庫存</Button> : null}
                     {editing && row.canConfirmUnit ? <Button asChild variant="outline" className="min-h-10 text-xs"><Link href={`/inventory/confirm-unit/${row.id}`} onClick={navigateAway}>設定後修改</Link></Button> : null}
                     <Button asChild variant="ghost" className="min-h-10 px-2 text-xs"><Link href={`/inventory/transactions?product=${encodeURIComponent(row.id)}`} onClick={navigateAway}><History className="mr-1 h-3.5 w-3.5"/>紀錄</Link></Button>
@@ -250,7 +284,7 @@ export function InventoryWorkbench({ rows, canEdit, canViewSupply = false, canVe
           </table>
           {!filtered.length ? <p className="p-10 text-center text-sm text-muted-foreground">找不到符合條件的商品。</p> : null}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground"><span>{filtered.length ? `顯示 ${(currentPage-1)*pageSize+1}–${Math.min(currentPage*pageSize,filtered.length)} 項 · ` : ''}{filtered.length} / {rows.length} 項商品</span><label className="flex items-center gap-2">每頁<select aria-label="每頁商品數" value={pageSize} className="min-h-11 rounded-lg border bg-background px-2 text-sm" onChange={e => setPageSize(Number(e.target.value))}><option value={10}>10 項</option><option value={25}>25 項</option><option value={50}>50 項</option><option value={Math.max(rows.length, 51)}>全部商品</option></select></label><div aria-label="庫存分頁" className="flex items-center gap-2"><Button size="sm" variant="outline" aria-label="上一頁" disabled={currentPage === 1} onClick={() => setPage(currentPage-1)}><ChevronLeft className="h-4 w-4"/></Button><span className="tabular-nums">{currentPage} / {pageCount}</span><Button size="sm" variant="outline" aria-label="下一頁" disabled={currentPage === pageCount} onClick={() => setPage(currentPage+1)}><ChevronRight className="h-4 w-4"/></Button></div></div>
+        {filtered.length > 1 && <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground"><span>{filtered.length ? `顯示 ${(currentPage-1)*pageSize+1}–${Math.min(currentPage*pageSize,filtered.length)} 項 · ` : ''}{filtered.length} / {rows.length} 項商品</span><label className="flex items-center gap-2">每頁<select aria-label="每頁商品數" value={pageSize} className="min-h-11 rounded-lg border bg-background px-2 text-sm" onChange={e => setPageSize(Number(e.target.value))}><option value={10}>10 項</option><option value={25}>25 項</option><option value={50}>50 項</option><option value={Math.max(rows.length, 51)}>全部商品</option></select></label><div aria-label="庫存分頁" className="flex items-center gap-2"><Button size="sm" variant="outline" aria-label="上一頁" disabled={currentPage === 1} onClick={() => setPage(currentPage-1)}><ChevronLeft className="h-4 w-4"/></Button><span className="tabular-nums">{currentPage} / {pageCount}</span><Button size="sm" variant="outline" aria-label="下一頁" disabled={currentPage === pageCount} onClick={() => setPage(currentPage+1)}><ChevronRight className="h-4 w-4"/></Button></div></div>}</>}
         {editing ? <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-background/95 p-4 shadow-lg backdrop-blur"><div><p className="text-sm font-semibold">{changes.length ? `${changes.length} 項數量將更新（含其他頁）` : '填入現場實際剩餘數量'}</p>{error ? <p role="alert" className="mt-1 text-sm text-destructive">{error}</p> : <p className="mt-1 text-xs text-muted-foreground">校正總量；空白不變，人員與時間自動記錄。</p>}</div><div className="flex gap-2"><Button variant="outline" disabled={blocked} onClick={cancel} className="min-h-11">取消</Button><Button disabled={blocked || !changes.length || !!error} onClick={save} className="min-h-11">{pending ? '儲存中…' : '儲存盤點'}</Button></div></div> : null}
         {!editing ? <details className="text-sm text-muted-foreground"><summary className="cursor-pointer py-2">成本與進階管理</summary><p className="py-2">快速盤點保留原成本；需要調整成本時，請至原有盤點功能。</p><div className="flex flex-wrap gap-2">{rows.filter(r => inventoryGroup(r) === 'bulk').map(row => <Link key={row.id} onClick={navigateAway} href={`/inventory/stocktake/${row.id}`} className="min-h-11 rounded-lg border px-3 py-2">{row.name}：數量與成本</Link>)}</div></details> : null}
       </div>

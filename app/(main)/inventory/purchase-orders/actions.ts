@@ -104,10 +104,9 @@ async function submitPurchaseOrder(formData: FormData, source?: { vendorId: stri
   redirect(destination);
 }
 
-export async function confirmPurchaseOrderReceipt(formData: FormData) {
+export async function submitPurchaseOrderReceipt(formData: FormData) {
   const id = String(formData.get('purchaseOrderId') ?? '');
   const submissionKey = String(formData.get('submissionKey') ?? '');
-  let destination = `/inventory/purchase-orders/${id}`;
   try {
     const user = await requireInventoryUser();
     const lineIds = formData.getAll('lineId').map(String);
@@ -121,11 +120,18 @@ export async function confirmPurchaseOrderReceipt(formData: FormData) {
       lines: lineIds.map((lineId,index) => ({ lineId, quantityGrams: Number(quantities[index] ?? '') })),
     });
     await refreshInventoryViews();
-    destination = `/inventory/purchases/${result.receipt.id}?received=1`;
+    return { ok: true as const, receiptId: result.receipt.id };
   } catch (error) {
-    destination = `/inventory/purchase-orders/${id}?submissionKey=${encodeURIComponent(submissionKey)}&error=${encodeURIComponent(safeError(error, '收貨結果尚未確認，請以原提交重新核對，避免重複入庫'))}`;
+    return { ok: false as const, error: safeError(error, '收貨結果尚未確認，請查看原採購單，避免重複入庫。') };
   }
-  redirect(destination);
+}
+
+export async function confirmPurchaseOrderReceipt(formData: FormData) {
+  const result = await submitPurchaseOrderReceipt(formData);
+  if (result.ok) redirect('/inventory/purchases/' + encodeURIComponent(result.receiptId) + '?received=1');
+  const id = encodeURIComponent(String(formData.get('purchaseOrderId') ?? ''));
+  const query = new URLSearchParams({ submissionKey: String(formData.get('submissionKey') ?? ''), error: result.error });
+  redirect('/inventory/purchase-orders/' + id + '?' + query);
 }
 
 export async function uploadPurchaseOrderAttachment(formData: FormData) {

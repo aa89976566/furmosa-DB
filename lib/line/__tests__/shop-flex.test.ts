@@ -59,7 +59,7 @@ describe('LINE hybrid shopping Flex', () => {
     assert.match(raw, /牛肉凍乾，口感酥脆。/);
     assert.match(raw, /NT\$359/);
     assert.match(raw, /看商品介紹/);
-    assert.match(raw, /加入購物車/);
+    assert.match(raw, /加入 LINE 購物車/);
     assert.match(raw, /jd=shop_product/);
     assert.match(raw, /jd=shop_cart/);
     assert.match(raw, /jd=shop_add&amp;variant=11|jd=shop_add&variant=11/);
@@ -84,10 +84,10 @@ describe('LINE hybrid shopping Flex', () => {
     for (const [index, product] of products.entries()) {
       assert.equal(cards[index].hero.url, product.imageUrl);
       assert.ok(cards[index].body.contents.some((component: { text?: string }) => component.text === product.description));
-      const [offer, add] = cards[index].footer.contents;
+      const [add, offer] = cards[index].footer.contents;
+      assert.equal(add.action.data, `jd=shop_add&variant=${product.variantId}&category=weekly`);
       assert.equal(offer.action.type, 'uri');
       assert.equal(offer.action.uri, 'https://furmosa.com/pages/weekly-deals#deal-' + product.id);
-      assert.equal(add.action.data, `jd=shop_add&variant=${product.variantId}&category=weekly`);
       assert.equal(cards[index].hero.action.type, 'postback');
       assert.equal(cards[index].hero.action.data, `jd=shop_product&variant=${product.variantId}&category=weekly`);
     }
