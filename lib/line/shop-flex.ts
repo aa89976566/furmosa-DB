@@ -275,8 +275,11 @@ function productPostback(product: LineShopProduct, category: LineShopListing, ac
 }
 
 function productBubble(product: LineShopProduct, category: LineShopListing) {
+  const websitePath = category === 'budget'
+    ? '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId)
+    : '/pages/weekly-deals#deal-' + product.id;
   const productAction = product.websiteOnly
-    ? websiteButton('到官網享優惠', '/pages/weekly-deals#deal-' + product.id).action
+    ? websiteButton(category === 'budget' ? '到官網購買' : '到官網享優惠', websitePath).action
     : productPostback(product, category, 'shop_product');
   const contents: Record<string, unknown> = {
     type: 'bubble',
@@ -304,7 +307,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
     footer: {
       type: 'box', layout: 'vertical',
       contents: product.websiteOnly ? [
-        websiteButton('到官網購買', '/pages/weekly-deals#deal-' + product.id, 'primary'),
+        websiteButton('到官網購買', websitePath, 'primary'),
       ] : category === 'weekly' ? [
         { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
           action: productPostback(product, category, 'shop_add') },
