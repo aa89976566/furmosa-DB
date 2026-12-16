@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getCollectionUrl, listLineShopListing, weeklyProducts } from '../shop-catalog';
-import { computeLineShopCartSummary, priceLineShopOrderItems, revalidateLineShopDraft } from '../shop-checkout';
+import { buildLineShopCartMessages, computeLineShopCartSummary, priceLineShopOrderItems, revalidateLineShopDraft } from '../shop-checkout';
 import { buildShopProductMessages } from '../shop-flex';
 
 test('budget cards follow the Shopify collection and link only the cheapest available eligible SKU', async t => {
@@ -46,6 +46,8 @@ test('fixed-price weekly items do not count toward five packs or receive another
   assert.equal(computeLineShopCartSummary([fixed]).subtotal, 475);
   assert.equal(computeLineShopCartSummary([fixed, { ...pack, quantity: 4 }]).eligibleQuantity, 4);
   assert.equal(computeLineShopCartSummary([fixed, { ...pack, quantity: 4 }]).discount, 0);
+  const mixed = buildLineShopCartMessages({ items: [fixed, { ...pack, quantity: 4 }] });
+  assert.match(JSON.stringify(mixed), /再選 1 包九折專區商品/);
   assert.equal(computeLineShopCartSummary([fixed, pack]).subtotal, 925);
   assert.deepEqual(priceLineShopOrderItems([fixed, pack]).map(row => row.unitPrice), [95, 90]);
   const stock = { ...offer, variants: [{ ...offer.variants![0], price: 99 }] };
