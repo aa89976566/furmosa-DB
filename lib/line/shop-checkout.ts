@@ -450,7 +450,7 @@ export async function listCheckoutReadyLineShopProducts(category: LineShopListin
   if (!products.length) return products;
   const ready = await checkoutReadyVariantIds(products.map(product => product.variantId));
   if (category === 'weekly' || category === 'budget') return products.map(product => ({
-    ...product, websiteOnly: !ready.has(product.variantId),
+    ...product, websiteOnly: !product.available || !ready.has(product.variantId),
   }));
   return products.filter(product => ready.has(product.variantId));
 }
