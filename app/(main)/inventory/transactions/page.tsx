@@ -74,7 +74,7 @@ export default async function InventoryTxnsPage(
         </div>}
         <div className="divide-y rounded-xl border bg-card text-sm">
           {!txns.length && <p className="p-4">沒有符合的異動紀錄</p>}
-          <MobilePages key={JSON.stringify([searchParams.product, searchParams.type])}>
+          <MobilePages size={4} key={JSON.stringify([searchParams.product, searchParams.type])}>
             {txns.map(t => <details key={t.id} className="px-3">
               <summary className="block cursor-pointer py-3 [&::-webkit-details-marker]:hidden">
                 {!searchParams.product && <span className="mb-1 block truncate font-semibold">{t.product.name}</span>}
@@ -82,7 +82,7 @@ export default async function InventoryTxnsPage(
                   <StatusBadge kind="inventory" value={t.type} />
                   <strong className="text-right text-lg tabular-nums">{formatNumber(t.quantity)} {t.unit ?? '（舊紀錄）'}</strong>
                 </span>
-                <span className="mt-1 flex justify-between gap-2 text-xs text-muted-foreground">
+                <span className="mt-1 flex justify-between gap-2 pr-3 text-xs text-muted-foreground">
                   <time>{formatDateTime(t.createdAt)}</time><span>明細 ▾</span>
                 </span>
               </summary>

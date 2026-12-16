@@ -4,7 +4,7 @@ import { Children, useEffect, useState, type ReactNode } from 'react';
 
 export function MobilePages({ children, size = 3 }: { children: ReactNode; size?: number }) {
   const [offset, setOffset] = useState(0);
-  const [limit, setLimit] = useState(Infinity);
+  const [limit, setLimit] = useState(size);
   useEffect(() => {
     const phone = window.matchMedia('(max-width: 767px)');
     const small = window.matchMedia('(max-height: 700px)');
