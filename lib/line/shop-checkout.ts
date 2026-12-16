@@ -148,8 +148,8 @@ export function shopCartSubtotal(items: LineShopCartItem[]) {
   return items.reduce((sum, item) => sum + item.price * item.quantity, 0);
 }
 
-function isFivePackItem(item: Pick<LineShopCartItem, 'category'>) {
-  return item.category === 'weekly' || item.category === 'five_pack';
+function isFivePackItem(item: Pick<LineShopCartItem, 'category' | 'fixedWeekly'>) {
+  return !item.fixedWeekly && (item.category === 'weekly' || item.category === 'five_pack');
 }
 
 function fivePackUnitPrice(price: number) {
@@ -214,13 +214,31 @@ function resetDraftAfterCatalogChange(draft: LineShopDraft, items: LineShopCartI
   return next;
 }
 
-export function revalidateLineShopDraft(draft: LineShopDraft, products: LineShopProduct[]) {
+async function checkoutCatalog(draft: LineShopDraft) {
+  const [products, offers] = await Promise.all([
+    listLineShopProducts('all', { limit: Infinity, forceRefresh: true }),
+    draft.items.some(item => item.fixedWeekly)
+      ? listLineShopListing('weekly', { forceRefresh: true }) : Promise.resolve([]),
+  ]);
+  return { products, offers };
+}
+
+export function revalidateLineShopDraft(
+  draft: LineShopDraft, products: LineShopProduct[], offers: LineShopProduct[] = [],
+) {
   const unavailableTitles: string[] = [];
   let changed = false;
   const items = draft.items.map((item) => {
     const product = products.find((entry) =>
       entry.variantId === item.variantId || entry.variants?.some((variant) => variant.id === item.variantId));
-    const selected = product ? selectLineShopVariant(product, item.variantId) : null;
+    let selected = product ? selectLineShopVariant(product, item.variantId) : null;
+    if (item.fixedWeekly) {
+      // Only a current promotion for the exact in-stock SKU may keep its fixed price.
+      const offer = offers.find(p => p.fixedWeekly && p.available && p.id === item.productId &&
+        p.variantId === item.variantId && p.price > 0);
+      selected = selected?.available && offer && offer.id === selected.id && offer.price <= selected.price
+        ? offer : null;
+    }
     if (!selected?.available) {
       unavailableTitles.push(`${item.title}${item.variantTitle && item.variantTitle !== '單一規格' ? `｜${item.variantTitle}` : ''}`);
       return item;
@@ -429,7 +447,7 @@ export async function listCheckoutReadyLineShopProducts(category: LineShopListin
   const products = await listLineShopListing(category);
   if (!products.length) return products;
   const ready = await checkoutReadyVariantIds(products.map(product => product.variantId));
-  if (category === 'weekly') return products.map(product => ({
+  if (category === 'weekly' || category === 'budget') return products.map(product => ({
     ...product, websiteOnly: !ready.has(product.variantId),
   }));
   return products.filter(product => ready.has(product.variantId));
@@ -485,7 +503,8 @@ export async function addLineShopItem(
       const existing = draft.items.find((item) => item.variantId === variantId);
       if (existing) {
         existing.quantity += 1;
-        existing.price = product.price;
+        if (product.fixedWeekly || !existing.fixedWeekly) existing.price = product.price;
+        if (product.fixedWeekly) existing.fixedWeekly = true;
         existing.category = mergedCartCategory(existing.category, category);
       }
       else draft.items.push({
@@ -494,6 +513,7 @@ export async function addLineShopItem(
         variantId: product.variantId,
         variantTitle: product.variantTitle,
         price: product.price,
+        ...(product.fixedWeekly ? { fixedWeekly: true } : {}),
         quantity: 1,
         imageUrl: product.imageUrl,
         category,
@@ -564,6 +584,8 @@ export async function changeLineShopCartQuantity(
     const product = await findLineShopProduct(variantId, item.category ?? 'all', true);
     if (!product) return '這項商品目前無法再增加，請重新開啟商品列表。';
     if (!await isLineShopVariantCheckoutReady(variantId)) return '這項商品目前無法再增加，需要協助可以聯繫客服。';
+    if (item.fixedWeekly && !product.fixedWeekly) return '本週優惠已更新，請重新選購。';
+    if (product.fixedWeekly) item.fixedWeekly = true;
     item.price = product.price;
   }
   item.quantity = to;
@@ -609,15 +631,15 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
     await replyLineMessage(replyToken, buildLineShopCartMessages({ items: [] }), { lineUserId });
     return;
   }
-  let catalog: LineShopProduct[];
+  let catalog: Awaited<ReturnType<typeof checkoutCatalog>>;
   try {
-    catalog = await listLineShopProducts('all', { limit: Infinity, forceRefresh: true });
+    catalog = await checkoutCatalog(current.draft);
   } catch (error) {
     console.error('[line/shop] checkout catalog refresh failed', error);
     await replyLineText(replyToken, '目前無法確認最新商品資料，訂單尚未建立。請稍後再試。');
     return;
   }
-  const validation = revalidateLineShopDraft(current.draft, catalog);
+  const validation = revalidateLineShopDraft(current.draft, catalog.products, catalog.offers);
   if (validation.status === 'unavailable') {
     await replyLineText(replyToken, `以下商品目前無法購買：${validation.unavailableTitles.join('、')}。請回購物車移除或改選其他規格。`);
     return;
@@ -805,14 +827,14 @@ async function showCheckoutConfirmation(replyToken: string, lineUserId: string, 
   // Persist the checkout key before making the unpaid order so a retry uses the same order.
   draft.checkoutKey ??= randomUUID();
   await save(lineUserId, 'CONFIRM_ORDER', draft);
-  let catalog: LineShopProduct[];
+  let catalog: Awaited<ReturnType<typeof checkoutCatalog>>;
   try {
-    catalog = await listLineShopProducts('all', { limit: Infinity, forceRefresh: true });
+    catalog = await checkoutCatalog(draft);
   } catch {
     await replyLineText(replyToken, '目前無法核對最新商品價格，請輸入「繼續結帳」再試。');
     return;
   }
-  const checked = revalidateLineShopDraft(draft, catalog);
+  const checked = revalidateLineShopDraft(draft, catalog.products, catalog.offers);
   if (checked.status === 'unavailable') {
     await replyLineText(replyToken, `以下商品目前無法購買：${checked.unavailableTitles.join('、')}。請回購物車調整。`);
     return;
