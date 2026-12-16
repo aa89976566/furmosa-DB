@@ -37,6 +37,7 @@ export type LineShopProduct = {
   available: boolean;
   description?: string;
   websiteOnly?: boolean;
+  fixedWeekly?: boolean;
   variants?: LineShopVariant[];
 };
 
@@ -52,6 +53,7 @@ type ShopifyProductJson = {
   title: string;
   handle: string;
   product_type?: string;
+  published_at?: string;
   body_html?: string;
   tags?: string[];
   images?: Array<{ src?: string }>;
@@ -178,7 +180,7 @@ export function getCartUrl(product: Pick<LineShopProduct, 'variantId'>) {
 
 export function getCollectionUrl(category: LineShopCategory) {
   if (category === 'all') return `${SHOP_ORIGIN}/collections/all`;
-  if (category === 'budget') return `${SHOP_ORIGIN}/collections/all?filter.v.price.lte=100`;
+  if (category === 'budget') return `${SHOP_ORIGIN}/collections/under-100`;
   const query = {
     treats: '零食',
     toys: '玩具',
@@ -194,6 +196,7 @@ async function collectionProducts(handle: string) {
   const signal = AbortSignal.timeout(6000);
   const seen = new Set<string>();
   const products: LineShopProduct[] = [];
+  const published = new Map<string, number>();
   for (let page = 1; page <= 50; page++) {
     const payload = await fetchStorefrontJson<ShopifyProductsResponse>(
       `/collections/${encodeURIComponent(handle)}/products.json?limit=100&page=${page}`,
@@ -207,8 +210,22 @@ async function collectionProducts(handle: string) {
       return true;
     });
     if (payload.products.length && !fresh.length) throw new Error('Shopify 商品分頁重複');
+    if (handle === 'under-100') {
+      for (const product of fresh) {
+        published.set(String(product.id), Date.parse(product.published_at ?? '') || 0);
+      }
+    }
     products.push(...normalizeShopifyProducts({ products: fresh }));
-    if (payload.products.length < 100) return products;
+    if (payload.products.length < 100) {
+      if (handle === 'under-100') {
+        // Match the homepage. Keep charity items accessible after ordinary picks.
+        const charity = (p: LineShopProduct) => Number(p.handle.startsWith('hotac-2027-') ||
+          p.handle === '拼圖喵廚房主食餐包-180g');
+        products.reverse().sort((a, b) => charity(a) - charity(b) ||
+          (published.get(b.id) ?? 0) - (published.get(a.id) ?? 0));
+      }
+      return products;
+    }
   }
   throw new Error('Shopify 商品分頁超過讀取上限');
 }
@@ -217,6 +234,21 @@ export async function listLineShopProducts(
   category: LineShopCategory,
   options: { limit?: number; forceRefresh?: boolean } = {},
 ) {
+  if (category === 'budget') {
+    return (await collectionProducts('under-100')).flatMap(product => {
+      const variants = (product.variants ?? [])
+        .filter(v => v.available && v.price > 0 && v.price <= 100)
+        .sort((a, b) => a.price - b.price);
+      if (!variants.length || !product.imageUrl) return [];
+      const pick = selectLineShopVariant({ ...product, variants }, variants[0].id);
+      if (!pick || !productMatchesCategory(pick, 'budget')) return [];
+      const spec = pick.variantTitle;
+      if (spec !== 'Default Title' && spec !== '單一規格' && !pick.title.includes(spec)) {
+        pick.description = spec + (pick.description ? '｜' + pick.description : '');
+      }
+      return [pick];
+    }).slice(0, options.limit ?? 8);
+  }
   return (await collectionProducts('all'))
     .filter(product => product.available && productMatchesCategory(product, category))
     .slice(0, options.limit ?? 8);
@@ -263,7 +295,8 @@ async function featuredProduct(handle: string) {
 }
 
 type WeeklyFeed = ShopifyProductsResponse & {
-  version: number; currency: string; label: string; ends: string; rate: number;
+  version: number; currency: string; label: string; ends: string; rate: number; pricing?: string;
+  fixedOffers?: ShopifyProductJson[];
 };
 
 export function weeklyProducts(feed: WeeklyFeed, now = Date.now()): LineShopProduct[] {
@@ -271,19 +304,27 @@ export function weeklyProducts(feed: WeeklyFeed, now = Date.now()): LineShopProd
     throw new Error('本週優惠資料格式錯誤');
   }
   if (feed.ends !== '' && !(Date.parse(feed.ends) > now)) return [];
+  const fixed = feed.pricing === 'fixed';
+  if (fixed && (feed.rate !== 0 || !feed.ends)) return [];
   const until = feed.ends ? ' 至 ' + new Date(feed.ends).toLocaleString('zh-TW', {
     timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
   }) : '';
   const seen = new Set<string>();
-  return normalizeShopifyProducts(feed).flatMap(product => {
+  // The legacy client treats every weekly card as five-pack eligible.
+  const products = fixed ? feed.fixedOffers ?? feed.products : feed.products;
+  return normalizeShopifyProducts({ products }).flatMap(product => {
     if (!/^\d+$/.test(product.id) || !/^\d+$/.test(product.variantId) || seen.has(product.id) ||
-        !product.available || !product.imageUrl?.startsWith('https://') || product.price <= 0 ||
+        (!product.available && !(fixed && feed.fixedOffers)) || !product.imageUrl?.startsWith('https://') || product.price <= 0 ||
         !productMatchesCategory(product, 'all')) return [];
     seen.add(product.id);
     const estimate = feed.rate > 0 && feed.rate < 100
       ? '，約 NT$' + Math.round(product.price * (100 - feed.rate) / 100) + '／件' : '';
     const spec = product.variantTitle === 'Default Title' ? '' : product.variantTitle + '｜';
-    return [{ ...product, description: spec + '官網' + feed.label + estimate + until }];
+    if (!product.available) {
+      return [{ ...product, websiteOnly: true, description: spec + '待到貨，暫不開放購買' }];
+    }
+    return [{ ...product, ...(fixed ? { fixedWeekly: true } : {}),
+      description: spec + (fixed ? '本週單包價，不併九折' : '官網' + feed.label + estimate) + until }];
   });
 }
 
@@ -343,5 +384,5 @@ export async function findLineShopProduct(
 ) {
   if (!/^\d+$/.test(variantId)) return undefined;
   const products = await listLineShopListing(category, { forceRefresh });
-  return products.find(product => product.variantId === variantId);
+  return products.find(product => product.available && product.variantId === variantId);
 }

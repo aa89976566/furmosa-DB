@@ -33,6 +33,7 @@ export type LineShopCartItem = {
   quantity: number;
   imageUrl?: string | null;
   category?: LineShopListing;
+  fixedWeekly?: boolean;
 };
 
 export type LineShopDraft = {
