@@ -6,6 +6,10 @@ export type ParsedLineText =
   | { kind: 'jar_code'; code: string }
   | { kind: 'bind'; identifier: string }
   | { kind: 'bind_help' }
+  | { kind: 'club_invite' }
+  | { kind: 'club_menu' }
+  | { kind: 'member_bind' }
+  | { kind: 'member_bind_request' }
   | { kind: 'balance' }
   | { kind: 'savings' }
   | { kind: 'help' }
@@ -47,9 +51,9 @@ const PARTNER_APPLY_RE = /^(?:申請合作|合作申請)$/i;
 const SHOP_HOME_RE = /^(?:買零食|線上購物|逛商品|購物|商城|買東西)$/i;
 const SHOP_CART_RE = /^(?:購物車|查看購物車|我的購物車|結帳袋)$/i;
 const BIND_HELP_RE =
-  /^(?:如何綁定|怎么绑定|怎麼綁定|如何绑定|綁定方式|绑定方式|怎麼綁|如何綁|我要綁定|開戶存罐罐|開戶|先認個人|幫毛孩開戶|加入會員|立即開戶|立刻開戶)$/i;
+  /^(?:免費註冊|開戶存罐罐|開戶|先認個人|幫毛孩開戶|加入會員|立即開戶|立刻開戶)$/i;
 const GREETING_RE = /^(?:你好|您好|hi|hello|hey|哈囉|哈喽)$/i;
-const STATUS_RE = /^(?:會員|会员|我的會員|我的会员|會員中心|会员中心|綁定狀態|绑定状态|我是誰|我是谁)$/i;
+const STATUS_RE = /^(?:會員|会员|我的會員|我的会员|會員中心|会员中心|我的會員卡|會員卡|會員綁定狀態|綁定狀態|绑定状态|我是誰|我是谁)$/i;
 const REWARDS_RE = /^(?:獎勵|奖励|禮品|礼品|兌換獎勵|兑换奖励|兌換好康|兌換好禮|reward|rewards)$/i;
 /** 青蛙專案別名；開箱 UGC 改走 isJibaUnboxEntryIntent，避免 contains「開箱」誤觸 */
 const FROG_PROJECT_RE =
@@ -102,6 +106,14 @@ export function parseLineUserText(raw: string): ParsedLineText {
   if (text === '點數折價券' && canonicalIntent === 'points_coupons') return { kind: 'savings' };
   if (text === '申請合作' && canonicalIntent === 'partner_apply') return { kind: 'partner_apply' };
 
+  // Match exact navigation before the legacy "綁定 + identifier" syntax.
+  if (/^(加入匠子俱樂部|加入匠子群|加入匠子星探社|匠子星探社)$/.test(text)) return { kind: 'club_invite' };
+  if (text === '匠子俱樂部') return { kind: 'club_menu' };
+  if (text === '協助綁定官網會員') return { kind: 'member_bind_request' };
+  if (STATUS_RE.test(text)) return { kind: 'status' };
+  if (/^(綁定|绑定|綁定會員|會員綁定|綁定官網會員|如何綁定|怎么绑定|怎麼綁定|如何绑定|綁定方式|绑定方式|怎麼綁|如何綁|我要綁定|申請綁定)$/.test(text)) {
+    return { kind: 'member_bind' };
+  }
   const bind = text.match(BIND_RE);
   if (bind?.[1]) {
     return { kind: 'bind', identifier: bind[1].trim() };
@@ -152,7 +164,6 @@ export function parseLineUserText(raw: string): ParsedLineText {
   if (/^(?:逛全部|全部商品)$/.test(text)) return { kind: 'shop_category', category: 'all' };
   if (HELP_RE.test(text)) return { kind: 'help' };
   if (GREETING_RE.test(text)) return { kind: 'greeting' };
-  if (STATUS_RE.test(text)) return { kind: 'status' };
 
   const code = normalizeJarCode(text);
   if (code && isValidJarCodeFormat(code)) {

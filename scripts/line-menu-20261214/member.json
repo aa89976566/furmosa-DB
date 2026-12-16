@@ -29,7 +29,7 @@
       },
       "action": {
         "type": "postback",
-        "data": "jd=fm_card",
+        "data": "jd=fm_overview",
         "displayText": "匠子俱樂部"
       }
     },
@@ -50,12 +50,25 @@
       "bounds": {
         "x": 0,
         "y": 342,
-        "width": 2500,
+        "width": 1250,
         "height": 389
       },
       "action": {
         "type": "postback",
-        "data": "jd=fm_card",
+        "data": "jd=fm_join",
+        "displayText": "加入匠子俱樂部"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1250,
+        "y": 342,
+        "width": 1250,
+        "height": 389
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=fm_member",
         "displayText": "我的會員卡"
       }
     },

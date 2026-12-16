@@ -5,8 +5,29 @@ const FORM = 'https://docs.google.com/forms/d/e/1FAIpQLSfysvGvT4k7oZJONx93ukZBPM
 const POSTER = 'https://furmosa.com/cdn/shop/t/75/assets/fm-meet-1227-family.jpg?v=116215565909266451581797169703';
 const JARS = 'https://cdn.shopify.com/s/files/1/0989/6316/1465/files/raw_9c005843-0e4a-4b5a-a9cb-74b475c6cbc4.png?v=1797075998';
 
+/** These commands must not be interpreted as names or checkout fields. */
+export function memberMenuAction(kind: string) {
+  switch (kind) {
+    case 'club_invite': return 'fm_join';
+    case 'club_menu': return 'fm_overview';
+    case 'status': return 'fm_member';
+    case 'bind':
+    case 'member_bind': return 'fm_bind';
+    case 'member_bind_request': return 'fm_bind_request';
+    default: return null;
+  }
+}
+
 export function menuTabReply(action: string | null, now = Date.now()): LineReplyMessage[] | null {
-  if (action === 'fm_bind') return [{ type: 'text', text: '請在這裡留言「協助綁定官網會員」，由客服協助確認。請勿傳送密碼或驗證碼。' }];
+  if (action === 'fm_bind') return [{
+    type: 'text', text: '已有官網會員？請點下方按鈕，在這裡留言請客服核對。請勿傳送密碼或驗證碼。',
+    quickReply: { items: [{ type: 'action', action: {
+      type: 'message', label: '請客服協助綁定', text: '協助綁定官網會員',
+    } }] },
+  }];
+  if (action === 'fm_bind_request') return [{
+    type: 'text', text: '請等客服在這裡回覆，核對完成前不用重新註冊。請勿傳送密碼或驗證碼。',
+  }];
   if (action === 'fm_events') {
     return [{ type: 'text', text: '查詢活動登記請點下方「聯繫客服」，再傳活動日期和報名稱呼。名額以客服回覆為準。',
       quickReply: { items: [{ type: 'action', action: { type: 'postback', label: '聯繫客服', data: 'jd=shop_support' } }] } }];

@@ -30,11 +30,13 @@ import {
   buildEnterCodePromptMessages,
   buildJarExplainTopicMessages,
   buildMemberHubMessages,
+  buildClubInvitation,
   buildJarStartMessages,
   buildRegisterGateMessages,
 } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
+import { clubInviteUrl } from './brand-links';
 import { showClubMenu } from './club-switch';
 import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
@@ -146,30 +148,54 @@ export async function handleLinePostback(
 ): Promise<void> {
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
-  if (action === 'fm_club' || action === 'fm_card') {
+  // Old cached menus sent fm_card for BOTH banner labels. Don't infer intent from a link.
+  if (action === 'fm_join' || action === 'fm_overview' || action === 'fm_card') {
+    await replyLineMessage(replyToken, buildClubInvitation(clubInviteUrl(), action !== 'fm_join'));
+    return;
+  }
+  if (action === 'fm_club') {
     const context = await resolveLineMemberContext(lineUserId).catch(() => null);
-    if (!context) {
+    if (context && await showClubMenu(lineUserId, Boolean(context.customer))) return;
+    // The community remains accessible even when a menu alias or member lookup fails.
+    await replyLineMessage(replyToken, buildClubInvitation(clubInviteUrl(), true));
+    return;
+  }
+  const binding = action === 'fm_bind' || action === 'fm_bind_request';
+  if (binding || action === 'fm_member' || action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
+    const member = await resolveLineMemberContext(lineUserId).catch(() => null);
+    if (!member) {
       await replyLineText(replyToken, '目前無法查詢會員資料，請稍後再試，不用重新註冊。');
       return;
     }
-    const linked = Boolean(context.customer);
-    if (action === 'fm_club' && await showClubMenu(lineUserId, linked)) return;
-    if (context.customer) {
-      const snapshot = await loadVaultSnapshot(context.customer);
-      await replyLineMessage(replyToken, buildMemberHubMessages(snapshot, {
-        refillLiffUrl: getLiffUrlIfConfigured('refill'),
-      }));
-    } else {
-      await replyLineMessage(replyToken, [{
-        type: 'text', text: '歡迎加入匠子俱樂部！首次使用請選「免費註冊」。已有官網會員請選「申請綁定」，由客服協助核對，不用重複開戶。',
-        quickReply: { items: [
-          { type: 'action', action: { type: 'message', label: '免費註冊', text: '加入會員' } },
-          { type: 'action', action: { type: 'postback', label: '申請綁定', data: 'jd=fm_bind', displayText: '申請綁定' } },
-        ] },
-      }]);
+    const customer = member.customer;
+    if (binding && !customer) {
+      // Only a message action actually leaves a customer service request in the chat.
+      await pauseLineShopForNavigation(lineUserId);
+      await replyLineMessage(replyToken, menuTabReply(action)!);
+      return;
     }
+    if (!customer) {
+      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+        returnIntent: 'profile',
+        reason: 'profile',
+      }));
+      return;
+    }
+    const snapshot = await loadVaultSnapshot(customer);
+    const messages = buildMemberHubMessages(snapshot, {
+      refillLiffUrl: getLiffUrlIfConfigured('refill'),
+    });
+    if (member.state === 'member_missing_store') {
+      messages.push(...buildRegisterGateMessages(undefined, {
+        mode: 'complete_store',
+        registerLiffUrl: getLiffUrlIfConfigured('register'),
+        returnIntent: 'profile',
+      }));
+    }
+    await replyLineMessage(replyToken, messages);
     return;
   }
+
   const tabReply = menuTabReply(action);
   if (tabReply) {
     await replyLineMessage(replyToken, tabReply);
@@ -404,29 +430,6 @@ export async function handleLinePostback(
       return;
     }
     await replyLineMessage(replyToken, buildEnterCodePromptMessages());
-    return;
-  }
-
-  if (action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
-    if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
-        returnIntent: 'profile',
-        reason: 'profile',
-      }));
-      return;
-    }
-    const snapshot = await loadVaultSnapshot(customer);
-    const messages = buildMemberHubMessages(snapshot, {
-      refillLiffUrl: getLiffUrlIfConfigured('refill'),
-    });
-    if (member.state === 'member_missing_store') {
-      messages.push(...buildRegisterGateMessages(undefined, {
-        mode: 'complete_store',
-        registerLiffUrl: getLiffUrlIfConfigured('register'),
-        returnIntent: 'profile',
-      }));
-    }
-    await replyLineMessage(replyToken, messages);
     return;
   }
 

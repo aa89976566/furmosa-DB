@@ -621,7 +621,24 @@ export function buildWorldHubMessages(
   return messages;
 }
 
-/** 未開戶擋序號：垂直按鈕 */
+export function buildClubInvitation(uri: string | null, includeMember = false): LineReplyMessage[] {
+  const items: MenuButtonItem[] = [uri
+    ? { label: '加入匠子俱樂部', action: { type: 'uri', uri }, style: 'primary' }
+    : { label: '聯繫客服', action: { type: 'postback', data: 'jd=shop_support' }, style: 'primary' }];
+  if (includeMember) {
+    items.push({ label: '我的會員卡', action: { type: 'postback', data: 'jd=fm_member' } });
+  }
+  return [buildButtonMenuFlex({
+    altText: includeMember ? '匠子俱樂部與我的會員卡' : '匠子星探社｜毛孩出道中',
+    title: '匠子星探社｜毛孩出道中',
+    subtitle: uri
+      ? '想讓毛孩出道？來 LINE 社群看看最新的拍攝募集和活動。'
+      : '社群邀請暫時無法開啟，請聯繫客服索取入群連結。',
+    theme: WORLD_THEME.jar,
+    items,
+  })];
+}
+
 export function buildRegisterGateMessages(
   text?: string,
   opts?: {
@@ -634,12 +651,13 @@ export function buildRegisterGateMessages(
   const theme = WORLD_THEME.jar;
   const mode = opts?.mode ?? 'register';
   const reason = opts?.reason ?? 'enter_code';
-  const title = mode === 'complete_store' ? '補上合作店家' : '先幫毛孩開戶';
+  const profile = mode === 'register' && reason === 'profile';
+  const title = mode === 'complete_store' ? '補上合作店家' : profile ? '我的會員卡' : '先幫毛孩開戶';
   const subtitle = text ?? (
     mode === 'complete_store'
       ? '會員資料已找到，只要選擇合作店家，就能接著使用預購、點數與折價券。'
       : reason === 'profile'
-        ? '完成會員註冊後，就能查看會員資料、毛孩資料、綁定店家、預購與換罐紀錄。'
+        ? '已有官網會員？請先申請綁定，由客服核對會員資料。第一次加入才需要免費註冊。'
         : reason === 'savings'
           ? '完成會員註冊後，就能查看換罐點數與店家折價券。'
           : JAR_ENTER_BLOCKED_GUEST
@@ -660,16 +678,18 @@ export function buildRegisterGateMessages(
       dogFrame: true,
       items: [
         {
-          label: mode === 'complete_store' ? '補上合作店家' : LINE_BTN.registerNow,
+          label: mode === 'complete_store' ? '補上合作店家' : profile ? '免費註冊' : LINE_BTN.registerNow,
           action: returnUrl
             ? { type: 'uri', uri: returnUrl }
-            : {
-                type: 'postback',
-                data: 'jd=jar_reg&next=enter',
-                displayText: LINE_BTN.registerNow,
-              },
+            : profile
+              ? { type: 'message', text: '加入會員' }
+              : { type: 'postback', data: 'jd=jar_reg&next=enter', displayText: LINE_BTN.registerNow },
           style: 'primary',
         },
+        ...(profile ? [{
+          label: '已有官網會員｜申請綁定',
+          action: { type: 'message' as const, text: '協助綁定官網會員' },
+        }] : []),
       ],
     }),
   ];
@@ -881,9 +901,9 @@ export function buildMemberHubMessages(
 
   return [
     buildButtonMenuFlex({
-      altText: '我的會員',
+      altText: '我的會員卡',
       theme: WORLD_THEME.jar,
-      title: '我的會員',
+      title: '我的會員卡',
       subtitle,
       dogFrame: true,
       items: [

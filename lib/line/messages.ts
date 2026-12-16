@@ -32,16 +32,14 @@ export function guestWelcomePromptMarks(flags: OnboardingPromptFlags): {
   };
 }
 
-export const LINE_BIND_HELP_TEXT = `開戶 = 把這個 LINE 跟毛孩檔案對起來。
-請點「${LINE_BTN.register}」，依提示填就好。
-
-備援：可傳 綁定 0912345678`;
+export const LINE_BIND_HELP_TEXT = '已有官網會員請點「我的會員卡」申請綁定，由客服核對。首次加入請選「免費註冊」。';
 
 export const LINE_HELP_TEXT = `【匠寵怎麼玩】
 
 • 線上購物 → 逛匠寵零食、玩具與生活選物
 • ${LINE_BTN.hubJar} → 首罐、續罐、口味、開戶與序號
-• 會員中心 → 查毛孩、綁定店家與預購狀態
+• 加入匠子俱樂部 → 前往匠子星探社 LINE 社群
+• 我的會員卡 → 免費註冊、申請綁定或查看會員資料
 • 輸入序號 → 登錄新罐 8 位序號並累積點數
 • 點數折價券 → 查點數、紀錄與可用折價券
 • 申請合作 → 留下店家資料，由真人接續
