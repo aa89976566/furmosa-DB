@@ -226,17 +226,19 @@ export function formatGroomingRedeemSuccessMessage(opts: StoreReceipt) {
 export function buildStoreReceiptMessages(opts: StoreReceipt): LineReplyMessage[] {
   const spent = opts.pointsSpent ?? GROOMING_COUPON_POINTS;
   return [{
-    type: 'flex', altText: `NT$${opts.discountAmount} 店家折價券已存進「我的優惠券」`,
+    type: 'flex', altText: `謝謝你帶回空罐 💛 NT$${opts.discountAmount} 店家折價券已存進「我的優惠券」`,
     contents: buildJarDialogueBubble({
       spacing: 'md',
       bodyContents: [
-        { type: 'text', text: `NT$${opts.discountAmount} 折價券換好囉！`, weight: 'bold', size: 'lg', wrap: true },
-        { type: 'text', text: `牠負責吃光光，你還得記得帶空罐。這 ${spent} 點存得不容易，謝謝你陪我們把罐子用了一次又一次 💛`, size: 'sm', wrap: true, color: '#403B33' },
+        { type: 'text', text: `這 ${spent} 點存得不容易 💛`, weight: 'bold', size: 'lg', wrap: true },
+        { type: 'text', text: '牠最期待的，大概是你打開罐子的那一刻。小編最想謝謝你的，是罐子空了以後。', size: 'sm', wrap: true, color: '#403B33' },
+        { type: 'text', text: '「啊，空罐也要帶！」\n因為你出門前多惦記了這件事，罐子才有機會再裝滿，我們也能少用一份新包裝。', size: 'sm', wrap: true, color: '#403B33' },
+        { type: 'text', text: '你疼牠，也疼牠腳下的這片土地。', size: 'sm', weight: 'bold', wrap: true, color: '#403B33' },
         { type: 'box', layout: 'vertical', backgroundColor: '#FFFFFF', cornerRadius: '12px', paddingAll: '14px', contents: [
-          { type: 'text', text: `本次使用 ${spent} 點`, weight: 'bold', size: 'sm', wrap: true },
+          { type: 'text', text: `NT$${opts.discountAmount} 店家折價券｜已用 ${spent} 點`, weight: 'bold', size: 'sm', wrap: true },
           { type: 'text', text: formatGroomingRedeemSuccessMessage(opts), size: 'sm', wrap: true, margin: 'sm', color: '#403B33' },
         ] },
-        { type: 'text', text: '結帳前，出示這張券給店員驗證就好。每張限用一次，之後到「換罐與服務」就找得到囉。', size: 'sm', wrap: true, color: '#403B33' },
+        { type: 'text', text: '幫你收在「換罐與服務」裡的「我的優惠券」囉！結帳前出示給店員驗證，每張限用一次。', size: 'sm', wrap: true, color: '#403B33' },
       ],
       footerContents: [{
         type: 'button', style: 'primary', color: '#25231F', height: 'sm',

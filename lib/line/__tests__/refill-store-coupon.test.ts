@@ -23,8 +23,10 @@ describe('refill store coupon copy', () => {
     assert.ok(row.type === 'flex');
     assert.doesNotMatch(row.altText, /TEST-ONLY|測試店|剩餘/);
     const raw = JSON.stringify(row.contents);
-    for (const field of ['10 點存得不容易', '吃光光', '謝謝你', 'TEST-ONLY', '2027/01/15 00:05',
+    for (const field of ['10 點存得不容易', '罐子空了以後', '空罐也要帶', '少用一份新包裝',
+      '謝謝你', 'TEST-ONLY', '2027/01/15 00:05', '已用 10 點',
       '測試店', 'NT$200', '剩餘點數：3 點', 'jd=cp_list', '結帳前']) assert.ok(raw.includes(field), field);
+    assert.ok(raw.indexOf('少用一份新包裝') < raw.indexOf('NT$200'));
     assert.doesNotMatch(raw, /displayText|cp_groom_ok|jd=rd|分享給朋友/);
   });
 
