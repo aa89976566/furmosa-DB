@@ -22,16 +22,20 @@ export async function POST(req: Request) {
       const allowed = previewCardMemberAllowed(customer.customerCode);
       const prior = allowed ? priorCardTrialId() : null;
       const priorOrder = prior && data.openOrders.find(item => item.id === prior);
-      const canOffer = prior && priorOrder && priorOrder.status === 'paid_waiting_return' &&
+      // Only a draft linked by the server's trial key can be recovered after
+      // losing the create response. An identical item is not proof of identity.
+      const trial = prior ? await prisma.refillOrder.findUnique({
+        where: { idempotencyKey: trialKey(customer.customerId, prior), customerId: customer.customerId },
+        select: { id: true },
+      }) : null;
+      const canOffer = !trial && prior && priorOrder && priorOrder.status === 'paid_waiting_return' &&
         priorOrder.totalAmount === 129 && data.store.merchantId === priorOrder.merchantId &&
         data.store.name === '好好寵物美容' && data.flavours.some(f =>
           f.id === priorOrder.requestedFlavourId && f.name === '菜菜雞' && f.available) &&
-        !data.openOrders.some(item => item.id !== prior && item.requestedFlavourId === priorOrder.requestedFlavourId) &&
-        !await prisma.refillOrder.findUnique({
-          where: { idempotencyKey: trialKey(customer.customerId, prior) }, select: { id: true },
-        });
+        !data.openOrders.some(item => item.id !== prior && item.requestedFlavourId === priorOrder.requestedFlavourId);
       return NextResponse.json({ ...data, cardTrial: {
         member: customer.customerCode, allowed,
+        ...(trial && trial.id !== prior && data.openOrders.some(o => o.id === trial.id) ? { trialOrderId: trial.id } : {}),
         ...(canOffer ? { priorOrderId: prior } : {}),
       } });
     }

@@ -6,6 +6,10 @@ export const REFILL_PRICES = {
   extraTopup: 30,
 } as const;
 
+// Like settlement, these locked reads and audit writes can exceed the 5s
+// default on a cold connection. Never hold the transaction over a gateway call.
+export const REFILL_CHECKOUT_TRANSACTION = { timeout: 15_000, maxWait: 5_000 } as const;
+
 /** Display the eligibility condition alongside both server-owned prices. */
 export function refillPriceLabel(): string {
   return `首罐 NT$${REFILL_PRICES.first}／帶空罐換罐 NT$${REFILL_PRICES.exchange}`;

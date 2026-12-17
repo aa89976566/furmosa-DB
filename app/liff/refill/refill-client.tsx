@@ -13,7 +13,7 @@ type Props = {
 };
 type Flavour = { id: string; available: boolean; code: string; name: string; imageUrl: string | null; size: string; description: string; fulfillmentNote: string };
 type Eligibility = {
-  cardTrial?: { member: string; allowed: boolean; priorOrderId?: string };
+  cardTrial?: { member: string; allowed: boolean; priorOrderId?: string; trialOrderId?: string };
   registered: boolean; customerName: string; petName: string | null; hasIssuedJar: boolean;
   orderType: 'first' | 'exchange'; amount: number; message: string | null;
   store: { merchantId: string; merchantCode: string; name: string };
@@ -175,14 +175,20 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     paymentInFlight.current = true;
     setBusy(true); setError(null);
     let activeOrder = existingOrder;
+    let awaitingCreation = false;
     try {
       if (!activeOrder) {
+        awaitingCreation = true;
         const createRes = await fetch('/api/refill/orders', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ idToken, requestedFlavourId: selectedFlavourId, requestedOrderType: selectedOrderType, idempotencyKey, previewPriorOrderId }),
           signal: AbortSignal.timeout(orderRequestTimeout),
         });
+        // A server or proxy error can happen after commit, even before JSON.
+        if (createRes.status >= 500) throw new Error('Unconfirmed order creation');
         const created = await createRes.json();
+        if (createRes.ok && !created?.order?.id) throw new Error('Missing order reference');
+        awaitingCreation = false;
         if (createRes.status === 409 && created.code === 'FLAVOUR_OUT_OF_STOCK') {
           setSelectedFlavourId(null);
           const refreshed = await loadEligibility();
@@ -217,6 +223,10 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
         signal: AbortSignal.timeout(orderRequestTimeout),
       });
+      if (payRes.status >= 500) {
+        checkOriginal(activeOrder.id, '暫時無法開啟綠界，請先確認這筆預購的付款狀態。');
+        return;
+      }
       const pay = await payRes.json();
       if (payRes.status === 409 && ['PAYMENT_PENDING', 'ALREADY_PAID', 'INVALID_STATUS'].includes(pay.code)) {
         checkOriginal(activeOrder.id);
@@ -248,7 +258,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     } catch (err) {
       if (activeOrder) {
         checkOriginal(activeOrder.id, '無法確認付款頁是否已開啟，請先查詢原預購。');
-      } else if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'TypeError')) {
+      } else if (awaitingCreation) {
         // The insert can commit after the browser gives up. Read only. Never
         // submit another order or start a payment from an ambiguous response.
         const previous = new Set(elig?.openOrders.map(o => o.id));
@@ -257,6 +267,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
           const current = await loadEligibility();
           if (!current) return;
           const matches = current.openOrders.filter(o =>
+            (!previewPriorOrderId || (current.cardTrial?.allowed && current.cardTrial.trialOrderId === o.id)) &&
             !previous.has(o.id) && o.status === 'draft' &&
             o.merchantId === elig?.store.merchantId && o.merchantId === current.store.merchantId &&
             o.requestedFlavourId === selectedFlavourId && o.totalAmount === (selectedOrderType === 'first' ? 129 : 99));

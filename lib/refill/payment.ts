@@ -6,6 +6,7 @@ import { RefillError } from '@/lib/refill/errors';
 import { writeRefillAudit } from '@/lib/refill/audit';
 import {
   REFILL_PRICES,
+  REFILL_CHECKOUT_TRANSACTION,
   amountsForOrderType,
   type PaymentPurpose,
 } from '@/lib/refill/constants';
@@ -207,7 +208,7 @@ export async function initiateRefillPayment(input: {
       customField1: order.id,
     });
     return { payment: created, checkout };
-  });
+  }, REFILL_CHECKOUT_TRANSACTION);
 
   return {
     paymentOrderId: payment.id,

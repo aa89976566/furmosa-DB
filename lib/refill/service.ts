@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import {
   REFILL_ACTIVE_STATUSES,
+  REFILL_CHECKOUT_TRANSACTION,
   REFILL_PAID_OPEN_STATUSES,
   amountsForOrderType,
   type RefillOrderType,
@@ -631,7 +632,7 @@ export async function createRefillOrder(input: {
         },
       });
       return { order: created, reused: false as const };
-    });
+    }, REFILL_CHECKOUT_TRANSACTION);
   } catch (e) {
     if (!(e instanceof Prisma.PrismaClientKnownRequestError) || e.code !== 'P2002') throw e;
     const again = await prisma.refillOrder.findUnique({ where: { idempotencyKey: idem } });

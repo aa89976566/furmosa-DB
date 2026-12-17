@@ -55,10 +55,10 @@ test('manual return and browser result preserve the original order but never ass
   assert.deepEqual(callbacks, ['B']);
 });
 
-async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }) {
+async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated') {
   const calls: string[] = [];
   const submissions: string[] = [];
-  const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' } };
+  const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' }, unavailable: false };
   t.mock.method(window.HTMLFormElement.prototype, 'submit', function (this: HTMLFormElement) {
     submissions.push(String(new window.FormData(this).get('TotalAmount')));
     this.remove();
@@ -88,6 +88,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       assert.equal(request.requestedOrderType, 'first');
       if (cardTrial?.priorOrderId) {
         assert.equal(request.previewPriorOrderId, 'A');
+        if (createFailure === 'committed') return new Response('Gateway timeout', { status: 504 });
+        if (createFailure) return Response.json({ error: '系統忙碌中' }, { status: 500 });
         return Response.json({ reused: false, order: { ...order, id: 'B', status: 'draft', canPay: true } });
       }
       throw new DOMException('Timed out after insert', 'TimeoutError');
@@ -103,6 +105,18 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       return Response.json({
         amount: checkout.amount,
         checkout: { paymentUrl: 'https://checkout.invalid', fields: checkout.fields },
+      });
+    }
+    if (url === '/api/refill/eligibility' && createFailure && calls.includes('/api/refill/orders')) {
+      return Response.json({
+        cardTrial: { member: 'furmosa-9903', allowed: true, trialOrderId: createFailure === 'committed' ? 'B' : undefined },
+        store: { name: '好好寵物美容', merchantId: 'store' }, flavours: [],
+        openOrders: [
+          { id: 'A', merchantId: 'store', status, requestedFlavourId: 'y', totalAmount: 129 },
+          ...(createFailure === 'rolled-back' ? [] : [
+            { id: 'B', merchantId: 'store', status: 'draft', requestedFlavourId: 'y', totalAmount: 129 },
+          ]),
+        ],
       });
     }
     if (url === '/api/refill/eligibility') return Response.json({
@@ -122,6 +136,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
       return Response.json({ code: 'PAYMENT_PENDING' }, { status: 409 });
     }
+    if (url === '/api/refill/orders/B/payment' && checkout.unavailable) return new Response('Gateway timeout', { status: 504 });
     if (url === '/api/refill/orders/B/payment') return Response.json({
       amount: 129, checkout: { paymentUrl: 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5',
         fields: { TotalAmount: '129', CustomField1: 'B' } },
@@ -323,6 +338,35 @@ test('select a different flavour without charging or cancelling the old pre-orde
 });
 
 const priorTrial = { member: 'furmosa-9903', allowed: true, priorOrderId: 'A' };
+test('a checkout server error reloads just the new order, without submitting the form or creating another order', async t => {
+  const view = await fixture(t, 'paid_waiting_return', {}, priorTrial);
+  view.checkout.unavailable = true;
+  await view.click(/另開一次綠界測試/);
+  await view.click(/前往綠界付款/, true);
+  assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A', '/api/refill/orders',
+    '/api/refill/orders/B/payment', '/api/refill/orders/B']);
+  assert.deepEqual(view.submissions, []);
+  assert.match(view.visible(), /暫時無法開啟綠界/);
+  assert.doesNotMatch(view.visible(), /付款完成|系統忙碌中/);
+});
+
+for (const outcome of ['rolled-back', 'committed', 'unrelated'] as const) {
+  test('a server failure during Preview creation checks only the exact trial, no repost: ' + outcome, async t => {
+    const view = await fixture(t, 'paid_waiting_return', {}, priorTrial, outcome);
+    await view.click(/另開一次綠界測試/);
+    await view.click(/前往綠界付款/, true);
+    assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A', '/api/refill/orders',
+      '/api/refill/eligibility', ...(outcome === 'committed' ? ['/api/refill/orders/B'] : [])]);
+    assert.deepEqual(view.submissions, []);
+    if (outcome === 'committed') assert.match(view.visible(), /已找回剛才的預購/);
+    else {
+      assert.match(view.visible(), /請勿重複下單/);
+      assert.match(view.visible(), /回會員中心/);
+      assert.doesNotMatch(view.visible(), /付款完成|前往綠界付款|系統忙碌中/);
+    }
+  });
+}
+
 test('a paid Preview order stays read-only and a separate card test needs two deliberate steps', async t => {
   const view = await fixture(t, 'paid_waiting_return', {}, priorTrial);
   assert.match(view.visible(), /待領取/);

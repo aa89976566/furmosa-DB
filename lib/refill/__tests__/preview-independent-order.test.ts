@@ -95,11 +95,32 @@ function fixture(t: TestContext) {
   for (const name of ['customer', 'merchant', 'store', 'merchantCommercialModule', 'refillFlavour'] as const) {
     for (const [method, handler] of Object.entries(db[name])) stub(prisma[name], method, handler);
   }
-  stub(prisma, '$transaction', async (fn: (tx: typeof db) => Promise<unknown>) => {
+  const budgets: unknown[] = [];
+  stub(prisma, '$transaction', async (fn: (tx: typeof db) => Promise<unknown>, options: unknown) => {
+    budgets.push(options);
     try { return await fn(db); } finally { locked = false; }
   });
-  return { rows, prior, audits };
+  return { rows, prior, audits, budgets, db };
 }
+
+test('checkout allows the locked checks and audit to finish in a bounded transaction', async t => {
+  const { budgets, audits } = fixture(t);
+  const result = await createRefillOrder(independent);
+  assert.deepEqual(budgets, [{ timeout: 15_000, maxWait: 5_000 }]);
+  assert.deepEqual(audits, [result.order.id]);
+});
+
+test('a closed transaction at audit never retries the insert or initiates payment', async t => {
+  const { db, prior, budgets } = fixture(t);
+  const insert = t.mock.method(db.refillOrder, 'create');
+  t.mock.method(db.refillAuditLog, 'create', async () => {
+    throw Object.assign(new Error('Transaction not found'), { code: 'P2028' });
+  });
+  await assert.rejects(createRefillOrder(independent), { code: 'P2028' });
+  assert.equal(insert.mock.callCount(), 1);
+  assert.equal(budgets.length, 1);
+  assert.deepEqual(prior, paid);
+});
 
 test('ordinary entry preserves the original paid pickup without creating another order', async t => {
   const { rows, audits } = fixture(t);
@@ -142,7 +163,10 @@ test('only the independent draft can open the simulated checkout, and only once'
     refillAuditLog: { create: async () => ({}) },
   };
   const client = prisma as unknown as { $transaction: unknown };
-  client.$transaction = async (fn: (value: typeof tx) => unknown) => fn(tx);
+  client.$transaction = async (fn: (value: typeof tx) => unknown, options: unknown) => {
+    assert.deepEqual(options, { timeout: 15_000, maxWait: 5_000 });
+    return fn(tx);
+  };
   try {
     const checkout = (orderId: string) => initiateRefillPayment({ orderId, customerId: request.customerId });
     await assert.rejects(checkout(priorId), blocked);
