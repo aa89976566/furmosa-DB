@@ -25,7 +25,12 @@ import { getCurrentUser } from '@/lib/auth';
 import { inventoryUnit } from '@/lib/inventory/workbench';
 import { OperatorProductStock } from './operator-product-stock';
 import { ProductDetailLayout, ProductDetailSave } from './product-detail-layout';
-import { resolvePurchaseSource } from '@/lib/products/purchase-source';
+import { purchaseSource, resolvePurchaseSource } from '@/lib/products/purchase-source';
+import { SupplyEditor } from '@/components/products/supply-editor';
+import { visibleVendorNotes } from '@/lib/inventory/vendor-sheets';
+import { supplySettings, visibleProductNotes } from '@/lib/inventory/supply-settings';
+import { purchaseUnitReference } from '@/lib/inventory/purchase-unit-reference';
+import { describePurchaseRule } from '@/lib/inventory/purchase-rule';
 
 export const dynamic = 'force-dynamic';
 
@@ -137,7 +142,10 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
     && product.inventoryBalances.length === 0
     && product.inventoryTransactions.length === 0;
 
-  const source = resolvePurchaseSource(product.notes, product.vendor?.notes);
+  const eligible = product.productCategory === 'STANDARD' && ['active', 'draft'].includes(product.status);
+  const settings = supplySettings(product);
+  const editableSupply = eligible && (user?.role === 'admin' || user?.role === 'warehouse');
+  const source = resolvePurchaseSource(product.notes, product.vendor?.status === 'active' ? product.vendor.notes : null);
   const activeTiers = variations.filter(tier => tier.status === 'active');
   const costs = [...new Set(activeTiers.map(tier => tier.cost))];
   const settlement = costs.length === 1 && costs[0] != null ? formatCurrency(costs[0]) : costs.length > 1 ? '依規格' : variations.length ? '—' : formatCurrency(product.cost);
@@ -167,13 +175,29 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
             {product.vendor ? <Link className="hover:underline" href={`/vendors/${product.vendor.id}`}>{product.vendor.name}</Link> : '—'}
           </dd></div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card p-3 sm:px-4 sm:py-5"><dt className="text-sm text-muted-foreground">貨源</dt><dd className="flex min-w-0 flex-wrap items-center gap-2">
-            {source.isLine && <span className="font-semibold">LINE</span>}
-            {source.url ? <Button asChild size="sm" variant="outline"><a href={source.url} target="_blank" rel="noopener noreferrer">{source.isLine ? '開啟 LINE' : '前往購買'}</a></Button>
+            {settings.links.byLine ? <>
+              <span className="font-semibold">{settings.links.lineReady ? 'LINE 叫貨' : 'LINE 對象待補'}</span>
+              {settings.links.contactIsLine && settings.links.contact && <a className="underline" href={settings.links.contact} target="_blank" rel="noopener noreferrer">開啟 LINE</a>}
+              {settings.links.direct && <a className="underline" href={settings.links.direct} target="_blank" rel="noopener noreferrer">商品參考頁</a>}
+            </> : source.url || settings.links.direct ? <Button asChild size="sm" variant="outline"><a href={settings.links.direct ?? source.url!} target="_blank" rel="noopener noreferrer">{!settings.links.direct && source.isLine ? '開啟 LINE' : '前往購買'}</a></Button>
               : <span className="text-sm text-muted-foreground">連結待填</span>}
           </dd></div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card p-3 sm:px-4 sm:py-5"><dt className="text-sm text-muted-foreground">售價</dt><dd className="min-w-0 break-words font-medium">{product.productCategory === 'JAR_EXCHANGE' ? refillPriceLabel() : variations.length ? variationSummary.priceRange : formatCurrency(product.price)}</dd></div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-card p-3 sm:px-4 sm:py-5"><dt className="text-sm text-muted-foreground">{product.vendor?.supplierConsignmentEnabled ? '每件結算' : '成本'}</dt><dd className="min-w-0 break-words font-medium">{settlement}</dd></div>
         </dl>}
+        purchasing={editableSupply && <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold">叫貨與進貨規格</h2>
+            <Link href={'/inventory/supply?product=' + encodeURIComponent(product.id)} className="text-sm font-medium underline">查看備貨與貨源</Link>
+          </div>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+            <span>供應商　{product.vendor?.status === 'active' ? product.vendor.name : '請先於商品資訊選擇供應商'}</span>
+            {product.vendor?.status === 'active' && <a className="font-semibold underline" href={'/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(product.vendor.id)}>廠商表單與合併叫貨</a>}
+            {settings.rule && <span>{describePurchaseRule(settings.rule)}</span>}
+          </div>
+          <SupplyEditor row={settings} reference={product.vendor?.status === 'active'
+            ? purchaseUnitReference({ sku: product.sku, sourceSku: product.sourceSku, name: product.name, unit: product.unit, vendorName: product.vendor.name }) : null} />
+        </>}
         variants={<div className="space-y-5">
         {variantInventory.length > 0 ? <VariantInventoryTable rows={variantInventory} /> : null}
 
@@ -233,7 +257,9 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
               reorderPoint: product.reorderPoint,
               status: product.status,
               vendorId: product.vendorId,
-              notes: product.notes,
+              notes: visibleProductNotes(product.notes),
+              purchaseUrl: purchaseSource(product.notes).url,
+              version: product.updatedAt.toISOString(),
               defaultTemperature: product.defaultTemperature,
               inventorySourceProductId: product.inventorySourceProductId,
               usesInventoryRecipe: recipeTiers.length > 0,
@@ -279,7 +305,7 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
                   email: product.vendor.email,
                   address: product.vendor.address,
                   paymentTerms: product.vendor.paymentTerms,
-                  notes: product.vendor.notes,
+                  notes: visibleVendorNotes(product.vendor.notes),
                   status: product.vendor.status,
                 }}
               />

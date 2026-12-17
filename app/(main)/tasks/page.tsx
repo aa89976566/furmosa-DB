@@ -1,3 +1,5 @@
+import { team, taskRole } from '@/lib/team-work';
+import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { PageHeader } from '@/components/shared/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -43,6 +45,7 @@ export default async function TasksPage() {
       <PageHeader
         title="任務"
         description="依工作階段、優先級與期限追蹤跨部門待辦。"
+        actions={<Link className="text-sm font-bold underline" href="/dashboard?view=operations">回今日工作</Link>}
       />
       <main className="p-4 sm:p-6">
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -73,6 +76,8 @@ export default async function TasksPage() {
                 ) : (
                   <div className="divide-y divide-border/60">
                     {list.map((t) => {
+                      const role = taskRole(t);
+                      const owner = t.assignee?.name ?? (role ? team[role] : null);
                       const overdue = Boolean(
                         t.dueDate && t.dueDate < now && t.status !== 'done',
                       );
@@ -117,12 +122,12 @@ export default async function TasksPage() {
                               )}
                             </div>
 
-                            {t.assignee ? (
+                            {owner ? (
                               <div className="flex min-w-0 items-center gap-1.5">
                                 <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-foreground">
-                                  {t.assignee.name.slice(0, 1)}
+                                  {owner.slice(0, 1)}
                                 </span>
-                                <span className="max-w-28 truncate">{t.assignee.name}</span>
+                                <span className="max-w-28 truncate">{owner}</span>
                               </div>
                             ) : (
                               <span>未指派</span>

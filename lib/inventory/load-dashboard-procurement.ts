@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { bulkUnit } from './bulk';
 import { buildReorderAlertSummary } from './reorder-alerts';
+import { isNonStock, supplyMode } from './supply';
 import { incomingHqGrams, missingShipmentDeductions, outstandingPurchaseLines } from './dashboard-procurement';
 import { INVENTORY_LOW_STOCK_THRESHOLD } from '@/lib/pos/inventory-groups';
 import { loadOutstandingDemand } from './load-outstanding-demand';
@@ -12,7 +13,7 @@ export async function loadDashboardProcurement() {
   const [products, purchases, merchantStocks, merchantStockCount, shipments, production] = await Promise.all([
     prisma.product.findMany({
       where: { status: 'active', productCategory: 'STANDARD', category: { in: ['staple_food', 'treats', 'freeze_dried', 'health'] } },
-      select: { id: true, name: true, sku: true, unit: true, reorderPoint: true, inventorySourceProductId: true,
+      select: { id: true, name: true, sku: true, notes: true, unit: true, reorderPoint: true, inventorySourceProductId: true,
         priceTiers: { select: { bundleComponents: { select: { componentProductId: true }, take: 1 } } }, vendor: { select: { name: true } },
         inventoryBalances: { where: { warehouse: { code: 'WH-MAIN' } }, select: { quantity: true, unit: true, lastCountedAt: true } } },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
@@ -54,7 +55,8 @@ export async function loadDashboardProcurement() {
   ]);
   const incoming = incomingHqGrams(purchases);
   const demand = await loadOutstandingDemand(prisma);
-  const reorderAlerts = buildReorderAlertSummary(products.map(product => {
+  const stocked = products.filter(product => !isNonStock(supplyMode(product.sku, product.notes)));
+  const reorderAlerts = buildReorderAlertSummary(stocked.map(product => {
     const balance = product.inventoryBalances[0];
     const unit = bulkUnit(balance?.unit);
     return { id: product.id, name: product.name, sku: product.sku, reorderPoint: product.reorderPoint,

@@ -1,3 +1,5 @@
+import { prisma } from '@/lib/prisma';
+import { StorePicker } from './store-picker';
 import { MerchantTypeBadges } from '@/components/merchants/merchant-type-badges';
 import { getMerchantShell } from '@/lib/merchants/load-merchant-shell';
 import { Badge } from '@/components/ui/badge';
@@ -19,10 +21,15 @@ export default async function MerchantLayout(
     children
   } = props;
 
-  const shell = await getMerchantShell(params.id);
+  const [shell, stores] = await Promise.all([
+    getMerchantShell(params.id),
+    prisma.merchant.findMany({select:{id:true,name:true},orderBy:{name:'asc'}}),
+  ]);
 
   return (
-    <>
+    <div className="grid min-w-0 xl:grid-cols-[200px_minmax(0,1fr)]">
+      <StorePicker stores={stores} id={shell.id}/>
+      <div className="min-w-0 overflow-x-auto">
       <div className="flex flex-col gap-2 border-b border-border/60 bg-surface-raised px-6 py-5 md:flex-row md:items-center md:justify-between">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -47,14 +54,15 @@ export default async function MerchantLayout(
           ...(shell.types.includes('wholesale')
             ? [{ href: 'wholesale-prices', label: '進貨價' }]
             : []),
-          { href: 'shipments', label: '運送', badge: shell.shipmentsInTransit },
-          { href: 'sales', label: '訂單' },
-          { href: 'settlement', label: '結算', badge: shell.draftSettlements },
+          { href: 'shipments', label: '寄送紀錄', badge: shell.shipmentsInTransit },
+          { href: 'sales', label: '銷售紀錄' },
+          { href: 'settlement', label: '結算對帳', badge: shell.draftSettlements },
           { href: 'ledger', label: '動作流水' },
         ]}
       />
 
       <div className="bg-canvas">{children}</div>
-    </>
+      </div>
+    </div>
   );
 }

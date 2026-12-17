@@ -20,3 +20,19 @@ export function resolvePurchaseSource(productNotes?: string | null, vendorNotes?
   if (product.url || (product.isLine && !vendor.isLine)) return product;
   return vendor;
 }
+
+// A LINE contact and a shopping page may belong to the same product.
+export function editPurchaseSource(notes: string | null, entered: string) {
+  const link = entered.trim();
+  const next = purchaseSource('貨源連結：' + link);
+  if (link && (!next.url || /[\s｜|<>"'\\\u0000-\u001f]/.test(link) || link.length > 2048)) {
+    throw new Error('貨源網址格式錯誤');
+  }
+  const lines = (notes ?? '').split(/\r?\n/);
+  const index = lines.findIndex(line => {
+    const current = purchaseSource(line);
+    return current.url && (!link || current.isLine === next.isLine);
+  });
+  if (index >= 0) lines[index] = lines[index].replace(purchaseSourceLinkLine, '').trim();
+  return [next.url && '貨源連結：' + next.url, lines.join('\n').trim()].filter(Boolean).join('\n');
+}

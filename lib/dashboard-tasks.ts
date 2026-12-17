@@ -1,9 +1,13 @@
+import { referenceRole, roleReference, todayTaskWhere } from './team-work';
 import { prisma } from '@/lib/prisma';
 
 export type TaskAssignee = { id: string; name: string };
 export type TodayTaskRow = {
   id: string;
   taskId: string;
+  reference: string | null;
+  assignable: boolean;
+  overdue: boolean;
   title: string;
   status: string;
   completedAt: string | null;
@@ -28,12 +32,17 @@ export function endOfToday(): Date {
 export async function getTodayTasksForDashboard(): Promise<TodayTaskRow[]> {
   const { start, end } = todayRange();
   const rows = await prisma.task.findMany({
-    where: { OR: [{ dueDate: { gte: start, lte: end } }, { createdAt: { gte: start, lte: end } }] },
-    select: { id: true, taskId: true, title: true, status: true, completedAt: true, assignee: { select: { id: true, name: true } } },
-    orderBy: [{ status: 'asc' }, { createdAt: 'asc' }],
-    take: 50,
+    where: todayTaskWhere(start, end),
+    select: { id: true, taskId: true, type: true, dueDate: true, reference: true, title: true, status: true, completedAt: true, assignee: { select: { id: true, name: true } } },
+    orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
   });
-  return rows.map((row) => ({ ...row, completedAt: row.completedAt ? row.completedAt.toISOString() : null }));
+  return rows.map(({ dueDate, reference, type, ...row }) => ({
+    ...row,
+    reference: roleReference(referenceRole(reference)),
+    assignable: type === 'general' && !row.assignee && (reference === null || !!referenceRole(reference)),
+    overdue: !!dueDate && dueDate < start,
+    completedAt: row.completedAt?.toISOString() ?? null,
+  }));
 }
 
 export async function getTaskAssignees(): Promise<TaskAssignee[]> {

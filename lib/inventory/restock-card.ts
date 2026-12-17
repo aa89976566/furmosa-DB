@@ -1,3 +1,4 @@
+import type { PurchaseRule } from './purchase-rule';
 import { outstandingPurchaseLines, type PendingPurchase } from './dashboard-procurement';
 import { isMadeToOrderHqProduct } from './shipment-advisory';
 import { inventoryUnit, type InventoryRow } from './workbench';
@@ -7,6 +8,7 @@ export type SupplyInfo = {
   isLine: boolean;
   url: string | null;
   purchasable: boolean;
+  rule?: PurchaseRule | null;
 };
 
 export function mainIncoming(orders: PendingPurchase[]) {
@@ -28,13 +30,14 @@ export function mainIncoming(orders: PendingPurchase[]) {
 }
 
 export function restockGap(row: InventoryRow, incoming: number | null) {
+  if (row.supplyMode && row.supplyMode !== 'stock') return null;
   if (!row.canCount || !row.lastCountedAt || row.quantity === null || row.quantity < 0 ||
       row.reorderPoint == null || incoming === null || isMadeToOrderHqProduct(row.hqSku)) return null;
   return Math.max(0, row.reorderPoint - row.quantity - incoming);
 }
 
 export function linePeers(row: InventoryRow, rows: InventoryRow[], supply: Record<string, SupplyInfo>) {
-  if (!row.vendorId || !supply[row.id]?.isLine) return [];
+  if (!row.vendorId || !supply[row.id]?.isLine || supply[row.id]?.rule || (row.supplyMode && row.supplyMode !== 'stock')) return [];
   return rows.filter(other => other.id !== row.id && other.vendorId === row.vendorId &&
-    supply[other.id]?.isLine && (restockGap(other, supply[other.id].incoming) ?? 0) > 0);
+    supply[other.id]?.isLine && !supply[other.id]?.rule && (restockGap(other, supply[other.id].incoming) ?? 0) > 0);
 }

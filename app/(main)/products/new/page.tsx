@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
+import { getCurrentUser } from '@/lib/auth';
 import { PageHeader } from '@/components/shared/page-header';
 import { SectionCard } from '@/components/shared/section-card';
 import { Button } from '@/components/ui/button';
@@ -17,6 +18,7 @@ export default async function NewProductPage(
   const searchParams = await props.searchParams;
   const preselectedVendorId = searchParams?.vendorId ?? null;
 
+  const user = await getCurrentUser();
   const vendors = await prisma.vendor.findMany({
     where: { status: 'active' },
     orderBy: { name: 'asc' },
@@ -43,6 +45,7 @@ export default async function NewProductPage(
           className="max-w-3xl"
         >
           <ProductForm
+            enablePurchasing={user?.role === 'admin' || user?.role === 'warehouse'}
             productType="variable"
             product={{
               name: '',
