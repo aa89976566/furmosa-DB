@@ -56,6 +56,7 @@ export function LiffProfileClient({ liffId, mode = 'profile', bindToken }: Props
   return (
     <LiffShell
       liffId={liffId}
+      reconnectPath={mode === 'profile' ? '/liff/refill?view=profile' : undefined}
       title={mode === 'merchant-bind' ? '綁定店家 LINE 通知' : '會員中心'}
     >
       {({ idToken }) =>
@@ -245,16 +246,21 @@ function ProfileBody({ idToken }: { idToken: string }) {
         {dashboard.recentPreorders.length > 0 ? (
           <div className="divide-y">
             {dashboard.recentPreorders.map((order) => (
-              <div key={order.id} className="py-3 first:pt-0 last:pb-0">
+              <a key={order.id} href={`/liff/refill?orderId=${encodeURIComponent(order.id)}`}
+                className="block rounded-lg py-3 first:pt-0 last:pb-0 focus-visible:ring-2 focus-visible:ring-[#2368b5]">
                 <div className="flex items-start justify-between gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <p className="font-medium">{order.flavourName ?? (order.orderType === 'exchange' ? '換罐預購' : '第一罐')}</p>
                     <p className="mt-1 text-xs text-muted-foreground">{order.storeName} · {formatMemberDate(order.createdAt)}</p>
                     <p className="mt-1 break-all font-mono text-xs text-muted-foreground">預購編號 {order.id}</p>
                   </div>
-                  <div className="text-right"><p className="font-medium">NT${order.totalAmount}</p><p className="mt-1 text-xs text-primary">{order.statusLabel}</p></div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-medium">NT${order.totalAmount}</p>
+                    <p className="mt-1 text-xs text-primary">{order.statusLabel}</p>
+                    <p className="mt-2 text-sm font-semibold text-[#2368b5] underline underline-offset-4">查看預購</p>
+                  </div>
                 </div>
-              </div>
+              </a>
             ))}
           </div>
         ) : <p className="text-sm text-muted-foreground">目前沒有預購紀錄。</p>}

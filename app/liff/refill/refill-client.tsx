@@ -27,7 +27,7 @@ type OrderView = {
   merchantName: string; requestedFlavour: { id: string; name: string; weightGrams: number } | null;
 };
 type Step = 'load' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'confirming' | 'view' | 'closed' | 'error';
-type Lookup = { id: string; attempt: number; notice?: string };
+type Lookup = { id: string; attempt: number; notice?: string; manual?: boolean };
 
 // Only query our authenticated order detail endpoint. A browser return never
 // starts checkout or decides whether money was received.
@@ -49,7 +49,7 @@ function newCheckoutKey() {
 
 export function LiffRefillClient(props: Props) {
   return (
-    <LiffShell liffId={props.liffId} title="換罐／買第一罐" reconnectPath={props.reconnectPath} restoreRefillOrder>
+    <LiffShell liffId={props.liffId} title="換罐預購" variant="sunny" reconnectPath={props.reconnectPath} restoreRefillOrder>
       {({ idToken }) => <RefillFlow key={props.reconnectPath} idToken={idToken} {...props} />}
     </LiffShell>
   );
@@ -59,6 +59,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   const [step, setStep] = useState<Step>('load');
   const [lookup, setLookup] = useState<Lookup | null>(orderId ? { id: orderId, attempt: 0 } : null);
   const [checking, setChecking] = useState(false);
+  const [checkResult, setCheckResult] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [elig, setElig] = useState<Eligibility | null>(null);
   const [selectedOrderType, setSelectedOrderType] = useState<'first' | 'exchange' | null>(null);
@@ -95,6 +96,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     let timer: number | undefined;
     const { id, attempt } = lookup;
     setChecking(true);
+    setCheckResult('');
     (async () => {
       try {
         const res = await fetch(`/api/refill/orders/${encodeURIComponent(id)}`, {
@@ -121,6 +123,12 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         setStep(nextStep);
         const pending = nextStep === 'confirming' ||
           (current.status === 'awaiting_extra_payment' && current.paymentPending);
+        if (lookup.manual) {
+          if (pending) setCheckResult('已查詢，仍在確認付款，請勿重複付款。');
+          else if (current.status === 'paid_waiting_return') setCheckResult('已確認，仍待領取。');
+          else if (current.status === 'old_container_verified') setCheckResult('已確認空罐，請向店員領取新罐。');
+          else if (current.status === 'awaiting_extra_payment') setCheckResult('已查詢，仍待補差額。');
+        }
         if (pending && attempt < refreshDelays.length) {
           timer = window.setTimeout(() => setLookup({ id, attempt: attempt + 1 }), refreshDelays[attempt]);
         }
@@ -312,10 +320,13 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   }
 
   const refresh = lookup && (
-    <Button type="button" className="min-h-12 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white"
-      disabled={checking || busy} onClick={() => setLookup({ id: lookup.id, attempt: lookup.attempt })}>
-      {checking ? '正在查詢…' : '更新付款狀態'}
-    </Button>
+    <div className="text-center">
+      <Button type="button" className="min-h-12 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white"
+        disabled={checking || busy} onClick={() => setLookup({ id: lookup.id, attempt: lookup.attempt, manual: true })}>
+        {checking ? '正在查詢…' : '更新付款狀態'}
+      </Button>
+      {checkResult && <p role="status" className="mt-2 text-sm text-[#173f78]">{checkResult}</p>}
+    </div>
   );
 
   if (missingOrder) return <LiffStatus message="缺少有效的原訂單編號，請從 LINE 的原預購連結開啟或聯絡匠寵。" variant="error" />;
@@ -371,10 +382,10 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       order.totalAmount === 129 && order.merchantName === '好好寵物美容' && order.requestedFlavour?.name === '菜菜雞';
     const topup = order.status === 'awaiting_extra_payment';
     const completed = order.status === 'completed';
+    const first = order.orderType === 'first' || order.deliveryMode === 'first';
     const pickup = order.status === 'old_container_verified' ? '空罐已確認，請向店員領取新罐。'
-      : order.orderType === 'first' || order.deliveryMode === 'first'
-        ? '不用帶空罐，到綁定店家領取即可。' : '續罐記得帶完整空罐，到綁定店家完成換罐。';
-    return <div className="space-y-4">
+      : first ? '首罐不用帶空罐，到店出示這一頁即可。' : '請帶完整空罐，到店出示這一頁。';
+    return <div className="space-y-5 text-[#173f78]">
       {showTest && <div className="space-y-3 rounded-2xl bg-[#eef5ff] p-4 text-[#173f78]">
         <p className="text-sm font-bold">綠界測試站｜{trial.member}</p>
         <p className="text-sm">下方是已付款的舊單。另開測試會產生新的訂單編號，原單保持待領取。</p>
@@ -387,15 +398,21 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
             setStep('confirm');
           }}>另開一次綠界測試</Button>
       </div>}
-      <h2 className="text-xl font-bold text-[#173f78]">{topup ? '待補差額' : completed ? '已領取' : `${REFILL_COPY.payDone}，待領取`}</h2>
-      <dl className="space-y-2 text-sm">
-        <Row label="毛孩" value={order.petName ?? '—'} />
-        <Row label="綁定店家" value={order.merchantName} />
-        <Row label="預購品項" value={order.requestedFlavour?.name ?? '—'} />
-        <Row label="已付款" value={`NT$${order.totalAmount}`} />
-        {topup && <Row label="待補差額" value={`NT$${order.extraDueAmount}`} />}
-        <Row label="訂單編號" value={order.id} />
-      </dl>
+      <section className="rounded-[24px] border-2 border-[#87b7f4] bg-white p-5 shadow-[6px_6px_0_#ffd447]">
+        <h2 className="text-2xl font-black">{topup ? '待補差額' : completed ? '已領取' : '已付款，待領取'}</h2>
+        <div className="my-4 rounded-2xl bg-[#fff4c4] p-4">
+          <p className="text-sm">取貨店家</p>
+          <p className="mt-1 text-lg font-bold">{order.merchantName}</p>
+          {!topup && !completed && <p className="mt-1 text-sm leading-6">{pickup}</p>}
+        </div>
+        <dl className="text-sm">
+          <Row label="預購品項" value={order.requestedFlavour?.name ?? '—'} />
+          {order.petName?.trim() && <Row label="毛孩" value={order.petName} />}
+          <Row label="已付款" value={`NT$${order.totalAmount}`} />
+          {topup && <Row label="待補差額" value={`NT$${order.extraDueAmount}`} />}
+          <Row label="預購編號" value={order.id} />
+        </dl>
+      </section>
       {topup ? <>
         <p className="rounded-2xl bg-[#fff4c4] p-4 text-sm text-[#173f78]">
           {order.paymentPending ? '正在確認補款，請勿重複付款。' : '未帶空罐，補付差額後即可領取新罐。'}
@@ -410,9 +427,17 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         )}
         {refresh}
       </> : <>
-        {!completed && <p className="rounded-2xl bg-[#fff4c4] p-4 text-sm text-[#173f78]">{pickup}</p>}
-        <p className="rounded-2xl bg-[#eef5ff] p-4 text-sm font-bold text-[#173f78]">領到新罐後，回 LINE 聊天室輸入新罐的 8 位序號，驗證成功才會累積 1 點。</p>
-        {!completed && refresh}
+        <p className="px-1 text-sm leading-6">{completed ? '' : '領取後，'}回 LINE 聊天室<strong>輸入新罐的 8 位序號</strong>，驗證成功可得 1 點。</p>
+        <Button asChild className="min-h-14 w-full rounded-2xl border-[#173f78] bg-[#173f78] text-base font-bold text-white hover:bg-[#173f78]/90">
+          <a href="/liff/refill?view=profile">回會員中心</a>
+        </Button>
+        {!completed && !first && lookup && <div className="text-center text-sm">
+          <button type="button" className="min-h-11 font-bold underline underline-offset-4"
+            disabled={checking || busy} onClick={() => setLookup({ id: order.id, attempt: 0, manual: true })}>
+            {checking ? '正在查詢…' : '查看取貨進度'}
+          </button>
+          {checkResult && <p role="status">{checkResult}</p>}
+        </div>}
       </>}
     </div>;
   }

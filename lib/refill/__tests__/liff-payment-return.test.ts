@@ -25,7 +25,6 @@ internal._load = (request, ...rest) => {
   };
   if (request === '@/lib/line/liff-config') return { getLiffIdIfConfigured: () => 'offline-liff' };
   if (request === '@/lib/refill/payment') return { isRefillPaymentAvailable: () => true };
-  if (request === '../profile/profile-client') return {};
   if (request === '@/lib/refill/callback') return {
     parseEcpayFormBody: (body: string) => Object.fromEntries(new URLSearchParams(body)),
     handleEcpayCallback: async (params: { CustomField1: string }) => { callbacks.push(params.CustomField1); },
@@ -82,6 +81,15 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
   t.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     calls.push(url);
     assert.equal(opts.method, 'POST');
+    if (url === '/api/line/liff/me') return Response.json({ dashboard: {
+      registered: true, name: '會員', storeName: '好好寵物美容', pointsBalance: 0,
+      petAgeYears: null, jarsDeposited: 0, rewardProgress: { label: '0/10' },
+      recentCodes: [], availableCoupons: [],
+      recentPreorders: ['B', 'A'].map(id => ({
+        id, flavourName: '菜菜雞', totalAmount: 129, storeName: '好好寵物美容',
+        status: 'paid_waiting_return', statusLabel: '等待到店領取', createdAt: '2026-12-17T00:10:00Z',
+      })),
+    } });
     if (url === '/api/refill/orders') {
       const request = JSON.parse(String(opts.body));
       assert.equal(request.requestedFlavourId, 'y');
@@ -188,6 +196,9 @@ test('automatic checks are bounded and manual refresh still checks only the same
   assert.ok(view.timers.size);
   for (let i = 0; i < 10 && view.timers.size; ++i) await view.next();
   assert.equal(view.timers.size, 0);
+  await view.click(/更新付款狀態/);
+  assert.ok([...document.querySelectorAll('[role=status]')].some(s => s.textContent?.includes('仍在確認付款')));
+  assert.equal(view.timers.size, 0);
   const count = view.calls.length;
   assert.ok(count > 1 && count <= 10);
   Object.assign(view.order, { status: 'completed', paymentPending: false });
@@ -280,7 +291,7 @@ test('customer can discover a store-initiated top-up from the waiting screen wit
   assert.match(view.visible(), /帶完整空罐/);
   assert.equal(view.timers.size, 0);
   Object.assign(view.order, { status: 'awaiting_extra_payment', canPay: true });
-  await view.click(/更新付款狀態/);
+  await view.click(/查看取貨進度/);
   assert.match(view.visible(), /補付 NT\$30/);
   assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
   assert.deepEqual(view.submissions, []);
@@ -291,7 +302,7 @@ test('first jar and already checked containers do not ask for another empty jar'
   assert.match(view.visible(), /空罐已確認/);
   assert.doesNotMatch(view.visible(), /記得帶完整空罐/);
   Object.assign(view.order, { status: 'paid_waiting_return', orderType: 'first', deliveryMode: 'first', totalAmount: 129 });
-  await view.click(/更新付款狀態/);
+  await view.click(/查看取貨進度/);
   assert.match(view.visible(), /不用帶空罐/);
   assert.match(view.visible(), /已付款\s*NT\$129/);
   assert.doesNotMatch(view.visible(), /記得帶完整空罐|補付 NT|綠界付款/);
@@ -338,6 +349,48 @@ test('select a different flavour without charging or cancelling the old pre-orde
 });
 
 const priorTrial = { member: 'furmosa-9903', allowed: true, priorOrderId: 'A' };
+test('paid first jar leads to pickup and the member centre, never another payment check', async t => {
+  const view = await fixture(t, 'paid_waiting_return', { orderId: 'A', returnType: 'result' }, priorTrial);
+  assert.match(view.visible(), /已付款，待領取/);
+  assert.match(view.visible(), /好好寵物美容/);
+  assert.match(view.visible(), /不用帶空罐/);
+  assert.match(view.visible(), /菜菜雞/);
+  assert.match(view.visible(), /已付款\s*NT\$129/);
+  assert.doesNotMatch(view.visible(), /毛孩|更新付款狀態|查看取貨進度|另開一次|前往綠界|取消這筆/);
+  assert.equal(document.querySelector('a')?.textContent, '回會員中心');
+  assert.equal(document.querySelector('a')?.getAttribute('href'), '/liff/refill?view=profile');
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('member centre links identical purchases by order ID and reconnects to the member centre', async t => {
+  const view = await fixture(t, 'paid_waiting_return', { view: 'profile' });
+  assert.equal(reconnectPath, '/liff/refill?view=profile');
+  assert.deepEqual([...document.querySelectorAll('a[href*="orderId="]')].map(a => a.getAttribute('href')),
+    ['/liff/refill?orderId=B', '/liff/refill?orderId=A']);
+  assert.deepEqual(view.calls, ['/api/line/liff/me']);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('a same-state pickup check gives visible feedback and never opens checkout', async t => {
+  const view = await fixture(t, 'paid_waiting_return');
+  assert.doesNotMatch(view.visible(), /更新付款狀態/);
+  await view.click(/查看取貨進度/);
+  assert.match(document.querySelector('[role=status]')?.textContent ?? '', /已確認，仍待領取/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('a collected jar has no payment action and points require the serial', async t => {
+  const view = await fixture(t, 'completed');
+  assert.match(view.visible(), /已領取/);
+  assert.match(view.visible(), /8 位序號/);
+  assert.match(view.visible(), /回會員中心/);
+  assert.doesNotMatch(view.visible(), /更新付款狀態|查看取貨進度|待領取|綠界付款/);
+  assert.equal(view.timers.size, 0);
+});
+
 test('a checkout server error reloads just the new order, without submitting the form or creating another order', async t => {
   const view = await fixture(t, 'paid_waiting_return', {}, priorTrial);
   view.checkout.unavailable = true;
