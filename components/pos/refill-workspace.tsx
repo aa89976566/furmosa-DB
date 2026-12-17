@@ -25,7 +25,12 @@ function TransactionDetail({ item }: { item: MerchantRefillTransaction }) {
       <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-medium text-[#2e7d4f]">LINE 已入點</p><h2 className="mt-1 text-xl font-semibold">{item.customerName}</h2>{item.petName ? <p className="mt-1 text-sm text-zinc-500">毛孩：{item.petName}</p> : null}</div><CircleCheck className="h-7 w-7 text-[#2e7d4f]" /></div>
       <dl className="mt-5 divide-y divide-neutral-100 text-sm">
         <div className="flex justify-between gap-4 py-3"><dt className="text-zinc-500">完成時間</dt><dd>{item.occurredAtLabel}</dd></div>
-        {item.refillOrderId ? <div className="flex justify-between gap-4 py-3"><dt className="shrink-0 text-zinc-500">預購編號</dt><dd className="break-all text-right font-mono">{item.refillOrderId}</dd></div> : null}
+        {item.refillOrderId ? (
+          <div className="py-3">
+            <dt className="text-zinc-500">預購編號</dt>
+            <dd className="mt-1 select-all break-all font-mono text-sm">{item.refillOrderId}</dd>
+          </div>
+        ) : null}
         {transactionProduct(item) ? <div className="flex justify-between gap-4 py-3"><dt className="text-zinc-500">商品</dt><dd className="text-right">{item.productName}</dd></div> : null}
         <div className="flex justify-between gap-4 py-3"><dt className="text-zinc-500">序號</dt><dd>{item.codeMasked}</dd></div>
         <div className="flex justify-between gap-4 py-3"><dt className="text-zinc-500">本次點數</dt><dd className="font-semibold text-[#174733]">+{item.points} 點</dd></div>
