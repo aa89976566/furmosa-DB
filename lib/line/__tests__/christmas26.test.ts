@@ -35,7 +35,22 @@ test('LINE Christmas only matches the dedicated entry in a private chat', () => 
   assert.match(main.altText,/你回到家/);
   const parts=main.contents.body.contents;
   assert.equal(parts[0].url,asset('/line/events/xmas26-door.jpg'));
-  assert.deepEqual(parts.slice(1).map((b:{action:{data:string}})=>b.action.data),['A','B','C','D'].map(k=>prefix+k));
+  const [,hint,...buttons]=parts;
+  assert.equal(hint.position,'absolute');
+  assert.equal(hint.action,undefined);
+  assert.equal(hint.contents[0].action,undefined);
+  assert.equal(hint.contents[0].text,'憑直覺點一下，別幫牠美化 👇');
+  assert.ok(main.altText.endsWith(hint.contents[0].text));
+  assert.equal(hint.contents[0].adjustMode,'shrink-to-fit');
+  assert.deepEqual(buttons.map((b:{action:{data:string}})=>b.action.data),['A','B','C','D'].map(k=>prefix+k));
+  assert.deepEqual(buttons.map((b:{offsetStart:string})=>b.offsetStart),['5.45%','28%','50.5%','72.85%']);
+  assert.match(hint.offsetBottom,/^\d+(?:\.\d+)?%$/);
+  for (const b of buttons) {
+    assert.deepEqual([b.offsetTop,b.width,b.height],['80.05%','21.2%','17%']);
+    assert.ok(100-parseFloat(hint.offsetBottom)<parseFloat(b.offsetTop));
+  }
+  const fallback=flex(christmasForChat('user','postback',prefix+'retry',()=>'',now),0);
+  assert.equal(fallback.contents.header.contents.at(-1).text,hint.contents[0].text);
   for (const path of ['xmas26-door.jpg','xmas26-knot.jpg']) {
     const bytes=readFileSync(new URL('../../../public/line/events/'+path,import.meta.url));
     assert(bytes.length>10000 && bytes.length<1000000 && bytes.readUInt16BE(0)===0xffd8);
