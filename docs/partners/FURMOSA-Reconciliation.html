@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>推薦對帳｜匠寵 Partners</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f5ef;color:#24211b;font:16px/1.6 system-ui,sans-serif}
+main{width:min(92%,920px);margin:32px auto}
+header,nav,summary,section{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,section{justify-content:space-between}
+mark{background:#ffda35;padding:5px 10px;font-weight:900;letter-spacing:1px}
+h1{font-size:clamp(28px,5vw,40px);margin:32px 0 0;letter-spacing:-.04em}
+p,small{color:#605b51;margin:4px 0 16px}
+section,article{background:white;border:1px solid #dedbd1;border-radius:16px;overflow:hidden}
+section{padding:20px;margin:22px 0;box-shadow:inset 6px 0 #ffda35}
+strong{font-size:32px;display:block;font-variant-numeric:tabular-nums}
+nav{gap:6px}
+button{color:inherit;cursor:pointer;border:1px solid #d5d1c7;background:white;padding:8px 16px;border-radius:24px;min-height:44px;font:inherit}
+button[aria-pressed=true]{color:white;background:#24211b}
+:focus-visible{outline:3px solid #2969bc;outline-offset:-3px}
+#count{font-size:14px;margin:12px 0}
+details+details{border-top:1px solid #ebe8de}
+summary{padding:18px;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:'＋';font-size:20px}
+[open] summary:after{content:'−'}
+summary b{margin-right:auto}
+em{background:#fcecdf;color:#893b11;border-radius:6px;padding:3px 8px;font:600 14px system-ui}
+[data-state=skip] em{background:#edeeef;color:#42474d}
+[data-state=ok] em{background:#e2f4e9;color:#185838}
+aside{padding:0 18px 18px;overflow-wrap:anywhere}
+code{font-size:13px;color:#625c53}
+footer{margin-top:20px;font-size:14px;color:#605b51}
+@media(max-width:540px){main{margin:18px auto}summary{gap:8px;padding:14px}summary b{order:4;flex-basis:100%}em{margin-right:auto}button{padding:7px 10px;font-size:14px}section{padding:16px}}
+</style>
+<main>
+<header><div><mark>FURMOSA</mark>　Partners</div><small>員工唯讀 · 合成資料</small></header>
+<h1>推薦對帳</h1>
+<p id="cutoff">2026-12-25 10:00:00 · 台北時間</p>
+<section><div>本批試算合計<strong id="total"></strong></div><div id="stats"></div></section>
+<nav aria-label="篩選訂單"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="hold">待查核</button><button data-filter="ok">已試算</button><button data-filter="skip">略過</button></nav>
+<p id="count" role="status"></p>
+<article aria-label="測試訂單"><details data-state="hold" data-reason="CHECKOUT_EVENT_CONFLICT"><summary>測試單 A<em>待查核</em><b>同來源事件內容衝突</b></summary><aside>此筆需查核。已知商品的試算僅供核對，不能視為可發款。<br>比對來源、店別、事件 ID 與內容；衝突訂單暫緩。<br><code>CHECKOUT_EVENT_CONFLICT</code></aside></details>
+<details data-state="hold" data-reason="CHECKOUT_EVENT_CONFLICT"><summary>測試單 B<em>待查核</em><b>同來源事件內容衝突</b></summary><aside>此筆需查核。已知商品的試算僅供核對，不能視為可發款。<br>比對來源、店別、事件 ID 與內容；衝突訂單暫緩。<br><code>CHECKOUT_EVENT_CONFLICT</code></aside></details>
+<details data-state="hold" data-reason="INVALID_SHARE_LINK UNVERIFIED_BUYER"><summary>測試單 C<em>待查核</em><b>連結驗簽失敗、買家證據不符</b></summary><aside>此筆需查核。已知商品的試算僅供核對，不能視為可發款。<br>核對伺服器的簽章驗證結果。 核對點擊與結帳的買家證據。<br><code>INVALID_SHARE_LINK · UNVERIFIED_BUYER</code></aside></details>
+<details data-state="hold" data-reason="MISSING_HISTORY"><summary>測試單 D<em>待查核</em><b>缺少通路點擊紀錄</b></summary><aside>此筆需查核。已知商品的試算僅供核對，不能視為可發款。<br>核對 Shopify 與 LINE 通路的完整點擊紀錄。<br><code>MISSING_HISTORY</code></aside></details>
+<details data-state="skip" data-reason="ORGANIC"><summary>測試單 E<em>略過</em><b>自然單</b></summary><aside><code>ORGANIC</code></aside></details>
+<details data-state="ok" data-reason="TRIAL" data-twd="26"><summary>測試單 F<em>已試算</em><b>試算　NT$26</b></summary><aside><code>TRIAL</code><h3>商品試算</h3><ul><li>a · TRIAL · NT$12</li><li>b · TRIAL · NT$14</li></ul><h3>保留試算歷史（台北）</h3><ul><li>2026-12-24 10:00:00 · NT$28 · 來源 2026-12-10 10:00:00</li><li>2026-12-25 10:00:00 · NT$26（差額 -2） · 來源 2026-12-25 10:00:00</li></ul></aside></details></article>
+<footer>離線演練 · 展開訂單可看查核方式。篩選只影響清單，本批合計維持不變。未發款或發放購物金。</footer>
+</main>
+<script>
+const rows = [...document.querySelectorAll('details')]
+const buttons = [...document.querySelectorAll('button')]
+const amount = rows.reduce((sum,row) => sum + Number(row.dataset.twd || 0),0)
+document.querySelector('#total').textContent = 'NT$' + amount
+document.querySelector('#stats').textContent = buttons.slice(1).map(b =>
+  b.textContent + ' ' + rows.filter(row => row.dataset.state === b.dataset.filter).length + ' 筆').join('　')
+function filter(button){
+  buttons.forEach(b => b.setAttribute('aria-pressed',String(b === button)))
+  const state = button.dataset.filter
+  rows.forEach(row => row.hidden = state !== 'all' && row.dataset.state !== state)
+  document.querySelector('#count').textContent = '顯示 ' + rows.filter(row => !row.hidden).length + ' / ' + rows.length + ' 筆'
+}
+buttons.forEach(b => b.addEventListener('click',() => filter(b)))
+filter(buttons[0])
+</script>
+</html>
