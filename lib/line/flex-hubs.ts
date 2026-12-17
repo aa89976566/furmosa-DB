@@ -20,10 +20,9 @@ import {
   getMemberCenterLiffUrlIfConfigured,
 } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
-import {
-  rewardProgress,
-  type JarDepositSnapshot,
-} from '@/lib/line/jar-deposit-copy';
+import { REFILL_STORE_COUPON_DISCOUNT } from '@/lib/coupons/store-discount';
+import type { JarDepositSnapshot } from '@/lib/line/jar-deposit-copy';
+import { memberRewardProgress } from '@/lib/line/member-dashboard';
 import type { LineReplyMessage } from '@/lib/line/reply';
 
 /**
@@ -861,7 +860,7 @@ export function buildMemberHubMessages(
   snapshot: JarDepositSnapshot,
   opts?: { refillLiffUrl?: string | null },
 ): LineReplyMessage[] {
-  const { progressLine } = rewardProgress(snapshot.pointsBalance, snapshot);
+  const { label: progressLine } = memberRewardProgress(snapshot.pointsBalance);
   const refillUrl = opts?.refillLiffUrl?.trim();
   const identity = snapshot.petName
     ? `${snapshot.customerName}・${snapshot.petName}`
@@ -909,6 +908,26 @@ export function buildMemberHubMessages(
   ];
 }
 
+function couponProgressText(progress: ReturnType<typeof memberRewardProgress>) {
+  const offer = `NT$${REFILL_STORE_COUPON_DISCOUNT} 店家折價券`;
+  return progress.canRedeem
+    ? `已滿 ${progress.target} 點，可兌換 ${offer}。`
+    : `再集 ${progress.remaining} 點即可兌換 ${offer}。`;
+}
+
+export function buildJarAlreadyCreditedFlex(balance: number): LineReplyMessage {
+  const progress = memberRewardProgress(balance);
+  const title = '這罐已經集過點囉！';
+  const label = '查看我的點數';
+  return buildButtonMenuFlex({
+    altText: title,
+    theme: WORLD_THEME.jar,
+    title,
+    subtitle: `這組序號已成功累積 1 點。\n目前共有 ${progress.current} 點，${couponProgressText(progress)}`,
+    items: [{ label, style: 'primary', action: { type: 'message', text: label } }],
+  });
+}
+
 /**
  * 點數與折價券使用獨立卡片，不再重複整張會員中心。
  * 兌換仍沿用既有二次確認流程，避免誤觸直接扣點。
@@ -916,16 +935,15 @@ export function buildMemberHubMessages(
 export function buildPointsCouponsMessages(
   snapshot: JarDepositSnapshot,
 ): LineReplyMessage[] {
-  const { progressLine, milestone } = rewardProgress(snapshot.pointsBalance, snapshot);
+  const progress = memberRewardProgress(snapshot.pointsBalance);
   const store = snapshot.storeName?.trim() || '尚未綁定合作店家';
-  const couponCount = snapshot.availableCouponCount ?? 0;
-  const canRedeem = snapshot.canRedeemGrooming === true || snapshot.pointsBalance >= milestone;
   const items: MenuButtonItem[] = [];
 
-  if (canRedeem) {
+  if (progress.canRedeem) {
+    const label = `兌換 NT$${REFILL_STORE_COUPON_DISCOUNT} 折價券`;
     items.push({
-      label: '兌換 NT$200 折價券',
-      action: { type: 'postback', data: 'jd=cp_groom', displayText: '兌換 NT$200 折價券' },
+      label,
+      action: { type: 'postback', data: 'jd=cp_groom', displayText: label },
       style: 'primary',
     });
   }
@@ -950,12 +968,10 @@ export function buildPointsCouponsMessages(
       subtitle: [
         `目前點數：${snapshot.pointsBalance}`,
         `累積換罐：${snapshot.jarsDeposited} 罐`,
-        `可用折價券：${couponCount} 張`,
+        ...(snapshot.availableCouponCount == null ? [] : [`可用折價券：${snapshot.availableCouponCount} 張`]),
         `綁定店家：${store}`,
-        `${milestone} 點可兌換 NT$200 店家折價券`,
-        progressLine,
+        couponProgressText(progress),
       ].join('\n'),
-      dogFrame: true,
       items,
     }),
   ];

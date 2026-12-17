@@ -15,6 +15,7 @@ const INTENT_BY_EXACT_LABEL: Readonly<Record<string, CanonicalLineIntent>> = {
   输入序号: 'redeem_serial',
   輸入序號: 'redeem_serial',
   點數折價券: 'points_coupons',
+  查看我的點數: 'points_coupons',
   申請合作: 'partner_apply',
   預約美容: 'shop',
   漂亮一下: 'shop',

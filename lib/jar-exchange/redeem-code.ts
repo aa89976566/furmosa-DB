@@ -86,7 +86,15 @@ export async function redeemJarCode(
           }
         }
         if (!row) throw new JarExchangeError('序號不存在', 404);
-        if (row.status === 'used') throw new JarExchangeError('序號已使用', 409);
+        if (row.status === 'used') {
+          // A used serial alone does not prove this member received a point at this store.
+          const creditedHere = !scope && !!attributedMerchantId &&
+            row.redeemedByCustomerId === customerId &&
+            row.returnedMerchantId === attributedMerchantId &&
+            (row.issuedMerchantId === null || row.issuedMerchantId === attributedMerchantId) &&
+            row.pointValue === 1 && await hasJarCredit(tx, customerId, row.id);
+          throw new JarExchangeError('序號已使用', 409, creditedHere);
+        }
         if (row.status === 'expired') throw new JarExchangeError('序號已過期', 409);
         if (!canCustomerRedeemJar(row, customerId)) {
           throw new JarExchangeError('這個序號目前不能登錄', 409);

@@ -1,3 +1,5 @@
+import { REFILL_REWARD_POINTS, REFILL_STORE_COUPON_DISCOUNT } from '@/lib/coupons/store-discount';
+
 const REFILL_ORDER_STATUS_LABELS: Record<string, string> = {
   draft: '尚未付款',
   payment_pending: '等待付款',
@@ -15,18 +17,18 @@ export function formatRefillOrderStatus(status: string): string {
 }
 
 export function memberRewardProgress(pointsBalance: number) {
-  const target = 10;
+  const target = REFILL_REWARD_POINTS;
   const current = Math.max(0, pointsBalance);
-  const towardNext = current % target;
   const canRedeem = current >= target;
-  const remaining = canRedeem ? 0 : target - towardNext;
+  const remaining = Math.max(0, target - current);
+  const coupon = `NT$${REFILL_STORE_COUPON_DISCOUNT} 店家折價券`;
   return {
     current,
     target,
     remaining,
     canRedeem,
     label: canRedeem
-      ? '可兌換 NT$200 店家折價券'
-      : `再 ${remaining} 點可兌換 NT$200 店家折價券`,
+      ? `可兌換 ${coupon}`
+      : `再 ${remaining} 點可兌換 ${coupon}`,
   };
 }

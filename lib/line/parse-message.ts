@@ -99,7 +99,7 @@ export function parseLineUserText(raw: string): ParsedLineText {
   }
   if (text === '會員中心' && canonicalIntent === 'member_center') return { kind: 'status' };
   if (text === '輸入序號' && canonicalIntent === 'redeem_serial') return { kind: 'jar_enter' };
-  if (text === '點數折價券' && canonicalIntent === 'points_coupons') return { kind: 'savings' };
+  if (canonicalIntent === 'points_coupons') return { kind: 'savings' };
   if (text === '申請合作' && canonicalIntent === 'partner_apply') return { kind: 'partner_apply' };
 
   const bind = text.match(BIND_RE);

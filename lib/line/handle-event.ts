@@ -1,3 +1,4 @@
+import { getPointsBalance } from '@/lib/jar-exchange/points';
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { redeemRewardForCustomer } from '@/lib/jar-exchange/redeem-reward';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
@@ -12,6 +13,7 @@ import {
 } from '@/lib/line/jar-deposit-copy';
 import { buildRedeemPickerMessages } from '@/lib/line/flex-menu';
 import {
+  buildJarAlreadyCreditedFlex,
   buildJarExplainTopicMessages,
   buildJarStartMessages,
   buildJarSuccessFlex,
@@ -176,6 +178,10 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   const parsed = parseLineUserText(msgEvent.message.text);
+  if (parsed.kind === 'savings' && msgEvent.source.type !== 'user') {
+    await replyLineText(replyToken, '請在匠寵的一對一聊天室查看點數。');
+    return;
+  }
 
   if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
     const messages = await getLineShopCartMessages(lineUserId, parsed.kind === 'shop_home');
@@ -273,7 +279,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
         console.error('[line] clear session on jar shortcut failed', err);
       });
     }
-  } else {
+  } else if (parsed.kind !== 'savings') {
     // 開戶進行中優先於開箱：暱稱／手機不可被 CONFIRM_STORE 吃掉
     try {
       if (await handleRegisterFlowMessage(replyToken, lineUserId, msgEvent.message.text)) {
@@ -551,8 +557,13 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
         customerId: customer.id,
         codeSuffix: parsed.code.slice(-4),
         status: result.status,
-        outcome: 'rejected',
+        outcome: result.alreadyCredited ? 'already_credited' : 'rejected',
       });
+      if (result.alreadyCredited && msgEvent.source.type === 'user') {
+        const balance = await getPointsBalance(prisma, customer.id);
+        await replyLineMessage(replyToken, [buildJarAlreadyCreditedFlex(balance)]);
+        return;
+      }
       await replyLineText(replyToken, result.error);
       return;
     }

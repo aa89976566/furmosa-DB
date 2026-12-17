@@ -4,14 +4,22 @@ import test from 'node:test';
 
 test('two distinct LINE messages for the same delivered jar credit the member only once', async t => {
   t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'));
-  const member = { id: 'member', customerId: 'offline', name: '測試會員', storeId: 'shop' };
+  const member = { id: 'member', customerId: 'offline', name: '測試會員', storeId: 'shop', storeName: '測試店' };
   const jar = {
     id: 'jar', code: '01234567', status: 'issued', pointValue: 1,
-    redeemedByCustomerId: member.id, issuedMerchantId: member.storeId,
+    redeemedByCustomerId: member.id, issuedMerchantId: member.storeId, returnedMerchantId: null as string | null,
   };
   type Entry = { sourceType: string; sourceRefId: string; customerId: string; pointsChange: number; balanceAfter: number };
   const ledger: Entry[] = [];
-  const replies: { token: string; text: string }[] = [];
+  type Card = {
+    type: 'flex';
+    altText: string;
+    contents: {
+      body: { contents: { text: string }[] };
+      footer: { contents: { style: string; color: string; action: { type: string; label: string; text: string } }[] };
+    };
+  };
+  const replies: { token: string; text?: string; card?: Card }[] = [];
   const db = {
     lineChatSession: { findUnique: async () => null },
     campaignApplication: { findFirst: async () => null },
@@ -32,7 +40,9 @@ test('two distinct LINE messages for the same delivered jar credit the member on
       findMany: async () => jar.status === 'used' ? [jar] : [],
     },
     memberPointsLedger: {
-      findFirst: async () => ledger.at(-1) ?? null,
+      findFirst: async ({ where }: { where: Partial<Entry> }) => [...ledger].reverse().find(entry =>
+        Object.entries(where).every(([key, value]) => entry[key as keyof Entry] === value)
+      ) ?? null,
       create: async ({ data }: { data: Entry }) => {
         ledger.push(data);
         return { id: 'entry', ...data };
@@ -49,23 +59,26 @@ test('two distinct LINE messages for the same delivered jar credit the member on
     if (request === '@/lib/prisma') return { prisma: db };
     if (request === '@/lib/line/reply') return {
       replyLineText: async (token: string, text: string) => replies.push({ token, text }),
-      replyLineMessage: async (token: string, messages: { text: string }[]) =>
-        replies.push({ token, text: messages[0].text }),
+      replyLineMessage: async (token: string, messages: (Card | { type: 'text'; text: string })[]) => {
+        const [message] = messages;
+        if (message.type === 'flex') assert.equal(messages.length, 1);
+        replies.push(message.type === 'flex' ? { token, card: message } : { token, text: message.text });
+      },
     };
     return original(request, ...args);
   });
   const { handleLineWebhookEvent } = require('../handle-event') as typeof import('../handle-event');
   mock.mock.restore();
-  const send = (id: string) => handleLineWebhookEvent({
+  const send = (id: string, text = jar.code, source = 'user') => handleLineWebhookEvent({
     type: 'message', webhookEventId: 'event-' + id, replyToken: 'reply-' + id,
-    source: { type: 'user', userId: 'offline-line-user' },
-    message: { id, type: 'text', text: jar.code },
+    source: { type: source, userId: 'offline-line-user' },
+    message: { id, type: 'text', text },
   });
 
   await send('1');
   assert.equal(jar.status, 'used');
   assert.equal(replies[0].token, 'reply-1');
-  assert.match(replies[0].text, /序號登錄成功[\s\S]*\+1/);
+  assert.match(replies[0].text ?? '', /序號登錄成功[\s\S]*\+1/);
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0].sourceType, 'jar_code_redeem');
   assert.equal(ledger[0].sourceRefId, jar.id);
@@ -75,7 +88,61 @@ test('two distinct LINE messages for the same delivered jar credit the member on
 
   await send('2');
   assert.equal(replies.length, 2);
-  assert.deepEqual(replies[1], { token: 'reply-2', text: '序號已使用' });
+  assert.equal(replies[1].token, 'reply-2');
+  const duplicate = replies[1].card;
+  assert.ok(duplicate);
+  assert.match(duplicate.altText, /這罐已經集過點囉！/);
+  assert.deepEqual(duplicate.contents.body.contents.map(item => item.text), [
+    '這罐已經集過點囉！',
+    '這組序號已成功累積 1 點。\n目前共有 1 點，再集 9 點即可兌換 NT$200 店家折價券。',
+  ]);
+  const buttons = duplicate.contents.footer.contents;
+  assert.equal(buttons.length, 1);
+  const [button] = buttons;
+  assert.equal(button.style, 'primary');
+  assert.equal(button.color, '#2368B5');
+  assert.deepEqual(button.action, { type: 'message', label: '查看我的點數', text: '查看我的點數' });
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0].balanceAfter, 1);
+
+  // The actual action text must reach the points card, using the latest balance, not the jar credit.
+  ledger.push({ ...ledger[0], sourceType: 'adjustment', sourceRefId: 'later', pointsChange: 12, balanceAfter: 13 });
+  await send('3', button.action.text);
+  const points = replies[2].card;
+  assert.ok(points);
+  assert.equal(points.altText, '點數折價券');
+  assert.match(JSON.stringify(points), /目前點數：13/);
+  assert.match(JSON.stringify(points), /兌換 NT\$200 折價券/);
+  assert.doesNotMatch(JSON.stringify(points), /(?:差|再集|再) 7 點/);
+  for (const balance of [13, 10, 9, 0]) {
+    ledger[1].pointsChange = balance - ledger[0].balanceAfter;
+    ledger[1].balanceAfter = balance;
+    await send('balance-' + balance);
+    const raw = JSON.stringify(replies.at(-1)?.card);
+    assert.ok(raw?.includes(`目前共有 ${balance} 點`));
+    if (balance >= 10) {
+      assert.match(raw, /可兌換 NT\$200 店家折價券/);
+      assert.doesNotMatch(raw, /(?:差|再集|再) \d+ 點/);
+    } else {
+      assert.ok(raw.includes(`再集 ${10 - balance} 點`));
+    }
+  }
+
+  // A used flag alone must not disclose a personal balance or imply a successful credit.
+  const expectGeneric = async (id: string, source = 'user') => {
+    await send(id, jar.code, source);
+    assert.deepEqual(replies.at(-1), { token: 'reply-' + id, text: '序號已使用' });
+  };
+  await expectGeneric('group', 'group');
+  await send('group-balance', button.action.text, 'group');
+  assert.match(replies.at(-1)?.text ?? '', /一對一/);
+  jar.redeemedByCustomerId = 'other-member';
+  await expectGeneric('wrong-member');
+  jar.redeemedByCustomerId = member.id;
+  jar.returnedMerchantId = 'other-store';
+  await expectGeneric('wrong-store');
+  jar.returnedMerchantId = member.storeId;
+  ledger[0].sourceRefId = 'other-jar';
+  await expectGeneric('no-credit');
+  assert.equal(ledger.length, 2);
 });
