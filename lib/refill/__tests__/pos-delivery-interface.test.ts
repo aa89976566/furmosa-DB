@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 
 const load = createRequire(import.meta.url);
 const { JSDOM } = load('jsdom');
@@ -8,6 +8,7 @@ const React = load('react');
 const { act } = React;
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://pos.example.test/pos/refill' });
 Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+after(() => dom.window.close());
 const { createRoot } = load('react-dom/client');
 const { AppRouterContext } = load('next/dist/shared/lib/app-router-context.shared-runtime');
 
@@ -23,7 +24,7 @@ const { RefillWorkspace } = load('@/components/pos/refill-workspace');
 modules._load = original;
 
 function order(id: string, productLabel: string) {
-  return { id, productLabel, customerName: '同名會員', paid: true, status: 'paid_waiting_return',
+  return { id, productLabel, date: '預購', time: '待通知', customerName: '同名會員', paid: true, status: 'paid_waiting_return',
     orderType: 'first', deliveryMode: 'first', totalAmount: 129 };
 }
 const stock = (name: string, id: string, quantity = 1) =>
@@ -32,7 +33,7 @@ const stock = (name: string, id: string, quantity = 1) =>
 test('切單要重新核對預購口味和序號，交付成功後即使清單尚未更新也不會重送或選到下一筆', async (t) => {
   const page = document.getElementById('root')!;
   const root = createRoot(page);
-  t.after(async () => { await act(async () => root.unmount()); dom.window.close(); });
+  t.after(async () => { await act(async () => root.unmount()); });
   const calls: string[] = [];
   let respond!: (response: Response) => void;
   t.mock.method(globalThis, 'fetch', (url: string, options: RequestInit) => {
@@ -73,7 +74,23 @@ test('切單要重新核對預購口味和序號，交付成功後即使清單�
   assert.equal(serial().value, '');
   await pick(duck.id);
   assert.equal(select().value, '');
+  assert.match(page.textContent!, /請先與會員確認.*口味/);
+  assert.match(page.textContent!, /請選擇實際交付品項/);
+  assert.ok(serial().disabled);
+  await act(async () => {
+    select().value = 'beef';
+    select().dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.match(page.textContent!, /請輸入新罐的 8 位序號/);
   await enterSerial();
+  assert.ok(!button('確認交付')!.disabled);
+  const number = page.querySelector<HTMLInputElement>('input[type=number]')!;
+  assert.equal(number.max, '1');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(number, '2');
+    number.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  assert.match(page.textContent!, /最多可交付 1 罐/);
   assert.ok(button('確認交付')!.disabled);
   await pick(chicken.id);
   await enterSerial();
@@ -93,4 +110,39 @@ test('切單要重新核對預購口味和序號，交付成功後即使清單�
     assert.doesNotMatch(page.textContent!, /LINE 已連線|00000001/);
   }
   assert.equal(calls.length, 1);
+});
+
+test('單筆待領訂單的缺貨提示、補款限制與已入點交易明細', async (t) => {
+  const page = document.getElementById('root')!;
+  const root = createRoot(page);
+  t.after(async () => { await act(async () => root.unmount()); });
+  t.mock.method(globalThis, 'fetch', () => { throw Error('不應送出交付或補款'); });
+  const first = order('only-order', '菜菜雞');
+  const exchange = { ...first, orderType: 'exchange', deliveryMode: 'exchange', totalAmount: 99 };
+  const transaction = { id: 'log', customerName: '同名會員', codeMasked: '****1234', points: 1 };
+  const render = (row: typeof first, quantity = 0, productName = '換罐序號') => act(async () => {
+    const dashboard = { storeReady: true, summary: {}, plan: {}, pendingOrders: [row],
+      transactions: [{ ...transaction, productName, refillOrderId: productName === '菜菜雞' ? 'full-order-number' : undefined }],
+      inventory: [stock('菜菜雞', 'chicken', quantity)] };
+    root.render(React.createElement(AppRouterContext.Provider, { value: { refresh() {} } },
+      React.createElement(RefillWorkspace, { account: {}, dashboard })));
+  });
+  await render(first);
+  assert.match(page.textContent!, /已付款，待交付/);
+  assert.doesNotMatch(page.textContent!, /待通知|請先選擇訂單|店家不需要代為輸入|換罐序號/);
+  assert.doesNotMatch(page.querySelector('dl')!.textContent!, /商品|預購編號/);
+  for (const row of [first, exchange, { ...exchange, status: 'awaiting_extra_payment' }]) {
+    await render(row);
+    assert.match(page.textContent!, /暫無可交付庫存，請先補貨/);
+    assert.equal(page.querySelector('select, input:not(:disabled)'), null);
+    assert.doesNotMatch(page.textContent!, /確認交付並扣除庫存|客人沒有帶空罐/);
+  }
+  assert.match(page.textContent!, /尚待補付 NT\$30/);
+  await render({ ...exchange, status: 'awaiting_extra_payment' }, 1);
+  assert.match(page.textContent!, /回官方 LINE 補付 NT\$30/);
+  assert.equal(page.querySelector('select, input'), null);
+  await render(exchange, 1, '菜菜雞');
+  assert.match(page.textContent!, /客人沒有帶空罐/);
+  assert.match(page.querySelector('dl')!.textContent!, /商品菜菜雞/);
+  assert.match(page.querySelector('dl')!.textContent!, /預購編號full-order-number/);
 });

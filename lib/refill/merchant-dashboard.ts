@@ -6,6 +6,7 @@ import { listMerchantRefillOrders } from '@/lib/refill/merchant';
 
 export type MerchantRefillTransaction = {
   id: string;
+  refillOrderId?: string;
   occurredAt: string;
   occurredAtLabel: string;
   customerName: string;
@@ -242,6 +243,8 @@ export async function loadMerchantRefillDashboard(
         code: true,
         productSku: true,
         pointValue: true,
+        issuedMerchantId: true,
+        redeemedByCustomerId: true,
         redeemedAt: true,
         redeemedByCustomer: { select: { name: true, petName: true } },
       },
@@ -259,12 +262,27 @@ export async function loadMerchantRefillDashboard(
   ]);
 
   const skus = [...new Set(codes.map((row) => row.productSku).filter(Boolean))] as string[];
-  const products = skus.length
-    ? await prisma.product.findMany({
+  // Only link jars actually handed out by this shop. A returned jar alone
+  // does not give the receiving store access to the original preorder.
+  const issuedCodes = codes.filter(row => row.issuedMerchantId === merchantId && row.redeemedByCustomerId)
+    .map(row => row.code);
+  const [products, deliveries] = await Promise.all([
+    skus.length ? prisma.product.findMany({
         where: { sku: { in: skus } },
         select: { sku: true, name: true },
-      })
-    : [];
+      }) : [],
+    issuedCodes.length ? prisma.refillOrder.findMany({
+      where: { merchantId, status: 'completed', newContainerSerial: { in: issuedCodes } },
+      select: {
+        id: true, customerId: true, newContainerSerial: true, deliveredFlavour: { select: { name: true } },
+      },
+    }) : [],
+  ]);
+  const bySerial = new Map<string, (typeof deliveries)[number] | null>();
+  for (const delivery of deliveries) {
+    const serial = delivery.newContainerSerial;
+    if (serial) bySerial.set(serial, bySerial.has(serial) ? null : delivery);
+  }
   const productNames = new Map(products.map((product) => [product.sku, product.name]));
   return {
     storeReady: true,
@@ -290,17 +308,21 @@ export async function loadMerchantRefillDashboard(
       isAvailable: stock.isAvailable,
     })),
     pendingOrders: orders.filter((order) => order.paid),
-    transactions: codes.map((row) => ({
-      id: row.id,
-      occurredAt: row.redeemedAt!.toISOString(),
-      occurredAtLabel: taipeiDateTimeLabel(row.redeemedAt!),
-      customerName: row.redeemedByCustomer?.name ?? 'LINE 會員',
-      petName: row.redeemedByCustomer?.petName ?? null,
-      codeMasked: maskJarCode(row.code),
-      productName: row.productSku
-        ? productNames.get(row.productSku) ?? row.productSku
-        : '換罐序號',
-      points: row.pointValue,
-    })),
+    transactions: codes.map((row) => {
+      const delivery = bySerial.get(row.code);
+      const pickup = delivery && delivery.customerId === row.redeemedByCustomerId ? delivery : null;
+      return {
+        id: row.id,
+        refillOrderId: pickup?.id,
+        occurredAt: row.redeemedAt!.toISOString(),
+        occurredAtLabel: taipeiDateTimeLabel(row.redeemedAt!),
+        customerName: row.redeemedByCustomer?.name ?? 'LINE 會員',
+        petName: row.redeemedByCustomer?.petName ?? null,
+        codeMasked: maskJarCode(row.code),
+        productName: pickup?.deliveredFlavour?.name ??
+          (row.productSku ? productNames.get(row.productSku) ?? row.productSku : '換罐序號'),
+        points: row.pointValue,
+      };
+    }),
   };
 }

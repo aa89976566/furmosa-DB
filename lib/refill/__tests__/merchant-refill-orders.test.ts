@@ -58,6 +58,37 @@ load.cache[prismaPath] = fake;
 const { listMerchantRefillOrders } = load('@/lib/refill/merchant') as typeof import('@/lib/refill/merchant');
 const { loadMerchantRefillDashboard } = load('@/lib/refill/merchant-dashboard') as typeof import('@/lib/refill/merchant-dashboard');
 
+test('POS 集點紀錄只依本店同會員的已交付新罐，顯示實際口味和預購編號', async t => {
+  const { prisma } = fake.exports;
+  const codes = ['01234567', '01234568', '01234569', '01234570'];
+  t.mock.method(prisma.jarCode, 'findMany', async () => codes.map((code, index) => ({
+    id: 'jar-' + index, code, redeemedAt: new Date(), pointValue: 1, redeemedByCustomerId: 'member',
+    issuedMerchantId: index === 3 ? 'other-shop' : 'm1', redeemedByCustomer: { name: '本店會員' },
+  })));
+  const requests: string[][] = [];
+  type DeliveryQuery = { where: { merchantId: string; status: string; newContainerSerial?: { in: string[] } } };
+  t.mock.method(prisma.refillOrder, 'findMany', async ({ where }: DeliveryQuery) => {
+    if (!where.newContainerSerial) return [];
+    assert.equal(where.merchantId, 'm1');
+    assert.equal(where.status, 'completed');
+    requests.push(where.newContainerSerial.in);
+    const delivery = { id: 'delivered', customerId: 'member', newContainerSerial: codes[0],
+      deliveredFlavour: { name: '菜菜雞' }, requestedFlavour: { name: '棒棒牛' } };
+    return [delivery, { ...delivery, id: 'not-mine', customerId: 'other', newContainerSerial: codes[1] },
+      { ...delivery, id: 'ambiguous-1', newContainerSerial: codes[2] },
+      { ...delivery, id: 'ambiguous-2', newContainerSerial: codes[2] }];
+  });
+  const { transactions } = await loadMerchantRefillDashboard('m1');
+  assert.deepEqual(requests, [codes.slice(0, 3)]);
+  assert.equal(transactions[0].productName, '菜菜雞');
+  assert.equal(transactions[0].refillOrderId, 'delivered');
+  for (const other of transactions.slice(1)) {
+    assert.equal(other.refillOrderId, undefined);
+    assert.notEqual(other.productName, '菜菜雞');
+  }
+  for (const code of codes) assert.ok(!JSON.stringify(transactions).includes(code));
+});
+
 test('本店逾 50 筆已完成紀錄也不會擠掉剛付款或先前未領的訂單', async () => {
   rows.length = 0;
   rows.push(
