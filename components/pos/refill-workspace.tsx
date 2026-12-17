@@ -1,7 +1,7 @@
 "use client";
 
 import { formatFlavourLabel, formatRefillSize } from "@/lib/jar-exchange/refill-plan-content";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Box, ChevronRight, CircleCheck, History, Loader2, PackageOpen, ShoppingBag } from "lucide-react";
 import { InventoryBottomNav, InventorySideNav } from "@/components/pos/inventory-nav";
@@ -40,11 +40,16 @@ function deliveryPriceLabel(order: PendingOrder) {
 
 function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }) {
   const router = useRouter();
-  const orders = dashboard.pendingOrders;
-  const [selectedId, setSelectedId] = useState(orders[0]?.id ?? null);
+  // A refresh can briefly return the old list. Never offer a completed order again.
+  const [deliveredIds, setDeliveredIds] = useState<string[]>([]);
+  const orders = dashboard.pendingOrders.filter((order) => !deliveredIds.includes(order.id));
+  const [selectedId, setSelectedId] = useState<string | null>(orders.length === 1 ? orders[0].id : null);
   const selected = orders.find((order) => order.id === selectedId) ?? null;
-  const firstAvailable = dashboard.inventory.find((item) => item.isAvailable && item.quantity > 0);
-  const [flavourId, setFlavourId] = useState(firstAvailable?.flavourId ?? "");
+  const available = dashboard.inventory.filter((item) => item.isAvailable && item.quantity > 0);
+  const matches = available.filter((item) => item.name === selected?.productLabel);
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  const flavourId = chosenId ?? (matches.length === 1 ? matches[0].flavourId : "");
+  const inFlight = useRef(false);
   const [quantity, setQuantity] = useState(1);
   const [emptyJarConfirmed, setEmptyJarConfirmed] = useState(false);
   const [newSerial, setNewSerial] = useState("");
@@ -52,6 +57,7 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    setChosenId(null);
     setEmptyJarConfirmed(false);
     setQuantity(1);
     setNewSerial("");
@@ -59,7 +65,8 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
   }, [selectedId, selected?.status]);
 
   async function completeDelivery() {
-    if (!selected || !flavourId) return;
+    if (!selected || !canSubmit || inFlight.current) return;
+    inFlight.current = true;
     setSubmitting(true);
     setMessage(null);
     try {
@@ -70,17 +77,20 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
       });
       const result = await response.json() as { ok?: boolean; error?: string };
       if (!response.ok || !result.ok) throw new Error(result.error || "交付失敗，請重新整理後再試。");
-      setMessage("交付完成，庫存與對帳已同步更新。");
+      setDeliveredIds((ids) => [...ids, selected.id]);
+      setSelectedId(null);
       router.refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "交付失敗，請稍後再試。");
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   }
 
   async function handleMissingJar(choice: "keep" | "topup") {
-    if (!selected) return;
+    if (!selected || inFlight.current) return;
+    inFlight.current = true;
     setSubmitting(true);
     setMessage(null);
     try {
@@ -96,38 +106,51 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "處理失敗，請稍後再試。");
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   }
 
+  const lastDelivered = deliveredIds.at(-1);
+  const receipt = lastDelivered && !selected ? (
+    <div role="status" className="rounded-xl bg-[#f2f7f4] px-4 py-3 text-sm text-[#174733]">
+      <p className="break-all font-semibold">交付完成 · 預購編號 {lastDelivered}</p>
+      <p className="mt-1">請提醒會員在 LINE 輸入新罐的 8 位序號，驗證成功才會累積 1 點。</p>
+    </div>
+  ) : null;
+
   if (!orders.length) {
-    return <section className="rounded-[24px] border border-[#dce8e1] bg-white px-5 py-6"><div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#eaf3ed] text-[#2e7d4f]"><ShoppingBag className="h-5 w-5" /></span><div><h2 className="font-semibold">到店交付確認</h2><p className="text-sm text-zinc-500">目前沒有需要店員確認交付的訂單。</p></div></div></section>;
+    return <section className="rounded-[24px] border border-[#dce8e1] bg-white px-5 py-6"><div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#eaf3ed] text-[#2e7d4f]"><ShoppingBag className="h-5 w-5" /></span><div><h2 className="font-semibold">到店交付確認</h2><p className="text-sm text-zinc-500">目前沒有需要店員確認交付的訂單。</p></div></div>{receipt}</section>;
   }
 
   const selectedView = selected ? refillStaffView(selected) : null;
   const awaitingTopup = selected?.status === "awaiting_extra_payment";
   const needsEmptyJar = !awaitingTopup && !selectedView?.skipOldJar;
-  const canSubmit = Boolean(selectedView?.canFulfill && flavourId && /^\d{8}$/.test(newSerial) && quantity > 0 && (!needsEmptyJar || emptyJarConfirmed));
+  const canSubmit = Boolean(selectedView?.canFulfill && available.some((item) => item.flavourId === flavourId) && /^\d{8}$/.test(newSerial) && quantity > 0 && (!needsEmptyJar || emptyJarConfirmed));
 
   return (
     <section className="overflow-hidden rounded-[24px] border border-[#cfe0d6] bg-white">
-      <div className="border-b border-neutral-100 px-5 py-4"><div className="flex items-center justify-between gap-4"><div><h2 className="text-lg font-semibold text-[#174733]">到店交付確認 <span className="ml-1 rounded-full bg-[#eaf3ed] px-2.5 py-1 text-sm">{orders.length}</span></h2><p className="mt-1 text-sm text-zinc-500">只處理已付款的待領訂單；店員核對會員、空罐與實際交付商品。</p></div></div></div>
+      <div className="border-b border-neutral-100 px-5 py-4"><div className="flex items-center justify-between gap-4"><div><h2 className="text-lg font-semibold text-[#174733]">到店交付確認 <span className="ml-1 rounded-full bg-[#eaf3ed] px-2.5 py-1 text-sm">{orders.length}</span></h2><p className="mt-1 text-sm text-zinc-500">請先選擇訂單，核對預購編號、會員與口味。</p></div></div></div>
+      {receipt}
       <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(340px,.8fr)]">
         <ul className="divide-y divide-neutral-100 border-b border-neutral-100 lg:border-b-0 lg:border-r">
           {orders.map((order) => (
-            <li key={order.id}><button type="button" onClick={() => setSelectedId(order.id)} className={`grid w-full grid-cols-[minmax(0,1fr)_auto] gap-4 px-5 py-4 text-left transition ${selectedId === order.id ? "bg-[#f2f7f4]" : "hover:bg-neutral-50"}`}><span className="min-w-0"><span className="flex flex-wrap items-center gap-2"><strong className="truncate">{order.customerName}</strong><span className="rounded-full bg-white px-2 py-0.5 text-xs text-[#2e7d4f]">{deliveryPriceLabel(order)}</span></span><span className="mt-1 block text-sm text-zinc-500">{order.date} {order.time}{order.petName ? ` · ${order.petName}` : ""}</span><span className="mt-1 block text-xs text-zinc-500">{order.productLabel}</span><span className="mt-1 block break-all font-mono text-xs text-neutral-500">預購編號 {order.id}</span></span><span className="self-center text-sm font-medium text-[#174733]">{order.status === "awaiting_extra_payment" ? "等待補差額" : "待交付"}</span></button></li>
+            <li key={order.id}><button type="button" disabled={submitting} onClick={() => setSelectedId(order.id)} className={`grid w-full grid-cols-[minmax(0,1fr)_auto] gap-4 px-5 py-4 text-left transition ${selectedId === order.id ? "bg-[#f2f7f4]" : "hover:bg-neutral-50"}`}><span className="min-w-0"><span className="flex flex-wrap items-center gap-2"><strong className="truncate">{order.customerName}</strong><span className="rounded-full bg-white px-2 py-0.5 text-xs text-[#2e7d4f]">{deliveryPriceLabel(order)}</span></span><span className="mt-1 block text-sm text-zinc-500">{order.date} {order.time}{order.petName ? ` · ${order.petName}` : ""}</span><span className="mt-1 block text-xs text-zinc-500">{order.productLabel}</span><span className="mt-1 block break-all font-mono text-xs text-neutral-500">預購編號 {order.id}</span></span><span className="self-center text-sm font-medium text-[#174733]">{order.status === "awaiting_extra_payment" ? "等待補差額" : "待交付"}</span></button></li>
           ))}
         </ul>
-        {selected ? <div className="space-y-4 p-5"><ol aria-label="到店交付確認步驟" className="grid grid-cols-2 gap-2 text-xs text-zinc-600 sm:grid-cols-4"><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">1 核對會員</strong>姓名與毛孩</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">2 核對方式</strong>首罐或續罐</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">3 核對商品</strong>品項與新罐序號</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">4 完成交付</strong>扣庫存留紀錄</li></ol><div><p className="text-xs font-medium text-[#2e7d4f]">本次領取人</p><h3 className="mt-1 text-lg font-semibold">{selected.customerName}{selected.petName ? ` · ${selected.petName}` : ""}</h3><p className="mt-1 text-sm text-zinc-500">{deliveryPriceLabel(selected)}{awaitingTopup ? "，尚待補款" : needsEmptyJar ? "，需確認收到實體空罐" : "，不需繳回空罐"}</p></div>
+        {selected ? <div className="space-y-4 p-5"><ol aria-label="到店交付確認步驟" className="grid grid-cols-2 gap-2 text-xs text-zinc-600 sm:grid-cols-4"><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">1 核對會員</strong>姓名與毛孩</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">2 核對方式</strong>首罐或續罐</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">3 核對商品</strong>品項與新罐序號</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">4 完成交付</strong>扣庫存留紀錄</li></ol><div><p className="text-xs font-medium text-[#2e7d4f]">本次領取人</p><h3 className="mt-1 text-lg font-semibold">{selected.customerName}{selected.petName ? ` · ${selected.petName}` : ""}</h3>
+            <p className="mt-1 break-all font-mono text-xs text-zinc-600">預購編號 {selected.id}</p>
+            <p className="mt-1 text-sm font-medium">預購品項 {selected.productLabel}</p>
+            <p className="mt-1 text-sm text-zinc-500">{deliveryPriceLabel(selected)}{awaitingTopup ? "，尚待補款" : needsEmptyJar ? "，需確認收到實體空罐" : "，不需繳回空罐"}</p></div>
           {awaitingTopup ? <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">請客人回官方 LINE 補付 NT$30，付款完成後才能交付。</p> : null}
-          <label className="block text-sm font-medium">實際交付品項<select value={flavourId} onChange={(event) => setFlavourId(event.target.value)} className="mt-2 w-full rounded-xl border border-neutral-200 bg-white px-3 py-3 font-normal"><option value="">請選擇品項</option>{dashboard.inventory.filter((item) => item.isAvailable && item.quantity > 0).map((item) => <option key={item.flavourId} value={item.flavourId}>{formatFlavourLabel(item.name, item.weightGrams)}（庫存 {item.quantity}）</option>)}</select></label>
-          <label className="block text-sm font-medium">數量<input type="number" min={1} max={20} value={quantity} onChange={(event) => setQuantity(Math.max(1, Number(event.target.value) || 1))} className="mt-2 w-full rounded-xl border border-neutral-200 px-3 py-3 font-normal" /></label>
-          <label className="block text-sm font-medium">新罐 8 位序號<input inputMode="numeric" maxLength={8} value={newSerial} onChange={(event) => setNewSerial(event.target.value.replace(/\D/g, "").slice(0, 8))} placeholder="例如 12345678" className="mt-2 w-full rounded-xl border border-neutral-200 px-3 py-3 font-mono font-normal tracking-[0.18em]" /><span className="mt-1 block text-xs font-normal leading-5 text-zinc-500">序號會先綁定此會員與本店；客人之後在官方 LINE 輸入同一序號才會得到 1 點。</span></label>
-          {needsEmptyJar ? <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#cfe0d6] bg-[#f2f7f4] px-4 py-3"><input type="checkbox" checked={emptyJarConfirmed} onChange={(event) => setEmptyJarConfirmed(event.target.checked)} className="mt-1 h-4 w-4 accent-[#2e7d4f]" /><span><strong className="block text-sm">已收到客人的實體空罐</strong><span className="mt-1 block text-xs leading-5 text-zinc-500">只核對實物，不輸入或掃描舊罐序號。</span></span></label> : null}
+          <label className="block text-sm font-medium">實際交付品項<select disabled={submitting} value={flavourId} onChange={(event) => setChosenId(event.target.value)} className="mt-2 w-full rounded-xl border border-neutral-200 bg-white px-3 py-3 font-normal"><option value="">請選擇品項</option>{available.map((item) => <option key={item.flavourId} value={item.flavourId}>{formatFlavourLabel(item.name, item.weightGrams)}（庫存 {item.quantity}）</option>)}</select></label>
+          <label className="block text-sm font-medium">數量<input disabled={submitting} type="number" min={1} max={20} value={quantity} onChange={(event) => setQuantity(Math.max(1, Number(event.target.value) || 1))} className="mt-2 w-full rounded-xl border border-neutral-200 px-3 py-3 font-normal" /></label>
+          <label className="block text-sm font-medium">新罐 8 位序號<input disabled={submitting} inputMode="numeric" maxLength={8} value={newSerial} onChange={(event) => setNewSerial(event.target.value.replace(/\D/g, "").slice(0, 8))} placeholder="例如 12345678" className="mt-2 w-full rounded-xl border border-neutral-200 px-3 py-3 font-mono font-normal tracking-[0.18em]" /><span className="mt-1 block text-xs font-normal leading-5 text-zinc-500">登記後，這組序號會綁定此會員與本店。</span></label>
+          {needsEmptyJar ? <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#cfe0d6] bg-[#f2f7f4] px-4 py-3"><input disabled={submitting} type="checkbox" checked={emptyJarConfirmed} onChange={(event) => setEmptyJarConfirmed(event.target.checked)} className="mt-1 h-4 w-4 accent-[#2e7d4f]" /><span><strong className="block text-sm">已收到客人的實體空罐</strong><span className="mt-1 block text-xs leading-5 text-zinc-500">只核對實物，不輸入或掃描舊罐序號。</span></span></label> : null}
           {needsEmptyJar && !emptyJarConfirmed ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-4"><p className="text-sm font-medium text-amber-950">客人沒有帶空罐？</p><p className="mt-1 text-xs leading-5 text-amber-800">可保留訂單稍後領取，或補 NT$30 改為首罐價 NT$129。</p><div className="mt-3 flex gap-2"><button type="button" disabled={submitting} onClick={() => handleMissingJar("keep")} className="flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-medium text-amber-950 disabled:opacity-50">保留下次領取</button><button type="button" disabled={submitting} onClick={() => handleMissingJar("topup")} className="flex-1 rounded-lg bg-amber-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">補付 NT$30</button></div></div> : null}
           {message ? <p aria-live="polite" className="rounded-xl bg-neutral-50 px-4 py-3 text-sm text-zinc-700">{message}</p> : null}
           <button type="button" disabled={!canSubmit || submitting} onClick={completeDelivery} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#17613f] px-4 py-3 font-semibold text-white transition hover:bg-[#124e33] disabled:cursor-not-allowed disabled:bg-zinc-300">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CircleCheck className="h-4 w-4" />}{submitting ? "正在完成交付與扣除庫存…" : "確認交付並扣除庫存"}</button>
-          <p className="text-xs leading-5 text-zinc-500">完成後會自動扣除本店庫存並留下交付與庫存異動紀錄；只有店家代收的款項才會進入店家對帳。客人拿到新罐後，自行在官方 LINE 輸入新序號取得點數。</p>
+          <p className="text-xs leading-5 text-zinc-500">確認後會扣除本店庫存並留下交付紀錄。只有店家代收的款項才會進入店家對帳。</p>
         </div> : null}
       </div>
     </section>
@@ -159,7 +182,7 @@ function RefillWorkspaceInner({ account, dashboard, memberList }: RefillWorkspac
         <main className="min-w-0 flex-1 pb-24 md:pb-10">
           <header className="flex items-center justify-between border-b border-neutral-200 bg-white px-5 py-5 md:px-8"><div><p className="text-sm text-zinc-500">店家服務</p><h1 className="mt-1 text-2xl font-semibold text-[#173f2b]">換罐計畫</h1></div><PosPageTools account={account} /></header>
           <div className="mx-auto max-w-[1280px] space-y-5 px-4 py-5 md:px-8 md:py-7">
-            <section className="rounded-[24px] border border-[#cfe0d6] bg-[#f2f7f4] p-5 md:flex md:items-center md:justify-between md:gap-6"><div><p className="text-lg font-semibold text-[#174733]">會員自己在 LINE 完成序號登錄</p><p className="mt-2 text-sm leading-6 text-zinc-600">客人加入匠寵官方 LINE 後輸入 8 位數字；HQ 自動入點，本頁只顯示 {dashboard.storeName || "本店"} 的內容與交易紀錄。</p></div><span className="mt-4 inline-flex shrink-0 rounded-full bg-[#2e7d4f] px-4 py-2 text-sm font-medium text-white md:mt-0">LINE 已連線</span></section>
+            <section className="rounded-[24px] border border-[#cfe0d6] bg-[#f2f7f4] p-5 md:flex md:items-center md:justify-between md:gap-6"><div><p className="text-lg font-semibold text-[#174733]">店員確認交付，會員自己在 LINE 完成序號登錄</p><p className="mt-2 text-sm leading-6 text-zinc-600">{dashboard.storeName || "本店"} 交付時先登記新罐的 8 位序號。會員領取後在 LINE 輸入同一組序號，驗證成功才會累積 1 點。</p></div></section>
             {!dashboard.storeReady ? <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-900">本店尚未完成換罐計畫店家綁定，為避免顯示其他店家資料，交易紀錄已暫時隱藏。請聯絡匠寵客服完成設定。</section> : null}
             <DeliveryWorkspace dashboard={dashboard} />
             {memberList}
@@ -176,7 +199,7 @@ function RefillWorkspaceInner({ account, dashboard, memberList }: RefillWorkspac
                   <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 border-t border-neutral-100 pt-4 text-sm text-zinc-600"><span>每罐 +{dashboard.plan.pointsPerJar} 點</span><span>{dashboard.plan.pointsForDiscount} 點折 NT${dashboard.plan.discountAmount}</span><span>換罐價 NT${dashboard.plan.exchangePrice}</span></div>
                 </section>
                 <section className="overflow-hidden rounded-[24px] border border-neutral-200 bg-white">
-                  <div className="flex items-center gap-3 border-b border-neutral-100 px-5 py-4"><History className="h-5 w-5 text-[#2e7d4f]" /><div><h2 className="font-semibold">本店 LINE 交易紀錄</h2><p className="text-xs text-zinc-500">最新 100 筆，只顯示本店會員交易</p></div></div>
+                  <div className="flex items-center gap-3 border-b border-neutral-100 px-5 py-4"><History className="h-5 w-5 text-[#2e7d4f]" /><div><h2 className="font-semibold">本店 LINE 交易紀錄</h2><p className="text-xs text-zinc-500">會員在 LINE 輸入序號並成功集點後才會顯示，最多列出最新 100 筆。</p></div></div>
                   {dashboard.transactions.length ? <ul className="divide-y divide-neutral-100">{dashboard.transactions.map((item) => <li key={item.id}><button type="button" onClick={() => setSelectedId(item.id)} className={`grid w-full grid-cols-[74px_minmax(0,1fr)_auto] items-center gap-3 px-5 py-4 text-left transition ${selectedId === item.id ? "bg-[#f2f7f4]" : "hover:bg-neutral-50"}`}><span className="text-sm text-zinc-500">{item.occurredAtLabel}</span><span className="min-w-0"><strong className="block truncate font-medium">{item.customerName}</strong><span className="block truncate text-xs text-zinc-500">{item.productName} · {item.codeMasked}</span></span><span className="flex items-center gap-2 font-semibold text-[#2e7d4f]">+{item.points} 點<ChevronRight className="h-4 w-4" /></span></button></li>)}</ul> : <div className="px-5 py-12 text-center"><Box className="mx-auto h-8 w-8 text-zinc-300" /><p className="mt-3 text-sm text-zinc-500">本店目前還沒有 LINE 換罐交易。</p></div>}
                 </section>
               </div>

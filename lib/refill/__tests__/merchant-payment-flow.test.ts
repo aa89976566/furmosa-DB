@@ -19,6 +19,7 @@ const { handleEcpayCallback } = load('@/lib/refill/callback') as typeof import('
 const { getRefillOrderForCustomer } = load('@/lib/refill/service') as typeof import('@/lib/refill/service');
 const { loadCustomerDetail } = load('@/lib/customers/load-customer-detail') as typeof import('@/lib/customers/load-customer-detail');
 const { redeemJarCode } = load('@/lib/jar-exchange/redeem-code') as typeof import('@/lib/jar-exchange/redeem-code');
+const { pickupEntryEnabled, pickupPointStatus } = load('@/lib/refill/pickup-points') as typeof import('@/lib/refill/pickup-points');
 const { recordJarExchangeSaleOnRedeem } = load('@/lib/jar-exchange/revenue') as typeof import('@/lib/jar-exchange/revenue');
 
 const env = process.env;
@@ -186,6 +187,29 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
   return { order, payments, audit, beforeWrite, events, jobs, points, stock, product, stockTxns, productTxns, jar, sales };
 }
 
+test('領取頁只在指定的測試 LINE 開放，僅顯示本人、同店、已付款交付罐的帳本紀錄', async () => {
+  const { order, jar, points } = fixture('first');
+  const detail = { merchantId: order.merchantId, status: 'completed', newContainerSerial: jar.code, paidAt: new Date().toISOString() };
+  const read = () => pickupPointStatus(detail, order.customerId);
+  assert.equal(pickupEntryEnabled(), false);
+  Object.assign(process.env, { VERCEL_ENV:'preview', VERCEL_GIT_COMMIT_REF:'codex/rf1216', LINE_LIFF_ID_REFILL:'2011004252-lFGArUGj' });
+  assert.equal(await read(), undefined);
+  process.env.APP_ENV = 'preview';
+  assert.equal(await read(), 'review');
+  Object.assign(jar, { status: 'issued', issuedMerchantId: order.merchantId, redeemedByCustomerId: order.customerId });
+  assert.equal(await read(), 'available');
+  assert.equal(await pickupPointStatus(detail, 'other'), 'review');
+  assert.equal(await pickupPointStatus({ ...detail, merchantId: 'other' }, order.customerId), 'review');
+  assert.equal(await pickupPointStatus({ ...detail, paidAt: null }, order.customerId), 'review');
+  assert.equal(await pickupPointStatus({ ...detail, status: 'paid_waiting_return' }, order.customerId), undefined);
+  jar.status = 'used';
+  assert.equal(await read(), 'review');
+  points.push({id:'p', customerId:order.customerId, sourceType:'jar_code_redeem', sourceRefId:jar.id, pointsChange:1});
+  assert.equal(await read(), 'credited');
+  process.env.VERCEL_GIT_COMMIT_REF = 'other';
+  assert.equal(await read(), undefined);
+});
+
 test('POS 只標記原續罐單待補款，不代替會員建立交易，重送也不會重複稽核', async () => {
   const { order, payments, audit } = fixture();
   const result = await markMissingContainer(input);
@@ -324,7 +348,21 @@ for (const [type, topup, amount] of [['first', false, 129], ['exchange', false, 
     assert.deepEqual([...jobs], ['line:refill-paid:refill-1', 'line:refill-completed:refill-1']);
     assert.equal(jar.status, 'issued');
     assert.equal(jar.redeemedByCustomerId, order.customerId);
-    assert.equal((await redeemJarCode(order.customerId, jar.code)).ok, true);
+    const scope = { refillOrderId: order.id };
+    const wrongOrder = await redeemJarCode(order.customerId, jar.code, { refillOrderId: 'another' });
+    assert.equal(wrongOrder.ok, false);
+    for (const change of [{merchantId:'other'}, {customerId:'other'}, {newContainerSerial:'33333333'},
+      {status:'paid_waiting_return'}, {paidAt:null}]) {
+      const saved = { ...order };
+      Object.assign(order, change);
+      assert.equal((await redeemJarCode(saved.customerId, jar.code, scope)).ok, false);
+      Object.assign(order, saved);
+    }
+    assert.deepEqual([points.length, jar.status], [0, 'issued']);
+    const viaReceipt = type === 'first';
+    assert.equal((await redeemJarCode(order.customerId, jar.code, viaReceipt ? scope : undefined)).ok, true);
+    const repeat = await redeemJarCode(order.customerId, jar.code, scope);
+    assert.ok(!repeat.ok && repeat.status === 409 && repeat.alreadyCredited);
     assert.equal((await redeemJarCode(order.customerId, jar.code)).ok, false);
     assert.deepEqual(points.map(p => [p.sourceRefId, p.pointsChange, p.balanceAfter]), [['jar-1', 1, 1]]);
     // The deferred revenue writer may be retried independently of LINE.

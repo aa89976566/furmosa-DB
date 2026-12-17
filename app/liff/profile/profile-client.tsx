@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LiffShell } from '@/components/liff/liff-shell';
 import { LiffStatus } from '@/components/liff/liff-status';
-import { ecoNoteForJarCount } from '@/lib/line/jar-deposit-copy';
 
 type Dashboard =
   | { registered: false }
@@ -179,7 +178,6 @@ function ProfileBody({ idToken }: { idToken: string }) {
     );
   }
 
-  const eco = ecoNoteForJarCount(dashboard.jarsDeposited);
   const petBits = [
     dashboard.petSpeciesLabel,
     dashboard.petName ? `「${dashboard.petName}」` : null,
@@ -201,7 +199,7 @@ function ProfileBody({ idToken }: { idToken: string }) {
         )}
         <div className="mt-3 flex items-center justify-between border-t pt-3 text-sm">
           <span className="text-muted-foreground">綁定合作店家</span>
-          <strong>{dashboard.storeName ?? '請由原店或 HQ 補登'}</strong>
+          <strong>{dashboard.storeName ?? '尚未選擇'}</strong>
         </div>
         {!dashboard.storeName ? (
           <div className="mt-3 space-y-2 border-t pt-3">
@@ -230,13 +228,9 @@ function ProfileBody({ idToken }: { idToken: string }) {
       </section>
 
       <section className="grid grid-cols-2 gap-3">
-        <StatCard label="累積已換罐" value={dashboard.jarsDeposited} suffix="罐" />
+        <StatCard label="已登錄罐數" value={dashboard.jarsDeposited} suffix="罐" />
         <StatCard label="已兌換獎勵" value={dashboard.rewardsRedeemed} suffix="次" />
       </section>
-
-      {eco && (
-        <p className="rounded-xl border border-dashed bg-muted/20 p-3 text-sm text-muted-foreground">{eco}</p>
-      )}
 
       <section className="space-y-3 rounded-xl border bg-card p-4">
         <div className="flex items-center justify-between gap-3">
@@ -257,7 +251,9 @@ function ProfileBody({ idToken }: { idToken: string }) {
                   <div className="shrink-0 text-right">
                     <p className="font-medium">NT${order.totalAmount}</p>
                     <p className="mt-1 text-xs text-primary">{order.statusLabel}</p>
-                    <p className="mt-2 text-sm font-semibold text-[#2368b5] underline underline-offset-4">查看預購</p>
+                    <p className="mt-2 text-sm font-semibold text-[#2368b5] underline underline-offset-4">
+                      {order.status === 'completed' ? '查看領取紀錄' : '查看預購'}
+                    </p>
                   </div>
                 </div>
               </a>
@@ -280,12 +276,8 @@ function ProfileBody({ idToken }: { idToken: string }) {
         <h2 className="font-semibold">最近輸入的序號</h2>
         {dashboard.recentCodes.length > 0 ? (
           <div className="space-y-2">{dashboard.recentCodes.map((item) => <div key={item.code} className="flex justify-between gap-3 text-sm"><code>{item.code}</code><span className="text-muted-foreground">{item.redeemedAt ? formatMemberDate(item.redeemedAt) : '已入帳'}</span></div>)}</div>
-        ) : <p className="text-sm text-muted-foreground">領到新罐後，把罐底 8 位序號傳到 LINE，就會出現在這裡。</p>}
+        ) : <p className="text-sm text-muted-foreground">領取後，輸入新罐罐底的 8 位序號，驗證成功可得 1 點。</p>}
       </section>
-
-      <p className="text-center text-xs text-muted-foreground">
-        領到新罐後，在聊天室傳送新罐罐底的 8 位序號，即可累積 1 點。
-      </p>
 
       <button
         type="button"

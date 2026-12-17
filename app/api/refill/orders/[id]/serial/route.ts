@@ -1,0 +1,25 @@
+import { NextResponse } from 'next/server';
+import { requireRefillCustomer } from '@/lib/refill/auth-customer';
+import { pickupEntryEnabled } from '@/lib/refill/pickup-points';
+import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
+import { toRefillHttp } from '@/lib/refill/errors';
+
+export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (!pickupEntryEnabled()) return new NextResponse(null, { status: 404 });
+  try {
+    const { id } = await params;
+    const body = await req.json().catch(() => null);
+    const customer = await requireRefillCustomer(typeof body?.idToken === 'string' ? body.idToken : '');
+    if (typeof body?.serial !== 'string' || !/^\d{8}$/.test(body.serial)) {
+      return NextResponse.json({ error: '請輸入罐底的 8 位數字。' }, { status: 400 });
+    }
+    const result = await redeemJarCode(customer.customerId, body.serial, { refillOrderId: id });
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error, alreadyCredited: result.alreadyCredited }, { status: result.status });
+    }
+    return NextResponse.json({ pointsEarned: result.pointsEarned });
+  } catch (error) {
+    const { status, body } = toRefillHttp(error);
+    return NextResponse.json(body, { status });
+  }
+}

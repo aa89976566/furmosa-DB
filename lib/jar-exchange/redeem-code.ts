@@ -19,7 +19,16 @@ export type RedeemJarCodeResult =
       code: string;
       ledgerId: string;
     }
-  | { ok: false; error: string; status: number };
+  | { ok: false; error: string; status: number; alreadyCredited?: boolean };
+
+export async function hasJarCredit(
+  db: Pick<typeof prisma, 'memberPointsLedger'>, customerId: string, jarId: string,
+) {
+  return Boolean(await db.memberPointsLedger.findFirst({
+    where: { customerId, sourceType: 'jar_code_redeem', sourceRefId: jarId, pointsChange: 1 },
+    select: { id: true },
+  }));
+}
 
 export function canCustomerRedeemJar(
   jar: { status: string; redeemedByCustomerId: string | null },
@@ -34,6 +43,7 @@ export function canCustomerRedeemJar(
 export async function redeemJarCode(
   customerId: string,
   codeRaw: string,
+  scope?: { refillOrderId: string },
 ): Promise<RedeemJarCodeResult> {
   const code = normalizeJarCode(codeRaw);
   if (!code) return { ok: false, error: '請輸入序號', status: 400 };
@@ -59,6 +69,22 @@ export async function redeemJarCode(
     const result = await prisma.$transaction(
       async (tx) => {
         const row = await tx.jarCode.findUnique({ where: { code } });
+        if (scope) {
+          // A receipt can claim only the exact jar handed to this member by their store.
+          const pickup = attributedMerchantId && await tx.refillOrder.findUnique({
+            where: { id: scope.refillOrderId },
+            select: { customerId: true, merchantId: true, status: true, paidAt: true, newContainerSerial: true },
+          });
+          if (!pickup || pickup.customerId !== customerId || pickup.merchantId !== attributedMerchantId ||
+              pickup.status !== 'completed' || !pickup.paidAt || pickup.newContainerSerial !== code ||
+              !row || row.redeemedByCustomerId !== customerId || row.issuedMerchantId !== attributedMerchantId ||
+              row.pointValue !== 1 || !['issued', 'used'].includes(row.status)) {
+            throw new JarExchangeError('請確認是這筆預購的新罐序號。', 400);
+          }
+          if (await hasJarCredit(tx, customerId, row.id)) {
+            throw new JarExchangeError('這個序號已集點，不會重複加點。', 409, true);
+          }
+        }
         if (!row) throw new JarExchangeError('序號不存在', 404);
         if (row.status === 'used') throw new JarExchangeError('序號已使用', 409);
         if (row.status === 'expired') throw new JarExchangeError('序號已過期', 409);
@@ -74,6 +100,7 @@ export async function redeemJarCode(
         const claimed = await tx.jarCode.updateMany({
           where: {
             id: row.id,
+            ...(scope && { status: 'issued', issuedMerchantId: attributedMerchantId, redeemedByCustomerId: customerId, pointValue: 1 }),
             OR: [
               { status: 'unused', redeemedByCustomerId: null },
               { status: 'issued', redeemedByCustomerId: customerId },
@@ -86,7 +113,12 @@ export async function redeemJarCode(
             returnedMerchantId: resolvedMerchantId,
           },
         });
-        if (claimed.count === 0) throw new JarExchangeError('序號已使用', 409);
+        if (claimed.count === 0) {
+          if (scope && await hasJarCredit(tx, customerId, row.id)) {
+            throw new JarExchangeError('這個序號已集點，不會重複加點。', 409, true);
+          }
+          throw new JarExchangeError('序號已使用', 409);
+        }
 
         await ensureJarExchangeService(tx, customerId);
 
@@ -143,7 +175,7 @@ export async function redeemJarCode(
     };
   } catch (e) {
     if (e instanceof JarExchangeError) {
-      return { ok: false, error: e.message, status: e.status };
+      return { ok: false, error: e.message, status: e.status, ...(e.alreadyCredited && { alreadyCredited: true }) };
     }
     if (e instanceof MissingJarMerchantAttributionError) {
       return { ok: false, error: e.message, status: 409 };
@@ -156,6 +188,7 @@ class JarExchangeError extends Error {
   constructor(
     message: string,
     public status: number,
+    public alreadyCredited = false,
   ) {
     super(message);
     this.name = 'JarExchangeError';

@@ -54,7 +54,7 @@ test('manual return and browser result preserve the original order but never ass
   assert.deepEqual(callbacks, ['B']);
 });
 
-async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated') {
+async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated', pickupPoints?: 'available' | 'duplicate' | 'credited' | 'review' | 'timeout') {
   const calls: string[] = [];
   const submissions: string[] = [];
   const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' }, unavailable: false };
@@ -70,6 +70,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
   });
   t.mock.method(window, 'clearTimeout', (id: number) => timers.delete(id));
   const order = {
+    pickupPoints: pickupPoints === 'duplicate' || pickupPoints === 'timeout' ? 'available' : pickupPoints,
     id: 'A', status, paymentPending: status === 'payment_pending', orderType: 'exchange', deliveryMode: 'exchange',
     canPay: status === 'payment_failed' || status === 'awaiting_extra_payment', canCancel: status === 'payment_failed',
     totalAmount: 99, extraDueAmount: 30, merchantName: '測試店', requestedFlavour: { id: 'x', name: '測試口味' },
@@ -81,6 +82,12 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
   t.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     calls.push(url);
     assert.equal(opts.method, 'POST');
+    if (url === '/api/refill/orders/A/serial') {
+      assert.deepEqual(JSON.parse(String(opts.body)), { idToken:'offline', serial:'01234567' });
+      if (pickupPoints === 'timeout') throw Error('timeout');
+      if (pickupPoints === 'duplicate') return Response.json({ alreadyCredited:true }, { status:409 });
+      return Response.json({ pointsEarned:1 });
+    }
     if (url === '/api/line/liff/me') return Response.json({ dashboard: {
       registered: true, name: '會員', storeName: '好好寵物美容', pointsBalance: 0,
       petAgeYears: null, jarsDeposited: 0, rewardProgress: { label: '0/10' },
@@ -381,6 +388,30 @@ test('a same-state pickup check gives visible feedback and never opens checkout'
   assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
   assert.deepEqual(view.submissions, []);
 });
+
+for (const state of ['available', 'duplicate', 'credited', 'review', 'timeout'] as const) {
+  test('collected jar in LINE, ' + state, async t => {
+    const view = await fixture(t, 'completed', { orderId:'A' }, undefined, undefined, state);
+    const field = document.querySelector<HTMLInputElement>('input[inputmode="numeric"]');
+    if (state === 'credited' || state === 'review') {
+      assert.equal(field, null);
+      assert.match(view.visible(), state === 'credited' ? /已集點/ : /聯絡匠寵/);
+      assert.equal(view.calls.length, 1);
+      return;
+    }
+    assert.ok(field);
+    assert.ok(document.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(field, '01234567');
+      field.dispatchEvent(new window.Event('input', { bubbles:true }));
+    });
+    await view.click(/登錄序號集 1 點/, true);
+    assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/serial']);
+    assert.match(view.visible(), state === 'available' ? /已加 1 點/ : state === 'duplicate' ? /不會重複加點/ : /回會員中心確認/);
+    assert.doesNotMatch(view.visible(), /登錄序號集 1 點|更新付款狀態|綠界付款/);
+    assert.deepEqual(view.submissions, []);
+  });
+}
 
 test('a collected jar has no payment action and points require the serial', async t => {
   const view = await fixture(t, 'completed');
