@@ -1,9 +1,9 @@
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { redeemRewardForCustomer } from '@/lib/jar-exchange/redeem-reward';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
-import { bindLineUserToCustomer } from '@/lib/line/bind-customer';
+import { memberMenuAction } from '@/lib/line/menu-tabs';
 import { JAR_ENTER_BLOCKED_GUEST } from '@/lib/line/brand-worlds';
-import { clearLineChatSession, getLineChatSession } from '@/lib/line/chat-session';
+import { clearLineChatSession, getLineChatSession, parseLineShopDraft } from '@/lib/line/chat-session';
 import { buildJarLiffCtaMessages } from '@/lib/line/comic-menu';
 import {
   formatJarDepositSuccessMessage,
@@ -15,7 +15,6 @@ import {
   buildJarExplainTopicMessages,
   buildJarStartMessages,
   buildJarSuccessFlex,
-  buildMemberHubMessages,
   buildPartnerApplyMessages,
   buildPointsCouponsMessages,
   buildRegisterGateMessages,
@@ -38,7 +37,6 @@ import {
 import {
   buildGuestWelcomeText,
   guestWelcomePromptMarks,
-  LINE_BIND_HELP_TEXT,
   LINE_HELP_TEXT,
   lineBindRequiredText,
 } from '@/lib/line/messages';
@@ -152,6 +150,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     const pb = event as LinePostbackEvent;
     const lineUserId = pb.source?.userId;
     if (!lineUserId) return;
+    if (pb.source.type !== 'user' && /^(?:fm_|jar_vault$|vault$|jar_member$)/.test(new URLSearchParams(pb.postback.data).get('jd') ?? '')) return;
 
     const rl = checkLineRateLimit(`line:user:${lineUserId}`, { limit: 30, windowMs: 60_000 });
     if (!rl.ok) {
@@ -188,6 +187,36 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return;
   }
   const parsed = parseLineUserText(msgEvent.message.text);
+  // Handle these before free-form checkout, registration and campaign answers.
+  // Never use a typed phone number or customer ID as proof of ownership.
+  const navigation = memberMenuAction(parsed.kind);
+  if (navigation) {
+    if (msgEvent.source.type === 'user') {
+      await handleLinePostback(replyToken, lineUserId, 'jd=' + navigation);
+    }
+    return;
+  }
+  if (parsed.kind === 'bind_help') {
+    if (msgEvent.source.type !== 'user') return;
+    // Chat registration and checkout share a single session row. Keep the cart intact.
+    const session = await getLineChatSession(lineUserId);
+    if (session?.flow === 'shop' && parseLineShopDraft(session.payload).items.length) {
+      if (getLiffUrlIfConfigured('register')) {
+        await handleLinePostback(replyToken, lineUserId, 'jd=fm_member');
+      } else {
+        await replyLineMessage(replyToken, [{
+          type: 'text', text: '購物車還有商品，請先完成購物再註冊，或聯繫客服協助。',
+          quickReply: { items: [
+            { type: 'action', action: { type: 'postback', label: '購物車', data: 'jd=shop_cart' } },
+            { type: 'action', action: { type: 'postback', label: '聯繫客服', data: 'jd=shop_support' } },
+          ] },
+        }]);
+      }
+      return;
+    }
+    await startRegisterFlow(replyToken, lineUserId);
+    return;
+  }
 
   if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
     const messages = await getLineShopCartMessages(lineUserId, parsed.kind === 'shop_home');
@@ -279,12 +308,9 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   // 否則開箱「選門市」會把「介紹」當成店名候選
   const bypassSession = SESSION_BYPASS_KINDS.has(parsed.kind);
   if (bypassSession) {
-    // bind_help（立即開戶）會建立 register session，不可先 clear 掉
-    if (parsed.kind !== 'bind_help') {
-      await clearLineChatSession(lineUserId).catch((err) => {
-        console.error('[line] clear session on jar shortcut failed', err);
-      });
-    }
+    await clearLineChatSession(lineUserId).catch((err) => {
+      console.error('[line] clear session on jar shortcut failed', err);
+    });
   } else {
     // 開戶進行中優先於開箱：暱稱／手機不可被 CONFIRM_STORE 吃掉
     try {
@@ -445,25 +471,16 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return;
   }
 
-  if (parsed.kind === 'bind_help') {
-    await startRegisterFlow(replyToken, lineUserId);
-    return;
-  }
-
-  if (parsed.kind === 'status' || parsed.kind === 'savings') {
+  if (parsed.kind === 'savings') {
     if (!customer) {
       await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
         returnIntent: 'profile',
-        reason: parsed.kind === 'savings' ? 'savings' : 'profile',
+        reason: 'savings',
       }));
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);
-    const messages = parsed.kind === 'savings'
-        ? buildPointsCouponsMessages(snapshot)
-        : buildMemberHubMessages(snapshot, {
-            refillLiffUrl: getLiffUrlIfConfigured('refill'),
-          });
+    const messages = buildPointsCouponsMessages(snapshot);
     if (member.state === 'member_missing_store') {
       messages.push(...buildRegisterGateMessages(undefined, {
         mode: 'complete_store',
@@ -472,21 +489,6 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       }));
     }
     await replyLineMessage(replyToken, messages);
-    return;
-  }
-
-  if (parsed.kind === 'bind') {
-    const result = await bindLineUserToCustomer(lineUserId, parsed.identifier);
-    if (!result.ok) {
-      await replyLineText(replyToken, result.error);
-      return;
-    }
-    await replyLineTextWithMenu(
-      replyToken,
-      lineUserId,
-      `開戶對上了！\n${result.customerName}\n\n罐底 8 碼直接傳上來。`,
-      { registered: true },
-    );
     return;
   }
 
