@@ -2,12 +2,11 @@
 // 不載入會員、購物車、折扣或庫存。只由已驗證並限流的對話入口處理。
 
 const story = {
-  "notification": "你回到家，門才剛打開⋯牠的第一個反應是什麼？點一下最像你家那隻的反應。",
   "question": [
     "你回到家，門才剛打開⋯",
     "牠的第一個反應是什麼？"
   ],
-  "hint": "點選下方四個圓圈中，最像你家那隻的反應。",
+  "hint": "憑直覺點一下，別幫牠美化 👇",
   "expiry": "2026-12-26T00:00:00+08:00",
   "outOfSeason": "今年的聖誕小測驗結束囉！還想幫牠挑禮物，歡迎從下方選單逛逛，或直接問小編。",
   "choices": {
@@ -329,14 +328,23 @@ function option(k:PickKey,i:number){
   });
 }
 function quiz(hero:string):Message {
+  const notification=story.question.join('')+story.hint;
   if(hero) {
+    // 從底部定位，提示的下緣固定在選項上方，不改變照片比例或按鈕範圍。
+    const hint=box([txt(story.hint,{
+      size:'14px',weight:'bold',align:'center',color:'#FFF6E5',wrap:false,adjustMode:'shrink-to-fit'
+    })],{
+      position:'absolute',offsetBottom:'22%',offsetStart:'8%',width:'84%',
+      backgroundColor:'#342014E8',cornerRadius:'18px',paddingAll:'5px'
+    });
     const body=box([
       {type:'image',url:hero,aspectRatio:'4:5',aspectMode:'fit',size:'full'},
+      hint,
       ...choices.map(option)
     ],{paddingAll:'0px',backgroundColor:'#F5E6CC'});
-    return flex(story.notification,{type:'bubble',size:'giga',direction:'ltr',body});
+    return flex(notification,{type:'bubble',size:'giga',direction:'ltr',body});
   }
-  const header=box(story.question.map(s=>txt(s,{
+  const header=box([...story.question,story.hint].map(s=>txt(s,{
     size:'md',align:'center',weight:'bold',color:'#14110B'
   })),{backgroundColor:'#F5E6CC',paddingAll:'14px'});
   const body=box(choices.map(k=>{
@@ -344,7 +352,7 @@ function quiz(hero:string):Message {
     return box([txt(k+'  '+c.label,{weight:'bold',align:'center',color:'#14110B'})],
       {action:post(k,k+' '+c.label,c.say),paddingAll:'12px',backgroundColor:'#FFFCF5',cornerRadius:'20px'});
   }),{paddingAll:'12px',spacing:'sm',backgroundColor:'#F5E6CC'});
-  return flex(story.notification,{type:'bubble',size:'mega',direction:'ltr',header,body});
+  return flex(notification,{type:'bubble',size:'mega',direction:'ltr',header,body});
 }
 
 function christmasEntry(hero:string,now=Date.now()):Message[] {
