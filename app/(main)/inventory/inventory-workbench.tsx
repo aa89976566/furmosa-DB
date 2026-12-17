@@ -12,14 +12,24 @@ import { RestockDetail } from './restock-detail';
 import type { SupplyInfo } from '@/lib/inventory/restock-card';
 const number = (value: number) => value.toLocaleString('zh-TW');
 const selectClass = 'min-h-11 min-w-0 rounded-lg border bg-background px-3 text-base text-foreground';
-export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits = false, initialQuery = '', pendingCount = 0, purchaseAlerts = [], settingsView = false }: {
-  supply?: Record<string, SupplyInfo>;   settingsView?: boolean; pendingCount?: number; purchaseAlerts?: { id: string; title: string; detail: string }[]; rows: InventoryRow[]; canEdit: boolean; canVerifyUnits?: boolean; initialQuery?: string;
+export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits = false, initialQuery = '', pendingCount = 0, settingsView = false }: {
+  supply?: Record<string, SupplyInfo>;   settingsView?: boolean; pendingCount?: number; rows: InventoryRow[]; canEdit: boolean; canVerifyUnits?: boolean; initialQuery?: string;
 }) {
   const router = useRouter();
   const [q, setQuery] = useState(initialQuery), [group, setGroup] = useState('all'), [vendor, setVendor] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [desktopSize, setPageSize] = useState(50);
+  const [phoneSize, setPhoneSize] = useState(0);
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const phone = window.matchMedia('(max-width: 767px)');
+    const update = () => setPhoneSize(phone.matches ? (window.innerHeight < 740 ? 1 : 2) : 0);
+    update();
+    phone.addEventListener('change', update);
+    return () => phone.removeEventListener('change', update);
+  }, []);
+  const pageSize = phoneSize || desktopSize;
   const [sort, setSort] = useState('urgency');
   const [location, setLocation] = useState('hq');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -174,6 +184,10 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
       <div className="mt-3 divide-y">{setupRows.map(row => <Link key={row.id} href={`/inventory/confirm-unit/${row.id}`} className="flex min-h-11 items-center py-3 text-sm underline">完成設定：{row.name}</Link>)}</div>
       {setupRows.length === 0 ? <p className="mt-3 text-sm">目前沒有待確認單位。</p> : null}
     </div> : null}
+    {canEdit && <details className="text-sm"><summary className="cursor-pointer py-3">調整數量與成本</summary>
+      <div className="divide-y">{rows.filter(r => inventoryGroup(r) === 'bulk').map(row =>
+        <Link key={row.id} href={`/inventory/stocktake/${row.id}`} className="block py-3 hover:underline">{row.name} · {row.hqSku}</Link>)}</div>
+    </details>}
     <div className="rounded-lg border bg-card p-4 text-sm leading-relaxed">
       <h2 className="mb-3 font-semibold">庫存操作說明</h2>
       <p>進貨增加主倉 · 出貨扣主倉</p><p>POS 銷售扣店庫存</p>
@@ -184,7 +198,7 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
   return <section aria-label="庫存工作台" data-detail={!!detail} className="inventory-reference space-y-5">
     <div className="inventory-heading flex flex-wrap items-start justify-between gap-3"><Link href="/dashboard" onClick={navigateAway} className="inventory-back">‹ 返回</Link>
       <h1 className="font-semibold tracking-tight">{detail ? '庫存管理' : '庫存總覽'}</h1>
-      <details className="inventory-mobile-more"><summary>更多</summary><div><button type="button" onClick={exportInventory}>匯出庫存</button>{canEdit ? <Link href="/inventory/new" onClick={navigateAway}>新增入庫</Link> : null}<Link href="/inventory/purchases" onClick={navigateAway}>進貨與收貨</Link></div></details><div className="inventory-actions flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={exportInventory} className="min-h-11">匯出</Button>{canEdit && !editing ? <Button onClick={() => begin(detail?.id)} disabled={blocked} variant="outline" className="stock-count min-h-11"><ClipboardCheck className="mr-2 h-4 w-4"/>{detail ? '開始盤點' : '盤點庫存'}</Button> : null}{canEdit ? <Button asChild className="min-h-11 bg-[#245744] text-white hover:bg-[#1b4435]"><Link href="/inventory/new" onClick={navigateAway}><Plus className="mr-2 h-4 w-4"/>新增進貨</Link></Button> : null}</div>
+      <details className="inventory-mobile-more"><summary>更多</summary><div><button type="button" onClick={exportInventory}>匯出庫存</button>{canEdit ? <Link href="/inventory/new" onClick={navigateAway}>新增入庫</Link> : null}<Link href="/inventory/purchases" onClick={navigateAway}>進貨與收貨</Link>{canVerifyUnits && <Link href="/inventory?view=settings" onClick={navigateAway}>庫存設定</Link>}</div></details><div className="inventory-actions flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={exportInventory} className="min-h-11">匯出</Button>{canVerifyUnits && <Button asChild variant="outline" className="min-h-11"><Link href="/inventory?view=settings" onClick={navigateAway}>庫存設定</Link></Button>}{canEdit && !editing ? <Button onClick={() => begin(detail?.id)} disabled={blocked} variant="outline" className="stock-count min-h-11"><ClipboardCheck className="mr-2 h-4 w-4"/>{detail ? '開始盤點' : '盤點庫存'}</Button> : null}{canEdit ? <Button asChild className="min-h-11 bg-[#245744] text-white hover:bg-[#1b4435]"><Link href="/inventory/new" onClick={navigateAway}><Plus className="mr-2 h-4 w-4"/>新增進貨</Link></Button> : null}</div>
     </div>
     <div className="flex flex-wrap gap-1 rounded-xl border bg-card p-1" aria-label="庫存摘要">
       {([['all', '全部', stockCounts.all], ['in_stock', '充足', stockCounts.in_stock], ['low', '偏低', stockCounts.low], ['zero', '缺貨', stockCounts.zero], ['negative', '異常', stockCounts.negative], ['needs_setup', '待設定', needsSetup.length]] as const).map(([value, label, count]) =>
@@ -230,8 +244,15 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
         </div>
         {message ? <p role={message.ok ? 'status' : 'alert'} className={`rounded-lg border p-3 text-sm ${message.ok ? 'bg-muted/40' : 'border-destructive/30 bg-destructive/5 text-destructive'}`}>{message.text}</p> : null}
         {refreshFailed ? <Button variant="outline" className="min-h-11" onClick={() => window.location.reload()}>重新載入庫存</Button> : null}
-        {detail ? <><p className="text-sm text-muted-foreground">找到 1 項商品</p><RestockDetail key={detail.id} row={detail} rows={rows} supply={supply} canEdit={canEdit}/></> : <>
-        <p className="text-xs leading-relaxed text-muted-foreground">{location === 'hq' ? '主倉現存為帳面實存；尚未啟用獨立保留量，不推算可售量。偏低依商品補貨點判定。' : '店家庫存依規格以件數呈現，與總部克數分開，不跨單位加總；此處不包含在途貨。'}</p>
+        {detail ? <><p className="hidden text-sm text-muted-foreground md:block">找到 1 項商品</p><RestockDetail key={detail.id} row={detail} supply={supply} canEdit={canEdit}/></> : <>
+        {phoneSize > 0 && pageCount > 1 && <nav aria-label="手機商品換頁" className="flex items-center justify-between text-sm md:hidden">
+          <button type="button" className="min-h-11 px-2 disabled:opacity-40" disabled={currentPage === 1} onClick={() => setPage(currentPage-1)}>‹ 上一頁</button>
+          <select aria-label="跳到商品頁" className="min-h-11 rounded border bg-white text-base" value={currentPage} onChange={event => setPage(Number(event.target.value))}>
+            {Array.from({ length: pageCount }, (_, index) => <option key={index} value={index+1}>{index+1} / {pageCount}</option>)}
+          </select>
+          <button type="button" className="min-h-11 px-2 disabled:opacity-40" disabled={currentPage === pageCount} onClick={() => setPage(currentPage+1)}>下一頁 ›</button>
+        </nav>}
+        <p className="hidden text-xs leading-relaxed text-muted-foreground md:block">{location === 'hq' ? '主倉現存為帳面實存；尚未啟用獨立保留量，不推算可售量。偏低依商品補貨點判定。' : '店家庫存依規格以件數呈現，與總部克數分開，不跨單位加總；此處不包含在途貨。'}</p>
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table aria-label="全商品庫存" className="block w-full text-left text-sm md:table md:min-w-[800px]">
             <thead className="hidden bg-muted/40 text-xs md:table-header-group text-muted-foreground"><tr><th className="px-4 py-3 font-medium">商品</th><th className="px-3 py-3 font-medium">廠商</th><th className="whitespace-nowrap px-3 py-3 text-right font-medium">{location === 'merchant' ? '店家分布' : '主倉現存'}</th><th className="px-3 py-3 text-right font-medium">{location === 'hq' ? '保留量' : '其他庫存位置'}</th><th className="px-3 py-3 font-medium">狀態</th><th className="px-4 py-3 text-right font-medium">{editing ? '本次清點' : '操作'}</th></tr></thead>
@@ -270,20 +291,9 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
           </table>
           {!filtered.length ? <p className="p-10 text-center text-sm text-muted-foreground">找不到符合條件的商品。</p> : null}
         </div>
-        {filtered.length > 1 && <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground"><span>{filtered.length ? `顯示 ${(currentPage-1)*pageSize+1}–${Math.min(currentPage*pageSize,filtered.length)} 項 · ` : ''}{filtered.length} / {rows.length} 項商品</span><label className="flex items-center gap-2">每頁<select aria-label="每頁商品數" value={pageSize} className="min-h-11 rounded-lg border bg-background px-2 text-sm" onChange={e => setPageSize(Number(e.target.value))}><option value={10}>10 項</option><option value={25}>25 項</option><option value={50}>50 項</option><option value={Math.max(rows.length, 51)}>全部商品</option></select></label><div aria-label="庫存分頁" className="flex items-center gap-2"><Button size="sm" variant="outline" aria-label="上一頁" disabled={currentPage === 1} onClick={() => setPage(currentPage-1)}><ChevronLeft className="h-4 w-4"/></Button><span className="tabular-nums">{currentPage} / {pageCount}</span><Button size="sm" variant="outline" aria-label="下一頁" disabled={currentPage === pageCount} onClick={() => setPage(currentPage+1)}><ChevronRight className="h-4 w-4"/></Button></div></div>}</>}
-        {editing ? <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-background/95 p-4 shadow-lg backdrop-blur"><div><p className="text-sm font-semibold">{changes.length ? `${changes.length} 項數量將更新（含其他頁）` : '填入現場實際剩餘數量'}</p>{error ? <p role="alert" className="mt-1 text-sm text-destructive">{error}</p> : <p className="mt-1 text-xs text-muted-foreground">校正總量；空白不變，人員與時間自動記錄。</p>}</div><div className="flex gap-2"><Button variant="outline" disabled={blocked} onClick={cancel} className="min-h-11">取消</Button><Button disabled={blocked || !changes.length || !!error} onClick={save} className="min-h-11">{pending ? '儲存中…' : '儲存盤點'}</Button></div></div> : null}
-        {!editing ? <details className="text-sm text-muted-foreground"><summary className="cursor-pointer py-2">成本與進階管理</summary><p className="py-2">快速盤點保留原成本；需要調整成本時，請至原有盤點功能。</p><div className="flex flex-wrap gap-2">{rows.filter(r => inventoryGroup(r) === 'bulk').map(row => <Link key={row.id} onClick={navigateAway} href={`/inventory/stocktake/${row.id}`} className="min-h-11 rounded-lg border px-3 py-2">{row.name}：數量與成本</Link>)}</div></details> : null}
+        {!phoneSize && filtered.length > 1 && <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground"><span>{filtered.length ? `顯示 ${(currentPage-1)*pageSize+1}–${Math.min(currentPage*pageSize,filtered.length)} 項 · ` : ''}{filtered.length} / {rows.length} 項商品</span><label className="flex items-center gap-2">每頁<select aria-label="每頁商品數" value={pageSize} className="min-h-11 rounded-lg border bg-background px-2 text-sm" onChange={e => setPageSize(Number(e.target.value))}><option value={10}>10 項</option><option value={25}>25 項</option><option value={50}>50 項</option><option value={Math.max(rows.length, 51)}>全部商品</option></select></label><div aria-label="庫存分頁" className="flex items-center gap-2"><Button size="sm" variant="outline" aria-label="上一頁" disabled={currentPage === 1} onClick={() => setPage(currentPage-1)}><ChevronLeft className="h-4 w-4"/></Button><span className="tabular-nums">{currentPage} / {pageCount}</span><Button size="sm" variant="outline" aria-label="下一頁" disabled={currentPage === pageCount} onClick={() => setPage(currentPage+1)}><ChevronRight className="h-4 w-4"/></Button></div></div>}</>}
+        {editing ? <div className="inventory-save sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-background/95 p-4 shadow-lg backdrop-blur"><div><p className="text-sm font-semibold">{changes.length ? `${changes.length} 項數量將更新（含其他頁）` : '填入現場實際剩餘數量'}</p>{error ? <p role="alert" className="mt-1 text-sm text-destructive">{error}</p> : <p className="mt-1 text-xs text-muted-foreground">校正總量；空白不變，人員與時間自動記錄。</p>}</div><div className="flex gap-2"><Button variant="outline" disabled={blocked} onClick={cancel} className="min-h-11">取消</Button><Button disabled={blocked || !changes.length || !!error} onClick={save} className="min-h-11">{pending ? '儲存中…' : '儲存盤點'}</Button></div></div> : null}
       </div>
-      <aside aria-label="庫存待辦" className="rounded-lg border bg-card px-4 py-2">
-        <div className="flex flex-wrap items-center justify-between gap-x-4">
-          <Link onClick={navigateAway} href="/inventory/purchases?view=pending" className="inline-flex min-h-11 items-center text-sm hover:underline">待收貨 {pendingCount} 筆</Link>
-          {canVerifyUnits ? <Link onClick={navigateAway} href="/inventory?view=settings" className="inline-flex min-h-11 items-center text-sm hover:underline">庫存設定</Link> : null}
-        </div>
-        {purchaseAlerts.length > 0 ? <details className="border-t text-sm">
-          <summary className="min-h-11 cursor-pointer py-3">待處理事項（{purchaseAlerts.length} 項）</summary>
-          <div className="space-y-3 pb-3">{purchaseAlerts.map(alert => <Link onClick={navigateAway} key={alert.id} href={`/inventory/purchase-orders/${alert.id}`} className="block min-h-11 underline-offset-4 hover:underline"><span className="font-medium">{alert.title}</span><span className="mt-1 block text-muted-foreground">{alert.detail}</span></Link>)}</div>
-        </details> : null}
-      </aside>
     </div>
     <nav aria-label="手機庫存導覽" className="inventory-mobile-nav"><Link href="/inventory" onClick={navigateAway} aria-current="page"><Package size={20}/>總覽</Link>{canEdit ? <button type="button" disabled={blocked || editing} onClick={() => begin()}><ClipboardCheck size={20}/>盤點</button> : null}<Link href="/inventory/transactions" onClick={navigateAway}><ClipboardCheck size={20}/>紀錄</Link></nav>
     <dialog ref={dialog} aria-labelledby="inventory-count-error-title" aria-describedby="inventory-count-error-message" className="w-[calc(100%-2rem)] max-w-md rounded-xl border bg-background p-6 text-foreground shadow-xl backdrop:bg-black/40"><h2 id="inventory-count-error-title" className="text-lg font-semibold">盤點尚未完成</h2><p id="inventory-count-error-message" className="my-4 text-sm">{message?.text}</p><Button ref={acknowledge} type="button" onClick={() => dialog.current?.close()}>返回檢查</Button></dialog>
