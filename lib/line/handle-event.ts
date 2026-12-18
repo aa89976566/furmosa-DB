@@ -219,6 +219,9 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return;
   }
   if (parsed.kind === 'savings') return replyPoints(replyToken, lineUserId);
+  if (parsed.kind === 'redeem_coupon') {
+    return handleLinePostback(replyToken, lineUserId, 'jd=cp_groom');
+  }
 
   if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
     const messages = await getLineShopCartMessages(lineUserId, parsed.kind === 'shop_home');
@@ -447,11 +450,6 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
   if (parsed.kind === 'jar_enter') {
     await handleLinePostback(replyToken, lineUserId, 'jd=jar_enter');
-    return;
-  }
-  if (parsed.kind === 'redeem_coupon') {
-    // 與 postback jd=cp_groom 同一套換罐店家折價券兌換
-    await handleLinePostback(replyToken, lineUserId, 'jd=cp_groom');
     return;
   }
   if (parsed.kind === 'jar_stores') {

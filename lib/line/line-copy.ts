@@ -44,7 +44,7 @@ export const LINE_REGISTER_PHONE_PROMPT =
 export const LINE_PET_NAME_PROMPT = '毛孩叫什麼名字呀？';
 
 export const LINE_COUPON_VERIFY_HINT =
-  '⚠️ 結帳前記得把券給店家看喔。\n店家按「驗證優惠券」後才能折抵。\n核銷過就不能再用了。';
+  '結帳時請出示這張券，店員確認核銷後即可折抵。每張券限用一次。';
 
 export const LINE_CONTACT_INFO =
   '有任何問題直接在這串對話跟我們說，或去合作店現場問都可以喔。';

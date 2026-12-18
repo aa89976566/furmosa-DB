@@ -2,9 +2,9 @@
 
 import {
   GROOMING_COUPON_DISCOUNT,
-  GROOMING_COUPON_POINTS,
   getRefillStoreCouponDiscount,
 } from '@/lib/coupons/constants';
+import { memberRewardProgress } from '@/lib/line/member-dashboard';
 
 export type JarDepositSnapshot = {
   customerName: string;
@@ -40,9 +40,8 @@ export function rewardProgress(
   milestone: number;
   progressLine: string;
 } {
-  const milestone = GROOMING_COUPON_POINTS;
-  const towardNext = pointsBalance % milestone;
-  const needMore = towardNext === 0 && pointsBalance > 0 ? 0 : milestone - towardNext;
+  const { current, target: milestone, remaining: needMore } = memberRewardProgress(pointsBalance);
+  const towardNext = Math.min(current, milestone);
   const discount = store ? storeDiscountLine(store) : null;
   const progressLine =
     needMore === 0 && pointsBalance > 0
@@ -106,8 +105,7 @@ export function formatVaultStatusMessage(s: JarDepositSnapshot): string {
     `目前累積：${s.jarsDeposited} 罐`,
     redeemable,
     couponLine,
-    `距離下一里程：${towardNext}/${milestone}`,
-    progressLine,
+    ...(needMore ? [`集點進度：${towardNext}/${milestone}`, progressLine] : []),
   ].filter((x): x is string => Boolean(x));
 
   if (s.jarsDeposited === 0) {

@@ -223,7 +223,7 @@ function ProfileBody({ idToken }: { idToken: string }) {
           <p className="text-right text-xs font-medium text-[#315d91]">{dashboard.rewardProgress.label}</p>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-white">
-          <div className="h-full rounded-full bg-[#ffd447]" style={{ width: `${Math.min(100, (dashboard.pointsBalance % 10 || (dashboard.pointsBalance >= 10 ? 10 : 0)) * 10)}%` }} />
+          <div className="h-full rounded-full bg-[#ffd447]" style={{ width: `${Math.min(100, dashboard.pointsBalance * 100 / dashboard.rewardProgress.target)}%` }} />
         </div>
       </section>
 
@@ -269,7 +269,12 @@ function ProfileBody({ idToken }: { idToken: string }) {
             <div className="flex justify-between gap-3"><strong>NT${coupon.discountAmount}</strong><span>{coupon.couponCode}</span></div>
             <p className="mt-1 text-xs text-muted-foreground">限 {coupon.storeName} · 到期 {formatMemberDate(coupon.expiresAt)}</p>
           </div>
-        )) : <p className="text-sm text-muted-foreground">目前沒有可用折價券；集滿 10 點可兌換 NT$200。</p>}
+        )) : <p className="text-sm text-muted-foreground">
+          {!dashboard.storeName ? '請先補上合作店家，再兌換折價券。'
+            : dashboard.rewardProgress.canRedeem
+              ? '回 LINE 聊天室輸入「兌換店家折價券」，確認後就能用 10 點換 NT$200 折價券。'
+              : `再集 ${dashboard.rewardProgress.remaining} 點，就能換 NT$200 店家折價券。`}
+        </p>}
       </section>
 
       <section className="space-y-3 rounded-xl border bg-card p-4">

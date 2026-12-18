@@ -84,6 +84,8 @@ describe('parseLineUserText', () => {
     assert.equal(parseLineUserText('輸入序號').kind, 'jar_enter');
     assert.equal(parseLineUserText('開始換罐').kind, 'jar_start');
     assert.equal(parseLineUserText('點數換折價').kind, 'redeem_coupon');
+    assert.equal(parseLineUserText('兌換店家折價券').kind, 'redeem_coupon');
+    assert.equal(parseLineUserText('兌換折價券').kind, 'redeem_coupon');
     assert.equal(parseLineUserText('兌換優惠券').kind, 'redeem_coupon');
     assert.equal(parseLineUserText('兌換美容折價券').kind, 'redeem_coupon');
     assert.equal(parseLineUserText('兌換好禮').kind, 'rewards_list');
@@ -166,6 +168,11 @@ describe('jar deposit copy', () => {
   it('tracks reward progress to 10', () => {
     assert.equal(rewardProgress(3).needMore, 7);
     assert.equal(rewardProgress(10).needMore, 0);
+    for (const balance of [11, 13, 21]) {
+      assert.equal(rewardProgress(balance).needMore, 0);
+      assert.match(rewardProgress(balance).progressLine, /可兌換/);
+      assert.doesNotMatch(rewardProgress(balance).progressLine, /還差/);
+    }
     assert.match(rewardProgress(3).progressLine, /NT\$200 店家折價券/);
     assert.match(rewardProgress(10).progressLine, /NT\$200 店家折價券/);
     assert.doesNotMatch(rewardProgress(3).progressLine, /美容/);

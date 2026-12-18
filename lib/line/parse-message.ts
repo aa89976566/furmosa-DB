@@ -75,7 +75,7 @@ const JAR_ENTER_RE = /^(?:兌換序號|輸入序號)$/;
 const JAR_START_RE = /^開始換罐$/;
 /** 須先於「兌換 xxx」模糊規則，避免被拆成 redeem_reward */
 const REDEEM_COUPON_RE =
-  /^(?:點數換折價|換成美容折價|兌換優惠券|兌換優惠卷|兌換美容折價券)$/;
+  /^(?:點數換折價|換成美容折價|兌換優惠券|兌換優惠卷|兌換美容折價券|兌換店家折價券|兌換折價券)$/;
 const JAR_STORES_RE = /^(?:查看合作店|合作店家|合作美容店|配合店家)$/;
 const REFILL_FLAVOURS_RE = /^(?:看本期口味|本期口味)$/;
 const REFILL_PRICE_RE =

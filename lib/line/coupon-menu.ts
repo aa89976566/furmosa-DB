@@ -3,7 +3,8 @@ import { zhTW } from 'date-fns/locale';
 import type { CouponView } from '@/lib/coupons/service';
 import { formatCouponStatus } from '@/lib/coupons/labels';
 import { GROOMING_COUPON_POINTS } from '@/lib/coupons/constants';
-import { buildJarDialogueBubble } from '@/lib/line/jar-dialogue-shell';
+import { buildButtonMenuFlex } from '@/lib/line/flex-hubs';
+import { WORLD_THEME } from '@/lib/line/card-theme';
 import { LINE_BTN, LINE_COUPON_VERIFY_HINT } from '@/lib/line/line-copy';
 import type { LineReplyMessage } from '@/lib/line/reply';
 
@@ -74,12 +75,16 @@ export function buildCouponListMessages(groups: {
   ];
 
   if (all.length === 0) {
-    return [
-      {
-        type: 'text',
-        text: `目前沒有優惠券。累積 10 點可兌換 NT$200 店家折價券（限綁定合作店），請點「${LINE_BTN.redeemGrooming}」。`,
-      },
-    ];
+    return [buildButtonMenuFlex({
+      altText: '目前沒有折價券',
+      title: '目前沒有折價券',
+      subtitle: '每 10 點可換一張 NT$200 店家折價券。',
+      theme: WORLD_THEME.jar,
+      items: [{
+        label: '查看我的點數', style: 'primary', height: 'md',
+        action: { type: 'postback', data: 'jd=cp_points' },
+      }],
+    })];
   }
 
   // 垂直堆疊（不用 carousel 左右滑）
@@ -123,74 +128,42 @@ export function buildCouponListMessages(groups: {
   return [
     {
       type: 'flex',
-      altText: '我的優惠券',
-      contents: buildJarDialogueBubble({
-        bodyContents: [
-          {
-            type: 'text',
-            text: '我的優惠券',
-            weight: 'bold',
-            size: 'md',
-            color: '#1a1a1a',
-          },
-          ...rows,
-        ],
-      }),
+      altText: '我的折價券',
+      contents: {
+        type: 'bubble',
+        body: {
+          type: 'box', layout: 'vertical', spacing: 'md',
+          contents: [
+            { type: 'text', text: '我的折價券', weight: 'bold', size: 'md', color: WORLD_THEME.jar.ink },
+            ...rows,
+          ],
+        },
+      },
     },
   ];
 }
 
 export function buildGroomingRedeemConfirmMessages(opts: {
+  revision: string;
   storeId: string;
   storeName: string;
   pointsBalance: number;
   discountAmount: number;
 }): LineReplyMessage[] {
-  return [
-    {
-      type: 'flex',
-      altText: `兌換 NT$${opts.discountAmount} 店家折價券`,
-      contents: buildJarDialogueBubble({
-        spacing: 'md',
-        bodyContents: [
-          { type: 'text', text: `兌換 NT$${opts.discountAmount} 店家折價券`, weight: 'bold', size: 'md' },
-          {
-            type: 'text',
-            text: [
-              `消耗點數：${GROOMING_COUPON_POINTS} 點`,
-              `目前餘額：${opts.pointsBalance} 點`,
-              `折抵金額：${opts.discountAmount} 元（僅限 ${opts.storeName}）`,
-              '有效期限：兌換後 30 天',
-            ].join('\n'),
-            size: 'xs',
-            color: '#444444',
-            wrap: true,
-          },
-          {
-            type: 'text',
-            text: LINE_COUPON_VERIFY_HINT,
-            size: 'xxs',
-            color: '#b45309',
-            wrap: true,
-            margin: 'md',
-          },
-        ],
-        footerContents: [
-          {
-            type: 'button',
-            style: 'primary',
-            height: 'sm',
-            action: {
-              type: 'postback',
-              label: LINE_BTN.confirmGroomingRedeem,
-              data: 'jd=cp_groom_ok',
-              displayText: LINE_BTN.confirmGroomingRedeem,
-            },
-          },
-        ],
-      }),
-    },
-  ];
+  const title = `兌換 NT$${opts.discountAmount} 店家折價券`;
+  return [buildButtonMenuFlex({
+    altText: title,
+    theme: WORLD_THEME.jar,
+    title,
+    subtitle: [
+      `目前有 ${opts.pointsBalance} 點，確認後扣 ${GROOMING_COUPON_POINTS} 點，剩 ${opts.pointsBalance - GROOMING_COUPON_POINTS} 點。`,
+      `僅限 ${opts.storeName} 使用，兌換後 30 天內有效。`,
+    ].join('\n'),
+    items: [{
+      label: LINE_BTN.confirmGroomingRedeem, style: 'primary', height: 'md',
+      action: { type: 'postback', data: `jd=cp_groom_ok&rev=${encodeURIComponent(opts.revision)}` },
+    }],
+  })];
 }
 
 export function formatGroomingRedeemSuccessMessage(opts: {

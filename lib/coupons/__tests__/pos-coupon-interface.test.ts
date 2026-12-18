@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+
+test('POS only redeems the verified coupon once and recovers after an interrupted request', async t => {
+  const load = createRequire(import.meta.url);
+  const { JSDOM } = load('jsdom');
+  const React = load('react');
+  const { act } = React;
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://pos.example.test/pos/coupons' });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const { createRoot } = load('react-dom/client');
+  const { CouponRedemptionWorkspace } = load('@/components/pos/coupon-redemption-workspace');
+  const page = document.getElementById('root')!;
+  const root = createRoot(page);
+  t.after(async () => { await act(async () => root.unmount()); dom.window.close(); });
+  const calls: { action: string; couponCode: string }[] = [];
+  let respond!: (response: Response) => void;
+  t.mock.method(globalThis, 'fetch', (url: string, options: RequestInit) => {
+    assert.equal(url, '/api/merchant/coupons');
+    if (options.method !== 'POST') return Promise.resolve(Response.json({ ok: true, rows: [] }));
+    calls.push(JSON.parse(String(options.body)));
+    return new Promise<Response>(resolve => { respond = resolve; });
+  });
+  await act(async () => root.render(React.createElement(CouponRedemptionWorkspace, { storeName: '好好寵物美容' })));
+  const input = page.querySelector('input')!;
+  const button = (text: string) => Array.from(page.querySelectorAll('button')).find(b => b.textContent?.includes(text));
+  const coupon = { couponCode: 'FURMOSA-1234', discountAmount: 200, customerName: '測試會員', expiresAt: '2027-01-01' };
+  const submit = async () => act(async () => button('核對折價券')!.click());
+  const reply = async (status: string) => act(async () => respond(Response.json({ ok: true, coupon: { ...coupon, status } })));
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, 'furmosa-1234');
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  await submit();
+  assert.ok(input.disabled);
+  await act(async () => respond(new Response('unavailable', { status: 503 })));
+  assert.match(page.textContent!, /暫時無法核對/);
+  assert.ok(!input.disabled);
+  await submit();
+  await reply('available');
+  assert.match(page.textContent!, /尚未核銷/);
+  const confirm = button('確認核銷 NT$200')!;
+  await act(async () => { confirm.click(); confirm.click(); });
+  assert.ok(input.disabled);
+  assert.equal(button('核對中'), undefined);
+  assert.deepEqual(calls.map(c => c.action), ['verify', 'verify', 'redeem']);
+  assert.equal(calls.at(-1)?.couponCode, coupon.couponCode);
+  await reply('redeemed');
+  assert.equal(input.value, '');
+  assert.equal(button('確認核銷'), undefined);
+  assert.match(page.textContent!, /核銷完成/);
+  assert.match(page.textContent!, /測試會員/);
+});

@@ -9,7 +9,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
     id: 'jar', code: '01234567', status: 'issued', pointValue: 1,
     redeemedByCustomerId: member.id, issuedMerchantId: member.storeId, returnedMerchantId: null as string | null,
   };
-  type Entry = { sourceType: string; sourceRefId: string; customerId: string; pointsChange: number; balanceAfter: number };
+  type Entry = { id: string; sourceType: string; sourceRefId: string; customerId: string; pointsChange: number; balanceAfter: number };
   const ledger: Entry[] = [];
   type Card = {
     type: 'flex';
@@ -28,7 +28,11 @@ test('two distinct LINE messages for the same delivered jar credit the member on
     customerService: { findUnique: async () => ({ serviceStatus: 'active' }) },
     merchant: { findMany: async () => [{ id: member.storeId }] },
     rewardRedemption: { count: async () => 0 },
-    groomingCoupon: { count: async () => 0 },
+    groomingCoupon: {
+      count: async () => 0,
+      findUnique: async () => null,
+      create: async ({ data }: { data: object }) => ({ id: 'coupon-1', ...data }),
+    },
     refillOrder: { findFirst: async () => ({ id: 'completed-preorder' }) },
     jarCode: {
       findUnique: async ({ where }: { where: { code?: string; id?: string } }) =>
@@ -48,9 +52,10 @@ test('two distinct LINE messages for the same delivered jar credit the member on
           Object.entries(where).every(([key, value]) => entry[key as keyof Entry] === value)
         ) ?? null;
       },
-      create: async ({ data }: { data: Entry }) => {
-        ledger.push(data);
-        return { id: 'entry', ...data };
+      create: async ({ data }: { data: Omit<Entry, 'id'> }) => {
+        const row = { id: 'entry-' + ledger.length, ...data };
+        ledger.push(row);
+        return row;
       },
     },
     $queryRaw: async () => [],
@@ -112,7 +117,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   assert.equal(ledger[0].balanceAfter, 1);
 
   // One tap should yield one fresh card, without reading checkout state or old serials.
-  ledger.push({ ...ledger[0], sourceType: 'adjustment', sourceRefId: 'later', pointsChange: 12, balanceAfter: 13 });
+  ledger.push({ ...ledger[0], id: 'later', sourceType: 'adjustment', sourceRefId: 'later', pointsChange: 12, balanceAfter: 13 });
   const tap = (id: string, data: string, source = 'user') => handleLineWebhookEvent({
     type: 'postback', webhookEventId: 'event-' + id, replyToken: 'reply-' + id,
     source: { type: source, userId: 'offline-line-user' }, postback: { data },
@@ -168,4 +173,21 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   ledger[0].sourceRefId = 'other-jar';
   await expectGeneric('no-credit');
   assert.equal(ledger.length, 2);
+
+  // Even with enough points for two coupons, one confirmation can only spend ten.
+  ledger[1].pointsChange = 20;
+  ledger[1].balanceAfter = 21;
+  await tap('legacy-confirm', 'jd=cp_groom_ok');
+  const confirm = replies.at(-1)?.card?.contents.footer.contents[0].action.data;
+  assert.ok(confirm && confirm.startsWith('jd=cp_groom_ok&rev=') && confirm.length < 300);
+  assert.equal(ledger.length, 2);
+  await send('again', '兌換店家折價券');
+  assert.equal(replies.at(-1)?.card?.contents.footer.contents[0].action.data, confirm);
+  await tap('confirm', confirm);
+  assert.match(replies.at(-1)?.text ?? '', /兌換成功[\s\S]*200 元[\s\S]*剩餘點數：11 點/);
+  await tap('double-tap', confirm);
+  assert.match(replies.at(-1)?.text ?? '', /已失效/);
+  assert.equal(ledger.length, 3);
+  assert.equal(ledger[2].pointsChange, -10);
+  assert.equal(ledger[2].balanceAfter, 11);
 });

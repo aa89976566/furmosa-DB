@@ -2,14 +2,23 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  buildCouponListMessages,
   buildGroomingRedeemConfirmMessages,
   formatGroomingRedeemSuccessMessage,
 } from '@/lib/line/coupon-menu';
 
 describe('refill store coupon copy', () => {
+  it('lets members with no issued coupon check their current balance in one tap', () => {
+    const raw = JSON.stringify(buildCouponListMessages({ available: [], redeemed: [], expired: [] }));
+    assert.match(raw, /查看我的點數/);
+    assert.match(raw, /jd=cp_points/);
+    assert.doesNotMatch(raw, /https?:|cp_groom_ok/);
+  });
+
   it('confirms an NT$200 coupon locked to the member store without beauty wording', () => {
     const raw = JSON.stringify(
       buildGroomingRedeemConfirmMessages({
+        revision: 'ledger-revision',
         storeId: 'mer_0014',
         storeName: '柒沐寵物美容',
         pointsBalance: 10,
@@ -19,6 +28,9 @@ describe('refill store coupon copy', () => {
 
     assert.match(raw, /NT\$200 店家折價券/);
     assert.match(raw, /僅限 柒沐寵物美容/);
+    assert.ok(raw.includes('jd=cp_groom_ok&rev=ledger-revision'));
+    assert.ok(raw.includes('確認後扣 10 點，剩 0 點'));
+    assert.doesNotMatch(raw, /https?:/);
     assert.doesNotMatch(raw, /兌換美容折/);
   });
 

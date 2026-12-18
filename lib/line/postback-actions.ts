@@ -1,5 +1,6 @@
 import { GROOMING_COUPON_POINTS, getRefillStoreCouponDiscount } from '@/lib/coupons/constants';
 import {
+  couponRevision,
   listCouponsForCustomer,
   redeemGroomingCouponForCustomer,
 } from '@/lib/coupons/service';
@@ -43,7 +44,7 @@ import { handleRegisterPostback } from '@/lib/line/register-from-chat';
 import { clearLineChatSession } from '@/lib/line/chat-session';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyMenuHub } from '@/lib/line/reply-menu';
-import { getPointsBalance } from '@/lib/jar-exchange/points';
+import { getPointsSnapshot } from '@/lib/jar-exchange/points';
 import { replyTriggerOnce } from '@/lib/line/trigger-throttle';
 import {
   listActiveRewardsForLine,
@@ -451,7 +452,9 @@ export async function handleLinePostback(
     return;
   }
 
-  if (action === 'cp_groom') {
+  // Old confirmation buttons must show a fresh offer before they can spend points.
+  const revision = params.get('rev');
+  if (action === 'cp_groom' || (action === 'cp_groom_ok' && !revision)) {
     if (!customer) {
       await replyLineMessage(replyToken, buildRegisterGateMessages());
       return;
@@ -465,8 +468,9 @@ export async function handleLinePostback(
       }));
       return;
     }
-    const pointsBalance = await getPointsBalance(prisma, customer.id);
-    if (pointsBalance < GROOMING_COUPON_POINTS) {
+    const snapshot = await getPointsSnapshot(prisma, customer.id);
+    const pointsBalance = snapshot?.balanceAfter ?? 0;
+    if (!snapshot || pointsBalance < GROOMING_COUPON_POINTS) {
       const { progressLine } = rewardProgress(pointsBalance);
       await replyLineText(
         replyToken,
@@ -477,6 +481,7 @@ export async function handleLinePostback(
     await replyLineMessage(
       replyToken,
       buildGroomingRedeemConfirmMessages({
+        revision: couponRevision(storeId, snapshot.id),
         storeId,
         storeName,
         pointsBalance,
@@ -486,12 +491,12 @@ export async function handleLinePostback(
     return;
   }
 
-  if (action === 'cp_groom_ok') {
+  if (action === 'cp_groom_ok' && revision) {
     if (!customer) {
       await replyLineText(replyToken, JAR_ENTER_BLOCKED_GUEST);
       return;
     }
-    const result = await redeemGroomingCouponForCustomer(customer.id);
+    const result = await redeemGroomingCouponForCustomer(customer.id, revision);
     if (!result.ok) {
       await replyLineText(replyToken, result.error);
       return;

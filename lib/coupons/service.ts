@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { addDays } from 'date-fns';
 import type { GroomingCoupon, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -9,7 +10,7 @@ import {
   getGroomingCouponTypeForDiscount,
   type CouponStatus,
 } from '@/lib/coupons/constants';
-import { appendPointsLedger, getPointsBalance } from '@/lib/jar-exchange/points';
+import { appendLinkedPointsLedger, InsufficientPointsError } from '@/lib/jar-exchange/points';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { resolvePartnerStoreBySlug, resolvePartnerStoreLabel } from '@/lib/stores/partner-stores';
 
@@ -113,8 +114,14 @@ export type RedeemGroomingCouponResult =
     }
   | { ok: false; error: string };
 
+/** One LINE confirmation is valid for one store and one revision of the member ledger. */
+export function couponRevision(storeId: string, ledgerId: string) {
+  return createHash('sha256').update(JSON.stringify([storeId, ledgerId])).digest('hex').slice(0, 24);
+}
+
 export async function redeemGroomingCouponForCustomer(
   customerId: string,
+  expectedRevision?: string,
 ): Promise<RedeemGroomingCouponResult> {
   const customer = await prisma.customer.findUnique({
     where: { id: customerId },
@@ -130,55 +137,47 @@ export async function redeemGroomingCouponForCustomer(
     return { ok: false, error: '尚未綁定合作店家，請聯絡匠寵協助設定' };
   }
 
-  const balance = await getPointsBalance(prisma, customerId);
-  if (balance < GROOMING_COUPON_POINTS) {
-    return { ok: false, error: `點數不足，需 ${GROOMING_COUPON_POINTS} 點（目前 ${balance} 點）` };
-  }
-
   try {
     const result = await prisma.$transaction(async (tx) => {
-      const bal = await getPointsBalance(tx, customerId);
-      if (bal < GROOMING_COUPON_POINTS) {
-        throw new CouponServiceError('點數不足', 409);
-      }
-
-      await ensureJarExchangeService(tx, customerId);
-
-      const couponCode = await generateUniqueFurmosaCouponCode(tx);
-      const expiresAt = addDays(new Date(), GROOMING_COUPON_VALIDITY_DAYS);
-      const discountAmount = getRefillStoreCouponDiscount(storeId, storeName);
-
-      const coupon = await tx.groomingCoupon.create({
-        data: {
-          customerId,
-          couponCode,
-          storeId,
-          storeName,
-          type: getGroomingCouponTypeForDiscount(discountAmount),
-          discountAmount,
-          pointsUsed: GROOMING_COUPON_POINTS,
-          status: 'available',
-          expiresAt,
-        },
-      });
-
-      const ledger = await appendPointsLedger(tx, {
+      const { ledger, source } = await appendLinkedPointsLedger(tx, {
         customerId,
         sourceType: 'grooming_coupon_redemption',
-        sourceRefId: coupon.id,
         pointsChange: -GROOMING_COUPON_POINTS,
-        note: `兌換換罐計畫店家折價券 ${couponCode}`,
+      }, async latest => {
+        if (expectedRevision !== undefined &&
+            (!latest || expectedRevision !== couponRevision(storeId, latest.id))) {
+          throw new CouponServiceError('這次確認已失效，請回到「查看我的點數」確認最新點數與折價券。', 409);
+        }
+        await ensureJarExchangeService(tx, customerId);
+        const couponCode = await generateUniqueFurmosaCouponCode(tx);
+        const discountAmount = getRefillStoreCouponDiscount(storeId, storeName);
+        const coupon = await tx.groomingCoupon.create({
+          data: {
+            customerId, couponCode, storeId, storeName, discountAmount,
+            type: getGroomingCouponTypeForDiscount(discountAmount),
+            pointsUsed: GROOMING_COUPON_POINTS,
+            status: 'available',
+            expiresAt: addDays(new Date(), GROOMING_COUPON_VALIDITY_DAYS),
+          },
+        });
+        return { coupon, sourceRefId: coupon.id, note: `兌換換罐計畫店家折價券 ${couponCode}` };
       });
 
       return {
-        coupon: toCouponView(coupon),
+        coupon: toCouponView(source.coupon),
         pointsSpent: GROOMING_COUPON_POINTS,
         balanceAfter: ledger.balanceAfter,
       };
-    });
+    }, { maxWait: 5_000, timeout: 15_000 });
 
     return { ok: true, ...result };
   } catch (e) {
+    if (e instanceof InsufficientPointsError) {
+      return { ok: false, error: `點數不足，需 ${GROOMING_COUPON_POINTS} 點。請查看最新點數與折價券。` };
+    }
+    if (e && typeof e === 'object' && 'code' in e && e.code === 'P2028') {
+      return { ok: false, error: '兌換逾時，請先查看「我的折價券」與點數，再決定是否重新兌換。' };
+    }
     if (e instanceof CouponServiceError) {
       return { ok: false, error: e.message };
     }

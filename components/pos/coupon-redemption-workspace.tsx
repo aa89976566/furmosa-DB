@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { format } from 'date-fns';
 import { BadgeCheck, TicketCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
 type Coupon = {
+  customerName?: string;
   couponCode: string;
   storeName: string;
   discountAmount: number;
@@ -31,29 +32,54 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
   const [code, setCode] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [history, setHistory] = useState<HistoryRow[]>([]);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<'verify' | 'redeem' | null>(null);
+  const busy = useRef(false);
+  const [historyError, setHistoryError] = useState(false);
+  const historyRequest = useRef(0);
 
   async function loadHistory() {
-    const response = await fetch('/api/merchant/coupons', { cache: 'no-store' });
-    const data = await response.json();
-    if (data.ok) setHistory(data.rows ?? []);
+    const request = ++historyRequest.current;
+    try {
+      const response = await fetch('/api/merchant/coupons', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      const data = await response.json();
+      if (request !== historyRequest.current) return;
+      setHistoryError(!data.ok);
+      if (data.ok) setHistory(data.rows ?? []);
+    } catch {
+      if (request === historyRequest.current) setHistoryError(true);
+    }
   }
 
   useEffect(() => { void loadHistory(); }, []);
 
   async function submit(action: 'verify' | 'redeem') {
-    setPending(true);
-    const response = await fetch('/api/merchant/coupons', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, couponCode: code }),
-    });
-    const data = await response.json();
-    setResult(data);
-    setPending(false);
-    if (data.ok && action === 'redeem') {
-      setCode('');
-      await loadHistory();
+    if (busy.current) return;
+    const couponCode = action === 'verify' ? code.trim()
+      : result?.ok && result.coupon.status === 'available' ? result.coupon.couponCode : null;
+    if (!couponCode) return;
+    busy.current = true;
+    setPending(action);
+    try {
+      const response = await fetch('/api/merchant/coupons', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, couponCode }),
+        signal: AbortSignal.timeout(20000),
+      });
+      const data: Result = await response.json();
+      setResult(data);
+      if (data.ok && action === 'redeem') {
+        setCode('');
+        void loadHistory();
+      }
+    } catch {
+      setResult({ ok: false, error: action === 'redeem'
+        ? '尚未確認核銷結果，請先核對原券號與最近核銷紀錄。'
+        : '暫時無法核對，請再試一次。' });
+      if (action === 'redeem') void loadHistory();
+    } finally {
+      busy.current = false;
+      setPending(null);
     }
   }
 
@@ -80,25 +106,27 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
         <form onSubmit={verify} className="flex flex-col gap-3 sm:flex-row">
           <Input
             value={code}
+            aria-label="折價券序號"
+            disabled={!!pending}
             onChange={(event) => { setCode(event.target.value.toUpperCase()); setResult(null); }}
             placeholder="例如 FURMOSA-1234"
             autoComplete="off"
             className="min-h-12 flex-1 font-mono text-lg tracking-wider"
           />
-          <Button className="min-h-12 px-8" disabled={pending || !code.trim()}>{pending ? '核對中…' : '核對折價券'}</Button>
+          <Button className="min-h-12 px-8" disabled={!!pending || !code.trim()}>{pending === 'verify' ? '核對中…' : '核對折價券'}</Button>
         </form>
 
         {result && !result.ok ? <p className="mt-4 rounded-2xl border border-destructive/20 bg-destructive/5 p-4 text-sm text-destructive">{result.error}</p> : null}
         {result?.ok ? (
           <div className="mt-5 rounded-2xl border border-primary/20 bg-primary/5 p-5">
-            <div className="flex items-center gap-2 font-semibold text-primary"><BadgeCheck className="h-5 w-5" />資料核對完成</div>
+            <div role="status" className="flex items-center gap-2 font-semibold text-primary"><BadgeCheck className="h-5 w-5" />{verified ? '可使用，尚未核銷' : '核銷完成'}</div>
             <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-              <div><dt className="text-muted-foreground">會員</dt><dd className="font-semibold">{result.customerName ?? '會員'}</dd></div>
+              <div><dt className="text-muted-foreground">會員</dt><dd className="font-semibold">{result.customerName ?? result.coupon.customerName ?? '會員'}</dd></div>
               <div><dt className="text-muted-foreground">折抵金額</dt><dd className="font-semibold">NT${result.coupon.discountAmount}</dd></div>
               <div><dt className="text-muted-foreground">折價券序號</dt><dd className="font-mono">{result.coupon.couponCode}</dd></div>
               <div><dt className="text-muted-foreground">有效期限</dt><dd>{format(new Date(result.coupon.expiresAt), 'yyyy/MM/dd')}</dd></div>
             </dl>
-            {verified ? <Button type="button" className="mt-5 min-h-12 w-full" disabled={pending} onClick={() => void submit('redeem')}>{pending ? '核銷中…' : `確認核銷 NT$${result.coupon.discountAmount}`}</Button> : null}
+            {verified ? <Button type="button" className="mt-5 min-h-12 w-full" disabled={!!pending} onClick={() => void submit('redeem')}>{pending === 'redeem' ? '核銷中…' : `確認核銷 NT$${result.coupon.discountAmount}`}</Button> : null}
             {result.coupon.status === 'redeemed' ? <p className="mt-4 font-semibold text-primary">已完成核銷，紀錄已送入對帳。</p> : null}
           </div>
         ) : null}
@@ -108,7 +136,8 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
         <h2 className="text-xl font-bold">最近核銷紀錄</h2>
         <p className="mt-1 text-sm text-muted-foreground">顯示最近 20 筆，對帳系統會使用相同核銷資料。</p>
         <div className="mt-4 divide-y">
-          {history.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">目前沒有核銷紀錄</p> : history.map((row) => (
+          {historyError ? <p role="alert" className="text-sm text-destructive">紀錄尚未更新。<button type="button" className="underline" onClick={() => void loadHistory()}>重新讀取</button></p>
+            : history.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">目前沒有核銷紀錄</p> : history.map((row) => (
             <div key={`${row.couponCode}-${row.redeemedAt}`} className="grid gap-1 py-4 text-sm sm:grid-cols-[1fr_1fr_auto] sm:items-center">
               <div><p className="font-semibold">{row.customerName}</p><p className="font-mono text-muted-foreground">{row.couponCode}</p></div>
               <div className="text-muted-foreground">{row.redeemedAt ? format(new Date(row.redeemedAt), 'yyyy/MM/dd HH:mm') : '—'} · {row.redeemedBy ?? '店員'}</div>
