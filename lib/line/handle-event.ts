@@ -11,7 +11,7 @@ import {
   formatQuickBalanceMessage,
   rewardProgress,
 } from '@/lib/line/jar-deposit-copy';
-import { buildRedeemPickerMessages } from '@/lib/line/flex-menu';
+import { buildRedeemPickerMessages, parseLinePostbackData } from '@/lib/line/flex-menu';
 import {
   buildJarAlreadyCreditedFlex,
   buildJarExplainTopicMessages,
@@ -102,6 +102,36 @@ export type LineWebhookEvent =
 
 type BoundCustomer = LineMemberCustomer;
 
+async function replyPoints(replyToken: string, lineUserId: string) {
+  const member = await resolveLineMemberContext(lineUserId).catch(() => null);
+  if (!member) {
+    await replyLineText(replyToken, '目前無法查詢點數，請稍後再試，不用重新註冊。');
+    return;
+  }
+  const customer = member.customer;
+  if (!customer) {
+    await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+      returnIntent: 'profile', reason: 'savings',
+    }));
+    return;
+  }
+  // Read only what this card shows. Neither the button nor prior messages supply a balance.
+  const [pointsBalance, jarsDeposited] = await Promise.all([
+    getPointsBalance(prisma, customer.id),
+    prisma.jarCode.count({ where: { redeemedByCustomerId: customer.id, status: 'used' } }),
+  ]);
+  const messages = buildPointsCouponsMessages({
+    customerName: customer.name, customerCode: customer.customerId,
+    storeId: member.storeId, storeName: member.storeName, pointsBalance, jarsDeposited,
+  });
+  if (member.state === 'member_missing_store') {
+    messages.push(...buildRegisterGateMessages(undefined, {
+      mode: 'complete_store', registerLiffUrl: getLiffUrlIfConfigured('register'), returnIntent: 'profile',
+    }));
+  }
+  await replyLineMessage(replyToken, messages);
+}
+
 async function loadVaultSnapshot(customer: BoundCustomer) {
   const [stats, recent] = await Promise.all([
     getJarExchangeStatsForCustomer(customer.id),
@@ -159,6 +189,12 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       return;
     }
 
+    const action = parseLinePostbackData(pb.postback.data).get('jd');
+    if (action?.startsWith('cp_') && pb.source.type !== 'user') {
+      await replyLineText(pb.replyToken, '請在匠寵的一對一聊天室查看點數與折價券。');
+      return;
+    }
+    if (action === 'cp_points') return replyPoints(pb.replyToken, lineUserId);
     await handleLinePostback(pb.replyToken, lineUserId, pb.postback.data);
     return;
   }
@@ -178,10 +214,11 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   const parsed = parseLineUserText(msgEvent.message.text);
-  if (parsed.kind === 'savings' && msgEvent.source.type !== 'user') {
+  if ((parsed.kind === 'savings' || parsed.kind === 'redeem_coupon') && msgEvent.source.type !== 'user') {
     await replyLineText(replyToken, '請在匠寵的一對一聊天室查看點數。');
     return;
   }
+  if (parsed.kind === 'savings') return replyPoints(replyToken, lineUserId);
 
   if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
     const messages = await getLineShopCartMessages(lineUserId, parsed.kind === 'shop_home');
@@ -279,7 +316,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
         console.error('[line] clear session on jar shortcut failed', err);
       });
     }
-  } else if (parsed.kind !== 'savings') {
+  } else {
     // 開戶進行中優先於開箱：暱稱／手機不可被 CONFIRM_STORE 吃掉
     try {
       if (await handleRegisterFlowMessage(replyToken, lineUserId, msgEvent.message.text)) {
@@ -444,20 +481,18 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return;
   }
 
-  if (parsed.kind === 'status' || parsed.kind === 'savings') {
+  if (parsed.kind === 'status') {
     if (!customer) {
       await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
         returnIntent: 'profile',
-        reason: parsed.kind === 'savings' ? 'savings' : 'profile',
+        reason: 'profile',
       }));
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);
-    const messages = parsed.kind === 'savings'
-        ? buildPointsCouponsMessages(snapshot)
-        : buildMemberHubMessages(snapshot, {
-            refillLiffUrl: getLiffUrlIfConfigured('refill'),
-          });
+    const messages = buildMemberHubMessages(snapshot, {
+      refillLiffUrl: getLiffUrlIfConfigured('refill'),
+    });
     if (member.state === 'member_missing_store') {
       messages.push(...buildRegisterGateMessages(undefined, {
         mode: 'complete_store',

@@ -96,13 +96,14 @@ async function resolveTypedSignupStore(input: string): Promise<string | null> {
   return resolveTypedSignupStoreFromStores(input, await listPartnerStoresFromDb());
 }
 
-async function clearExpiredRegisterSession(lineUserId: string) {
+async function getActiveRegisterSession(lineUserId: string) {
   const session = await getLineChatSession(lineUserId);
-  if (session?.flow === 'register' && isRegisterSessionExpired(session)) {
+  if (session?.flow !== 'register') return null;
+  if (isRegisterSessionExpired(session)) {
     await clearLineChatSession(lineUserId);
-    return true;
+    return null;
   }
-  return false;
+  return session;
 }
 
 /** 同一步驟 24 小時內只提示一次；冷卻中則靜默不回复 */
@@ -183,12 +184,8 @@ export async function handleRegisterFlowMessage(
   lineUserId: string,
   text: string,
 ): Promise<boolean> {
-  if (await clearExpiredRegisterSession(lineUserId)) {
-    return false;
-  }
-
-  const session = await getLineChatSession(lineUserId);
-  if (!session || session.flow !== 'register') return false;
+  const session = await getActiveRegisterSession(lineUserId);
+  if (!session) return false;
 
   const draft = parseRegisterDraft(session.payload);
   const trimmed = text.trim();
@@ -318,16 +315,8 @@ export async function handleRegisterPostback(
     return false;
   }
 
-  if (await clearExpiredRegisterSession(lineUserId)) {
-    if (action === 'store' || action === 'sp') {
-      await replyLineText(replyToken, `請先點「${LINE_BTN.register}」重新開始。`);
-      return true;
-    }
-    return false;
-  }
-
-  const session = await getLineChatSession(lineUserId);
-  if (!session || session.flow !== 'register') {
+  const session = await getActiveRegisterSession(lineUserId);
+  if (!session) {
     if (action === 'store' || action === 'sp') {
       await replyLineText(replyToken, `請先點「${LINE_BTN.register}」重新開始。`);
       return true;

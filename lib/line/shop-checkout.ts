@@ -872,11 +872,13 @@ export async function handleLineShopMessage(
     await startLineShopCheckout(replyToken, lineUserId);
     return true;
   }
+  // An explicit bot command cannot consume checkout fields. Leave the cart intact.
+  if (!acceptsCheckoutInput) return false;
   const current = await currentShop(lineUserId);
   if (!current) return false;
   const { draft, session } = current;
-  if (session.step.startsWith('PAUSED_')) return acceptsCheckoutInput;
-  if (!acceptsCheckoutInput || !isCheckoutStep(session.step)) return false;
+  if (session.step.startsWith('PAUSED_')) return true;
+  if (!isCheckoutStep(session.step)) return false;
   const step = session.step;
   if (intent === 'pause' || intent === 'support') {
     await pauseCheckout(replyToken, lineUserId, step, draft, intent === 'pause'

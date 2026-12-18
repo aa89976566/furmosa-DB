@@ -16,17 +16,19 @@ test('two distinct LINE messages for the same delivered jar credit the member on
     altText: string;
     contents: {
       body: { contents: { text: string }[] };
-      footer: { contents: { style: string; color: string; action: { type: string; label: string; text: string } }[] };
+      footer: { contents: { style: string; color: string; height: string; action: { type: string; label: string; data: string; displayText: string } }[] };
     };
   };
   const replies: { token: string; text?: string; card?: Card }[] = [];
+  const reads = { sessions: 0, history: 0, balance: 0, count: 0 };
   const db = {
-    lineChatSession: { findUnique: async () => null },
+    lineChatSession: { findUnique: async () => { reads.sessions++; return null; } },
     campaignApplication: { findFirst: async () => null },
     customer: { findFirst: async () => member, findUnique: async () => member },
     customerService: { findUnique: async () => ({ serviceStatus: 'active' }) },
     merchant: { findMany: async () => [{ id: member.storeId }] },
     rewardRedemption: { count: async () => 0 },
+    groomingCoupon: { count: async () => 0 },
     refillOrder: { findFirst: async () => ({ id: 'completed-preorder' }) },
     jarCode: {
       findUnique: async ({ where }: { where: { code?: string; id?: string } }) =>
@@ -36,13 +38,16 @@ test('two distinct LINE messages for the same delivered jar credit the member on
         Object.assign(jar, data);
         return { count: 1 };
       },
-      count: async () => Number(jar.status === 'used'),
-      findMany: async () => jar.status === 'used' ? [jar] : [],
+      count: async () => { reads.count++; return Number(jar.status === 'used'); },
+      findMany: async () => { reads.history++; return jar.status === 'used' ? [jar] : []; },
     },
     memberPointsLedger: {
-      findFirst: async ({ where }: { where: Partial<Entry> }) => [...ledger].reverse().find(entry =>
-        Object.entries(where).every(([key, value]) => entry[key as keyof Entry] === value)
-      ) ?? null,
+      findFirst: async ({ where }: { where: Partial<Entry> }) => {
+        reads.balance++;
+        return [...ledger].reverse().find(entry =>
+          Object.entries(where).every(([key, value]) => entry[key as keyof Entry] === value)
+        ) ?? null;
+      },
       create: async ({ data }: { data: Entry }) => {
         ledger.push(data);
         return { id: 'entry', ...data };
@@ -101,18 +106,32 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   const [button] = buttons;
   assert.equal(button.style, 'primary');
   assert.equal(button.color, '#2368B5');
-  assert.deepEqual(button.action, { type: 'message', label: '查看我的點數', text: '查看我的點數' });
+  assert.equal(button.height, 'md');
+  assert.deepEqual(button.action, { type: 'postback', label: '查看我的點數', data: 'jd=cp_points', displayText: '查看我的點數' });
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0].balanceAfter, 1);
 
-  // The actual action text must reach the points card, using the latest balance, not the jar credit.
+  // One tap should yield one fresh card, without reading checkout state or old serials.
   ledger.push({ ...ledger[0], sourceType: 'adjustment', sourceRefId: 'later', pointsChange: 12, balanceAfter: 13 });
-  await send('3', button.action.text);
+  const tap = (id: string, data: string, source = 'user') => handleLineWebhookEvent({
+    type: 'postback', webhookEventId: 'event-' + id, replyToken: 'reply-' + id,
+    source: { type: source, userId: 'offline-line-user' }, postback: { data },
+  });
+  Object.assign(reads, { sessions: 0, history: 0, balance: 0, count: 0 });
+  await tap('3', button.action.data);
+  assert.equal(replies.length, 3);
+  assert.deepEqual(reads, { sessions: 0, history: 0, balance: 1, count: 1 });
   const points = replies[2].card;
   assert.ok(points);
   assert.equal(points.altText, '點數折價券');
   assert.match(JSON.stringify(points), /目前點數：13/);
   assert.match(JSON.stringify(points), /兌換 NT\$200 折價券/);
+  await send('old', '查看我的點數');
+  assert.deepEqual(replies.at(-1)?.card, points);
+  await tap('offer', points.contents.footer.contents[0].action.data);
+  assert.equal(replies.at(-1)?.card?.altText, '兌換 NT$200 店家折價券');
+  assert.deepEqual(reads, { sessions: 0, history: 0, balance: 3, count: 2 });
+  assert.equal(ledger.length, 2);
   assert.doesNotMatch(JSON.stringify(points), /(?:差|再集|再) 7 點/);
   for (const balance of [13, 10, 9, 0]) {
     ledger[1].pointsChange = balance - ledger[0].balanceAfter;
@@ -134,7 +153,11 @@ test('two distinct LINE messages for the same delivered jar credit the member on
     assert.deepEqual(replies.at(-1), { token: 'reply-' + id, text: '序號已使用' });
   };
   await expectGeneric('group', 'group');
-  await send('group-balance', button.action.text, 'group');
+  await send('group-balance', button.action.displayText, 'group');
+  assert.match(replies.at(-1)?.text ?? '', /一對一/);
+  await tap('group-button', button.action.data, 'group');
+  assert.match(replies.at(-1)?.text ?? '', /一對一/);
+  await tap('group-coupon', 'jd=cp_groom_ok', 'group');
   assert.match(replies.at(-1)?.text ?? '', /一對一/);
   jar.redeemedByCustomerId = 'other-member';
   await expectGeneric('wrong-member');

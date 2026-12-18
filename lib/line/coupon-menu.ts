@@ -149,7 +149,7 @@ export function buildGroomingRedeemConfirmMessages(opts: {
   return [
     {
       type: 'flex',
-      altText: '兌換 NT$200 店家折價券',
+      altText: `兌換 NT$${opts.discountAmount} 店家折價券`,
       contents: buildJarDialogueBubble({
         spacing: 'md',
         bodyContents: [

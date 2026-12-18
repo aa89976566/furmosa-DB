@@ -6,14 +6,9 @@ import {
 } from '@/lib/taipei-date';
 
 export async function getJarExchangeStatsForCustomer(customerId: string) {
-  const [balance, codesUsed, rewardsRedeemed, lastLedger, jarService] = await Promise.all([
-    prisma.memberPointsLedger
-      .findFirst({
-        where: { customerId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { balanceAfter: true },
-      })
-      .then((r) => r?.balanceAfter ?? 0),
+  const [coupons, codesUsed, rewardsRedeemed, lastLedger, jarService] = await Promise.all([
+    // Store coupons use a separate record from catalogue rewards. POS use does not issue another coupon.
+    prisma.groomingCoupon.count({ where: { customerId, pointsUsed: { gt: 0 } } }),
     prisma.jarCode.count({
       where: { redeemedByCustomerId: customerId, status: 'used' },
     }),
@@ -23,7 +18,7 @@ export async function getJarExchangeStatsForCustomer(customerId: string) {
     prisma.memberPointsLedger.findFirst({
       where: { customerId },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: { createdAt: true },
+      select: { createdAt: true, balanceAfter: true },
     }),
     prisma.customerService.findUnique({
       where: { customerId_serviceType: { customerId, serviceType: 'jar_exchange' } },
@@ -31,9 +26,9 @@ export async function getJarExchangeStatsForCustomer(customerId: string) {
   ]);
 
   return {
-    pointsBalance: balance,
+    pointsBalance: lastLedger?.balanceAfter ?? 0,
     codesRedeemed: codesUsed,
-    rewardsRedeemed,
+    rewardsRedeemed: rewardsRedeemed + coupons,
     lastActivityAt: lastLedger?.createdAt ?? null,
     jarServiceStatus: jarService?.serviceStatus ?? null,
   };

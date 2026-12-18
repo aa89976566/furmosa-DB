@@ -214,6 +214,7 @@ type CardAction =
 
 type MenuButtonItem = {
   label: string;
+  height?: 'sm' | 'md';
   mark?: string;
   action: CardAction;
   style?: 'primary' | 'secondary' | 'link';
@@ -254,7 +255,7 @@ export function buildButtonMenuFlex(opts: {
     return {
       type: 'button',
       style: item.style ?? 'secondary',
-      height: 'sm',
+      height: item.height ?? 'sm',
       color: item.style === 'primary' ? opts.theme.accent : undefined,
       action: toLineAction(item.action, label),
     };
@@ -924,7 +925,7 @@ export function buildJarAlreadyCreditedFlex(balance: number): LineReplyMessage {
     theme: WORLD_THEME.jar,
     title,
     subtitle: `這組序號已成功累積 1 點。\n目前共有 ${progress.current} 點，${couponProgressText(progress)}`,
-    items: [{ label, style: 'primary', action: { type: 'message', text: label } }],
+    items: [{ label, style: 'primary', height: 'md', action: { type: 'postback', data: 'jd=cp_points', displayText: label } }],
   });
 }
 
@@ -939,7 +940,7 @@ export function buildPointsCouponsMessages(
   const store = snapshot.storeName?.trim() || '尚未綁定合作店家';
   const items: MenuButtonItem[] = [];
 
-  if (progress.canRedeem) {
+  if (progress.canRedeem && snapshot.storeId) {
     const label = `兌換 NT$${REFILL_STORE_COUPON_DISCOUNT} 折價券`;
     items.push({
       label,
@@ -970,7 +971,7 @@ export function buildPointsCouponsMessages(
         `累積換罐：${snapshot.jarsDeposited} 罐`,
         ...(snapshot.availableCouponCount == null ? [] : [`可用折價券：${snapshot.availableCouponCount} 張`]),
         `綁定店家：${store}`,
-        couponProgressText(progress),
+        snapshot.storeId ? couponProgressText(progress) : '請先補上合作店家，再兌換折價券。',
       ].join('\n'),
       items,
     }),

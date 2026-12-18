@@ -42,7 +42,8 @@ import { resolveLineMemberContext } from '@/lib/line/member-context';
 import { handleRegisterPostback } from '@/lib/line/register-from-chat';
 import { clearLineChatSession } from '@/lib/line/chat-session';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
-import { replyLineTextWithMenu, replyMenuHub } from '@/lib/line/reply-menu';
+import { replyMenuHub } from '@/lib/line/reply-menu';
+import { getPointsBalance } from '@/lib/jar-exchange/points';
 import { replyTriggerOnce } from '@/lib/line/trigger-throttle';
 import {
   listActiveRewardsForLine,
@@ -464,12 +465,12 @@ export async function handleLinePostback(
       }));
       return;
     }
-    const stats = await getJarExchangeStatsForCustomer(customer.id);
-    if (stats.pointsBalance < GROOMING_COUPON_POINTS) {
-      const { progressLine } = rewardProgress(stats.pointsBalance);
+    const pointsBalance = await getPointsBalance(prisma, customer.id);
+    if (pointsBalance < GROOMING_COUPON_POINTS) {
+      const { progressLine } = rewardProgress(pointsBalance);
       await replyLineText(
         replyToken,
-        `還差一點。需 ${GROOMING_COUPON_POINTS} 點（目前 ${stats.pointsBalance}）。\n${progressLine}`,
+        `目前有 ${pointsBalance} 點。${progressLine}`,
       );
       return;
     }
@@ -478,7 +479,7 @@ export async function handleLinePostback(
       buildGroomingRedeemConfirmMessages({
         storeId,
         storeName,
-        pointsBalance: stats.pointsBalance,
+        pointsBalance,
         discountAmount: getRefillStoreCouponDiscount(storeId, storeName),
       }),
     );
@@ -495,9 +496,9 @@ export async function handleLinePostback(
       await replyLineText(replyToken, result.error);
       return;
     }
-    await replyLineTextWithMenu(
+    // Keep the receipt together and avoid waiting for unrelated menu queries after a debit.
+    await replyLineText(
       replyToken,
-      lineUserId,
       formatGroomingRedeemSuccessMessage({
         couponCode: result.coupon.couponCode,
         storeName: result.coupon.storeName,
@@ -505,7 +506,6 @@ export async function handleLinePostback(
         expiresAt: result.coupon.expiresAt,
         balanceAfter: result.balanceAfter,
       }),
-      { registered: true },
     );
     return;
   }

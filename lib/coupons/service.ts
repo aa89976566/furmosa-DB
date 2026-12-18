@@ -144,7 +144,7 @@ export async function redeemGroomingCouponForCustomer(
 
       await ensureJarExchangeService(tx, customerId);
 
-      const couponCode = await generateUniqueFurmosaCouponCode();
+      const couponCode = await generateUniqueFurmosaCouponCode(tx);
       const expiresAt = addDays(new Date(), GROOMING_COUPON_VALIDITY_DAYS);
       const discountAmount = getRefillStoreCouponDiscount(storeId, storeName);
 

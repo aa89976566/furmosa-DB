@@ -1,4 +1,4 @@
-import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@prisma/client';
 import {
   FURMOSA_COUPON_DIGIT_LENGTH,
   FURMOSA_COUPON_PREFIX,
@@ -19,10 +19,10 @@ export function generateFurmosaCouponCode(): string {
   return `${FURMOSA_COUPON_PREFIX}${String(n).padStart(FURMOSA_COUPON_DIGIT_LENGTH, '0')}`;
 }
 
-export async function generateUniqueFurmosaCouponCode(): Promise<string> {
+export async function generateUniqueFurmosaCouponCode(db: Pick<Prisma.TransactionClient, 'groomingCoupon'>): Promise<string> {
   for (let attempt = 0; attempt < 80; attempt++) {
     const code = generateFurmosaCouponCode();
-    const exists = await prisma.groomingCoupon.findUnique({
+    const exists = await db.groomingCoupon.findUnique({
       where: { couponCode: code },
       select: { id: true },
     });
