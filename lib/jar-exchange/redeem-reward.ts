@@ -3,6 +3,7 @@ import { generateCouponCode } from '@/lib/jar-exchange/codes';
 import { appendPointsLedger, getPointsBalance } from '@/lib/jar-exchange/points';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { redeemGroomingCouponForCustomer } from '@/lib/coupons/service';
+import { isGroomingCouponReward } from '@/lib/coupons/store-discount';
 
 import type { Prisma } from '@prisma/client';
 
@@ -37,12 +38,7 @@ export type RedeemRewardResult =
     }
   | { ok: false; error: string; status: number };
 
-export function isGroomingCouponReward(reward: {
-  rewardType: string;
-  pointsRequired: number;
-}): boolean {
-  return reward.rewardType === 'grooming_coupon' && reward.pointsRequired === 10;
-}
+export { isGroomingCouponReward };
 
 export async function redeemRewardForCustomer(
   customerId: string,

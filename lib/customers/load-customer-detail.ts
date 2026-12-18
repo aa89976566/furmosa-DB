@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { syncCustomerServices } from '@/lib/jar-exchange/services';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
+import { refillRewardOption } from '@/lib/coupons/store-discount';
 import { CUSTOMER_OPEN_REFILL_STATUSES } from '@/lib/customers/customer-crm-labels';
 import { summarizeMemberPoints } from '@/lib/customers/member-points-summary';
 
@@ -233,6 +234,7 @@ export async function loadCustomerDetail(customerId: string) {
           select: {
             id: true,
             rewardName: true,
+            rewardType: true,
             pointsRequired: true,
             couponFaceValue: true,
           },
@@ -244,9 +246,9 @@ export async function loadCustomerDetail(customerId: string) {
     ? {
         stats: (await jarPromise)[0],
         redemptions: (await jarPromise)[1],
-        rewardOptions: (await jarPromise)[2],
+        rewardOptions: (await jarPromise)[2].map(refillRewardOption),
         ledgerCount: customer._count.pointsLedger,
-        redemptionCount: customer._count.rewardRedemptions,
+        redemptionCount: (await jarPromise)[0].rewardsRedeemed,
         jarCodesCount: customer._count.jarCodesRedeemed,
       }
     : null;

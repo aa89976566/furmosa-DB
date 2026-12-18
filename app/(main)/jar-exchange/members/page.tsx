@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { refillRewardOption } from '@/lib/coupons/store-discount';
 import { JarShell } from '@/components/jar-exchange/jar-shell';
 import { JarExchangeAddMemberPanel } from '@/components/jar-exchange/add-member-panel';
 import {
@@ -29,6 +30,7 @@ export default async function JarExchangeMembersPage() {
           select: {
             jarCodesRedeemed: { where: { status: 'used' } },
             rewardRedemptions: { where: { couponStatus: { not: 'cancelled' } } },
+            groomingCoupons: { where: { pointsUsed: { gt: 0 } } },
           },
         },
       },
@@ -47,6 +49,7 @@ export default async function JarExchangeMembersPage() {
       select: {
         id: true,
         rewardName: true,
+        rewardType: true,
         pointsRequired: true,
         couponFaceValue: true,
       },
@@ -111,7 +114,7 @@ export default async function JarExchangeMembersPage() {
     lineLinked: Boolean(customer.lineUserId),
     points: customer.pointsLedger[0]?.balanceAfter ?? 0,
     redeemedCount: customer._count.jarCodesRedeemed,
-    rewardCount: customer._count.rewardRedemptions,
+    rewardCount: customer._count.rewardRedemptions + customer._count.groomingCoupons,
     lastExchangeAt: lastExchangeByCustomerId.get(customer.id)?.toISOString() ?? null,
     lastReminderAt: lastReminderByCustomerId.get(customer.id)?.toISOString() ?? null,
     isTest: isTestJarMember(customer),
@@ -141,7 +144,7 @@ export default async function JarExchangeMembersPage() {
   return (
     <JarShell pathname="/jar-exchange/members" title="換罐會員" description="可同時擁有個人、訂閱、換罐等多種服務類型">
       <JarExchangeAddMemberPanel />
-      <JarMemberWorkspace rows={rows} rewards={rewards} messageLogs={messageLogs} />
+      <JarMemberWorkspace rows={rows} rewards={rewards.map(refillRewardOption)} messageLogs={messageLogs} />
     </JarShell>
   );
 }

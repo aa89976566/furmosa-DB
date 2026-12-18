@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { refillRewardOption } from '@/lib/coupons/store-discount';
 
 export type LineRewardOption = {
   index: number;
@@ -44,10 +45,7 @@ export async function listActiveRewardsForLine(): Promise<LineRewardOption[]> {
     index: i + 1,
     id: row.id,
     rewardCode: row.rewardCode,
-    rewardName:
-      row.rewardType === 'grooming_coupon' && row.pointsRequired === 10
-        ? 'NT$200 店家折價券（限綁定店家）'
-        : row.rewardName,
+    rewardName: refillRewardOption(row).rewardName,
     pointsRequired: row.pointsRequired,
   }));
 }

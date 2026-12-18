@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { refillRewardOption } from '@/lib/coupons/store-discount';
 import { JarPanel } from '@/components/jar-exchange/jar-shell';
 import { RewardCatalogForm } from '@/components/jar-exchange/reward-catalog-form';
 import { formatCurrency } from '@/lib/format';
@@ -38,7 +39,7 @@ export async function RewardCatalogAdmin() {
               </tr>
             </thead>
             <tbody className="divide-y">
-              {rewards.map((r) => (
+              {rewards.map(refillRewardOption).map((r) => (
                 <tr key={r.id}>
                   <td className="px-4 py-3 font-medium">{r.rewardName}</td>
                   <td className="px-4 py-3 text-right tabular-nums">{r.pointsRequired} 點</td>

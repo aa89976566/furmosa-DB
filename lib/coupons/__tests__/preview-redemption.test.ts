@@ -2,6 +2,17 @@ import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import test from 'node:test';
 import type { GroomingCoupon, MemberPointsLedger } from '@prisma/client';
+import { refillRewardOption } from '../store-discount';
+
+test('both member menus show the issued value, leaving unrelated and historical records alone', () => {
+  const old = { rewardName: '洗澡折 250', couponFaceValue: 250, pointsRequired: 10, rewardType: 'grooming_coupon' };
+  const option = refillRewardOption(old);
+  assert.equal(option.couponFaceValue, 200);
+  assert.equal(option.rewardName, 'NT$200 店家折價券（限綁定店家）');
+  assert.equal(old.couponFaceValue, 250);
+  assert.equal(refillRewardOption({ ...old, pointsRequired: 8 }).couponFaceValue, 250);
+  assert.equal(refillRewardOption({ ...old, rewardType: 'gift' }).couponFaceValue, 250);
+});
 
 test('10 points issue one NT$200 coupon in the transaction, redeemable once at the bound POS', async t => {
   t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'));

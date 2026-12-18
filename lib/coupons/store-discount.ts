@@ -3,6 +3,19 @@ export const GROOMING_COUPON_DISCOUNT_DEFAULT = 200;
 export const REFILL_REWARD_POINTS = 10;
 export const REFILL_STORE_COUPON_DISCOUNT = 200;
 
+type CatalogueReward = { rewardType: string; pointsRequired: number };
+
+export function isGroomingCouponReward(reward: CatalogueReward): boolean {
+  return reward.rewardType === 'grooming_coupon' && reward.pointsRequired === REFILL_REWARD_POINTS;
+}
+
+/** Match the coupon issued by redeemRewardForCustomer without rewriting historical rewards. */
+export function refillRewardOption<T extends CatalogueReward & { rewardName: string }>(reward: T) {
+  return isGroomingCouponReward(reward)
+    ? { ...reward, rewardName: `NT$${REFILL_STORE_COUPON_DISCOUNT} 店家折價券（限綁定店家）`, couponFaceValue: REFILL_STORE_COUPON_DISCOUNT }
+    : reward;
+}
+
 export type RefillRewardPolicy = {
   points: number;
   discountAmount: number;
