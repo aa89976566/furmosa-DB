@@ -5,10 +5,11 @@ const ENTITY = 'catalog_auto_schedule';
 const LIMIT = 2;
 type Mode = 'inspect' | 'create';
 type Runner = (mode: Mode, limit: number) => ReturnType<typeof runCatalogAutoCreate>;
+type CatalogScheduleEnv = Record<string, string | undefined>;
 type ScheduleDb = Pick<PrismaClient, '$transaction' | 'statusAuditLog'>;
 
 /** Claim one durable slot per UTC hour, even if a cron run restarts. No new table or service. */
-export async function runScheduledCatalog(db: ScheduleDb, run: Runner, env: NodeJS.ProcessEnv = process.env, now = new Date()) {
+export async function runScheduledCatalog(db: ScheduleDb, run: Runner, env: CatalogScheduleEnv = process.env, now = new Date()) {
   if (env.SHOPIFY_CATALOG_AUTOMATION_ENABLED !== 'true') return { status: 'disabled' as const };
   const mode: Mode = env.SHOPIFY_CATALOG_AUTOMATION_MODE === 'create' ? 'create' : 'inspect';
   const slot = now.toISOString().slice(0, 13) + ':00Z';
