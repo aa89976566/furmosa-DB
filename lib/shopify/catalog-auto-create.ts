@@ -21,7 +21,7 @@ export async function stageAutoCandidates(tx: Prisma.TransactionClient, input: {
   return { runId: randomUUID(), candidateCount: rows.length, closedCount: 0, reopenedCount: 0 };
 }
 
-/** Bounded poller. Uses existing candidate locks/CAS; creates drafts only, never inventory or orders. */
+/** Bounded poller. Stages incomplete products for review and may activate only explicitly opted-in, newly created, single-variant products. Never writes inventory or orders. */
 export async function runCatalogAutoCreate(db: PrismaClient, mode: 'inspect' | 'create' = 'inspect', limit = 10,
   deps = { loadAudit: loadShopifyCatalogAudit, domain: () => shopifyAdminAuthConfigFromEnv().domain,
     stage: stageAutoCandidates, create: createCandidateInTransaction }) {
@@ -42,17 +42,19 @@ export async function runCatalogAutoCreate(db: PrismaClient, mode: 'inspect' | '
   const needsAttention = audit.shopifyProducts.filter(product => audit.plan.unmatchedShopifyVariants.some(row => row.productId === product.id) && !safeProducts.includes(product))
     .map(product => { const config = catalogAutoCreateProfile(product, audit.shopifyProducts); return { productId: product.id, reason: config.ok ? 'IDENTITY_REVIEW_REQUIRED' : config.code }; });
   if (mode === 'inspect') return { mode, examined: pending.length, rows: pending.slice(0, limit).map(row => ({ variantId: row.variantId, outcome: 'eligible' })), needsAttention, hasMore: pending.length > limit };
-  if (!pending.length) return { mode, examined: 0, rows, needsAttention, hasMore: false };
+  // A missing profile must not make an unmatched website variant invisible to HQ operators.
+  const stageable = audit.plan.unmatchedShopifyVariants.filter(row => row.productStatus === 'ACTIVE');
+  if (!stageable.length) return { mode, examined: 0, rows, needsAttention, hasMore: false };
   const runId = randomUUID();
   await db.statusAuditLog.create({ data: { entityType: 'catalog_auto_create', entityId: runId, newStatus: 'STARTED', actorType: 'system', metadataJson: JSON.stringify({ limit }) } });
   try {
-    await db.$transaction(tx => deps.stage(tx, { plan: { ...audit.plan, unmatchedShopifyVariants: pending }, fingerprint: audit.fingerprint, actorId: 'catalog-auto-create' }), { timeout: 10_000 });
+    await db.$transaction(tx => deps.stage(tx, { plan: { ...audit.plan, unmatchedShopifyVariants: stageable }, fingerprint: audit.fingerprint, actorId: 'catalog-auto-create' }), { timeout: 10_000 });
   } catch {
     await db.statusAuditLog.create({ data: { entityType: 'catalog_auto_create', entityId: runId, newStatus: 'FAILED', actorType: 'system', metadataJson: JSON.stringify({ reason: 'STAGE_FAILED' }) } });
     throw new Error('CATALOG_STAGE_FAILED');
   }
   // Only pending candidates are retried. A completed/manual decision is never reopened here.
-  const candidates = await db.shopifyCatalogCandidate.findMany({ where: { resolution: 'pending', shopifyVariantId: { in: pending.map(row => row.variantId) } }, orderBy: { shopifyVariantId: 'asc' }, take: limit });
+  const candidates = pending.length ? await db.shopifyCatalogCandidate.findMany({ where: { resolution: 'pending', shopifyVariantId: { in: pending.map(row => row.variantId) } }, orderBy: { shopifyVariantId: 'asc' }, take: limit }) : [];
   for (const candidate of candidates) {
     const product = safeProducts.find(row => row.id === candidate.shopifyProductId)!;
     const variant = product.variants.find(row => row.id === candidate.shopifyVariantId)!;
@@ -60,7 +62,7 @@ export async function runCatalogAutoCreate(db: PrismaClient, mode: 'inspect' | '
     if (!config.ok) continue;
     const spec = config.profile.variants[canonicalShopifyVariantId(variant.id)]!;
     try {
-      await db.$transaction(async tx => {
+      const outcome = await db.$transaction(async tx => {
         const current = await tx.shopifyCatalogCandidate.findUniqueOrThrow({ where: { id: candidate.id } });
         const claims = await tx.productPriceTier.findMany({ where: { OR: [
           { sku: { equals: variant.sku!, mode: 'insensitive' } },
@@ -72,9 +74,25 @@ export async function runCatalogAutoCreate(db: PrismaClient, mode: 'inspect' | '
           shopDomain: domain, actorId: 'catalog-auto-create', category: config.profile.category, ...spec,
           source: { productId: product.id, variantId: variant.id, productTitle: product.title, variantTitle: variant.title, sku: variant.sku!, price: variant.price, shopifyStatus: product.status },
         });
-        if (!result.noop && result.createdProduct && product.content) await tx.product.update({ where: { id: result.productId }, data: { description: product.content.description, imageUrl: product.content.imageUrl } });
+        if (result.noop) return 'already_resolved';
+        if (result.createdProduct && product.content) await tx.product.update({ where: { id: result.productId }, data: { description: product.content.description, imageUrl: product.content.imageUrl } });
+        // Do not change historic drafts or partially created multi-variant parents.
+        // Publication must be explicitly confirmed by Shopify, not inferred from ACTIVE.
+        if (result.createdProduct && config.profile.autoActivate === true && product.variants.length === 1 &&
+            product.publishedAt && Number.isFinite(Date.parse(product.publishedAt)) &&
+            Date.parse(product.publishedAt) <= Date.now()) {
+          const activated = await tx.product.updateMany({ where: { id: result.productId, status: 'draft' }, data: { status: 'active' } });
+          if (activated.count !== 1) throw new Error('CATALOG_ACTIVATION_CONCURRENT');
+          await tx.statusAuditLog.create({ data: {
+            entityType: 'catalog_auto_activation', entityId: result.productId, previousStatus: 'draft', newStatus: 'active',
+            actorType: 'system', actorId: 'catalog-auto-create',
+            metadataJson: JSON.stringify({ shopifyProductId: product.id, shopifyVariantId: variant.id, tierId: result.tierId, runId }),
+          } });
+          return 'created_active';
+        }
+        return 'created_draft';
       }, { isolationLevel: 'Serializable', maxWait: 5_000, timeout: 20_000 });
-      rows.push({ variantId: variant.id, outcome: 'created_draft' });
+      rows.push({ variantId: variant.id, outcome });
     } catch (error) {
       const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && /^[A-Z][A-Z0-9_]{1,80}$/.test(error.code) ? error.code : 'CREATE_FAILED';
       rows.push({ variantId: variant.id, outcome: 'needs_attention', reason: code });
