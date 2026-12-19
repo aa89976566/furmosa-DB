@@ -10,7 +10,8 @@ export type ShopifyCatalogVariant = {
 export type ShopifyCatalogProduct = {
   id: string;
   title: string;
-  status: 'ACTIVE' | 'DRAFT' | 'ARCHIVED';
+  status: 'ACTIVE' | 'DRAFT' | 'ARCHIVED' | 'UNLISTED';
+  publishedAt?: string | null;
   content?: { description: string; imageUrl: string | null; productType: string; fields: Record<string, string> };
   variants: ShopifyCatalogVariant[];
 };
@@ -89,7 +90,7 @@ function numericVariantId(value: string) {
 
 function hqStatus(status: ShopifyCatalogProduct['status']): CatalogProductUpdate['status'] {
   if (status === 'ACTIVE') return 'active';
-  if (status === 'DRAFT') return 'draft';
+  if (status === 'DRAFT' || status === 'UNLISTED') return 'draft';
   return 'inactive';
 }
 
@@ -230,6 +231,8 @@ export function planShopifyHqCatalogSync(
 
   const accepted = candidates.filter((candidate) => !blockedTierIds.has(candidate.tier.id));
   const tierUpdates: CatalogTierUpdate[] = accepted.flatMap(({ hqProduct, tier, shopifyProduct, variant }) => {
+    // Unlisted products are readable identities, but must not trigger writes.
+    if (shopifyProduct.status === 'UNLISTED') return [];
     const sku = fold(variant.sku)!;
     const shopifyVariantId = numericVariantId(variant.id);
     if (
@@ -262,6 +265,7 @@ export function planShopifyHqCatalogSync(
     const shopifyIds = new Set(rows.map((row) => row.shopifyProduct.id));
     if (shopifyIds.size !== 1) continue;
     const shopifyProduct = rows[0]!.shopifyProduct;
+    if (shopifyProduct.status === 'UNLISTED') continue;
     const update = {
       productId: product.id,
       shopifyProductId: shopifyProduct.id,

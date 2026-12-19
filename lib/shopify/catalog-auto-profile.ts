@@ -9,6 +9,8 @@ const unitSpec = z.object({ mode: z.literal('unit'), cost: z.number().finite().p
 const weightSpec = z.object({ mode: z.literal('weight'), cost: z.number().finite().positive(), weightGrams: positiveInt }).strict();
 const profileSchema = z.object({
   version: z.literal(1), autoCreate: z.literal(true),
+  // Existing draft-only profiles remain unchanged unless activation is explicitly opted in.
+  autoActivate: z.boolean().optional(),
   category: z.enum(['staple_food', 'treats', 'health', 'freeze_dried', 'toys', 'accessories', 'other']),
   variants: z.record(z.string().regex(/^[1-9]\d*$/), z.discriminatedUnion('mode', [unitSpec, weightSpec])),
 }).strict();

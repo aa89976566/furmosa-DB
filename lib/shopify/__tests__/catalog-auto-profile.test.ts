@@ -38,3 +38,13 @@ test('manual and automatic creation share the supported 件 unit', () => {
     category: 'accessories', mode: 'unit' as const, unit: '件', unitQty: 1, cost: 300 };
   assert.equal(normalizeCandidateCreateInput(input).unit, '件');
 });
+
+test('activation is an explicit opt-in, not inherited from old profiles', () => {
+  const old = catalogAutoCreateProfile(product(), [product()]);
+  assert.ok(old.ok);
+  if (old.ok) assert.equal(old.profile.autoActivate, undefined);
+  const row = product({ ...profile, autoActivate: true });
+  const result = catalogAutoCreateProfile(row, [row]);
+  assert.ok(result.ok);
+  if (result.ok) assert.equal(result.profile.autoActivate, true);
+});
