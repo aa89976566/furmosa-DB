@@ -1,4 +1,3 @@
-import { runChristmasSend } from '../lib/automation/christmas26-send';
 import { prisma } from '../lib/prisma';
 import { processDueAutomationJobs } from '../lib/automation/line-jobs';
 import { retryFailedShopifyIntakes } from '../lib/shopify/recovery';
@@ -51,14 +50,10 @@ async function runExistingJobs() {
 }
 
 async function main() {
-  // Start on the cron tick even when an unrelated sync runs slowly. Never log LINE responses or tokens.
-  const christmas = runChristmasSend(prisma).then(result => {
-    if (result) console.log('[line-xmas26] ' + JSON.stringify(result));
-  }).catch(() => { console.error('[line-xmas26] CHECK_FAILED'); });
   try {
     await runExistingJobs();
   } finally {
-    await Promise.all([processCatalogSchedule(), christmas]);
+    await processCatalogSchedule();
   }
 }
 
