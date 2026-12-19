@@ -21,6 +21,8 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   };
   const replies: { token: string; text?: string; card?: Card }[] = [];
   const reads = { sessions: 0, history: 0, balance: 0, count: 0 };
+  let pointCards = 0;
+  let transactions = 0;
   const db = {
     lineChatSession: { findUnique: async () => { reads.sessions++; return null; } },
     campaignApplication: { findFirst: async () => null },
@@ -58,8 +60,21 @@ test('two distinct LINE messages for the same delivered jar credit the member on
         return row;
       },
     },
-    $queryRaw: async () => [],
-    $transaction: async (run: (tx: unknown) => Promise<unknown>) => run(db),
+    $queryRaw: async (query: TemplateStringsArray, ...args: unknown[]) => {
+      if (query.join('').includes('pg_advisory_xact_lock')) return [];
+      assert.deepEqual(args, ['offline-line-user']);
+      assert.match(query.join(''), /WHERE c\."lineUserId" = /);
+      assert.match(query.join(''), /ORDER BY l\.created_at DESC, l\.id DESC/);
+      assert.match(query.join(''), /j\.redeemed_by_customer_id = c\.id AND j\.status = 'used'/);
+      pointCards++;
+      reads.balance++;
+      reads.count++;
+      return [{ ...member, pointsBalance: ledger.at(-1)?.balanceAfter ?? 0, jarsDeposited: Number(jar.status === 'used') }];
+    },
+    $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
+      transactions++;
+      return run(db);
+    },
   };
   // Use real message parsing, redemption, points calculation and reply formatting.
   const require = createRequire(import.meta.url);
@@ -96,7 +111,9 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   assert.equal(ledger[0].pointsChange, 1);
   assert.equal(ledger[0].balanceAfter, 1);
 
+  const firstClaimTransactions = transactions;
   await send('2');
+  assert.equal(transactions, firstClaimTransactions, 'verified duplicate must not open another write transaction');
   assert.equal(replies.length, 2);
   assert.equal(replies[1].token, 'reply-2');
   const duplicate = replies[1].card;
@@ -124,6 +141,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   });
   Object.assign(reads, { sessions: 0, history: 0, balance: 0, count: 0 });
   await tap('3', button.action.data);
+  assert.equal(pointCards, 1, 'one snapshot for membership, points and jar count');
   assert.equal(replies.length, 3);
   assert.deepEqual(reads, { sessions: 0, history: 0, balance: 1, count: 1 });
   const points = replies[2].card;
@@ -132,6 +150,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   assert.match(JSON.stringify(points), /目前點數：13/);
   assert.match(JSON.stringify(points), /兌換 NT\$200 折價券/);
   await send('old', '查看我的點數');
+  assert.equal(pointCards, 2, 'text and tap both read a fresh snapshot');
   assert.deepEqual(replies.at(-1)?.card, points);
   await tap('offer', points.contents.footer.contents[0].action.data);
   assert.equal(replies.at(-1)?.card?.altText, '兌換 NT$200 店家折價券');

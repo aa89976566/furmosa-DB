@@ -447,7 +447,7 @@ export async function handleLinePostback(
       await replyLineMessage(replyToken, buildRegisterGateMessages());
       return;
     }
-    const groups = await listCouponsForCustomer(customer.id);
+    const groups = await listCouponsForCustomer(customer.id, { readOnly: true });
     await replyLineMessage(replyToken, buildCouponListMessages(groups));
     return;
   }

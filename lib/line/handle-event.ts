@@ -33,6 +33,7 @@ import {
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { canonicalizeParsedKind } from '@/lib/line/canonical-intents';
 import {
+  readLinePointsCard,
   resolveLineMemberContext,
   type LineMemberCustomer,
 } from '@/lib/line/member-context';
@@ -103,11 +104,12 @@ export type LineWebhookEvent =
 type BoundCustomer = LineMemberCustomer;
 
 async function replyPoints(replyToken: string, lineUserId: string) {
-  const member = await resolveLineMemberContext(lineUserId).catch(() => null);
-  if (!member) {
+  const snapshot = await readLinePointsCard(lineUserId).catch(() => null);
+  if (!snapshot) {
     await replyLineText(replyToken, '目前無法查詢點數，請稍後再試，不用重新註冊。');
     return;
   }
+  const { member, pointsBalance, jarsDeposited } = snapshot;
   const customer = member.customer;
   if (!customer) {
     await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
@@ -115,11 +117,6 @@ async function replyPoints(replyToken: string, lineUserId: string) {
     }));
     return;
   }
-  // Read only what this card shows. Neither the button nor prior messages supply a balance.
-  const [pointsBalance, jarsDeposited] = await Promise.all([
-    getPointsBalance(prisma, customer.id),
-    prisma.jarCode.count({ where: { redeemedByCustomerId: customer.id, status: 'used' } }),
-  ]);
   const messages = buildPointsCouponsMessages({
     customerName: customer.name, customerCode: customer.customerId,
     storeId: member.storeId, storeName: member.storeName, pointsBalance, jarsDeposited,

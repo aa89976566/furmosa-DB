@@ -34,19 +34,24 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [pending, setPending] = useState<'verify' | 'redeem' | null>(null);
   const busy = useRef(false);
-  const [historyError, setHistoryError] = useState(false);
+  const [historyStatus, setHistoryStatus] = useState<'loading' | 'updating' | 'ready' | 'error'>('loading');
   const historyRequest = useRef(0);
 
-  async function loadHistory() {
+  async function loadHistory(status: 'loading' | 'updating' = 'loading') {
     const request = ++historyRequest.current;
+    setHistoryStatus(status);
     try {
       const response = await fetch('/api/merchant/coupons', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
       const data = await response.json();
       if (request !== historyRequest.current) return;
-      setHistoryError(!data.ok);
-      if (data.ok) setHistory(data.rows ?? []);
+      if (!response.ok || !data?.ok || !Array.isArray(data.rows)) {
+        setHistoryStatus('error');
+        return;
+      }
+      setHistory(data.rows);
+      setHistoryStatus('ready');
     } catch {
-      if (request === historyRequest.current) setHistoryError(true);
+      if (request === historyRequest.current) setHistoryStatus('error');
     }
   }
 
@@ -70,13 +75,13 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
       setResult(data);
       if (data.ok && action === 'redeem') {
         setCode('');
-        void loadHistory();
+        void loadHistory('updating');
       }
     } catch {
       setResult({ ok: false, error: action === 'redeem'
         ? '尚未確認核銷結果，請先核對原券號與最近核銷紀錄。'
         : '暫時無法核對，請再試一次。' });
-      if (action === 'redeem') void loadHistory();
+      if (action === 'redeem') void loadHistory('updating');
     } finally {
       busy.current = false;
       setPending(null);
@@ -136,8 +141,18 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
         <h2 className="text-xl font-bold">最近核銷紀錄</h2>
         <p className="mt-1 text-sm text-muted-foreground">顯示最近 20 筆，對帳系統會使用相同核銷資料。</p>
         <div className="mt-4 divide-y">
-          {historyError ? <p role="alert" className="text-sm text-destructive">紀錄尚未更新。<button type="button" className="underline" onClick={() => void loadHistory()}>重新讀取</button></p>
-            : history.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">目前沒有核銷紀錄</p> : history.map((row) => (
+          {historyStatus === 'loading' || historyStatus === 'updating' ? (
+            <p role="status" className="py-4 text-center text-sm text-muted-foreground">
+              {historyStatus === 'loading' ? '正在載入核銷紀錄…' : '正在更新核銷紀錄…'}
+            </p>
+          ) : null}
+          {historyStatus === 'error' ? (
+            <p role="alert" className="text-sm text-destructive">無法載入核銷紀錄。<button type="button" className="underline" onClick={() => void loadHistory()}>重新讀取</button></p>
+          ) : null}
+          {historyStatus === 'ready' && history.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">目前沒有核銷紀錄</p>
+          ) : null}
+          {(historyStatus === 'ready' || historyStatus === 'updating') && history.map((row) => (
             <div key={`${row.couponCode}-${row.redeemedAt}`} className="grid gap-1 py-4 text-sm sm:grid-cols-[1fr_1fr_auto] sm:items-center">
               <div><p className="font-semibold">{row.customerName}</p><p className="font-mono text-muted-foreground">{row.couponCode}</p></div>
               <div className="text-muted-foreground">{row.redeemedAt ? format(new Date(row.redeemedAt), 'yyyy/MM/dd HH:mm') : '—'} · {row.redeemedBy ?? '店員'}</div>

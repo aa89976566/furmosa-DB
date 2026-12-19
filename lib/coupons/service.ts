@@ -87,17 +87,26 @@ export async function expireCouponsForCustomer(customerId: string, now = new Dat
   });
 }
 
-export async function listCouponsForCustomer(customerId: string): Promise<{
+export async function listCouponsForCustomer(
+  customerId: string,
+  options?: { readOnly?: boolean },
+): Promise<{
   available: CouponView[];
   redeemed: CouponView[];
   expired: CouponView[];
 }> {
-  await expireCouponsForCustomer(customerId);
+  if (!options?.readOnly) await expireCouponsForCustomer(customerId);
   const rows = await prisma.groomingCoupon.findMany({
     where: { customerId },
-    orderBy: [{ status: 'asc' }, { expiresAt: 'desc' }],
+    // Group by effective status below so newly expired coupons stay in date order.
+    orderBy: { expiresAt: 'desc' },
   });
-  const views = rows.map((r) => toCouponView(r));
+  const now = new Date();
+  const views = rows.map((row) => {
+    const view = toCouponView(row);
+    if (isCouponExpired(row, now)) view.status = 'expired';
+    return view;
+  });
   return {
     available: views.filter((c) => c.status === 'available'),
     redeemed: views.filter((c) => c.status === 'redeemed'),

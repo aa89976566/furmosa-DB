@@ -10,6 +10,7 @@ import {
 } from '@/lib/jar-exchange/merchant-attribution';
 import { runAfterReply } from '@/lib/line/defer';
 import { revalidatePath } from 'next/cache';
+import type { JarCode } from '@prisma/client';
 
 export type RedeemJarCodeResult =
   | {
@@ -28,6 +29,20 @@ export async function hasJarCredit(
     where: { customerId, sourceType: 'jar_code_redeem', sourceRefId: jarId, pointsChange: 1 },
     select: { id: true },
   }));
+}
+
+async function usedJarResult(
+  db: Pick<typeof prisma, 'memberPointsLedger'>,
+  row: Pick<JarCode, 'id' | 'redeemedByCustomerId' | 'returnedMerchantId' | 'issuedMerchantId' | 'pointValue'>,
+  customerId: string,
+  merchantId: string | null,
+): Promise<Extract<RedeemJarCodeResult, { ok: false }>> {
+  // Only a matching store, owner and existing credit may reveal a personal balance.
+  const credited = !!merchantId && row.redeemedByCustomerId === customerId &&
+    row.returnedMerchantId === merchantId &&
+    (row.issuedMerchantId === null || row.issuedMerchantId === merchantId) &&
+    row.pointValue === 1 && await hasJarCredit(db, customerId, row.id);
+  return { ok: false, error: '序號已使用', status: 409, ...(credited && { alreadyCredited: true }) };
 }
 
 export function canCustomerRedeemJar(
@@ -51,10 +66,19 @@ export async function redeemJarCode(
     return { ok: false, error: '序號須為 8 位數字', status: 400 };
   }
 
-  const customer = await prisma.customer.findUnique({
-    where: { id: customerId },
-    select: { id: true, storeId: true, signupStore: true, storeName: true },
-  });
+  // Read-only shortcut for an already spent code. Claims and receipt-scoped
+  // requests always re-check eligibility inside the existing transaction.
+  const [customer, spent] = await Promise.all([
+    prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { id: true, storeId: true, signupStore: true, storeName: true },
+    }),
+    scope ? null : prisma.jarCode.findUnique({
+      where: { code, status: 'used' },
+      select: { id: true, status: true, redeemedByCustomerId: true, returnedMerchantId: true,
+        issuedMerchantId: true, pointValue: true },
+    }),
+  ]);
   if (!customer) return { ok: false, error: '找不到會員', status: 404 };
 
   // POS 僅能看到會員已綁定合作店的交易。對應不唯一時不猜，避免跨店洩漏。
@@ -62,6 +86,8 @@ export async function redeemJarCode(
     console.error('[jar-exchange/redeem] store attribution failed', { customerId, err });
     return null;
   });
+
+  if (spent?.status === 'used') return usedJarResult(prisma, spent, customerId, attributedMerchantId);
 
   try {
     // 交易只保留不可分割的核銷與點數帳本；建立換罐營收單另行處理，
@@ -87,13 +113,8 @@ export async function redeemJarCode(
         }
         if (!row) throw new JarExchangeError('序號不存在', 404);
         if (row.status === 'used') {
-          // A used serial alone does not prove this member received a point at this store.
-          const creditedHere = !scope && !!attributedMerchantId &&
-            row.redeemedByCustomerId === customerId &&
-            row.returnedMerchantId === attributedMerchantId &&
-            (row.issuedMerchantId === null || row.issuedMerchantId === attributedMerchantId) &&
-            row.pointValue === 1 && await hasJarCredit(tx, customerId, row.id);
-          throw new JarExchangeError('序號已使用', 409, creditedHere);
+          const previous = await usedJarResult(tx, row, customerId, scope ? null : attributedMerchantId);
+          throw new JarExchangeError(previous.error, previous.status, previous.alreadyCredited);
         }
         if (row.status === 'expired') throw new JarExchangeError('序號已過期', 409);
         if (!canCustomerRedeemJar(row, customerId)) {
