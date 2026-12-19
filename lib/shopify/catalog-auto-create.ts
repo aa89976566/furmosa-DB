@@ -11,13 +11,31 @@ import { shopifyAdminAuthConfigFromEnv } from './admin-access-token';
 export async function stageAutoCandidates(tx: Prisma.TransactionClient, input: { plan: CatalogSyncPlan; fingerprint: string; actorId: string }) {
   const rows = input.plan.unmatchedShopifyVariants;
   if (rows.length > 500) throw new Error('CATALOG_STAGE_LIMIT');
+  // Repeated hourly scans should not pay for one round-trip per unchanged row.
+  const seenAt = new Date();
+  const existing = await tx.shopifyCatalogCandidate.findMany({
+    where: { shopifyVariantId: { in: rows.map(row => row.variantId) } },
+    select: { shopifyVariantId: true, productTitle: true, variantTitle: true, sku: true, price: true, shopifyStatus: true },
+  });
+  const byId = new Map(existing.map(row => [row.shopifyVariantId, row]));
+  const unchanged: string[] = [];
   for (const row of rows) {
     const fields = { productTitle: row.productTitle, variantTitle: row.variantTitle, sku: row.sku, price: row.price, shopifyStatus: row.productStatus };
+    const prior = byId.get(row.variantId);
+    if (prior && prior.productTitle === fields.productTitle && prior.variantTitle === fields.variantTitle &&
+        prior.sku === fields.sku && Number(prior.price) === fields.price && prior.shopifyStatus === fields.shopifyStatus) {
+      unchanged.push(row.variantId);
+      continue;
+    }
     await tx.shopifyCatalogCandidate.upsert({ where: { shopifyVariantId: row.variantId },
       create: { ...fields, shopifyProductId: row.productId, shopifyVariantId: row.variantId },
-      update: { ...fields, lastSeenAt: new Date() },
+      update: { ...fields, lastSeenAt: seenAt },
     });
   }
+  // Update only the observation timestamp, never resolution, links or manual notes.
+  if (unchanged.length) await tx.shopifyCatalogCandidate.updateMany({
+    where: { shopifyVariantId: { in: unchanged } }, data: { lastSeenAt: seenAt },
+  });
   return { runId: randomUUID(), candidateCount: rows.length, closedCount: 0, reopenedCount: 0 };
 }
 
@@ -41,14 +59,14 @@ export async function runCatalogAutoCreate(db: PrismaClient, mode: 'inspect' | '
   const pending = audit.plan.unmatchedShopifyVariants.filter(row => safeProducts.some(product => product.id === row.productId));
   const needsAttention = audit.shopifyProducts.filter(product => audit.plan.unmatchedShopifyVariants.some(row => row.productId === product.id) && !safeProducts.includes(product))
     .map(product => { const config = catalogAutoCreateProfile(product, audit.shopifyProducts); return { productId: product.id, reason: config.ok ? 'IDENTITY_REVIEW_REQUIRED' : config.code }; });
-  if (mode === 'inspect') return { mode, examined: pending.length, rows: pending.slice(0, limit).map(row => ({ variantId: row.variantId, outcome: 'eligible' })), needsAttention, hasMore: pending.length > limit };
+  if (mode === 'inspect') return { mode, stagedCount: 0, examined: pending.length, rows: pending.slice(0, limit).map(row => ({ variantId: row.variantId, outcome: 'eligible' })), needsAttention, hasMore: pending.length > limit };
   // A missing profile must not make an unmatched website variant invisible to HQ operators.
   const stageable = audit.plan.unmatchedShopifyVariants.filter(row => row.productStatus === 'ACTIVE');
-  if (!stageable.length) return { mode, examined: 0, rows, needsAttention, hasMore: false };
+  if (!stageable.length) return { mode, stagedCount: 0, examined: 0, rows, needsAttention, hasMore: false };
   const runId = randomUUID();
   await db.statusAuditLog.create({ data: { entityType: 'catalog_auto_create', entityId: runId, newStatus: 'STARTED', actorType: 'system', metadataJson: JSON.stringify({ limit }) } });
   try {
-    await db.$transaction(tx => deps.stage(tx, { plan: { ...audit.plan, unmatchedShopifyVariants: stageable }, fingerprint: audit.fingerprint, actorId: 'catalog-auto-create' }), { timeout: 10_000 });
+    await db.$transaction(tx => deps.stage(tx, { plan: { ...audit.plan, unmatchedShopifyVariants: stageable }, fingerprint: audit.fingerprint, actorId: 'catalog-auto-create' }), { timeout: 60_000 });
   } catch {
     await db.statusAuditLog.create({ data: { entityType: 'catalog_auto_create', entityId: runId, newStatus: 'FAILED', actorType: 'system', metadataJson: JSON.stringify({ reason: 'STAGE_FAILED' }) } });
     throw new Error('CATALOG_STAGE_FAILED');
@@ -99,5 +117,5 @@ export async function runCatalogAutoCreate(db: PrismaClient, mode: 'inspect' | '
     }
   }
   await db.statusAuditLog.create({ data: { entityType: 'catalog_auto_create', entityId: runId, newStatus: rows.some(row => row.outcome === 'needs_attention') ? 'PARTIAL' : 'FINISHED', actorType: 'system', metadataJson: JSON.stringify({ rows }) } });
-  return { mode, examined: rows.length, rows, needsAttention, hasMore: candidates.length === limit };
+  return { mode, stagedCount: stageable.length, examined: rows.length, rows, needsAttention, hasMore: candidates.length === limit };
 }
