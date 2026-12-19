@@ -1,3 +1,4 @@
+import { checkReadMember } from './preview-reply-window';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
 import { prisma } from '@/lib/prisma';
 
@@ -45,6 +46,7 @@ export async function readLinePointsCard(lineUserId: string) {
   `;
   if (rows.length > 1) throw new Error('Ambiguous LINE membership');
   const row = rows[0];
+  checkReadMember(key, classifyMember(row ?? null));
   return {
     member: classifyMember(row ?? null),
     pointsBalance: row?.pointsBalance ?? 0,
@@ -79,13 +81,15 @@ export async function resolveLineMemberContext(
 ): Promise<LineMemberContext> {
   const key = lineUserId.trim();
   const existing = inFlightLookups.get(key);
-  if (existing) return existing;
+  if (existing) { const result = await existing; checkReadMember(key, result); return result; }
 
   const findCustomer = options?.findCustomer ?? findCustomerByLineUserId;
   const lookup = findCustomer(key).then(classifyMember);
   inFlightLookups.set(key, lookup);
   try {
-    return await lookup;
+    const result = await lookup;
+    checkReadMember(key, result);
+    return result;
   } finally {
     if (inFlightLookups.get(key) === lookup) inFlightLookups.delete(key);
   }

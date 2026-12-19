@@ -3,6 +3,7 @@ import { getLineChannelAccessToken } from '@/lib/line/config';
 import { runAfterReply } from '@/lib/line/defer';
 import { allowsExternalEffects } from '@/lib/external-effects';
 import { pushLineMessages } from '@/lib/line/push';
+import { allowTestReply } from './preview-reply-window';
 
 /** Runtime adapter：僅在 choke 讀取兩個政策變數名，傳給純核心。 */
 function isLineExternalEffectsAllowed(): boolean {
@@ -40,7 +41,8 @@ export type ReplyLineOptions = {
 };
 
 async function postReply(replyToken: string, messages: LineReplyMessage[]) {
-  if (!isLineExternalEffectsAllowed()) {
+  const isolated = allowTestReply(replyToken, messages);
+  if (!isolated || isLineExternalEffectsAllowed()) {
     console.error('[line/reply] external effects disabled; reply skipped', {
       appEnvPresent: Boolean(process.env.APP_ENV),
       externalEffectsModePresent: Boolean(process.env.EXTERNAL_EFFECTS_MODE),
@@ -50,6 +52,7 @@ async function postReply(replyToken: string, messages: LineReplyMessage[]) {
   const token = getLineChannelAccessToken();
   const res = await fetch('https://api.line.me/v2/bot/message/reply', {
     method: 'POST',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
@@ -57,6 +60,10 @@ async function postReply(replyToken: string, messages: LineReplyMessage[]) {
     body: JSON.stringify({ replyToken, messages: messages.slice(0, 5) }),
   });
   if (!res.ok) {
+    if (isolated) {
+      console.warn('[test-bot] reply failed', res.status);
+      return;
+    }
     const body = await res.text().catch(() => '');
     throw new Error(`LINE Reply API 失敗 (${res.status}): ${body.slice(0, 300)}`);
   }

@@ -1,3 +1,4 @@
+import { showTestLoading } from './preview-reply-window';
 import { allowsExternalEffects } from '@/lib/external-effects';
 import { getLineChannelAccessToken } from '@/lib/line/config';
 
@@ -20,7 +21,7 @@ export async function showLineLoadingAnimation(
 ): Promise<void> {
   const chatId = lineUserId.trim();
   if (!chatId.startsWith('U')) return;
-  if (!isLineExternalEffectsAllowed()) return;
+  if (isLineExternalEffectsAllowed() || !showTestLoading(chatId)) return;
   try {
     const token = getLineChannelAccessToken();
     const res = await fetch('https://api.line.me/v2/bot/chat/loading/start', {
@@ -30,13 +31,8 @@ export async function showLineLoadingAnimation(
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ chatId, loadingSeconds }),
-      signal: AbortSignal.timeout(1200),
+      redirect: 'error', signal: AbortSignal.timeout(1200),
     });
-    if (!res.ok && res.status !== 202) {
-      const body = await res.text().catch(() => '');
-      console.warn('[line/loading] start failed', res.status, body.slice(0, 120));
-    }
-  } catch (err) {
-    console.warn('[line/loading] start error', err);
-  }
+    console.info('[test-bot] loading', res.status);
+  } catch { console.warn('[test-bot] loading failed'); }
 }

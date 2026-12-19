@@ -9,6 +9,8 @@ import { handleLineWebhookEvent, type LineWebhookEvent } from '@/lib/line/handle
 import { showLineLoadingAnimation } from '@/lib/line/loading';
 import { replyLineFallback } from '@/lib/line/reply';
 import { verifyLineSignature } from '@/lib/line/verify-signature';
+import { inVerifiedTestEvent, testEvent, testRecipient } from '@/lib/line/preview-reply-window';
+
 import { claimLineWebhookEvent, releaseLineWebhookEvent } from '@/lib/line/webhook-dedupe';
 
 export const runtime = 'nodejs';
@@ -16,35 +18,28 @@ export const dynamic = 'force-dynamic';
 /** 開箱報名等路徑含多段 DB；給足時間避免中途被殺 */
 export const maxDuration = 30;
 
-function eventUserId(event: LineWebhookEvent): string | undefined {
-  if (!('source' in event) || !event.source || typeof event.source !== 'object') {
-    return undefined;
-  }
-  const uid = (event.source as { userId?: string }).userId;
-  return typeof uid === 'string' ? uid : undefined;
-}
-
 function eventReplyToken(event: LineWebhookEvent): string | undefined {
   return 'replyToken' in event && typeof event.replyToken === 'string'
     ? event.replyToken
     : undefined;
 }
 
-const FAST_SHOP_ACTION_RE = /^(?:線上購物|逛商品|購物|商城|買東西|逛零食|零食點心|逛玩具|玩具用品|逛禮品|禮品選物|禮品|逛生活用品|生活用品|日常用品|逛全部|全部商品)$/i;
-
-function shouldShowLoading(event: LineWebhookEvent): boolean {
-  if (event.type !== 'message') return event.type === 'postback';
-  if (!('message' in event) || event.message?.type !== 'text') return true;
-  return !FAST_SHOP_ACTION_RE.test(event.message.text?.trim() ?? '');
-}
-
 function processLineWebhookEvent(event: LineWebhookEvent, eventId: string | undefined): Promise<void> {
   return (async () => {
     try {
-      await handleLineWebhookEvent(event);
+      const step = testEvent(event);
+      if (!step || !('source' in event) || !event.source.userId) return;
+      const uid = event.source.userId;
+      const stamp = Number((event as {timestamp?: number}).timestamp);
+      console.info('[test-bot] accepted', step, event.type, Date.now() - stamp);
+      await inVerifiedTestEvent(event.replyToken, step, uid, async () => {
+        runAfterReply(showLineLoadingAnimation(uid, 10));
+        await handleLineWebhookEvent(event);
+        console.info('[test-bot] completed', step, Date.now() - stamp);
+      });
     } catch (e) {
       releaseLineWebhookEvent(eventId);
-      console.error('[line/webhook] event error', e);
+      console.error('[test-bot] event handler failed');
       await replyLineFallback(eventReplyToken(event));
     }
   })();
@@ -72,7 +67,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: '簽章驗證失敗' }, { status: 401 });
   }
 
-  let payload: { events?: LineWebhookEvent[] };
+  let payload: { events?: LineWebhookEvent[]; destination?: string };
   try {
     payload = JSON.parse(rawBody) as { events?: LineWebhookEvent[] };
   } catch {
@@ -80,13 +75,8 @@ export async function POST(req: Request) {
   }
 
   const events = payload.events ?? [];
-
-  // 感知速度：先顯示 Loading，再做業務（不 await）
-  for (const event of events) {
-    if (!shouldShowLoading(event)) continue;
-    const uid = eventUserId(event);
-    if (uid) void showLineLoadingAnimation(uid, 20);
-  }
+  if (!Array.isArray(events) || events.length > 1 || (events.length === 1 && !testEvent(events[0])) ||
+      !(await testRecipient(payload.destination))) return NextResponse.json({ok:false}, {status:403});
 
   // LINE 只給 webhook 很短的回應時間。先確認簽章與事件格式、領取去重鎖，
   // 再立即回 200；回覆訊息與資料庫工作在同一個程序的背景 task 內完成。
