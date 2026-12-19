@@ -56,3 +56,13 @@
 `autoCreate` 是營運人員的明確設定，不等同原廠查驗證據。全部變體都要填完整規格；SKU、圖文、類型專屬資料缺漏時不會自動建立。服務與組合仍須完成各自履約規則。
 
 此入口尚需隔離資料庫端到端驗收、設定私有欄位與排程後才能啟用；不得把程式已存在回報為正式自動化已啟用。
+
+## 第三工作包：沿用既有 automation-worker 的每小時核對
+
+- 不新增 Railway service 或 cron；沿用原本每五分鐘觸發的 worker。在既有工作完成後執行商品工作，獨立紀錄失敗。
+- 僅在 worker 設定 `SHOPIFY_CATALOG_AUTOMATION_ENABLED=true` 且 `SHOPIFY_CATALOG_AUTOMATION_MODE=create` 時處理；未啟用不讀 Shopify、不寫入候選。未明確設定 create 時只 inspect。
+- UTC 每小時一個稽核 slot（`catalog_auto_schedule`），使用短交易鎖與既有稽核表避免重跑。同一小時即使重啟亦不重複處理；失敗留紀錄，下一小時再試。
+- 每次最多建立兩個規格，未綁定且有 SKU 的 ACTIVE 規格進待確認；缺 profile、成本或上架規則者不建立商品。候選批次用同一筆查詢處理未變動資料，保留人工決策、成本與庫存。
+- 只有新建、單規格、官網已發布、完整 profile 且明定 `autoActivate:true` 的商品可同交易啟用；其他新建為草稿，舊草稿、多規格不批次啟用。不改 Shopify 售價、既有 HQ 價格或庫存、訂單。
+- 稽核與 worker logs 只含總數、結果與原因碼。成功須由實際 worker `catalogSchedule.status=finished` 及時段、stagedCount、createdDraft、createdActive、needsAttention 證實，不能以部署成功代替執行成功。
+- 若要暫停，僅將 worker 的 ENABLED 設為 false；不改其他工作或憑證。
