@@ -36,6 +36,8 @@ import { priorCardTrialId, trialConflict, trialKey, trialPrefix } from '@/lib/re
 export function refillJarOwnershipWhere(customerId: string): Prisma.JarCodeWhereInput {
   return {
     redeemedByCustomerId: customerId,
+    // A credited code keeps status=used for historical point counts after return.
+    returnedAt: null,
     status: { in: ['used', 'issued'] },
   };
 }
@@ -45,8 +47,7 @@ export function refillJarReservationWhere(
   customerId: string,
 ): Prisma.JarCodeWhereInput {
   return {
-    redeemedByCustomerId: customerId,
-    status: { in: ['used', 'issued'] },
+    ...refillJarOwnershipWhere(customerId),
     lockedByRefillOrderId: null,
   };
 }
@@ -213,8 +214,7 @@ async function refreshUnpaidOrderQualification(
     let reservedJar = await tx.jarCode.findFirst({
       where: {
         lockedByRefillOrderId: order.id,
-        redeemedByCustomerId: customerId,
-        status: { in: ['used', 'issued'] },
+        ...refillJarOwnershipWhere(customerId),
       },
       select: { id: true, code: true },
     });

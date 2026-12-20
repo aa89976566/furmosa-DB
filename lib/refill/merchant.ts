@@ -280,7 +280,9 @@ export async function completeRefillDelivery(input: {
       throw new RefillError('新罐序號不可與舊罐相同。', 'INVALID_SERIAL', 400);
     }
 
-    await lockJarCodesForCompletion(tx, [newSerial]);
+    // Lock both codes in one stable order. Historical counter orders may not have a serial.
+    const oldSerial = needsEmptyJar ? order.oldContainerSerial : null;
+    await lockJarCodesForCompletion(tx, oldSerial ? [oldSerial, newSerial] : [newSerial]);
     const newJar = await tx.jarCode.findUnique({ where: { code: newSerial } });
     if (!newJar) throw new RefillError('找不到新罐序號。', 'SERIAL_NOT_FOUND', 404);
     if (newJar.status !== 'unused' || !await canIssueForPickup(tx, newJar, input.merchantId)) {
@@ -312,12 +314,35 @@ export async function completeRefillDelivery(input: {
       }
     }
 
+    const now = new Date();
+    if (oldSerial) {
+      const reservation = {
+        code: oldSerial, redeemedByCustomerId: order.customerId,
+        lockedByRefillOrderId: order.id, returnedAt: null,
+      };
+      const old = await tx.jarCode.findFirst({
+        where: { ...reservation, status: { in: ['issued', 'used'] } },
+        select: { id: true, status: true, returnedMerchantId: true },
+      });
+      if (!old) throw new RefillError('舊罐紀錄與這筆預購不符，請先聯絡匠寵核對。', 'SERIAL_NOT_OWNED', 409);
+      const returned = await tx.jarCode.updateMany({
+        where: { ...reservation, id: old.id, status: old.status },
+        data: {
+          // LINE writes the crediting store and status at serial entry. Never rewrite that history.
+          returnedAt: now,
+          returnedMerchantId: old.returnedMerchantId ?? input.merchantId,
+          ...(old.status === 'issued' && { status: 'returned' }),
+        },
+      });
+      if (returned.count !== 1) throw new RefillError('舊罐紀錄已變更，請先核對原預購。', 'SERIAL_NOT_OWNED', 409);
+    }
+
     const issued = await tx.jarCode.updateMany({
       where: { id: newJar.id, status: 'unused', redeemedByCustomerId: null },
       data: {
         status: 'issued',
         redeemedByCustomerId: order.customerId,
-        issuedAt: new Date(),
+        issuedAt: now,
         issuedMerchantId: input.merchantId,
         lockedByRefillOrderId: null,
       },
@@ -358,7 +383,6 @@ export async function completeRefillDelivery(input: {
     });
 
     assertTransition(order.status as RefillOrderStatus, 'completed');
-    const now = new Date();
     const completed = await tx.refillOrder.updateMany({
       where: { id: order.id, merchantId: input.merchantId, status: order.status },
       data: {

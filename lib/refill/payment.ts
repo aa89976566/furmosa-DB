@@ -148,6 +148,7 @@ export async function initiateRefillPayment(input: {
               lockedByRefillOrderId: order.id,
               redeemedByCustomerId: input.customerId,
               code: order.oldContainerSerial,
+              returnedAt: null,
               status: { in: ['used', 'issued'] },
             },
             select: { id: true },

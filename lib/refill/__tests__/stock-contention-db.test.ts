@@ -185,8 +185,9 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
     customerId: owner.id, requestedFlavourId, requestedOrderType: 'exchange',
   });
   assert.equal((await readOwner()).hasAvailableJar, false);
-  await prisma.jarCode.create({ data: {
+  const owned = await prisma.jarCode.create({ data: {
     code: String(randomInt(10_000_000, 100_000_000)), redeemedByCustomerId: owner.id, status: 'used',
+    redeemedAt: old, returnedMerchantId: merchant.id,
   } });
   await prisma.merchantRefillStock.updateMany({ where: { storeId: store.id }, data: { quantity: 3 } });
   assert.equal((await readOwner()).hasAvailableJar, true);
@@ -200,5 +201,47 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
   assert.equal((await readOwner()).openOrders.length, 1);
   await cancelUnpaidRefillOrder({ orderId: held.id, customerId: owner.id });
   assert.equal((await readOwner()).hasAvailableJar, true);
+  await t.test('同一罐只收回一次，保留原本的集點，新罐只計持有、不先入點', async () => {
+    const credit = await prisma.memberPointsLedger.create({ data: {
+      customerId: owner.id, sourceType: 'jar_code_redeem', sourceRefId: owned.id, pointsChange: 1, balanceAfter: 1,
+    } });
+    let previous = owned;
+    for (const kind of ['used', 'issued'] as const) {
+      const exchange = (await another(chicken.id)).order;
+      assert.equal(exchange.oldContainerSerial, previous.code);
+      const next = await prisma.jarCode.create({ data: { code: String(randomInt(10_000_000, 100_000_000)) } });
+      await prisma.refillOrder.update({ where: { id: exchange.id }, data: {
+        status: 'paid_waiting_return', paidAt: new Date(),
+        payments: { create: { ...trade, merchantTradeNo: kind + key.slice(0, 12), status: 'paid', amount: 99, paidAt: new Date() } },
+      } });
+      const pickup = { ...delivery, emptyJarConfirmed: true, orderId: exchange.id, newSerialRaw: next.code };
+      const prior = { id: previous.id };
+      const beforeQty = await onHand(chicken.id);
+      await prisma.jarCode.update({ where: prior, data: { redeemedByCustomerId: other.id } });
+      await assert.rejects(completeRefillDelivery(pickup), { code: 'SERIAL_NOT_OWNED' });
+      await prisma.jarCode.update({ where: prior, data: { redeemedByCustomerId: owner.id, returnedAt: old } });
+      await assert.rejects(completeRefillDelivery(pickup), { code: 'SERIAL_NOT_OWNED' });
+      assert.equal((await readOwner()).issuedJarCount, 0);
+      await prisma.jarCode.update({ where: prior, data: { returnedAt: null } });
+      await prisma.jarCode.update({ where: prior, data: { lockedByRefillOrderId: held.id } });
+      await assert.rejects(completeRefillDelivery(pickup), { code: 'SERIAL_NOT_OWNED' });
+      assert.equal(await onHand(chicken.id), beforeQty);
+      assert.equal((await prisma.jarCode.findUniqueOrThrow({ where: { id: next.id } })).status, 'unused');
+      await prisma.jarCode.update({ where: prior, data: { lockedByRefillOrderId: exchange.id } });
+      const attempts = await Promise.all([completeRefillDelivery(pickup), completeRefillDelivery(pickup)]);
+      assert.deepEqual(attempts.map(r => r.repeated).sort(), [false, true]);
+      assert.equal(await onHand(chicken.id), beforeQty - 1);
+      const returned = await prisma.jarCode.findUniqueOrThrow({ where: prior });
+      const completed = await prisma.refillOrder.findUniqueOrThrow({ where: { id: exchange.id } });
+      assert.ok(returned.returnedAt);
+      assert.deepEqual(returned.returnedAt, completed.oldContainerReturnedAt);
+      assert.equal(returned.returnedMerchantId, merchant.id);
+      assert.deepEqual(returned.redeemedAt, previous.redeemedAt);
+      assert.equal(returned.status, kind === 'used' ? 'used' : 'returned');
+      assert.equal((await readOwner()).issuedJarCount, 1);
+      assert.deepEqual(await prisma.memberPointsLedger.findMany({ where: { customerId: owner.id } }), [credit]);
+      previous = next;
+    }
+  });
   assert.deepEqual(await shoppingRows(), before, '換罐預購與領取不建立一般購物訂單、付款或出貨單');
 });

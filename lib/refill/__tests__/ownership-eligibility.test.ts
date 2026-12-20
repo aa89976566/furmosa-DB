@@ -10,6 +10,7 @@ import {
 test('LINE-registered used serial grants refill ownership eligibility', () => {
   assert.deepEqual(refillJarOwnershipWhere('customer_1'), {
     redeemedByCustomerId: 'customer_1',
+    returnedAt: null,
     status: { in: ['used', 'issued'] },
   });
 });
@@ -41,6 +42,7 @@ test('ownership eligibility does not depend on an order lock', () => {
 test('a new exchange order can reserve only an unlocked LINE jar', () => {
   assert.deepEqual(refillJarReservationWhere('customer_1'), {
     redeemedByCustomerId: 'customer_1',
+    returnedAt: null,
     status: { in: ['used', 'issued'] },
     lockedByRefillOrderId: null,
   });
