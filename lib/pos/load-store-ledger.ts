@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { merchantToStoreSlug } from '@/lib/stores/sync-merchant-stores';
+import { refillReviewDisplay } from '@/lib/pos/refill-review-view';
 import { formatRefillOrderNo } from '@/lib/pos/refill-view';
 import { storeHeading } from '@/lib/pos/store-display';
 import {
@@ -186,9 +187,10 @@ export async function loadStoreLedgerPageData(
 ): Promise<StoreLedgerPageData> {
   // 結帳歷史只依店家，不必等待本期流水、來源鎖與摘要全部算完。
   // 先啟動可少一段資料庫串行等待；金額與鎖定判斷仍沿用原本流程。
-  const [ledger, history] = await Promise.all([
+  const [ledger, history, profile] = await Promise.all([
     loadStoreLedger(options, merchantRequest),
     loadMerchantSettlementHistory(prisma, options.merchantId),
+    merchantRequest,
   ]);
   const {
     entries,
@@ -203,11 +205,11 @@ export async function loadStoreLedgerPageData(
     rewardPolicy,
   } = ledger;
 
-  const attempts = await countVoidedAttempts(
-    prisma,
-    storeId,
-    sources.map((source) => source.sourceKey),
-  );
+  const [attempts, visible] = await Promise.all([
+    countVoidedAttempts(prisma, storeId, sources.map((source) => source.sourceKey)),
+    profile && profile.id === options.merchantId && storeId === profile.id
+      ? refillReviewDisplay(prisma, options, entries) : entries,
+  ]);
 
   // 預覽與送出共用同一個就緒判斷：讀不到鎖定狀態不得當成沒有鎖繼續。
   const readiness = settlementReadiness({
@@ -257,8 +259,8 @@ export async function loadStoreLedgerPageData(
       periodStart: periodStartIso,
       periodEnd: periodEndIso,
     }),
-    entries: sortLedgerEntries(entries).map(toLedgerEntryView),
-    refillRows: groupRefillReconciliations(entries),
+    entries: sortLedgerEntries(visible).map(toLedgerEntryView),
+    refillRows: groupRefillReconciliations(visible),
     persistAvailable: readiness.ok,
     persistBlockedReason: readiness.ok ? null : readiness.error,
     amountNotes,

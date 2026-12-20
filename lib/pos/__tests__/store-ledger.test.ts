@@ -11,6 +11,7 @@ import {
   groupRefillReconciliations,
   isIncludedInSettlement,
   netSettlement,
+  paymentCollectorLabel,
   settlementStatusLabel,
   summarizeStoreLedger,
   toLedgerEntryView,
@@ -176,6 +177,100 @@ describe('store ledger classification', () => {
     assert.equal(summary.storeOwesFurmosa, 0);
     assert.equal(summary.furmosaOwesStore, 0);
     assert.equal(summary.netAmount, 0);
+  });
+
+  it('flags duplicate and late payments without showing a receipt or a second collection', () => {
+    for (const source of [
+      refillPayment({ status: 'duplicate_paid' }),
+      refillPayment({ status: 'failed', paidAt: null, reviewRequired: true }),
+      refillPayment({ status: 'paid', reviewRequired: true }),
+      refillPayment({ purpose: 'extra_topup', amount: 30, status: 'duplicate_paid' }),
+    ]) {
+      const entry = classifyPaymentOrder(source)!;
+      const view = toLedgerEntryView(entry);
+      assert.equal(view.statusLabel, '付款待核對');
+      assert.equal(view.statusTone, 'alert');
+      assert.equal(view.fundDirectionLabel, '請勿再收款');
+      assert.equal(view.remark, '付款待核對，請勿再收款');
+      assert.equal(view.amountLabel, `NT$${source.amount}`);
+      assert.equal(view.amount, source.amount);
+      assert.doesNotMatch(view.typeLabel, /收入|代收/);
+      assert.equal(paymentCollectorLabel(entry), '付款待核對');
+      assert.equal(view.included, false);
+      assert.equal(filterLedgerEntries([entry], { query: '待核對' }).length, 1);
+      const [row] = groupRefillReconciliations([entry]);
+      assert.equal(row?.settlementLabel, view.remark);
+      assert.equal(row?.unpaid, false);
+      assert.equal(row?.refillFee, null);
+      assert.equal(row?.surcharge, null);
+      assert.equal(row?.storeCollected, 0);
+      assert.equal(summarizeStoreLedger([entry]).netAmount, 0);
+    }
+  });
+
+  it('keeps failed, pending and cancelled attempts out of receipt totals, including topups', () => {
+    for (const status of ['failed', 'pending', 'cancelled']) {
+      const fee = classifyPaymentOrder(refillPayment({ status, paidAt: null }))!;
+      const extra = classifyPaymentOrder(refillPayment({
+        id: 'attempt-30', purpose: 'extra_topup', amount: 30, status, paidAt: null,
+      }))!;
+      for (const entry of [fee, extra]) {
+        const view = toLedgerEntryView(entry);
+        assert.equal(view.statusLabel, '暫不列入結算');
+        assert.equal(view.included, false);
+        assert.doesNotMatch(view.amountLabel, /^\+/);
+        assert.doesNotMatch(view.fundDirectionLabel, /已收|待核對/);
+        assert.doesNotMatch(paymentCollectorLabel(entry), /已收/);
+      }
+      const [row] = groupRefillReconciliations([fee, extra]);
+      assert.equal(row?.refillFee, null);
+      assert.equal(row?.surcharge, null);
+      assert.equal(row?.unpaid, true);
+      const [missing] = groupRefillReconciliations([classifyPaymentOrder(refillPayment())!, extra]);
+      assert.equal(missing?.refillFee, 99);
+      assert.equal(missing?.surcharge, null);
+      assert.match(missing!.settlementLabel, /補差額/);
+    }
+  });
+
+  it('counts valid NT$99 and NT$30 once each in either order and preserves the separate review', () => {
+    const fee = classifyPaymentOrder(refillPayment())!;
+    const extra = classifyPaymentOrder(refillPayment({
+      id: 'extra', purpose: 'extra_topup', amount: 30,
+    }))!;
+    const attempts = [
+      classifyPaymentOrder(refillPayment({ id: 'duplicate', status: 'duplicate_paid' }))!,
+      classifyPaymentOrder(refillPayment({ id: 'failed', status: 'failed', paidAt: null }))!,
+      classifyPaymentOrder(refillPayment({
+        id: 'late', status: 'failed', paidAt: null, reviewRequired: true, purpose: 'extra_topup', amount: 30,
+      }))!,
+    ];
+    for (const entries of [[...attempts, fee, extra], [extra, fee, ...attempts]]) {
+      const rows = groupRefillReconciliations(entries);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0]?.refillFee, 99);
+      assert.equal(rows[0]?.surcharge, 30);
+      assert.equal(rows[0]?.refillFeeCollectorLabel, '匠寵已收');
+      assert.equal(rows[0]?.surchargeCollectorLabel, '匠寵已收');
+      assert.equal(rows[0]?.storeCollected, 0);
+      assert.equal(rows[0]?.unpaid, false);
+      assert.equal(rows[0]?.settlementLabel, '付款待核對，請勿再收款');
+      assert.equal(entries.map(toLedgerEntryView).filter((row) => row.statusLabel === '已入帳').length, 2);
+      assert.deepEqual(summarizeStoreLedger(entries), summarizeStoreLedger([fee, extra]));
+    }
+  });
+
+  it('keeps a confirmed first jar visible after a failed attempt and a stale unpaid row', () => {
+    const source = refillPayment({ amount: 129, refillOrderType: 'first' });
+    const first = classifyPaymentOrder(source)!;
+    const failed = classifyPaymentOrder({ ...source, id: 'failed', status: 'failed', paidAt: null })!;
+    const stale = classifyUnpaidRefill({ ...source, id: source.refillOrderId, paymentStatus: 'failed' });
+    const review = classifyPaymentOrder({ ...source, id: 'late', status: 'failed', paidAt: null, reviewRequired: true })!;
+    assert.deepEqual(groupRefillReconciliations([failed, stale, first]), groupRefillReconciliations([first]));
+    const [row] = groupRefillReconciliations([stale, review]);
+    assert.equal(row?.settlementLabel, '付款待核對，請勿再收款');
+    assert.equal(row?.refillFee, null);
+    assert.equal(row?.unpaid, false);
   });
 
   it('nets either direction and does not hardcode store always paying', () => {

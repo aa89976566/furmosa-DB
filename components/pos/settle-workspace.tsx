@@ -12,6 +12,7 @@ import { selectVisibleLedgerEntry } from '@/lib/pos/ledger-selection';
 import {
   formatNtd,
   settlementHistoryStatusView,
+  txnTypeLabel,
   type LedgerEntryView,
 } from '@/lib/pos/store-ledger';
 import {
@@ -28,8 +29,8 @@ const TABS: Array<{ id: SettleTab; label: string }> = [
   { id: 'history', label: '結帳紀錄' },
 ];
 
-const TYPE_FILTERS = ['全部類型', '換罐費收入', '補差額代收', '優惠券補貼', '進貨款'] as const;
-const STATUS_FILTERS = ['全部狀態', '待結算', '已入帳', '已結清', '暫不列入結算'] as const;
+const TYPE_FILTERS = ['全部類型', '換罐費', '補差額', '優惠券補貼', '進貨款'] as const;
+const STATUS_FILTERS = ['全部狀態', '付款待核對', '待結算', '已入帳', '已結清', '暫不列入結算'] as const;
 const METHOD_FILTERS = ['全部收款方式', '客人線上付款', '店家代收現金', '匠寵補貼', '匠寵出貨'] as const;
 const PAGE_SIZE = 8;
 
@@ -117,7 +118,7 @@ function SettleWorkspaceInner({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return ledger.entries.filter((entry) => {
-      if (typeFilter !== '全部類型' && entry.typeLabel !== typeFilter) return false;
+      if (typeFilter !== '全部類型' && txnTypeLabel(entry.transactionType) !== typeFilter) return false;
       if (statusFilter !== '全部狀態' && entry.statusLabel !== statusFilter) return false;
       if (methodFilter !== '全部收款方式' && entry.paymentMethodLabel !== methodFilter) return false;
       if (!q) return true;
@@ -128,6 +129,8 @@ function SettleWorkspaceInner({
         entry.couponCode,
         entry.jarSerial,
         entry.relatedOrderId,
+        entry.statusLabel,
+        entry.remark,
       ]
         .filter(Boolean)
         .join(' ')
@@ -164,8 +167,8 @@ function SettleWorkspaceInner({
         furmosa: furmosaFees,
         store: 0,
         method: '客人線上付款',
-        status: '匠寵已收',
-        tone: 'settled' as const,
+        status: fees.length ? '匠寵已收' : '—',
+        tone: fees.length ? ('settled' as const) : ('neutral' as const),
       },
       {
         item: '補差額代收',
@@ -175,7 +178,7 @@ function SettleWorkspaceInner({
         store: storeExtras,
         method: storeExtras > 0 ? '店家代收現金' : '客人線上付款',
         status: storeExtras > 0 ? '待匯回匠寵' : furmosaExtras > 0 ? '匠寵已收' : '—',
-        tone: storeExtras > 0 ? ('pending' as const) : ('settled' as const),
+        tone: storeExtras > 0 ? ('pending' as const) : furmosaExtras > 0 ? ('settled' as const) : ('neutral' as const),
       },
       {
         item: '集點兌換優惠券',

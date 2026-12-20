@@ -24,6 +24,8 @@ export type LedgerTxnType =
 
 export type LedgerEntry = {
   id: string;
+  /** 只供 POS 顯示，不能用來決定結算或金流方向。 */
+  paymentDisplay?: 'paid' | 'unpaid' | 'review';
   sourceKind: 'payment' | 'coupon' | 'reward' | 'restock' | 'unpaid_refill' | 'adjustment';
   sourceId: string;
   transactionType: LedgerTxnType;
@@ -92,6 +94,7 @@ export type CouponSubsidySource = {
 
 export type PaidPaymentSource = {
   id: string;
+  reviewRequired?: boolean;
   purpose: 'refill' | 'extra_topup';
   status: string;
   amount: number;
@@ -155,7 +158,20 @@ export function collectorFromProvider(provider: string | null | undefined): Paym
   return 'FURMOSA';
 }
 
+const REVIEW_MESSAGE = '付款待核對，請勿再收款';
+
 export function classifyPaymentOrder(source: PaidPaymentSource): LedgerEntry | null {
+  const entry = paymentLedgerEntry(source);
+  if (source.status !== 'duplicate_paid' && !source.reviewRequired) return entry;
+  return {
+    ...entry,
+    paymentDisplay: 'review',
+    remark: REVIEW_MESSAGE,
+    searchText: buildSearchText([entry.searchText, REVIEW_MESSAGE]),
+  };
+}
+
+function paymentLedgerEntry(source: PaidPaymentSource): LedgerEntry {
   const occurredAt = source.paidAt ?? source.createdAt;
   const amount = toNtd(source.amount);
   const paid = source.status === 'paid' && amount > 0;
@@ -165,6 +181,7 @@ export function classifyPaymentOrder(source: PaidPaymentSource): LedgerEntry | n
     return {
       id: `payment:${source.id}`,
       sourceKind: 'payment',
+      paymentDisplay: 'unpaid',
       sourceId: source.id,
       transactionType: source.purpose === 'extra_topup' ? 'EMPTY_JAR_SURCHARGE' : 'REFILL_FEE',
       occurredAt,
@@ -178,7 +195,7 @@ export function classifyPaymentOrder(source: PaidPaymentSource): LedgerEntry | n
       customerId: source.customerId,
       customerName: source.customerName,
       content: `${source.customerName} ${source.purpose === 'extra_topup' ? '補差額' : '換罐'}`.trim(),
-      remark: source.status === 'failed' ? '付款失敗' : '尚未付款',
+      remark: source.status === 'failed' ? '付款失敗' : source.status === 'cancelled' ? '付款取消' : '尚未付款',
       couponId: null,
       couponCode: null,
       jarSerial: source.jarSerial,
@@ -196,6 +213,7 @@ export function classifyPaymentOrder(source: PaidPaymentSource): LedgerEntry | n
     return {
       id: `payment:${source.id}`,
       sourceKind: 'payment',
+      paymentDisplay: 'paid',
       sourceId: source.id,
       transactionType: 'REFILL_FEE',
       occurredAt,
@@ -227,6 +245,7 @@ export function classifyPaymentOrder(source: PaidPaymentSource): LedgerEntry | n
     return {
       id: `payment:${source.id}`,
       sourceKind: 'payment',
+      paymentDisplay: 'paid',
       sourceId: source.id,
       transactionType: 'EMPTY_JAR_SURCHARGE',
       occurredAt,
@@ -256,6 +275,7 @@ export function classifyPaymentOrder(source: PaidPaymentSource): LedgerEntry | n
   return {
     id: `payment:${source.id}`,
     sourceKind: 'payment',
+    paymentDisplay: 'paid',
     sourceId: source.id,
     transactionType: 'EMPTY_JAR_SURCHARGE',
     occurredAt,
@@ -292,6 +312,7 @@ export function classifyUnpaidRefill(source: UnpaidRefillSource): LedgerEntry {
   return {
     id: `unpaid:${source.id}`,
     sourceKind: 'unpaid_refill',
+    paymentDisplay: 'unpaid',
     sourceId: source.id,
     transactionType: 'REFILL_FEE',
     occurredAt: source.createdAt,
@@ -563,13 +584,17 @@ export function groupRefillReconciliations(entries: LedgerEntry[]): RefillReconc
 
   return [...byOrder.entries()]
     .map(([refillOrderId, rows]) => {
-      const refillFee = rows.find((row) => row.transactionType === 'REFILL_FEE');
-      const surcharge = rows.find((row) => row.transactionType === 'EMPTY_JAR_SURCHARGE');
+      // 同一筆預購可能有多次嘗試。只取各用途已確認的付款，不能取排序最前的嘗試。
+      const refillFee = rows.find((row) => row.transactionType === 'REFILL_FEE' && row.paymentDisplay === 'paid');
+      const surcharge = rows.find((row) => row.transactionType === 'EMPTY_JAR_SURCHARGE' && row.paymentDisplay === 'paid');
       const coupon = rows.find((row) => row.transactionType === 'COUPON_SUBSIDY');
-      const unpaid = rows.some((row) => row.settlementStatus === 'EXCLUDED' && row.sourceKind === 'unpaid_refill');
+      const review = rows.some((row) => row.paymentDisplay === 'review');
+      const missingFee = !refillFee && rows.find((row) => row.transactionType === 'REFILL_FEE');
+      const missingTopup = !surcharge && rows.find((row) => row.transactionType === 'EMPTY_JAR_SURCHARGE');
       const storeCollected = rows
         .filter(
           (row) =>
+            (row.transactionType !== 'EMPTY_JAR_SURCHARGE' || row === surcharge) &&
             row.paymentCollector === 'STORE' &&
             row.settlementStatus === 'UNSETTLED' &&
             row.fundDirection === 'STORE_TO_FURMOSA',
@@ -583,7 +608,7 @@ export function groupRefillReconciliations(entries: LedgerEntry[]): RefillReconc
         refillOrderId,
         refillDisplay: first.relatedOrderDisplay,
         customerName: first.customerName,
-        refillFee: refillFee && refillFee.settlementStatus !== 'EXCLUDED' ? refillFee.amount : refillFee?.amount ?? null,
+        refillFee: refillFee?.amount ?? null,
         refillFeeCollectorLabel: refillFee ? paymentCollectorLabel(refillFee) : null,
         surcharge: surcharge?.amount ?? null,
         surchargeCollectorLabel: surcharge ? paymentCollectorLabel(surcharge) : null,
@@ -591,17 +616,20 @@ export function groupRefillReconciliations(entries: LedgerEntry[]): RefillReconc
         couponDirectionLabel: coupon ? fundDirectionLabel(coupon) : null,
         storeCollected,
         furmosaSubsidy,
-        settlementLabel: unpaid ? '尚未付款' : refillSettlementLabel(rows),
-        unpaid,
+        settlementLabel: review
+          ? REVIEW_MESSAGE
+          : missingFee
+            ? missingFee.remark ?? '尚未付款'
+            : missingTopup
+              ? `補差額${missingTopup.remark ?? '尚未付款'}`
+              : refillSettlementLabel(rows),
+        unpaid: !review && Boolean(missingFee),
       };
     })
     .sort((a, b) => a.refillDisplay.localeCompare(b.refillDisplay, 'zh-Hant'));
 }
 
 function refillSettlementLabel(rows: LedgerEntry[]): string {
-  if (rows.some((row) => row.settlementStatus === 'EXCLUDED' && row.sourceKind === 'unpaid_refill')) {
-    return '尚未付款';
-  }
   if (rows.filter(isIncludedInSettlement).length === 0) {
     return '不列入店家應付';
   }
@@ -661,6 +689,8 @@ export function paymentMethodLabel(entry: LedgerEntry): string {
 }
 
 export function paymentCollectorLabel(entry: LedgerEntry): string {
+  if (entry.paymentDisplay === 'review') return '付款待核對';
+  if (entry.paymentDisplay === 'unpaid') return entry.remark ?? '尚未付款';
   if (entry.paymentCollector === 'STORE') return '店家代收';
   if (entry.paymentCollector === 'FURMOSA') return '匠寵已收';
   if (entry.transactionType === 'COUPON_SUBSIDY') return '匠寵應補店家';
@@ -668,9 +698,8 @@ export function paymentCollectorLabel(entry: LedgerEntry): string {
 }
 
 export function fundDirectionLabel(entry: LedgerEntry): string {
-  if (entry.settlementStatus === 'EXCLUDED' && entry.sourceKind === 'unpaid_refill') {
-    return '尚未付款';
-  }
+  if (entry.paymentDisplay === 'review') return '請勿再收款';
+  if (entry.paymentDisplay === 'unpaid') return entry.remark ?? '尚未付款';
   if (entry.fundDirection === 'NO_SETTLEMENT') return '匠寵已收';
   if (entry.fundDirection === 'STORE_TO_FURMOSA') {
     return entry.transactionType === 'RESTOCK_COST' ? '店家應付匠寵' : '待匯回匠寵';
@@ -679,13 +708,11 @@ export function fundDirectionLabel(entry: LedgerEntry): string {
 }
 
 export function settlementStatusLabel(entry: LedgerEntry): string {
+  if (entry.paymentDisplay === 'review') return '付款待核對';
+  if (entry.paymentDisplay === 'unpaid') return '暫不列入結算';
   if (entry.settlementStatus === 'SETTLED') return '已結清';
   if (entry.settlementStatus === 'EXCLUDED') {
-    if (entry.fundDirection === 'NO_SETTLEMENT' && entry.sourceKind === 'payment') {
-      return entry.remark?.includes('尚未付款') || entry.remark?.includes('付款失敗')
-        ? '暫不列入結算'
-        : '已入帳';
-    }
+    if (entry.fundDirection === 'NO_SETTLEMENT' && entry.paymentDisplay === 'paid') return '已入帳';
     return '暫不列入結算';
   }
   return '待結算';
@@ -727,13 +754,14 @@ export function signedLedgerAmount(entry: Pick<LedgerEntry, 'amount' | 'transact
 export function toLedgerEntryView(entry: LedgerEntry): LedgerEntryView {
   const statusLabel = settlementStatusLabel(entry);
   const signed = signedLedgerAmount(entry);
+  const unconfirmed = entry.paymentDisplay === 'review' || entry.paymentDisplay === 'unpaid';
   return {
     id: entry.id,
     occurredAt: entry.occurredAt.toISOString(),
-    typeLabel: tableTypeLabel(entry.transactionType),
+    typeLabel: unconfirmed ? txnTypeLabel(entry.transactionType) : tableTypeLabel(entry.transactionType),
     content: entry.content,
     amount: entry.amount,
-    amountLabel: `${signed < 0 ? '-' : '+'}${formatNtd(Math.abs(signed))}`,
+    amountLabel: unconfirmed ? formatNtd(entry.amount) : `${signed < 0 ? '-' : '+'}${formatNtd(Math.abs(signed))}`,
     paymentMethodLabel: paymentMethodLabel(entry),
     fundDirectionLabel: fundDirectionLabel(entry),
     statusLabel,
@@ -742,7 +770,7 @@ export function toLedgerEntryView(entry: LedgerEntry): LedgerEntryView {
         ? 'settled'
         : statusLabel === '待結算' || statusLabel === '待回匠寵' || statusLabel === '待補給店家'
           ? 'pending'
-          : statusLabel === '暫不列入結算' || statusLabel === '尚未付款'
+          : statusLabel === '暫不列入結算' || statusLabel === '尚未付款' || statusLabel === '付款待核對'
             ? 'alert'
             : 'neutral',
     relatedOrderDisplay: entry.relatedOrderDisplay,
