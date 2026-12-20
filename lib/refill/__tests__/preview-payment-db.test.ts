@@ -463,6 +463,50 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
     }
   });
 
+  await t.test('遲到款先進覆核，跨月另一筆入帳，原通知重送仍只在第一個月列一次', async sub => {
+    const { loadStoreLedgerPageData } = await import('@/lib/pos/load-store-ledger');
+    const x = await fixture(15);
+    const refillOrderId = x.order.id;
+    const second = 'RF' + randomBytes(8).toString('hex').toUpperCase();
+    await prisma.paymentOrder.create({ data: {
+      refillOrderId, purpose: 'refill', amount: 129, merchantTradeNo: second,
+    } });
+    await handleEcpayCallback(x.sign({ RtnCode: '0' }));
+    await x.notify();
+    const [original] = (await x.conflicts())!;
+    assert.equal(original.reason, '訂單與成功付款不符');
+    const taipei = new Date(original.occurredAt.getTime() + 8 * 3600000);
+    const start = (offset: number) => Date.UTC(taipei.getUTCFullYear(), taipei.getUTCMonth() + offset, 1, -8);
+    const page = (offset: number, merchantId = merchant.id) => loadStoreLedgerPageData({
+      merchantId, periodStart: new Date(start(offset)), periodEnd: new Date(start(offset + 1) - 1),
+    });
+    sub.mock.timers.enable({ apis: ['Date'], now: start(1) });
+    try {
+      const paid = x.sign({ MerchantTradeNo: second, TradeNo: randomUUID(), RtnCode: '1' });
+      assert.equal((await handleEcpayCallback(paid)).updated, true);
+      await Promise.all([x.notify(), x.notify()]);
+    } finally { sub.mock.timers.reset(); }
+    assert.deepEqual((await x.conflicts())?.map(r => [r.reason, r.occurredAt]),
+      [['同筆預購有第二筆成功款', original.occurredAt]]);
+    const prev = await page(0), next = await page(1);
+    const rows = (p: typeof prev) => p.entries.filter(e => e.relatedOrderId === refillOrderId);
+    assert.deepEqual(rows(prev).map(r => [r.statusLabel, r.occurredAt, r.included]),
+      [['付款待核對', original.occurredAt.toISOString(), false]]);
+    assert.equal(rows(next).length, 1);
+    assert.equal(rows(next)[0].amount, 129);
+    assert.notEqual(rows(next)[0].statusLabel, '付款待核對');
+    for (const data of [prev, next]) {
+      assert.equal(data.summary.storeOwesFurmosa, 0);
+      assert.equal(data.summary.furmosaOwesStore, 0);
+    }
+    const other = await prisma.merchant.create({ data: { merchantId: randomUUID(), name: '合成其他店' } });
+    assert.deepEqual(rows(await page(0, other.id)), []);
+    assert.deepEqual(rows(await page(1, other.id)), []);
+    assert.equal(await x.audits('ecpay_duplicate_payment_requires_refund'), 1);
+    const receipts = await prisma.financialEvent.findMany({ where: { refillOrderId } });
+    assert.deepEqual(receipts.map(r => [r.amountTwd, r.occurredAt]), [[129, new Date(start(1))]]);
+  });
+
   await t.test('同單兩次成功只有一筆入帳，第二筆獨立列示，重送仍保留原領取資格', async () => {
     const x = await fixture(15);
     const otherTrade = 'RF' + randomBytes(8).toString('hex').toUpperCase();

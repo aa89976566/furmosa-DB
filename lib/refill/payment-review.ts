@@ -11,6 +11,16 @@ export const gatewayReviewWhere = {
   actorType: 'ecpay', success: false, action: { in: GATEWAY_REVIEW_ACTIONS },
 } satisfies Prisma.RefillAuditLogWhereInput;
 
+// A later success on another attempt can reclassify this one as a duplicate.
+// Keep it in the month it was first observed by the same shop on this order.
+export function paymentReviewDate(
+  attempt: { status: string; createdAt: Date; paidAt: Date | null }, firstEvidence?: Date,
+) {
+  const duplicateAt = attempt.status === 'duplicate_paid' ? attempt.paidAt : null;
+  if (duplicateAt && (!firstEvidence || duplicateAt < firstEvidence)) return duplicateAt;
+  return firstEvidence ?? attempt.createdAt;
+}
+
 // Project only the evidence needed to determine whether another charge is safe.
 // No provider payload, audit detail or card metadata goes into a customer response.
 export const orderReviewSelection = {

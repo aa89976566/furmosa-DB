@@ -1,4 +1,4 @@
-import { gatewayReviewWhere } from '@/lib/refill/payment-review';
+import { gatewayReviewWhere, paymentReviewDate } from '@/lib/refill/payment-review';
 import type { Prisma } from '@prisma/client';
 import { formatRefillOrderNo } from './refill-view';
 import { classifyPaymentOrder, type LedgerEntry } from './store-ledger';
@@ -42,8 +42,7 @@ export async function refillReviewDisplay(
     if (order.merchantId !== merchantId || payment.status === 'paid') continue;
     const first = payment.auditLogs.find(row => row.refillOrderId === order.id);
     if (!first && payment.status !== 'duplicate_paid') continue;
-    const occurred = payment.status === 'duplicate_paid' && payment.paidAt
-      ? payment.paidAt : first?.createdAt ?? payment.createdAt;
+    const occurred = paymentReviewDate(payment, first?.createdAt);
     disputed.add(payment.id);
     if (payment.purpose === 'refill') orders.add(order.id);
     if (occurred < gte || occurred > lte) continue;

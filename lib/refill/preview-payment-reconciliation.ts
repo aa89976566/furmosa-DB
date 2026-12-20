@@ -4,7 +4,7 @@ import {
   isEcpayCheckoutAllowed, isEcpayConfigured, isPreviewCardRun, previewCardMemberAllowed,
 } from '@/lib/payments/ecpay/config';
 import { prisma } from '@/lib/prisma';
-import { gatewayReviewWhere, TIMEOUT_REVIEW as REVIEW_ACTION } from '@/lib/refill/payment-review';
+import { gatewayReviewWhere, paymentReviewDate, TIMEOUT_REVIEW as REVIEW_ACTION } from '@/lib/refill/payment-review';
 import { writeRefillAudit } from '@/lib/refill/audit';
 import {
   claimAndReconcileRefillPayment, REFILL_QUERY_INTERVAL_MS,
@@ -95,7 +95,7 @@ export async function listPreviewRefillPaymentConflicts() {
     if (!duplicate && !evidence) return [];
     return [{
       refillOrderId: row.refillOrderId, merchantTradeNo: row.merchantTradeNo,
-      amount: row.amount, purpose: row.purpose, occurredAt: row.paidAt ?? evidence?.createdAt ?? row.createdAt,
+      amount: row.amount, purpose: row.purpose, occurredAt: paymentReviewDate(row, evidence?.createdAt),
       reason: duplicate || evidence?.action === 'ecpay_duplicate_payment_requires_refund'
         ? '同筆預購有第二筆成功款' : '訂單與成功付款不符',
     }];
