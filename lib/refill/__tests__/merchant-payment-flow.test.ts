@@ -12,6 +12,19 @@ const fake = new Module(path);
 fake.exports = { prisma: db };
 fake.loaded = true;
 load.cache[path] = fake;
+const pushes: string[] = [];
+const pushPath = load.resolve('@/lib/line/push');
+const fakeLine = new Module(pushPath);
+fakeLine.exports = {
+  pushLineMessages: async (uid: string, messages: Array<{ text: string }>) => {
+    assert.equal(uid, 'local-ci-member');
+    pushes.push(...messages.map(m => m.text));
+    return { ok: true };
+  },
+};
+fakeLine.loaded = true;
+load.cache[pushPath] = fakeLine;
+const { notifyRefillCompleted } = load('@/lib/refill/notify') as typeof import('@/lib/refill/notify');
 const { markMissingContainer, completeRefillDelivery, listMerchantRefillOrders } =
   load('@/lib/refill/merchant') as typeof import('@/lib/refill/merchant');
 const { initiateRefillPayment } = load('@/lib/refill/payment') as typeof import('@/lib/refill/payment');
@@ -237,6 +250,32 @@ test('領取頁只在指定的測試 LINE 開放，僅顯示本人、同店、�
   assert.equal(await read(), 'credited');
   process.env.VERCEL_GIT_COMMIT_REF = 'other';
   assert.equal(await read(), undefined);
+});
+
+test('領取通知延遲時只依原單和入點帳本顯示，已輸碼不要求再輸一次', async () => {
+  const { order, jar, points } = fixture('first');
+  pushes.length = 0;
+  Object.assign(order.customer, { lineUserId: 'local-ci-member' });
+  const delayed = () => notifyRefillCompleted(order.id, false);
+  await delayed();
+  assert.deepEqual(pushes, [], '尚未交付不通知完成');
+  await completeRefillDelivery({ ...input, quantity: 1, flavourId: 'flavour-1', newSerialRaw: jar.code, emptyJarConfirmed: false });
+  await delayed();
+  assert.match(pushes[0], /8 位/);
+  assert.doesNotMatch(pushes[0], /已入點|已集點|\+1/);
+  const credit = await redeemJarCode(order.customerId, jar.code, { refillOrderId: order.id });
+  assert.ok(credit.ok);
+  points.push({ customerId: order.customerId, sourceType: 'adjustment', pointsChange: 3, balanceAfter: 4 });
+  const before = structuredClone(points);
+  await delayed();
+  assert.equal(pushes.length, 2);
+  assert.match(pushes[1], /已集點.*4 點/);
+  assert.doesNotMatch(pushes[1], /8 位|再輸入|22222222/);
+  Object.assign(jar, { returnedMerchantId: 'other' });
+  await notifyRefillCompleted(order.id, true);
+  assert.equal(pushes.length, 3);
+  assert.doesNotMatch(pushes[2], /已集點|8 位|再輸入|4 點|\+1/);
+  assert.deepEqual(points, before);
 });
 
 test('POS 只標記原續罐單待補款，不代替會員建立交易，重送也不會重複稽核', async () => {

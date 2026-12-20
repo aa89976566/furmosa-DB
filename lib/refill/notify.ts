@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { pushLineMessages } from '@/lib/line/push';
 import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
 import { getPointsBalance } from '@/lib/jar-exchange/points';
+import { readPickupCredit } from '@/lib/refill/pickup-points';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import type { LinePushMessage } from '@/lib/line/push';
 
@@ -82,7 +83,7 @@ export async function notifyRefillCompleted(refillOrderId: string, pointsAwarded
       merchant: { select: { name: true } },
     },
   });
-  if (!order?.customer.lineUserId) return;
+  if (!order?.customer.lineUserId || order.status !== 'completed' || !order.completedAt || !order.paidAt) return;
 
   const pet = order.petName ?? '毛孩';
   const lines = [
@@ -92,14 +93,15 @@ export async function notifyRefillCompleted(refillOrderId: string, pointsAwarded
     `領取店家｜${order.merchant.name}`,
   ];
 
-  if (pointsAwarded) {
+  const credit = await readPickupCredit(order, order.customer.id);
+  if (credit === 'credited') {
     const balance = await getPointsBalance(prisma, order.customer.id);
-    lines.push(`這次 +1 點，目前有 ${balance} 點`);
+    lines.push(`這罐已集點，目前有 ${balance} 點。`);
+  } else if (credit === 'available' && !pointsAwarded) {
+    lines.push('請在聊天室輸入罐底 8 位序號，驗證成功可累積 1 點。');
   } else {
-    lines.push('拿到新罐後，把罐底 8 位數字傳給我就會自動入點');
+    lines.push('這罐的點數需要核對，請聯絡匠寵客服。');
   }
-
-  lines.push('', '下次要換罐，直接打「我要換罐」就好');
 
   const result = await pushLineMessages(
     order.customer.lineUserId,

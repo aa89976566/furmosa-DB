@@ -8,12 +8,19 @@ export function pickupEntryEnabled() {
     process.env.LINE_LIFF_ID_REFILL?.trim() === '2011004252-lFGArUGj';
 }
 
-export async function pickupPointStatus(
-  order: { id: string; status: string; paidAt: string | null; merchantId: string; newContainerSerial: string | null },
-  customerId: string,
-) {
+type Pickup = {
+  id: string; status: string; paidAt: string | Date | null; merchantId: string; newContainerSerial: string | null;
+};
+
+export async function pickupPointStatus(order: Pickup, customerId: string) {
   if (!pickupEntryEnabled() || order.status !== 'completed') return undefined;
-  if (!order.paidAt || !order.newContainerSerial) return 'review';
+  return readPickupCredit(order, customerId);
+}
+
+// Server-side only. Delivery notifications can be queued before the customer
+// has entered their serial. Check this exact handoff again at delivery time.
+export async function readPickupCredit(order: Pickup, customerId: string) {
+  if (order.status !== 'completed' || !order.paidAt || !order.newContainerSerial) return 'review';
   const [jar, member] = await Promise.all([
     prisma.jarCode.findUnique({ where: { code: order.newContainerSerial } }),
     readJarMember(prisma, customerId),
