@@ -222,6 +222,8 @@ export async function processPreviewRefillPayments(onlyPaymentId?: string) {
   }
   const started = Date.now();
   const result = { examined: 0, queried: 0, updated: 0, manualReview: 0, errors: 0 };
+  // Only a signed single-payment tick needs a receipt. Keep the cron response unchanged.
+  const tick = onlyPaymentId ? { suffix: '', outcome: 'skipped' } : null;
   let remaining = BATCH_SIZE;
   for await (const attempt of duePayments(scope, started)) {
     // Leave room for the gateway timeout and the existing settlement transaction.
@@ -233,6 +235,9 @@ export async function processPreviewRefillPayments(onlyPaymentId?: string) {
         (prior && (order.id === prior || order.idempotencyKey !== trialKey(order.customerId, prior)))) continue;
     const exactScope = previewOwnerLookupScope(order.customerId, attempt.merchantTradeNo);
     if (!exactScope) continue;
+    if (tick && order.id.length > 4 && /^[a-zA-Z0-9_-]{4}$/.test(order.id.slice(-4))) {
+      tick.suffix = order.id.slice(-4);
+    }
     const now = new Date();
     remaining--;
     try {
@@ -242,6 +247,8 @@ export async function processPreviewRefillPayments(onlyPaymentId?: string) {
       });
       if (outcome) {
         result.queried++;
+        if (tick) tick.outcome = outcome.updated ? 'updated' : outcome.reason === 'pending' ? 'pending' :
+          outcome.reason === 'unverified' ? 'unverified' : 'skipped';
         if (outcome.updated) result.updated++;
         else if (await reviewUnconfirmedPreviewPayment(attempt, order.id, order.customerId, now)) {
           result.manualReview++;
@@ -253,5 +260,5 @@ export async function processPreviewRefillPayments(onlyPaymentId?: string) {
     }
     if (!remaining) break;
   }
-  return result;
+  return { ...result, ...(tick && { tick }) };
 }

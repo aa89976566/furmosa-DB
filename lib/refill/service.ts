@@ -21,7 +21,7 @@ import { listActiveRefillFlavours } from '@/lib/jar-exchange/refill-flavours';
 import { REFILL_INTRO_PRODUCTS } from '@/lib/jar-exchange/refill-plan-content';
 import { resolveCustomerJarMerchantId, type CustomerStoreIdentity } from '@/lib/jar-exchange/customer-store-attribution';
 import { merchantToStoreSlug } from '@/lib/stores/sync-merchant-stores';
-import { priorCardTrialId, trialConflict, trialKey, trialPrefix } from '@/lib/refill/preview-card';
+import { lookupTrial, mobileTrialKey, priorCardTrialId, trialConflict, trialKey, trialPrefix } from '@/lib/refill/preview-card';
 
 /**
  * Count jar ownership evidence for refill pricing.
@@ -531,6 +531,17 @@ export async function createRefillOrder(input: {
       }
       if (existingMatch) return existingMatch;
       if (separate) {
+        if (lookupTrial()) {
+          const previous = await tx.refillOrder.findUnique({
+            where: { idempotencyKey: mobileTrialKey(input.customerId, prior) },
+            select: { id: true, customerId: true, merchantId: true, requestedFlavourId: true,
+              orderType: true, status: true, totalAmount: true, paidAt: true },
+          });
+          if (!previous || previous.id === prior || previous.customerId !== input.customerId ||
+              previous.merchantId !== merchantId || previous.requestedFlavourId !== flavour.id ||
+              previous.orderType !== 'first' || previous.status !== 'completed' ||
+              previous.totalAmount !== 129 || !previous.paidAt) throw trialConflict();
+        }
         const source = await tx.refillOrder.findUnique({
           where: { id: prior },
           include: { payments: { select: { provider: true, purpose: true, status: true, amount: true } } },

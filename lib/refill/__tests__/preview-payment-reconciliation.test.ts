@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma';
 import { handleEcpayCallback } from '@/lib/refill/callback';
 import { getRefillOrderForCustomer } from '@/lib/refill/service';
 import { listPreviewRefillPaymentReviews } from '@/lib/refill/preview-payment-reconciliation';
+import { consumePaymentLookup, schedulePaymentLookups } from '@/lib/refill/preview-payment-queue';
 import { refillPaymentState } from '@/lib/refill/payment-state';
 import { trialKey } from '@/lib/refill/preview-card';
 import { previewRefillChecks } from '@/scripts/preview-refill-check';
@@ -164,6 +165,58 @@ function fixture(t: TestContext, age = 11) {
   };
   stub(prisma, '$transaction', async (work: (client: typeof tx) => Promise<unknown>) => work(tx));
   return { state, order, payment, stub };
+}
+
+function queuedFixture(t: TestContext) {
+  const data = fixture(t);
+  Object.assign(process.env, {
+    VERCEL_DEPLOYMENT_ID: 'dpl_test1', ECPAY_PREVIEW_QUEUE_SECRET: 'test'.repeat(10),
+    ECPAY_PREVIEW_UNTIL: String(Date.now() + 3600000),
+  });
+  const logs: unknown[][] = [];
+  const capture = (...args: unknown[]) => { logs.push(args); };
+  t.mock.method(console, 'info', capture);
+  t.mock.method(console, 'warn', capture);
+  const messages: { topic: string; tick: { paymentId: string; due: number; proof: string } }[] = [];
+  const schedule = (limit = 4) => schedulePaymentLookups(data.payment.id, async (topic, tick) => {
+    if (messages.length >= limit) throw Error('test-only-sensitive-data');
+    messages.push({ topic, tick });
+  });
+  return { ...data, schedule, messages, logs };
+}
+
+test('Preview 排程只記錄實際送出的數量，未送出及未通過驗證的訊息不留紀錄', async t => {
+  const { schedule, messages, logs } = queuedFixture(t);
+  await assert.rejects(schedule(0), /Incomplete payment schedule/);
+  assert.deepEqual(logs, []);
+  await assert.rejects(schedule(2), /Incomplete payment schedule/);
+  const { tick, topic } = messages[0];
+  await consumePaymentLookup({ ...tick, paymentId: 'other' }, topic);
+  await assert.rejects(consumePaymentLookup(tick, topic), /not due/);
+  assert.deepEqual(logs, [['refill-preview: queue scheduled=2']]);
+});
+
+for (const mode of ['pending', 'unverified', 'updated', 'skipped', 'error', 'scan-error'] as const) {
+  test('Preview 排程只記錄單筆查款結果及可用的預購尾碼 ' + mode, async t => {
+    const { state, order, schedule, messages, logs, stub } = queuedFixture(t);
+    if (mode === 'updated') state.response = paid;
+    if (mode === 'unverified') state.response = { ...paid, TradeAmt: '1' };
+    if (mode === 'error') stub(prisma.paymentOrder, 'updateMany', async () => { throw Error('test-only-sensitive-data'); });
+    if (mode === 'scan-error') state.failScan = true;
+    let now = Date.now() - 615_000;
+    t.mock.method(Date, 'now', () => now);
+    assert.equal(await schedule(), 4);
+    const { tick, topic } = messages[0];
+    now = tick.due + 10;
+    if (mode === 'skipped') await getRefillOrderForCustomer(order.id, order.customerId);
+    assert.deepEqual(logs, [['refill-preview: queue scheduled=4']]);
+    const run = consumePaymentLookup(tick, topic);
+    if (mode === 'error' || mode === 'scan-error') await assert.rejects(run, /Lookup unavailable/);
+    else await run;
+    const receipt = mode === 'scan-error' ? 'error' : mode === 'skipped' ? 'skipped queried=0' :
+      mode + ' queried=' + (mode === 'error' ? 0 : 1) + ' orderSuffix=rder';
+    assert.deepEqual(logs, [['refill-preview: queue scheduled=4'], ['refill-preview: queue outcome=' + receipt]]);
+  });
 }
 
 test('cron authentication, isolated Preview, card pilot and explicit opt-in all precede reads', async t => {

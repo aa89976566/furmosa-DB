@@ -36,7 +36,9 @@ export async function schedulePaymentLookups(paymentId: string, publish: Publish
       delaySeconds, retentionSeconds, idempotencyKey: 'refill-' + paymentId + '-' + delaySeconds,
     });
   }));
-  if (results.some(result => result.status === 'rejected')) throw Error('Incomplete payment schedule');
+  const sent = results.filter(result => result.status === 'fulfilled').length;
+  if (sent) console.info('refill-preview: queue scheduled=' + sent);
+  if (sent !== active.length) throw Error('Incomplete payment schedule');
   return active.length;
 }
 
@@ -53,7 +55,14 @@ export async function consumePaymentLookup(message: unknown, topicName: string) 
   const age = Date.now() - due;
   if (age < 0) throw Error('Lookup not due');
   if (age > retentionSeconds * 1000) return;
-  const result = await processPreviewRefillPayments(paymentId);
+  const result = await processPreviewRefillPayments(paymentId).catch(() => {
+    console.warn('refill-preview: queue outcome=error');
+    throw Error('Lookup unavailable');
+  });
+  const suffix = result?.tick?.suffix;
+  const outcome = result?.errors ? 'error' : result?.tick?.outcome ?? 'skipped';
+  console.info('refill-preview: queue outcome=' + outcome + ' queried=' + (result?.queried ?? 0) +
+    (suffix ? ' orderSuffix=' + suffix : ''));
   if (result?.errors) throw Error('Lookup unavailable');
 }
 

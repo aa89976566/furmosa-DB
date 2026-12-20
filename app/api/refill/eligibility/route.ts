@@ -4,7 +4,7 @@ import { memberPreorders } from '@/lib/refill/member-preorders';
 import { getRefillEligibility } from '@/lib/refill/service';
 import { toRefillHttp } from '@/lib/refill/errors';
 import { isPreviewCardRun, previewCardMemberAllowed } from '@/lib/payments/ecpay/config';
-import { priorCardTrialId, trialKey } from '@/lib/refill/preview-card';
+import { lookupTrial, mobileTrialKey, priorCardTrialId, trialKey } from '@/lib/refill/preview-card';
 import { prisma } from '@/lib/prisma';
 
 export const dynamic = 'force-dynamic';
@@ -35,7 +35,13 @@ export async function POST(req: Request) {
         where: { idempotencyKey: trialKey(customer.customerId, prior), customerId: customer.customerId },
         select: { id: true },
       }) : null;
-      const canOffer = !data.moreOpenOrders && !trial && prior && priorOrder && priorOrder.status === 'paid_waiting_return' &&
+      const qualified = !lookupTrial() || (prior && priorOrder && await prisma.refillOrder.findUnique({
+        where: { idempotencyKey: mobileTrialKey(customer.customerId, prior), customerId: customer.customerId,
+          merchantId: data.store.merchantId, requestedFlavourId: priorOrder.requestedFlavourId,
+          orderType: 'first', status: 'completed', totalAmount: 129, paidAt: { not: null } },
+        select: { id: true },
+      }));
+      const canOffer = qualified && !data.moreOpenOrders && !trial && prior && priorOrder && priorOrder.status === 'paid_waiting_return' &&
         priorOrder.totalAmount === 129 && data.store.merchantId === priorOrder.merchantId &&
         data.store.name === '好好寵物美容' && data.flavours.some(f =>
           f.id === priorOrder.requestedFlavourId && f.name === '菜菜雞' && f.available) &&
@@ -43,7 +49,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ ...data, cardTrial: {
         member: customer.customerCode, allowed,
         ...(trial && trial.id !== prior && data.openOrders.some(o => o.id === trial.id) ? { trialOrderId: trial.id } : {}),
-        ...(canOffer ? { priorOrderId: prior } : {}),
+        ...(canOffer ? { priorOrderId: prior, lookupOnly: lookupTrial() } : {}),
+        ...(allowed && lookupTrial() && !canOffer && !trial ? { lookupBlocked: !qualified ? '原測試資格不符' :
+          !data.flavours.some(f => f.name === '菜菜雞' && f.available) ? '菜菜雞沒有可預購庫存' : '未符合另開測試單條件' } : {}),
       } });
     }
     return NextResponse.json(data);
