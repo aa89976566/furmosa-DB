@@ -23,6 +23,7 @@ import {
   dedupeSources,
   pendingSource,
   storeCollectionSource,
+  storeCollectionSourceKey,
   type CouponSourceInput,
   type PendingSource,
   type SettlementSourceDraft,
@@ -694,6 +695,19 @@ export async function loadStoreLedger(
   );
   const sources = deduped.sources.filter((source) => !lock.lockedKeys.has(source.sourceKey));
   const lockedSourceCount = deduped.sources.length - sources.length;
+
+  // A locked cash payment is history, not another remittance request.
+  const active = new Set(sources.map(source => source.sourceKey));
+  for (const entry of entries) {
+    if (entry.sourceKind !== 'payment' || entry.paymentCollector !== 'STORE' ||
+        entry.fundDirection !== 'STORE_TO_FURMOSA' || entry.settlementStatus !== 'UNSETTLED') continue;
+    const key = storeCollectionSourceKey(entry.sourceId);
+    if (lock.available && active.has(key)) continue;
+    entry.settlementStatus = 'EXCLUDED';
+    entry.remark = lock.lockedKeys.has(key)
+      ? '這筆代收已列入結算，不重複計入本期。'
+      : '這筆代收的結算狀態待核對，暫不計入本期。';
+  }
 
   for (const source of deduped.sources) {
     if (source.sourceKind !== 'coupon_subsidy') continue;

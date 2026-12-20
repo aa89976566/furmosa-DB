@@ -720,6 +720,7 @@ export function settlementStatusLabel(entry: LedgerEntry): string {
 
 export type LedgerEntryView = {
   id: string;
+  paymentDisplay?: LedgerEntry['paymentDisplay'];
   occurredAt: string;
   typeLabel: string;
   content: string;
@@ -757,6 +758,7 @@ export function toLedgerEntryView(entry: LedgerEntry): LedgerEntryView {
   const unconfirmed = entry.paymentDisplay === 'review' || entry.paymentDisplay === 'unpaid';
   return {
     id: entry.id,
+    paymentDisplay: entry.paymentDisplay,
     occurredAt: entry.occurredAt.toISOString(),
     typeLabel: unconfirmed ? txnTypeLabel(entry.transactionType) : tableTypeLabel(entry.transactionType),
     content: entry.content,
@@ -793,6 +795,35 @@ export function formatNtd(amount: number, sign: 'auto' | 'negative' | 'none' = '
   const body = `NT$${new Intl.NumberFormat('zh-TW').format(abs)}`;
   if (sign === 'negative' || (sign === 'auto' && amount < 0)) return `-${body}`;
   return body;
+}
+
+// Use the same scoped, deduplicated entries as the transaction detail.
+// Coupons are independent of orders. Never add opposing cash flows together.
+export function summarizeRefillActivity(entries: readonly LedgerEntryView[]) {
+  const paid = entries.filter(row => row.paymentDisplay === 'paid');
+  const fees = paid.filter(row => row.transactionType === 'REFILL_FEE');
+  const topups = paid.filter(row => row.transactionType === 'EMPTY_JAR_SURCHARGE');
+  const direct = topups.filter(row => row.fundDirection === 'NO_SETTLEMENT');
+  const cash = topups.filter(row => row.included && row.fundDirection === 'STORE_TO_FURMOSA');
+  const coupons = entries.filter(row => row.transactionType === 'COUPON_SUBSIDY' && row.included);
+  const sum = (rows: LedgerEntryView[]) => rows.reduce((total, row) => total + row.amount, 0);
+  const line = (rows: LedgerEntryView[], item: string, method: string, status: string, online: boolean) => {
+    const count = rows.length;
+    const unit = !count ? '—' : rows.every(row => row.amount === rows[0].amount)
+      ? formatNtd(rows[0].amount) : '多種金額';
+    const tone = !count ? 'neutral' as const : online ? 'settled' as const : 'pending' as const;
+    return { item, unit, count, method, status: count ? status : '—', tone,
+      furmosa: online ? sum(rows) : 0, store: online ? 0 : sum(rows) };
+  };
+  return {
+    lines: [
+      line(fees, '換罐費', '客人線上付款', '匠寵已收', true),
+      line(direct, '線上補差額', '客人線上付款', '匠寵已收', true),
+      ...(cash.length ? [line(cash, '店家代收補差額', '店家代收現金', '待匯回匠寵', false)] : []),
+      line(coupons, '集點兌換優惠券', '匠寵補貼', '待補給店家', false),
+    ],
+    online: sum(fees) + sum(direct), collection: sum(cash), subsidy: sum(coupons),
+  };
 }
 
 export type SettlementHistoryStatusView = {

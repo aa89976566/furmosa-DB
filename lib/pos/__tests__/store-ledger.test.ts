@@ -14,6 +14,7 @@ import {
   paymentCollectorLabel,
   settlementStatusLabel,
   summarizeStoreLedger,
+  summarizeRefillActivity,
   toLedgerEntryView,
   txnTypeLabel,
   type LedgerEntry,
@@ -64,6 +65,28 @@ function samplePeriod() {
 }
 
 describe('store ledger classification', () => {
+  it('摘要分開線上實收、未鎖代收及無預購編號的折價券，混合單價不套第一筆', () => {
+    const fee = (id: string, amount: number, extra: Partial<PaidPaymentSource> = {}) =>
+      classifyPaymentOrder(refillPayment({ id, amount, refillOrderId: id, ...extra }))!;
+    const coupon = (id: string, amount: number, locked = false) => classifyCouponSubsidy({
+      id, customerId: 'member', customerName: '合成會員', couponId: id, couponCode: 'CI-' + id,
+      relatedRefillOrderId: null, relatedRefillDisplay: null, storeId: STORE, discountAmount: amount,
+      redeemedAt: at('2032-01-31T23:59:59'), settlementStatus: locked ? 'EXCLUDED' : 'UNSETTLED',
+    });
+    const report = summarizeRefillActivity([
+      fee('first', 129, { refillOrderType: 'first' }), fee('exchange', 99),
+      fee('pending', 129, { status: 'pending', paidAt: null }),
+      fee('review', 129, { status: 'duplicate_paid' }),
+      fee('online', 30, { purpose: 'extra_topup' }),
+      fee('cash', 30, { purpose: 'extra_topup', provider: 'cash' }),
+      fee('locked', 30, { purpose: 'extra_topup', provider: 'cash', settlementStatus: 'EXCLUDED' }),
+      coupon('a', 200), coupon('b', 250), coupon('c', 250, true),
+    ].map(toLedgerEntryView));
+    assert.deepEqual(report.lines.map(row => [row.unit, row.count, row.furmosa, row.store]), [
+      ['多種金額', 2, 228, 0], ['NT$30', 1, 30, 0], ['NT$30', 1, 0, 30], ['多種金額', 2, 0, 450],
+    ]);
+    assert.deepEqual([report.online, report.collection, report.subsidy], [258, 30, 450]);
+  });
   it('does not put online refill NT$99 into store payables', () => {
     const entry = classifyPaymentOrder(refillPayment())!;
     assert.equal(txnTypeLabel(entry.transactionType), '換罐費');

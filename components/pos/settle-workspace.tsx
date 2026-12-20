@@ -12,6 +12,7 @@ import type { StoreLedgerPageData } from '@/lib/pos/load-store-ledger';
 import { selectVisibleLedgerEntry } from '@/lib/pos/ledger-selection';
 import {
   formatNtd,
+  summarizeRefillActivity,
   settlementHistoryStatusView,
   txnTypeLabel,
   type LedgerEntryView,
@@ -128,50 +129,7 @@ function SettleWorkspaceInner({
   const selectedMethod =
     ledger.preview.methods.find((item) => item.method === paymentMethod) ?? null;
 
-  const refillSummary = useMemo(() => {
-    const fees = ledger.refillRows.filter((row) => row.refillFee && !row.unpaid);
-    const extras = ledger.refillRows.filter((row) => row.surcharge);
-    const coupons = ledger.refillRows.filter((row) => row.coupon);
-    const furmosaFees = fees.reduce((sum, row) => sum + (row.refillFee ?? 0), 0);
-    const storeExtras = extras.reduce((sum, row) => sum + row.storeCollected, 0);
-    const furmosaExtras = extras.reduce(
-      (sum, row) => sum + Math.max(0, (row.surcharge ?? 0) - row.storeCollected),
-      0,
-    );
-    const subsidy = coupons.reduce((sum, row) => sum + (row.coupon ?? 0), 0);
-    return [
-      {
-        item: '換罐費',
-        unit: fees[0]?.refillFee ? formatNtd(fees[0].refillFee) : '—',
-        count: fees.length,
-        furmosa: furmosaFees,
-        store: 0,
-        method: '客人線上付款',
-        status: fees.length ? '匠寵已收' : '—',
-        tone: fees.length ? ('settled' as const) : ('neutral' as const),
-      },
-      {
-        item: '補差額代收',
-        unit: extras[0]?.surcharge ? formatNtd(extras[0].surcharge) : '—',
-        count: extras.length,
-        furmosa: furmosaExtras,
-        store: storeExtras,
-        method: storeExtras > 0 ? '店家代收現金' : '客人線上付款',
-        status: storeExtras > 0 ? '待匯回匠寵' : furmosaExtras > 0 ? '匠寵已收' : '—',
-        tone: storeExtras > 0 ? ('pending' as const) : furmosaExtras > 0 ? ('settled' as const) : ('neutral' as const),
-      },
-      {
-        item: '集點兌換優惠券',
-        unit: coupons[0]?.coupon ? formatNtd(coupons[0].coupon) : '—',
-        count: coupons.length,
-        furmosa: 0,
-        store: subsidy,
-        method: '匠寵補貼',
-        status: subsidy > 0 ? '待補給店家' : '—',
-        tone: subsidy > 0 ? ('pending' as const) : ('neutral' as const),
-      },
-    ];
-  }, [ledger.refillRows]);
+  const refillSummary = useMemo(() => summarizeRefillActivity(ledger.entries), [ledger.entries]);
 
   async function onConfirm() {
     // 選到的方式必須有對應的伺服器預覽，否則帶出去的 key 就不是這個方式的。
@@ -621,12 +579,7 @@ function SettleWorkspaceInner({
                 pageCount={pageCount}
                 onPage={setPage}
               />
-              <RefillSummaryTable
-                lines={refillSummary}
-                periodLabel={periodLabel}
-                furmosaTotal={refillSummary.reduce((sum, line) => sum + line.furmosa, 0)}
-                storeTotal={refillSummary.reduce((sum, line) => sum + line.store, 0)}
-              />
+              <RefillSummaryTable {...refillSummary} periodLabel={periodLabel} />
             </div>
           ) : null}
 
@@ -946,25 +899,8 @@ function LedgerTable({
 }
 
 function RefillSummaryTable({
-  lines,
-  periodLabel,
-  furmosaTotal,
-  storeTotal,
-}: {
-  lines: Array<{
-    item: string;
-    unit: string;
-    count: number;
-    furmosa: number;
-    store: number;
-    method: string;
-    status: string;
-    tone: 'settled' | 'pending' | 'neutral';
-  }>;
-  periodLabel: string;
-  furmosaTotal: number;
-  storeTotal: number;
-}) {
+  lines, periodLabel, online, collection, subsidy,
+}: ReturnType<typeof summarizeRefillActivity> & { periodLabel: string }) {
   return (
     <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
       <h2 className="px-4 pt-4 text-base font-semibold">換罐對帳摘要</h2>
@@ -999,9 +935,10 @@ function RefillSummaryTable({
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-100 px-4 py-3 text-sm">
         <p className="text-zinc-400">統計期間 {periodLabel}</p>
         <p>
-          總計匠寵 <span className="font-semibold">{formatNtd(furmosaTotal)}</span>
+          匠寵線上實收 <span className="font-semibold">{formatNtd(online)}</span>
+          {collection > 0 && <> · 店家待繳回 <span className="font-semibold">{formatNtd(collection)}</span></>}
           <span className="mx-2 text-zinc-300">|</span>
-          總計店家 <span className="font-semibold text-orange-500">{formatNtd(storeTotal)}</span>
+          待補給店家 <span className="font-semibold text-orange-500">{formatNtd(subsidy)}</span>
         </p>
       </div>
     </section>
