@@ -12,8 +12,9 @@ const REFILL_ORDER_STATUS_LABELS: Record<string, string> = {
   awaiting_extra_payment: '等待補款',
 };
 
-export function formatRefillOrderStatus(status: string, review = false): string {
+export function formatRefillOrderStatus(status: string, review = false, pending = false): string {
   const label = REFILL_ORDER_STATUS_LABELS[status] ?? '處理中';
+  if (!review && pending) return status === 'awaiting_extra_payment' ? '補款確認中' : '付款確認中';
   if (!review) return label;
   return ['paid_waiting_return', 'old_container_verified', 'completed'].includes(status)
     ? label + ' · 款項待核對' : '付款待核對，請勿再付';

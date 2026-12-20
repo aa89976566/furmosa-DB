@@ -1,3 +1,4 @@
+import { refillPaymentState } from '@/lib/refill/payment-state';
 import { hasPaymentReview, orderReviewSelection } from '@/lib/refill/payment-review';
 import { prisma } from '@/lib/prisma';
 import { createLineCustomerRecord } from '@/lib/customers/create-customer';
@@ -214,6 +215,11 @@ export async function getLineMemberDashboard(idToken: string) {
         id: true,
         merchantId: true,
         orderType: true,
+        deliveryMode: true,
+        paidAt: true,
+        baseAmount: true,
+        extraAmount: true,
+        payments: { select: { purpose: true, status: true, amount: true, callbackPayload: true } },
         totalAmount: true,
         status: true,
         createdAt: true,
@@ -260,7 +266,7 @@ export async function getLineMemberDashboard(idToken: string) {
       orderType: order.orderType,
       totalAmount: order.totalAmount,
       status: order.status,
-      statusLabel: formatRefillOrderStatus(order.status, hasPaymentReview(order)),
+      statusLabel: formatRefillOrderStatus(order.status, hasPaymentReview(order), refillPaymentState(order).paymentPending),
       createdAt: order.createdAt.toISOString(),
       flavourName: order.requestedFlavour?.name ?? null,
       storeName: order.merchant.name,

@@ -6,6 +6,9 @@ import { formatRefillOrderStatus, memberRewardProgress } from '@/lib/line/member
 describe('LINE member dashboard helpers', () => {
   it('uses customer-facing preorder status labels', () => {
     assert.equal(formatRefillOrderStatus('payment_pending'), '付款確認中');
+    assert.equal(formatRefillOrderStatus('payment_failed', false, true), '付款確認中');
+    assert.equal(formatRefillOrderStatus('awaiting_extra_payment', false, true), '補款確認中');
+    assert.equal(formatRefillOrderStatus('awaiting_extra_payment', true, true), '付款待核對，請勿再付');
     assert.equal(formatRefillOrderStatus('payment_failed', true), '付款待核對，請勿再付');
     assert.equal(formatRefillOrderStatus('paid_waiting_return', true), '等待到店領取 · 款項待核對');
     assert.equal(formatRefillOrderStatus('paid_waiting_return'), '等待到店領取');

@@ -178,6 +178,31 @@ test('隔離資料庫：LINE 註冊及補店後，未交易即列入本店 POS�
   assert.deepEqual(await getLineMemberDashboard(firstLine), { ...before, storeUnavailable: true });
   assert.deepEqual(await roster(legacy.id, first.customerCode), []);
 
+  // A submitted surcharge is a lookup only. Do not send any provider
+  // response to the client or show the customer a new payment instruction.
+  const due = await prisma.refillOrder.create({ data: {
+    customerId: second.id, merchantId: legacy.id, orderType: 'exchange', deliveryMode: 'exchange',
+    paidAt: new Date(), baseAmount: 99, totalAmount: 99, status: 'awaiting_extra_payment',
+    payments: { create: { purpose: 'refill', amount: 99, status: 'paid', merchantTradeNo: randomUUID() } },
+  } });
+  const latest = async () => {
+    const member = await getLineMemberDashboard(secondLine);
+    assert.ok(member.registered);
+    const row = member.recentPreorders[0];
+    assert.equal(row.id, due.id);
+    assert.ok(!JSON.stringify(row).includes('callbackPayload') && !('payments' in row));
+    return row.statusLabel;
+  };
+  assert.equal(await latest(), '等待補款');
+  const extra = await prisma.paymentOrder.create({ data: {
+    refillOrderId: due.id, purpose: 'extra_topup', amount: 30, merchantTradeNo: randomUUID(), status: 'pending',
+  } });
+  assert.equal(await latest(), '補款確認中');
+  await prisma.paymentOrder.update({ where: { id: extra.id }, data: { status: 'failed', callbackPayload: { RtnCode: '10300066' } } });
+  assert.equal(await latest(), '補款確認中');
+  await prisma.paymentOrder.update({ where: { id: extra.id }, data: { callbackPayload: { RtnCode: '10100251' } } });
+  assert.equal(await latest(), '等待補款');
+
   // The historic slug is safe only while it belongs to one uniquely identifiable merchant.
   const duplicate = await partner('C', legacy.name);
   assert.equal(await selectable(oldSlug), false);

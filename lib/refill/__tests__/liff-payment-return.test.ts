@@ -320,6 +320,8 @@ test('only an explicit top-up click opens the original NT$30 checkout, once even
   await view.click(/補付 NT\$30/, true);
   assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/extra-payment', '/api/refill/orders/A']);
   assert.deepEqual(view.submissions, ['30']);
+  assert.match(view.visible(), /補款確認中.*已付款\s*NT\$99.*確認中金額\s*NT\$30/);
+  assert.doesNotMatch(view.visible(), /待補差額/);
   assert.match(view.visible(), /請勿重複付款/);
   assert.doesNotMatch(view.visible(), /補付 NT\$30/);
   assert.equal(view.timers.size, 1);

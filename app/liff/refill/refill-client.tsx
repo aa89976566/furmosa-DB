@@ -337,9 +337,12 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     } finally { setBusy(false); }
   }
 
+  const secondaryLookup = step === 'view' && order?.status === 'awaiting_extra_payment' &&
+    !order.paymentPending && order.canPay && paymentAvailable;
   const refresh = lookup && (
     <div className="text-center">
-      <Button type="button" className="min-h-12 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white"
+      <Button type="button" variant={secondaryLookup ? 'link' : 'default'}
+        className={secondaryLookup ? 'min-h-12 text-[#173f78] underline' : 'min-h-12 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white'}
         disabled={checking || busy} onClick={() => setLookup({ id: lookup.id, attempt: lookup.attempt, manual: true })}>
         {checking ? '正在查詢…' : '更新付款狀態'}
       </Button>
@@ -444,7 +447,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
           }}>另開一次綠界測試</Button>
       </div>}
       <section className="rounded-[24px] border-2 border-[#87b7f4] bg-white p-5 shadow-[6px_6px_0_#ffd447]">
-        <h2 className="text-2xl font-black">{topup ? '待補差額' : completed ? '已領取' : '已付款，待領取'}</h2>
+        <h2 className="text-2xl font-black">{topup ? (order.paymentPending ? '補款確認中' : '待補差額') : completed ? '已領取' : '已付款，待領取'}</h2>
         <div className="my-4 rounded-2xl bg-[#fff4c4] p-4">
           <p className="text-sm">取貨店家</p>
           <p className="mt-1 text-lg font-bold">{order.merchantName}</p>
@@ -457,7 +460,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
               (order.deliveredQuantity ? ' × ' + order.deliveredQuantity + ' 罐' : '')} />}
           {order.petName?.trim() && <Row label="毛孩" value={order.petName} />}
           <Row label="已付款" value={`NT$${order.totalAmount}`} />
-          {topup && <Row label="待補差額" value={`NT$${order.extraDueAmount}`} />}
+          {topup && <Row label={order.paymentPending ? '確認中金額' : '待補差額'} value={`NT$${order.extraDueAmount}`} />}
           <Row label="預購編號" value={order.id} />
         </dl>
       </section>
