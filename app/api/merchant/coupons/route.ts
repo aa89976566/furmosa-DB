@@ -15,6 +15,7 @@ export const runtime = 'nodejs';
 const bodySchema = z.object({
   action: z.enum(['verify', 'redeem']),
   couponCode: z.string().trim().min(1).max(64),
+  expectedDiscountAmount: z.number().finite().positive().optional(),
 });
 
 async function context() {
@@ -69,6 +70,8 @@ export async function POST(request: Request) {
         code,
         ctx.store.storeSlug,
         ctx.session.username,
+        new Date(),
+        parsed.data.expectedDiscountAmount,
       );
   return NextResponse.json(result, { status: result.ok ? 200 : 409 });
 }

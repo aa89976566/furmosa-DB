@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { format } from 'date-fns';
+import { normalizeCouponCode } from '@/lib/coupons/codes';
 import { BadgeCheck, TicketCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,6 +29,15 @@ type Result =
   | { ok: true; coupon: Coupon; customerName?: string }
   | { ok: false; error: string };
 
+function validDate(value: unknown) {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+}
+
+function validTicket(row: Pick<Coupon, 'couponCode' | 'discountAmount'>) {
+  return typeof row?.couponCode === 'string' && normalizeCouponCode(row.couponCode).length > 0 &&
+    Number.isFinite(row.discountAmount) && row.discountAmount > 0;
+}
+
 export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) {
   const [code, setCode] = useState('');
   const [result, setResult] = useState<Result | null>(null);
@@ -44,7 +54,8 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
       const response = await fetch('/api/merchant/coupons', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
       const data = await response.json();
       if (request !== historyRequest.current) return;
-      if (!response.ok || !data?.ok || !Array.isArray(data.rows)) {
+      if (!response.ok || data?.ok !== true || !Array.isArray(data.rows) ||
+          !data.rows.every((row: HistoryRow) => validTicket(row) && (row.redeemedAt === null || validDate(row.redeemedAt)))) {
         setHistoryStatus('error');
         return;
       }
@@ -62,18 +73,31 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
     const couponCode = action === 'verify' ? code.trim()
       : result?.ok && result.coupon.status === 'available' ? result.coupon.couponCode : null;
     if (!couponCode) return;
+    const expectedDiscountAmount = action === 'redeem' && result?.ok ? result.coupon.discountAmount : undefined;
     busy.current = true;
     setPending(action);
     try {
       const response = await fetch('/api/merchant/coupons', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, couponCode }),
+        body: JSON.stringify({ action, couponCode, expectedDiscountAmount }),
         signal: AbortSignal.timeout(20000),
       });
       const data: Result = await response.json();
+      if (response.status >= 500 || response.status === 408) throw new Error();
+      if (data?.ok === false && typeof data.error === 'string' && data.error.trim()) {
+        setResult({ ok: false, error: data.error });
+        if (action === 'redeem') void loadHistory('updating');
+        return;
+      }
+      if (!response.ok || data?.ok !== true || !validTicket(data.coupon) || !validDate(data.coupon.expiresAt) ||
+          normalizeCouponCode(data.coupon.couponCode) !== normalizeCouponCode(couponCode)) throw new Error();
+      if (action === 'verify') {
+        if (data.coupon.status !== 'available' || data.coupon.redeemedAt != null) throw new Error();
+      } else if (data.coupon.status !== 'redeemed' || !validDate(data.coupon.redeemedAt) ||
+          data.coupon.discountAmount !== expectedDiscountAmount) throw new Error();
       setResult(data);
-      if (data.ok && action === 'redeem') {
+      if (action === 'redeem') {
         setCode('');
         void loadHistory('updating');
       }
@@ -121,7 +145,7 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
           <Button className="min-h-12 px-8" disabled={!!pending || !code.trim()}>{pending === 'verify' ? '核對中…' : '核對折價券'}</Button>
         </form>
 
-        {result && !result.ok ? <p className="mt-4 rounded-2xl border border-destructive/20 bg-destructive/5 p-4 text-sm text-destructive">{result.error}</p> : null}
+        {result && !result.ok ? <p role="alert" className="mt-4 rounded-2xl border border-destructive/20 bg-destructive/5 p-4 text-sm text-destructive">{result.error}</p> : null}
         {result?.ok ? (
           <div className="mt-5 rounded-2xl border border-primary/20 bg-primary/5 p-5">
             <div role="status" className="flex items-center gap-2 font-semibold text-primary"><BadgeCheck className="h-5 w-5" />{verified ? '可使用，尚未核銷' : '核銷完成'}</div>
@@ -132,7 +156,7 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
               <div><dt className="text-muted-foreground">有效期限</dt><dd>{format(new Date(result.coupon.expiresAt), 'yyyy/MM/dd')}</dd></div>
             </dl>
             {verified ? <Button type="button" className="mt-5 min-h-12 w-full" disabled={!!pending} onClick={() => void submit('redeem')}>{pending === 'redeem' ? '核銷中…' : `確認核銷 NT$${result.coupon.discountAmount}`}</Button> : null}
-            {result.coupon.status === 'redeemed' ? <p className="mt-4 font-semibold text-primary">已完成核銷，紀錄已送入對帳。</p> : null}
+            {result.coupon.status === 'redeemed' ? <p className="mt-4 font-semibold text-primary">請在下方核銷紀錄核對券號與金額。</p> : null}
           </div>
         ) : null}
       </section>

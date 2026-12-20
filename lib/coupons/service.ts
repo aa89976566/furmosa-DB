@@ -218,6 +218,11 @@ export async function verifyCouponAtStore(
     return { ok: false, error: '❌ 找不到此優惠券，請確認優惠碼是否正確' };
   }
 
+  // Do not return or expire another store's ticket while verifying this one.
+  if (row.storeId !== verifyingStore.slug) {
+    return { ok: false, error: '此優惠券不可於本店使用，請回原店核銷。' };
+  }
+
   const coupon = toCouponView(row);
 
   if (row.status === 'redeemed') {
@@ -230,21 +235,18 @@ export async function verifyCouponAtStore(
 
   if (row.status === 'expired' || isCouponExpired(row, now)) {
     if (row.status === 'available') {
-      await prisma.groomingCoupon.update({
-        where: { id: row.id },
+      const expired = await prisma.groomingCoupon.updateMany({
+        where: { id: row.id, storeId: verifyingStore.slug, status: 'available', expiresAt: { lt: now } },
         data: { status: 'expired' },
       });
+      if (!expired.count) return { ok: false, error: '折價券狀態已變更，請重新核對。' };
       coupon.status = 'expired';
     }
     return { ok: false, error: '❌ 此優惠券已過期', coupon };
   }
 
-  if (row.storeId !== verifyingStore.slug) {
-    return {
-      ok: false,
-      error: `❌ 此優惠券屬於：${row.storeName}\n不可於本店使用`,
-      coupon,
-    };
+  if (row.status !== 'available' || !Number.isFinite(row.discountAmount) || row.discountAmount <= 0) {
+    return { ok: false, error: '此券目前無法使用，請聯絡匠寵核對。' };
   }
 
   return {
@@ -259,32 +261,41 @@ export async function confirmCouponRedemptionAtStore(
   verifyingStoreId: string,
   redeemedBy?: string | null,
   now = new Date(),
+  expectedDiscountAmount?: number,
 ): Promise<CouponRedeemStoreResult> {
   const verify = await verifyCouponAtStore(rawCode, verifyingStoreId, now);
   if (!verify.ok) {
     return { ok: false, error: verify.error, coupon: verify.coupon };
   }
 
+  if (expectedDiscountAmount !== undefined && expectedDiscountAmount !== verify.coupon.discountAmount) {
+    return { ok: false, error: '票面金額已變更，請重新核對折價券。' };
+  }
   const verifyingStore = await resolvePartnerStoreBySlug(verifyingStoreId);
+  if (!verifyingStore || verifyingStore.slug !== verify.coupon.storeId) {
+    return { ok: false, error: '請重新確認核銷店家。' };
+  }
   const couponCode = normalizeCouponCode(rawCode);
 
   // 條件式更新是核銷的冪等閘門：同一張券即使連按或網路重送也只有一次成功。
   const claimed = await prisma.groomingCoupon.updateMany({
     where: {
+      id: verify.coupon.id,
       couponCode,
-      storeId: verifyingStoreId,
+      storeId: verifyingStore.slug,
+      discountAmount: verify.coupon.discountAmount,
       status: 'available',
       expiresAt: { gte: now },
     },
     data: {
       status: 'redeemed',
       redeemedAt: now,
-      redeemedStore: verifyingStore?.name ?? verify.coupon.storeName,
+      redeemedStore: verifyingStore.name,
       redeemedBy: redeemedBy?.trim() || null,
     },
   });
   if (claimed.count !== 1) {
-    return { ok: false, error: '❌ 此優惠券已被核銷，請重新查詢' };
+    return { ok: false, error: '❌ 折價券狀態已變更，請重新核對' };
   }
 
   const row = await prisma.groomingCoupon.findUniqueOrThrow({
