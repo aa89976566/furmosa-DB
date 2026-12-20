@@ -35,18 +35,25 @@ export function useMemberDashboard(idToken: string) {
   const [revision, setRevision] = useState(0);
   const [dashboard, setDashboard] = useState<MemberDashboard | null>(null);
   const [error, setError] = useState<'expired' | 'retry' | null>(null);
+  const [slow, setSlow] = useState(false);
 
   useEffect(() => {
     let active = true;
+    const request = new AbortController();
+    const hint = setTimeout(() => { if (active) setSlow(true); }, 4000);
+    // This is a read. Let one slow request finish instead of inviting a second one.
+    const deadline = setTimeout(() => request.abort(), 30_000);
+    const clearTimers = () => { clearTimeout(hint); clearTimeout(deadline); };
     setDashboard(null);
     setError(null);
+    setSlow(false);
     void (async () => {
       try {
         const res = await fetch('/api/line/liff/me', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken }),
-          signal: AbortSignal.timeout(15000),
+          body: JSON.stringify({ idToken, includeRewards: false }),
+          signal: request.signal,
         });
         const data = await res.json().catch(() => null) as { dashboard?: MemberDashboard; error?: string } | null;
         if (!active) return;
@@ -59,10 +66,12 @@ export function useMemberDashboard(idToken: string) {
         setDashboard(member);
       } catch {
         if (active) setError('retry');
+      } finally {
+        clearTimers();
       }
     })();
-    return () => { active = false; };
+    return () => { active = false; clearTimers(); request.abort(); };
   }, [idToken, revision]);
 
-  return { dashboard, error, retry: () => setRevision(value => value + 1) };
+  return { dashboard, error, slow, retry: () => setRevision(value => value + 1) };
 }

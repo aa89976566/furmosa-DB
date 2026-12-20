@@ -32,8 +32,10 @@ test('隔離資料庫：LINE 並行補店只成功一次，停用後不改原店
     };
     return original(request, ...args);
   });
+  const load = createRequire(import.meta.url);
   const { completeMissingLineCustomerStore, getLineMemberDashboard, LineCustomerInputError } =
-    createRequire(import.meta.url)('../liff-customer') as typeof import('../liff-customer');
+    load('../liff-customer') as typeof import('../liff-customer');
+  const { POST: readMember } = load('@/app/api/line/liff/me/route') as typeof import('@/app/api/line/liff/me/route');
   mock.mock.restore();
   const { prisma } = await import('@/lib/prisma');
   t.after(() => prisma.$disconnect());
@@ -130,4 +132,47 @@ test('隔離資料庫：LINE 並行補店只成功一次，停用後不改原店
   assert.equal(dashboard.availableCoupons[0]?.couponCode, key);
   assert.equal(dashboard.recentPreorders[0]?.id, history.id);
   assert.deepEqual(await snapshot(), before);
+
+  await t.test('LIFF 點數頁不查獎勵選單，保留原店會員、預購與既有券，舊版請求仍有選單', async sub => {
+    const operations: string[] = [];
+    let catalogueReads = 0;
+    let observing = true;
+    sub.after(() => { observing = false; });
+    // Keep the real dashboard queries and count actual catalogue reads. The
+    // synthetic menu item makes the default response independent of CI seeds.
+    const menu = { rewardCode: key, rewardName: '測試獎勵', rewardType: 'gift', pointsRequired: 5 };
+    prisma.$use(async (params, next) => {
+      if (!observing) return next(params);
+      operations.push(params.action);
+      if (params.model === 'RewardCatalog' && params.action === 'findMany') {
+        catalogueReads++;
+        return [menu];
+      }
+      return next(params);
+    });
+    const post = (body: { idToken?: string; includeRewards?: boolean }) =>
+      readMember(new Request('https://line.example.test/api/line/liff/me', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      }));
+    for (const idToken of [undefined, 'invalid']) {
+      const denied = await post({ idToken, includeRewards: false });
+      assert.equal(denied.status, 400);
+      assert.deepEqual(Object.keys(await denied.json()), ['error']);
+    }
+    assert.deepEqual(operations, [], '未通過驗證不得讀取會員、點數或獎勵');
+
+    const summary = await post({ idToken: key, includeRewards: false });
+    assert.equal(summary.status, 200);
+    const data = await summary.json();
+    assert.equal(data.dashboard.customerCode, member.customerId);
+    assert.deepEqual(data, { dashboard, rewards: [] });
+    assert.equal(catalogueReads, 0);
+
+    const legacy = await post({ idToken: key });
+    assert.equal(legacy.status, 200);
+    assert.deepEqual(await legacy.json(), { dashboard, rewards: [{ index: 1, ...menu }] });
+    assert.equal(catalogueReads, 1);
+    for (const action of operations) assert.match(action, /^(find\w+|count|aggregate|groupBy|queryRaw)$/);
+    assert.deepEqual(await snapshot(), before);
+  });
 });

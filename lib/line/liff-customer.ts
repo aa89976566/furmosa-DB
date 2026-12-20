@@ -191,23 +191,39 @@ export async function getLineMemberDashboard(idToken: string) {
     return { registered: false as const };
   }
 
-  const [full, stats, recentCodes, recentPreorders, coupons] = await Promise.all([
-    prisma.customer.findUnique({
-      where: { id: customer.id },
-      select: {
-        name: true,
-        customerId: true,
-        petSpecies: true,
-        petSpeciesOther: true,
-        petName: true,
-        petAgeYears: true,
-        petBirthday: true,
-        phone: true,
-        storeId: true,
-        storeName: true,
-        signupStore: true,
-      },
-    }),
+  // Start the bound-store check as soon as the profile is confirmed. It does
+  // not depend on order history, serials or points, which can take longer.
+  const profile = prisma.customer.findUnique({
+    where: { id: customer.id },
+    select: {
+      name: true,
+      customerId: true,
+      petSpecies: true,
+      petSpeciesOther: true,
+      petName: true,
+      petAgeYears: true,
+      petBirthday: true,
+      phone: true,
+      storeId: true,
+      storeName: true,
+      signupStore: true,
+    },
+  }).then(async full => {
+    if (!full) throw new Error('目前無法讀取會員資料，請稍後再試。');
+    if (full.storeId !== customer.storeId || full.signupStore !== customer.signupStore) {
+      throw new Error('合作店家資料已更新，請重新查詢。');
+    }
+    const storeId = full.storeId?.trim() || full.signupStore?.trim() || null;
+    const hasStoreBinding = Boolean(full.storeId || full.signupStore || full.storeName?.trim());
+    const storeReferenceOnly = hasStoreBinding && !storeId;
+    const [storeUnavailable, storeName] = await Promise.all([
+      hasStoreBinding && (storeReferenceOnly || unavailableBoundStore(full)),
+      full.storeName ?? (storeId ? resolvePartnerStoreLabel(storeId) : null),
+    ]);
+    return { full, storeName, hasStoreBinding, storeReferenceOnly, storeUnavailable };
+  });
+  const [details, stats, recentCodes, recentPreorders, coupons] = await Promise.all([
+    profile,
     getJarExchangeStatsForCustomer(customer.id, customer),
     prisma.jarCode.findMany({
       where: { redeemedByCustomerId: customer.id, status: 'used' },
@@ -219,18 +235,7 @@ export async function getLineMemberDashboard(idToken: string) {
     listCouponsForCustomer(customer.id, { readOnly: true }),
   ]);
 
-  if (!full) throw new Error('目前無法讀取會員資料，請稍後再試。');
-
-  const storeId = full.storeId?.trim() || full.signupStore?.trim() || null;
-  const hasStoreBinding = Boolean(full.storeId || full.signupStore || full.storeName?.trim());
-  const storeReferenceOnly = hasStoreBinding && !storeId;
-  const storeUnavailable = hasStoreBinding && (storeReferenceOnly || await unavailableBoundStore(full));
-  const storeName =
-    full.storeName ?? (storeId ? await resolvePartnerStoreLabel(storeId) : null);
-  // A concurrent rebind must not label the previous store's balance as this store's.
-  if (full.storeId !== customer.storeId || full.signupStore !== customer.signupStore) {
-    throw new Error('合作店家資料已更新，請重新查詢。');
-  }
+  const { full, storeName, hasStoreBinding, storeReferenceOnly, storeUnavailable } = details;
   const rewardProgress = memberRewardProgress(stats.storePointsBalance);
 
   return {

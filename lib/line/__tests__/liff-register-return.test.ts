@@ -232,6 +232,58 @@ test('serial continuation only explains where to enter the serial', async t => {
   assert.equal(document.querySelector('form'), null);
   assert.deepEqual(flow.calls, ['/api/line/liff/me']);
 });
+test('已領取後查看點數，慢速回應仍顯示原會員，沒有重試或要求再次付款', async t => {
+  const root = createRoot(document.querySelector('#root'));
+  params = pathParams(memberEntries.profile.path);
+  t.after(async () => { await act(async () => root.unmount()); });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls: string[] = [];
+  let signal: AbortSignal | undefined;
+  let includeRewards: unknown;
+  let resolve!: (response: Response) => void;
+  const pending = new Promise<Response>(done => { resolve = done; });
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    calls.push(url);
+    signal = init.signal ?? undefined;
+    includeRewards = JSON.parse(String(init.body)).includeRewards;
+    return pending;
+  });
+  await act(async () => root.render(React.createElement(LiffProfileClient, { liffId: 'offline' })));
+  await act(async () => { t.mock.timers.tick(16_000); });
+  assert.match(visible(), /正在讀取會員資料/);
+  assert.equal(signal?.aborted, false);
+  assert.equal(includeRewards, false);
+  await act(async () => { resolve(Response.json({ dashboard: member })); });
+  await act(async () => { t.mock.timers.tick(30_000); });
+  assert.match(visible(), /test-001/);
+  assert.doesNotMatch(visible(), /正在讀取會員資料|重新讀取會員資料|前往綠界付款/);
+  assert.deepEqual(calls, ['/api/line/liff/me']);
+});
+
+test('查點數無回應會停止，只提供手動重讀，不會自動重送', async t => {
+  const root = createRoot(document.querySelector('#root'));
+  params = pathParams(memberEntries.profile.path);
+  t.after(async () => { await act(async () => root.unmount()); });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    calls.push(url);
+    if (calls.length > 1) return Promise.resolve(Response.json({ dashboard: member }));
+    return new Promise<Response>((_, reject) => {
+      init.signal!.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
+    });
+  });
+  await act(async () => root.render(React.createElement(LiffProfileClient, { liffId: 'offline' })));
+  await act(async () => { t.mock.timers.tick(4_000); });
+  assert.match(visible(), /不用重新整理/);
+  await act(async () => { t.mock.timers.tick(26_000); });
+  assert.match(visible(), /重新讀取會員資料/);
+  assert.deepEqual(calls, ['/api/line/liff/me']);
+  await act(async () => { document.querySelector('button')!.click(); });
+  assert.match(visible(), /test-001/);
+  assert.deepEqual(calls, ['/api/line/liff/me', '/api/line/liff/me']);
+});
+
 test('points continuation displays actual balance and coupon instead of opening a preorder', async t => {
   const flow = await fixture(t, memberEntries.savings.path, member);
   assert.match(visible(), /7點.*還差 3 點.*example-coupon/);
