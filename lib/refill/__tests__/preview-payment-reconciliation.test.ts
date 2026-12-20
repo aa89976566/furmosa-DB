@@ -9,6 +9,7 @@ import { getRefillOrderForCustomer } from '@/lib/refill/service';
 import { listPreviewRefillPaymentReviews } from '@/lib/refill/preview-payment-reconciliation';
 import { refillPaymentState } from '@/lib/refill/payment-state';
 import { trialKey } from '@/lib/refill/preview-card';
+import { previewRefillChecks } from '@/scripts/preview-refill-check';
 
 const request = (auth = 'Bearer test-cron') => new Request('https://example.test/api/cron/automation-jobs/refill-payments', {
   method: 'POST', headers: { authorization: auth },
@@ -24,6 +25,24 @@ const paid = signed({ ...gateway, TradeStatus: '1', PaymentDate: '2026/12/01 13:
 const notice = signed({ ...gateway, SimulatePaid: '0', RtnCode: '1' });
 const pending = signed({ ...gateway, TradeStatus: '0' });
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+test('Preview readiness identifies a closed relay without reporting any settings or making a request', t => {
+  const { state } = fixture(t);
+  process.env.ECPAY_PREVIEW_TEST_MEMBERS = 'furmosa-9999';
+  assert.deepEqual(previewRefillChecks(), []);
+  process.env.ECPAY_PREVIEW_STAGE_RELAY_URL = 'inactive';
+  process.env.ECPAY_PREVIEW_TEST_MEMBERS = 'disabled';
+  assert.deepEqual(previewRefillChecks(), ['relay', 'members']);
+  process.env.ECPAY_PREVIEW_UNTIL = '0';
+  assert.deepEqual(previewRefillChecks(), ['window', 'relay', 'members']);
+  process.env.VERCEL_GIT_COMMIT_REF = 'other';
+  assert.equal(previewRefillChecks(), null);
+  process.env.VERCEL_GIT_COMMIT_REF = 'codex/rf1216';
+  process.env.VERCEL_ENV = 'production';
+  assert.equal(previewRefillChecks(), null);
+  assert.equal(state.scans, 0);
+  assert.deepEqual(state.urls, []);
+});
 
 function fixture(t: TestContext, age = 11) {
   const saved = { ...process.env };

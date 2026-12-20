@@ -32,6 +32,11 @@ export function previewBuildEnvironment(env) {
 export function runPreviewBuild(env = process.env) {
   const childEnv = previewBuildEnvironment(env);
   const require = createRequire(import.meta.url);
+  if (childEnv.VERCEL_GIT_COMMIT_REF === 'codex/rf1216' && childEnv.ECPAY_PREVIEW_STAGE_ENABLED === 'true') {
+    const report = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/preview-refill-check.ts'],
+      { env: childEnv, stdio: 'inherit' });
+    if (report.error || report.status !== 0) throw new Error('Preview configuration check unavailable');
+  }
   for (const [entry, args] of [[require.resolve('prisma'), ['generate']], [require.resolve('next/dist/bin/next'), ['build']]]) {
     const result = spawnSync(process.execPath, [entry, ...args], { env: childEnv, stdio: 'inherit' });
     if (result.error || result.status !== 0) throw new Error('Preview compilation failed');
