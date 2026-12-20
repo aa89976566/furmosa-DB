@@ -97,10 +97,13 @@ test('新券的原店識別與扣點保護', {
       const claim = () => confirmCouponRedemptionAtStore(code, a.pos.storeSlug, 'POS', stamp);
       const attempts = await Promise.all([claim(), claim()]);
       assert.equal(attempts.filter(x => x.ok).length, 1);
-      const summary = async (m: typeof a.m) => (await loadStoreLedger(
+      const read = (m: typeof a.m) => loadStoreLedger(
         { merchantId: m.id, periodStart: stamp, periodEnd: stamp }, Promise.resolve(m),
-      )).summary.couponSubsidy;
-      assert.deepEqual([await summary(a.m), await summary(a.m), await summary(b.m)], [200, 200, 0]);
+      );
+      const other = await read(b.m);
+      assert.deepEqual([(await read(a.m)).summary.couponSubsidy, (await read(a.m)).summary.couponSubsidy,
+        other.summary.couponSubsidy], [200, 200, 0]);
+      assert.deepEqual([other.entries, other.sources, other.pending], [[], [], []]);
       const after = await prisma.customer.findUniqueOrThrow({ where: { id: member.id } });
       assert.equal(after.storeId, raw);
     });

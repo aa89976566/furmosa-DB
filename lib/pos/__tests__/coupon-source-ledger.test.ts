@@ -26,6 +26,8 @@ function fixture(t: TestContext) {
   }
   const rows = { coupons: [ticket], rewards: [mirror], locked: false, unavailable: false, cash: false };
   replace(prisma.store, 'findUnique', async () => ({ id: 's', slug: 'mer_ci', name: merchant.name }));
+  replace(prisma.store, 'findMany', async () => [{ id: 's2', slug: 'mer_other' }]);
+  replace(prisma.merchant, 'findMany', async () => [{ id: 'm2', merchantId: 'MER-OTHER' }]);
   replace(prisma.refillOrder, 'findMany', async () => rows.cash ? [{
     id: 'refill-cash', status: 'completed', orderType: 'exchange', createdAt: at, paidAt: at,
     customer: buyer, customerId: buyer.id, payments: [{
@@ -111,6 +113,21 @@ test('月底已列入結算，隔月同券異寫不重列，撤銷解鎖後才�
   assert.equal(toLedgerEntryView(uncertain.entries[0]).fundDirectionLabel, '暫不列入結算');
   assert.equal(uncertain.summary.couponSubsidy, 0);
   assert.match(uncertain.entries[0].remark!, /待核對/);
+});
+
+test('同名他店券不進本店待確認，若有本店鏡像仍暫停認列', async t => {
+  const { rows, read } = fixture(t);
+  for (const storeId of ['mer_other', 's2', 'm2', 'MER-OTHER']) {
+    rows.coupons = [{ ...ticket, storeId }];
+    rows.rewards = [];
+    const empty = await read();
+    assert.deepEqual([empty.pending, empty.entries, empty.sources], [[], [], []]);
+    rows.rewards = [mirror];
+    const conflict = await read();
+    assert.deepEqual(conflict.pending.map(p => p.reason), ['COUPON_MIRROR_AMBIGUOUS']);
+    assert.ok(conflict.pending.every(p => p.sourceRef !== ticket.id));
+    assert.deepEqual([conflict.sources, conflict.entries, conflict.summary.couponSubsidy], [[], [], 0]);
+  }
 });
 
 test('同券票面衝突、歸屬不明及券號空白時只列待確認', async t => {

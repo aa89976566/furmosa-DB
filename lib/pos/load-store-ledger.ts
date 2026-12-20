@@ -604,13 +604,13 @@ export async function loadStoreLedger(
   // Use the very same rows as the settlement snapshot. Do not separately
   // guess a coupon key from a reward id, or match coupons by display name.
   const ticketRows = new Map<SettlementSourceDraft, CouponSourceInput>();
-  function addTicket(row: CouponSourceInput) {
+  function addTicket(row: CouponSourceInput, withheld: PendingSource[] = pending) {
     const classified = classifyCouponSource(row);
     if (classified.kind === 'source') {
       rawSources.push(classified.source);
       ticketRows.set(classified.source, row);
     } else {
-      pending.push(row.storeAttributionReliable ? classified.pending : {
+      withheld.push(row.storeAttributionReliable ? classified.pending : {
         ...classified.pending, label: '折價券歸屬待確認',
       });
     }
@@ -620,6 +620,30 @@ export async function loadStoreLedger(
   const reliableStoreKeys = new Set(
     [storeSlug, merchant.merchantId, store?.id].filter((key): key is string => Boolean(key)),
   );
+  // 同名才被查到的舊券可能有確切的他店代碼。整批核對，不把他店的單號、
+  // 時間或會員送到本店 POS。無法辨識的舊代碼仍照原流程列為待確認。
+  const suspectKeys = [...new Set(coupons.map(c => c.storeId)
+    .filter(key => key && !reliableStoreKeys.has(key)))];
+  const foreignKeys = new Set<string>();
+  const foreignTickets: PendingSource[] = [];
+  if (suspectKeys.length) {
+    const [stores, merchants] = await Promise.all([
+      prisma.store.findMany({
+        where: { OR: [{ id: { in: suspectKeys } }, { slug: { in: suspectKeys } }] },
+        select: { id: true, slug: true },
+      }),
+      prisma.merchant.findMany({
+        where: { OR: [{ id: { in: suspectKeys } }, { merchantId: { in: suspectKeys } }] },
+        select: { id: true, merchantId: true },
+      }),
+    ]);
+    for (const match of stores) {
+      if (match.slug !== storeSlug) foreignKeys.add(match.id).add(match.slug);
+    }
+    for (const match of merchants) {
+      if (match.id !== merchant.id) foreignKeys.add(match.id).add(match.merchantId);
+    }
+  }
   for (const coupon of coupons) {
     if (!coupon.redeemedAt) continue;
     const reliable = reliableStoreKeys.has(coupon.storeId ?? '');
@@ -636,7 +660,7 @@ export async function loadStoreLedger(
       customerId: coupon.customerId,
       customerName: coupon.customer.name,
       relatedOrderId: null,
-    });
+    }, !reliable && foreignKeys.has(coupon.storeId) ? foreignTickets : pending);
   }
   for (const redemption of redemptions) {
     if (!redemption.usedAt) continue;
@@ -685,7 +709,8 @@ export async function loadStoreLedger(
   }
 
   // 分類階段已擋下的待確認要一起傳進去：歧義券的另一側不得單獨認列。
-  const deduped = dedupeSources(rawSources, pending);
+  // 若另一來源把相同券號記在本店，仍須攔下本店的那筆補貼，不能單邊入帳。
+  const deduped = dedupeSources(rawSources, [...pending, ...foreignTickets]);
   pending.push(...deduped.conflicts);
 
   // 已被其他結帳單鎖住的來源必須從暫計裡排除。
