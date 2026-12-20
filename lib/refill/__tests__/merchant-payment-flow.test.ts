@@ -127,6 +127,7 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
       if (sql.includes('refill_flavours')) return [{ product_id: product.productId }];
       if (sql.includes('merchant_refill_stocks')) return [{ id: stock.id }];
       if (sql.includes('jar_codes')) return [{ id: jar.id }];
+      if (sql.includes('FOR NO KEY UPDATE') && sql.includes('"Customer"')) return [{ id: customer.id }];
       if (sql.includes('pg_advisory_xact_lock')) return [{ ok: 1 }];
       if (sql.includes('refill_orders')) return sql.includes('"merchant_id"') && values[1] !== merchant.id ? [] : [{ id: order.id }];
       throw new Error('Unsupported transaction query');
@@ -144,7 +145,8 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
     order: { count: async () => sales.length, findFirst: async () => null, create: record(sales) },
     product: { findFirst: async () => ({ id: product.productId, price: 129, name: '菜菜雞', sku: 'TEST' }) },
     memberPointsLedger: {
-      findMany: async () => points, findFirst: async () => points.at(-1) ?? null,
+      findMany: async ({ where }: Query) => points.filter(p => matches(p, where)),
+      findFirst: async ({ where }: Query) => points.filter(p => matches(p, where)).at(-1) ?? null,
       aggregate: async () => ({ _sum: { pointsChange: null } }), create: record(points),
     },
     jarCode: {
@@ -200,21 +202,23 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
       },
       updateMany: async (args: Write) => updateMany(payments, args),
     },
-    refillAuditLog: { create: async ({ data }: Write) => audit.push(String(data.action)) },
+    statusAuditLog: { findFirst: async () => null },
+    refillAuditLog: { findFirst: async () => null, create: async ({ data }: Write) => audit.push(String(data.action)) },
   });
   return { order, payments, audit, beforeWrite, events, jobs, points, stock, product, stockTxns, productTxns, jar, sales };
 }
 
 test('領取頁只在指定的測試 LINE 開放，僅顯示本人、同店、已付款交付罐的帳本紀錄', async () => {
   const { order, jar, points } = fixture('first');
-  const detail = { merchantId: order.merchantId, status: 'completed', newContainerSerial: jar.code, paidAt: new Date().toISOString() };
+  const detail = { id: order.id, merchantId: order.merchantId, status: 'completed', newContainerSerial: jar.code, paidAt: new Date().toISOString() };
+  Object.assign(order, { status: 'completed', completedAt: new Date(), newContainerSerial: jar.code });
   const read = () => pickupPointStatus(detail, order.customerId);
   assert.equal(pickupEntryEnabled(), false);
   Object.assign(process.env, { VERCEL_ENV:'preview', VERCEL_GIT_COMMIT_REF:'codex/rf1216', LINE_LIFF_ID_REFILL:'2011004252-lFGArUGj' });
   assert.equal(await read(), undefined);
   process.env.APP_ENV = 'preview';
   assert.equal(await read(), 'review');
-  Object.assign(jar, { status: 'issued', issuedMerchantId: order.merchantId, redeemedByCustomerId: order.customerId });
+  Object.assign(jar, { status: 'issued', issuedAt: new Date(), issuedMerchantId: order.merchantId, redeemedByCustomerId: order.customerId });
   assert.equal(await read(), 'available');
   assert.equal(await pickupPointStatus(detail, 'other'), 'review');
   assert.equal(await pickupPointStatus({ ...detail, merchantId: 'other' }, order.customerId), 'review');
@@ -223,6 +227,8 @@ test('領取頁只在指定的測試 LINE 開放，僅顯示本人、同店、�
   jar.status = 'used';
   assert.equal(await read(), 'review');
   points.push({id:'p', customerId:order.customerId, sourceType:'jar_code_redeem', sourceRefId:jar.id, pointsChange:1});
+  assert.equal(await read(), 'review', '需核對實際入點店家');
+  Object.assign(jar, { returnedMerchantId: order.merchantId });
   assert.equal(await read(), 'credited');
   process.env.VERCEL_GIT_COMMIT_REF = 'other';
   assert.equal(await read(), undefined);
@@ -374,12 +380,15 @@ for (const [type, topup, amount] of [['first', false, 129], ['exchange', false, 
     const wrongOrder = await redeemJarCode(order.customerId, jar.code, { refillOrderId: 'another' });
     assert.equal(wrongOrder.ok, false);
     for (const change of [{merchantId:'other'}, {customerId:'other'}, {newContainerSerial:'33333333'},
-      {status:'paid_waiting_return'}, {paidAt:null}]) {
+      {status:'paid_waiting_return'}, {paidAt:null}, {completedAt:null}, {deliveredQuantity:2},
+      {pointsAwardedAt:new Date()}]) {
       const saved = { ...order };
       Object.assign(order, change);
       assert.equal((await redeemJarCode(saved.customerId, jar.code, scope)).ok, false);
+      assert.equal((await redeemJarCode(saved.customerId, jar.code)).ok, false);
       Object.assign(order, saved);
     }
+    Object.assign(order, { pointsAwardedAt: null });
     assert.deepEqual([points.length, jar.status], [0, 'issued']);
     const viaReceipt = type === 'first';
     assert.equal((await redeemJarCode(order.customerId, jar.code, viaReceipt ? scope : undefined)).ok, true);
@@ -440,6 +449,29 @@ test('換款後會員、HQ、POS 的同筆交付一致，HQ 另列最近交付�
   assert.equal(section.querySelector('button, a, input'), null);
   assert.equal(section.textContent!.includes(jar.code), false);
   assert.doesNotMatch(doc.body.textContent!, /待處理換罐/);
+});
+
+test('交付時舊單缺時間只接受相符的主付款紀錄，不能只靠補款或重複收款', async () => {
+  for (const change of ['missing', 'extra', 'wrong', 'duplicate', 'valid']) {
+    const { order, payments, stock, jar, points, sales } = fixture('first');
+    order.paidAt = null;
+    const delivery = { ...input, quantity: 1, flavourId: stock.flavourId, newSerialRaw: jar.code, emptyJarConfirmed: false };
+    if (change === 'missing') payments.length = 0;
+    if (change === 'extra') Object.assign(payments[0], { purpose: 'extra_topup', amount: 30 });
+    if (change === 'wrong') payments[0].amount = 99;
+    if (change === 'duplicate') payments.push({ ...payments[0], id: 'duplicate' });
+    const before = structuredClone(payments);
+    if (change === 'valid') {
+      await completeRefillDelivery(delivery);
+      assert.equal(order.paidAt, payments[0].paidAt);
+      assert.deepEqual([order.status, stock.quantity, jar.status], ['completed', 2, 'issued']);
+    } else {
+      await assert.rejects(completeRefillDelivery(delivery), { code: 'UNPAID' });
+      assert.deepEqual([order.status, stock.quantity, jar.status], ['paid_waiting_return', 3, 'unused']);
+    }
+    assert.deepEqual(payments, before);
+    assert.deepEqual([points.length, sales.length], [0, 0]);
+  }
 });
 
 test('未開啟財務流水時，原付款仍可對帳，不列入店家代收', async () => {

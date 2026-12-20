@@ -6,7 +6,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'));
   const member = { id: 'member', customerId: 'offline', name: '測試會員', storeId: 'shop', storeName: '測試店' };
   const jar = {
-    id: 'jar', code: '01234567', status: 'issued', pointValue: 1,
+    id: 'jar', code: '01234567', status: 'issued', pointValue: 1, issuedAt: new Date(),
     redeemedByCustomerId: member.id, issuedMerchantId: member.storeId, returnedMerchantId: null as string | null,
   };
   type Entry = { id: string; sourceType: string; sourceRefId: string; customerId: string; pointsChange: number; balanceAfter: number };
@@ -39,7 +39,15 @@ test('two distinct LINE messages for the same delivered jar credit the member on
       findUnique: async () => null,
       create: async ({ data }: { data: object }) => ({ id: 'coupon-1', ...data }),
     },
-    refillOrder: { findFirst: async () => ({ id: 'completed-preorder' }) },
+    refillOrder: {
+      findFirst: async () => ({ id: 'completed-preorder' }),
+      findMany: async ({ where, take }: { where: unknown; take: number }) => {
+        assert.deepEqual(where, { newContainerSerial: jar.code });
+        assert.equal(take, 2);
+        return [{ id: 'completed-preorder', merchantId: member.storeId, customerId: member.id,
+          status: 'completed', completedAt: new Date(), paidAt: new Date(), newContainerSerial: jar.code }];
+      },
+    },
     jarCode: {
       findUnique: async ({ where }: { where: { code?: string; id?: string } }) =>
         where.code === jar.code || where.id === jar.id ? { ...jar } : null,
@@ -52,6 +60,8 @@ test('two distinct LINE messages for the same delivered jar credit the member on
       findMany: async () => { reads.history++; return jar.status === 'used' ? [jar] : []; },
     },
     memberPointsLedger: {
+      findMany: async ({ where }: { where: { OR: Partial<Entry>[] } }) => ledger.filter(entry =>
+        where.OR.some(source => entry.sourceType === source.sourceType && entry.sourceRefId === source.sourceRefId)),
       findFirst: async ({ where }: { where: Partial<Entry> }) => {
         reads.balance++;
         return [...ledger].reverse().find(entry =>
@@ -65,6 +75,15 @@ test('two distinct LINE messages for the same delivered jar credit the member on
       },
     },
     $queryRaw: async (query: TemplateStringsArray, ...args: unknown[]) => {
+      if (query.join('').includes('FROM "jar_codes"')) {
+        assert.match(query.join(''), /FOR UPDATE/);
+        assert.deepEqual(args, [jar.code]);
+        return [{ id: jar.id }];
+      }
+      if (query.join('').includes('FOR NO KEY UPDATE')) {
+        assert.deepEqual(args, [member.id]);
+        return [{ id: member.id }];
+      }
       if (query.join('').includes('pg_advisory_xact_lock')) return [];
       assert.deepEqual(args, ['offline-line-user']);
       assert.match(query.join(''), /WHERE c\."lineUserId" = /);

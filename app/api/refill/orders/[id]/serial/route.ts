@@ -3,6 +3,8 @@ import { requireRefillCustomer } from '@/lib/refill/auth-customer';
 import { pickupEntryEnabled } from '@/lib/refill/pickup-points';
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { toRefillHttp } from '@/lib/refill/errors';
+import { getPointsBalance } from '@/lib/jar-exchange/points';
+import { prisma } from '@/lib/prisma';
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!pickupEntryEnabled()) return new NextResponse(null, { status: 404 });
@@ -15,9 +17,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
     const result = await redeemJarCode(customer.customerId, body.serial, { refillOrderId: id });
     if (!result.ok) {
-      return NextResponse.json({ error: result.error, alreadyCredited: result.alreadyCredited }, { status: result.status });
+      return NextResponse.json({
+        error: result.error, alreadyCredited: result.alreadyCredited,
+        balance: result.alreadyCredited ? await getPointsBalance(prisma, customer.customerId) : undefined,
+      }, { status: result.status });
     }
-    return NextResponse.json({ pointsEarned: result.pointsEarned });
+    return NextResponse.json({ pointsEarned: result.pointsEarned, balance: result.balanceAfter });
   } catch (error) {
     const { status, body } = toRefillHttp(error);
     return NextResponse.json(body, { status });

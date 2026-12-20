@@ -3,6 +3,7 @@ import { deductLinkedRefillProductStock } from '@/lib/refill/counted-product-sto
 import { countRefillStockHolds } from '@/lib/refill/stock-holds';
 import { prisma } from '@/lib/prisma';
 import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes';
+import { canIssueForPickup } from '@/lib/jar-exchange/serial-credit';
 import { getPointsBalance } from '@/lib/jar-exchange/points';
 import { assertTransition } from '@/lib/refill/transitions';
 import { RefillError } from '@/lib/refill/errors';
@@ -114,7 +115,7 @@ export async function listMerchantRefillOrders(
       customer: { select: { name: true } },
       payments: {
         where: { status: 'paid' },
-        select: { amount: true, purpose: true },
+        select: { amount: true, purpose: true, paidAt: true },
       },
     },
   });
@@ -141,7 +142,7 @@ export async function listMerchantRefillOrders(
     time: o.appointment ? formatLocalTime(o.appointment.startsAt) : '待通知',
     startsAt: o.appointment?.startsAt.toISOString() ?? o.createdAt.toISOString(),
     createdAt: o.createdAt.toISOString(),
-    paid: Boolean(o.paidAt) || o.payments.length > 0,
+    paid: Boolean(o.paidAt || verifiedPaymentDate(o, o.payments)),
     oldContainerSerial: o.oldContainerSerial,
     newContainerSerial: o.newContainerSerial,
     missingContainerNote: o.missingContainerNote,
@@ -151,6 +152,37 @@ export async function listMerchantRefillOrders(
     productLabel: o.deliveredFlavour?.name ?? o.requestedFlavour?.name ??
       (o.deliveryMode === 'first' || o.orderType === 'first' ? '首罐' : '換罐'),
   }));
+}
+
+type DeliveryAmounts = { baseAmount: number; extraAmount: number; totalAmount: number };
+
+// For older orders missing a timestamp, require the exact, settled primary
+// payment and any top-up. A surcharge alone never proves payment for a jar.
+function verifiedPaymentDate(
+  order: DeliveryAmounts,
+  paid: { amount: number; purpose: string; paidAt: Date | null }[],
+) {
+  const primary = paid.find(p => p.purpose === 'refill' && p.amount === order.baseAmount);
+  if (!primary?.paidAt || order.baseAmount <= 0 ||
+      order.baseAmount + order.extraAmount !== order.totalAmount) return null;
+  if (order.extraAmount === 0) return paid.length === 1 ? primary.paidAt : null;
+  const extra = paid.find(p => p.purpose === 'extra_topup' && p.amount === order.extraAmount);
+  return order.extraAmount === REFILL_PRICES.extraTopup && paid.length === 2 && extra?.paidAt
+    ? primary.paidAt : null;
+}
+
+async function requireDeliveryPayment(
+  tx: Prisma.TransactionClient, order: DeliveryAmounts & { id: string; paidAt: Date | null },
+) {
+  if (order.paidAt) return order.paidAt;
+  const records = await tx.paymentOrder.findMany({
+    where: { refillOrderId: order.id, status: 'paid' },
+    select: { amount: true, purpose: true, paidAt: true },
+    take: 3,
+  });
+  const paidAt = verifiedPaymentDate(order, records);
+  if (!paidAt) throw new RefillError('尚未確認付款，不能交付。', 'UNPAID', 409);
+  return paidAt;
 }
 
 type CompleteDeliveryTxResult = {
@@ -217,13 +249,7 @@ export async function completeRefillDelivery(input: {
       throw new RefillError('這筆訂單目前不能交付。', 'INVALID_STATUS', 409);
     }
 
-    const paid = order.paidAt
-      ? true
-      : Boolean(await tx.paymentOrder.findFirst({
-          where: { refillOrderId: order.id, status: 'paid' },
-          select: { id: true },
-        }));
-    if (!paid) throw new RefillError('尚未付款，不能交付。', 'UNPAID', 409);
+    const paidAt = await requireDeliveryPayment(tx, order);
 
     const isFirstPath = !needsEmptyJar;
     if (needsEmptyJar && input.emptyJarConfirmed !== true) {
@@ -239,8 +265,8 @@ export async function completeRefillDelivery(input: {
     await lockJarCodesForCompletion(tx, [newSerial]);
     const newJar = await tx.jarCode.findUnique({ where: { code: newSerial } });
     if (!newJar) throw new RefillError('找不到新罐序號。', 'SERIAL_NOT_FOUND', 404);
-    if (newJar.status !== 'unused' || newJar.redeemedByCustomerId != null) {
-      throw new RefillError('這個新罐序號已經使用或發出。', 'SERIAL_USED', 409);
+    if (newJar.status !== 'unused' || !await canIssueForPickup(tx, newJar, input.merchantId)) {
+      throw new RefillError('這個序號無法在本店交付，請換一罐並核對序號。', 'SERIAL_USED', 409);
     }
 
     const lockedStocks = await tx.$queryRaw<Array<{ id: string }>>`
@@ -319,6 +345,7 @@ export async function completeRefillDelivery(input: {
       where: { id: order.id, merchantId: input.merchantId, status: order.status },
       data: {
         status: 'completed',
+        ...(!order.paidAt && { paidAt }),
         completedAt: now,
         oldContainerReturnedAt: !isFirstPath ? now : order.oldContainerReturnedAt,
         deliveredFlavourId: stock.flavourId,
@@ -708,14 +735,7 @@ export async function assignNewAndComplete(input: {
       throw new RefillError('請先確認收到空罐。', 'NEED_OLD_JAR', 409);
     }
 
-    if (!fresh.paidAt && fresh.status !== 'old_container_verified') {
-      const paidPayment = await tx.paymentOrder.findFirst({
-        where: { refillOrderId: fresh.id, status: 'paid' },
-      });
-      if (!paidPayment) {
-        throw new RefillError('尚未付款，不能交付。', 'UNPAID', 409);
-      }
-    }
+    const paidAt = await requireDeliveryPayment(tx, fresh);
 
     const from = fresh.status as RefillOrderStatus;
     assertTransition(from, 'completed');
@@ -737,13 +757,8 @@ export async function assignNewAndComplete(input: {
 
     const newJar = await tx.jarCode.findUnique({ where: { code: newSerial } });
     if (!newJar) throw new RefillError('找不到新罐序號。', 'SERIAL_NOT_FOUND', 404);
-    if (newJar.status !== 'unused' && !(newJar.status === 'issued' && !newJar.redeemedByCustomerId)) {
-      if (newJar.redeemedByCustomerId && newJar.redeemedByCustomerId !== fresh.customerId) {
-        throw new RefillError('這個新罐序號已被其他會員使用。', 'SERIAL_USED', 409);
-      }
-      if (newJar.status === 'issued' || newJar.status === 'returned' || newJar.status === 'used') {
-        throw new RefillError('這個序號已經使用過。', 'SERIAL_USED', 409);
-      }
+    if (!await canIssueForPickup(tx, newJar, input.merchantId)) {
+      throw new RefillError('這個序號無法在本店交付，請換一罐並核對序號。', 'SERIAL_USED', 409);
     }
 
     if (!isFirstPath && fresh.oldContainerSerial) {
@@ -812,6 +827,7 @@ export async function assignNewAndComplete(input: {
       },
       data: {
         status: 'completed',
+        ...(!fresh.paidAt && { paidAt }),
         newContainerSerial: newSerial,
         completedAt: now,
         oldContainerReturnedAt: !isFirstPath ? now : fresh.oldContainerReturnedAt,

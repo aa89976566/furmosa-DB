@@ -13,8 +13,8 @@ function order(id: string, status: string, time: number, merchantId = 'm1') {
     id, merchantId, status, createdAt: new Date(time),
     paidAt: status === 'payment_pending' ? null : new Date(time),
     customer: { name: '測試會員' }, appointment: null, requestedFlavour: { name: '菜菜雞' },
-    orderType: 'first', deliveryMode: 'first', totalAmount: 129, extraAmount: 0,
-    payments: [] as { status: string; amount: number; purpose: string }[],
+    orderType: 'first', deliveryMode: 'first', baseAmount: 129, totalAmount: 129, extraAmount: 0,
+    payments: [] as { status: string; amount: number; purpose: string; paidAt?: Date | null }[],
   };
 }
 type Order = ReturnType<typeof order>;
@@ -116,12 +116,16 @@ test('本店逾 50 筆已完成紀錄也不會擠掉剛付款或先前未領的�
 
 test('待交付只採本店有效的已付狀態，保留舊單的付款紀錄判斷', async () => {
   const legacy = { ...order('legacy', 'paid_waiting_return', 1), paidAt: null };
-  legacy.payments.push({ status: 'paid', amount: 129, purpose: 'refill' });
+  legacy.payments.push({ status: 'paid', amount: 129, purpose: 'refill', paidAt: new Date(1) });
+  const undated = { ...order('undated', 'paid_waiting_return', 3), paidAt: null };
+  undated.payments.push({ status: 'paid', amount: 129, purpose: 'refill', paidAt: null });
+  const extraOnly = { ...order('extraOnly', 'paid_waiting_return', 4), paidAt: null };
+  extraOnly.payments.push({ status: 'paid', amount: 30, purpose: 'extra_topup', paidAt: new Date(4) });
   const unconfirmed = { ...order('unconfirmed', 'paid_waiting_return', 2), paidAt: null };
   unconfirmed.payments.push({ status: 'failed', amount: 129, purpose: 'refill' });
   rows.length = 0;
   rows.push(
-    legacy, unconfirmed,
+    legacy, unconfirmed, undated, extraOnly,
     { ...order('pending', 'payment_pending', 3), paidAt: new Date(3) },
     ...['completed', 'draft', 'payment_failed', 'cancelled', 'expired'].map((status) => order(status, status, 5)),
   );

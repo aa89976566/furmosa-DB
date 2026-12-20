@@ -29,6 +29,7 @@ type OrderRow = {
 
 type JarRow = {
   id: string;
+  pointValue: number;
   code: string;
   status: string;
   redeemedByCustomerId: string | null;
@@ -130,6 +131,7 @@ function matchesWhere(row: Row, where: Row): boolean {
 
 function jar(partial: Partial<JarRow> & Pick<JarRow, 'id' | 'code' | 'status'>): JarRow {
   return {
+    pointValue: 1,
     redeemedByCustomerId: null,
     issuedAt: null,
     issuedMerchantId: null,
@@ -248,6 +250,8 @@ const tx = {
     throw new Error('unsafe raw is forbidden');
   },
   refillOrder: {
+    findFirst: async (args: { where: Row }) =>
+      state.orders.find(row => matchesWhere({ ...row }, args.where)) ?? null,
     findUnique: async (args: { where?: { id?: string } }) => {
       seq.push(inTx ? 'tx.refillOrder.findUnique' : 'refillOrder.findUnique');
       return state.orders.find((row) => row.id === args.where?.id) ?? null;
@@ -265,6 +269,7 @@ const tx = {
     },
   },
   paymentOrder: {
+    findMany: async () => [],
     findFirst: async () => {
       seq.push('tx.paymentOrder.findFirst');
       return null;
@@ -300,7 +305,9 @@ const tx = {
       return row;
     },
   },
+  statusAuditLog: { findFirst: async () => null },
   refillAuditLog: {
+    findFirst: async () => null,
     create: async (args: { data: Row }) => {
       seq.push('tx.refillAuditLog.create');
       state.audits.push(structuredClone(args.data));
@@ -429,6 +436,19 @@ describe('assignNewAndComplete 完成交付併發防護（mock，非 PostgreSQL 
   it('換罐完成交易保留足夠時間，不使用 Prisma 預設的 5 秒逾時', async () => {
     await complete();
     assert.deepEqual(transactionOptions, { maxWait: 10_000, timeout: 30_000 });
+  });
+
+  it('已驗空罐仍須有主付款，店家不符或不合一點規則時不交付', async () => {
+    state.orders[0].paidAt = null;
+    await assert.rejects(complete(), { code: 'UNPAID' });
+    state.orders[0].paidAt = new Date();
+    const newJar = state.jars.find(row => row.code === NEW_CODE)!;
+    newJar.issuedMerchantId = 'other';
+    await assert.rejects(complete(), { code: 'SERIAL_USED' });
+    Object.assign(state.jars.find(row => row.code === NEW_CODE)!, { issuedMerchantId: null, pointValue: 2 });
+    await assert.rejects(complete(), { code: 'SERIAL_USED' });
+    assert.equal(writes.length, 0);
+    assert.equal(notifications.length, 0);
   });
 
   it('第一個交易業務查詢是 tagged raw 的 refill_orders FOR UPDATE，並帶 merchant_id', async () => {

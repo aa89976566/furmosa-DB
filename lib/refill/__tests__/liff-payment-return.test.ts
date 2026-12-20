@@ -70,6 +70,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
   });
   t.mock.method(window, 'clearTimeout', (id: number) => timers.delete(id));
   const order = {
+    canCheckPickup: pickupPoints != null && status === 'paid_waiting_return',
+    pickupBalance: pickupPoints === 'credited' ? 0 : undefined,
     pickupPoints: pickupPoints === 'duplicate' || pickupPoints === 'timeout' ? 'available' : pickupPoints,
     id: 'A', status, paymentPending: status === 'payment_pending', orderType: 'exchange', deliveryMode: 'exchange',
     canPay: status === 'payment_failed' || status === 'awaiting_extra_payment', canCancel: status === 'payment_failed',
@@ -85,8 +87,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
     if (url === '/api/refill/orders/A/serial') {
       assert.deepEqual(JSON.parse(String(opts.body)), { idToken:'offline', serial:'01234567' });
       if (pickupPoints === 'timeout') throw Error('timeout');
-      if (pickupPoints === 'duplicate') return Response.json({ alreadyCredited:true }, { status:409 });
-      return Response.json({ pointsEarned:1 });
+      if (pickupPoints === 'duplicate') return Response.json({ alreadyCredited:true, balance:13 }, { status:409 });
+      return Response.json({ pointsEarned:1, balance:4 });
     }
     if (url === '/api/line/liff/me') return Response.json({ dashboard: {
       registered: true, name: '會員', storeName: '好好寵物美容', pointsBalance: 0,
@@ -392,6 +394,20 @@ test('a same-state pickup check gives visible feedback and never opens checkout'
   assert.deepEqual(view.submissions, []);
 });
 
+test('獨立領取頁可從首罐待領取直接更新為已領取，未查付款或自動送碼', async t => {
+  const view = await fixture(t, 'paid_waiting_return', { orderId: 'A' }, priorTrial, undefined, 'available');
+  assert.match(view.visible(), /已付款\s*NT\$129/);
+  assert.equal(document.querySelector('#jar-serial'), null);
+  assert.equal(view.timers.size, 0);
+  view.order.status = 'completed';
+  await view.click(/查看取貨進度/);
+  assert.match(view.visible(), /已領取/);
+  assert.ok(document.querySelector('#jar-serial'));
+  assert.doesNotMatch(view.visible(), /更新付款狀態|查看取貨進度|綠界付款/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+});
+
 for (const state of ['available', 'duplicate', 'credited', 'review', 'timeout'] as const) {
   test('collected jar in LINE, ' + state, async t => {
     const view = await fixture(t, 'completed', { orderId:'A' }, undefined, undefined, state);
@@ -399,6 +415,8 @@ for (const state of ['available', 'duplicate', 'credited', 'review', 'timeout'] 
     if (state === 'credited' || state === 'review') {
       assert.equal(field, null);
       assert.match(view.visible(), state === 'credited' ? /已集點/ : /聯絡匠寵/);
+      if (state === 'credited') assert.match(view.visible(), /目前共有 0 點。.*查看我的點數/);
+      else assert.doesNotMatch(view.visible(), /目前共有|查看我的點數/);
       assert.equal(view.calls.length, 1);
       return;
     }
@@ -411,6 +429,13 @@ for (const state of ['available', 'duplicate', 'credited', 'review', 'timeout'] 
     await view.click(/登錄序號集 1 點/, true);
     assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/serial']);
     assert.match(view.visible(), state === 'available' ? /已加 1 點/ : state === 'duplicate' ? /不會重複加點/ : /回會員中心確認/);
+    if (state === 'timeout') assert.doesNotMatch(view.visible(), /目前共有|查看我的點數/);
+    else {
+      assert.match(view.visible(), state === 'duplicate' ? /目前共有 13 點。/ : /目前共有 4 點。/);
+      const link = document.querySelectorAll('a[href="/liff/refill?view=profile"]');
+      assert.equal(link.length, 1);
+      assert.equal(link[0].textContent, '查看我的點數');
+    }
     assert.doesNotMatch(view.visible(), /登錄序號集 1 點|更新付款狀態|綠界付款/);
     assert.deepEqual(view.submissions, []);
   });

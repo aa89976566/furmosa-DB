@@ -23,6 +23,8 @@ type Eligibility = {
 };
 type OrderView = {
   pickupPoints?: 'available' | 'credited' | 'review';
+  pickupBalance?: number;
+  canCheckPickup?: boolean;
   id: string; status: string; orderType: string; deliveryMode: string; totalAmount: number; petName: string | null;
   canPay: boolean; canCancel: boolean; paymentPending: boolean; extraDueAmount: number;
   deliveredFlavour?: { id: string; name: string; weightGrams: number } | null;
@@ -444,15 +446,15 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         {refresh}
       </> : <>
         {completed && order.pickupPoints ?
-          <PickupPoints key={order.id} orderId={order.id} idToken={idToken} status={order.pickupPoints}
+          <PickupPoints key={order.id} orderId={order.id} idToken={idToken} status={order.pickupPoints} initialBalance={order.pickupBalance}
             reconnect={() => setStep('reconnect')} /> :
-          <p className="px-1 text-sm leading-6">{completed ? '' : '領取後，'}回 LINE 聊天室<strong>輸入新罐的 8 位序號</strong>，驗證成功可得 1 點。</p>}
-        <Button asChild className={completed && order.pickupPoints
-          ? 'min-h-12 w-full rounded-2xl border border-[#87b7f4] bg-white text-base font-bold text-[#173f78] hover:bg-[#eef5ff]'
-          : 'min-h-14 w-full rounded-2xl border-[#173f78] bg-[#173f78] text-base font-bold text-white hover:bg-[#173f78]/90'}>
-          <a href="/liff/refill?view=profile">回會員中心</a>
-        </Button>
-        {!completed && !first && lookup && <div className="text-center text-sm">
+          <>
+            <p className="px-1 text-sm leading-6">{completed ? '' : '領取後，'}回 LINE 聊天室<strong>輸入新罐的 8 位序號</strong>，驗證成功可得 1 點。</p>
+            <Button asChild className="min-h-14 w-full rounded-2xl border-[#173f78] bg-[#173f78] text-base font-bold text-white hover:bg-[#173f78]/90">
+              <a href="/liff/refill?view=profile">回會員中心</a>
+            </Button>
+          </>}
+        {!completed && (!first || order.canCheckPickup) && lookup && <div className="text-center text-sm">
           <button type="button" className="min-h-11 font-bold underline underline-offset-4"
             disabled={checking || busy} onClick={() => setLookup({ id: order.id, attempt: 0, manual: true })}>
             {checking ? '正在查詢…' : '查看取貨進度'}
@@ -506,9 +508,10 @@ function RefillSummary({ item, store, orderType, amount }: { item: string; store
 }
 
 function Info({ label, value }: { label: string; value: string }) { return <div className="rounded-2xl bg-[#eef5ff] p-3"><p className="text-xs text-[#5277a8]">{label}</p><p className="mt-1 font-bold">{value}</p></div>; }
-function PickupPoints({ orderId, idToken, status, reconnect }: {
-  orderId: string; idToken: string; status: NonNullable<OrderView['pickupPoints']>; reconnect: () => void;
+function PickupPoints({ orderId, idToken, status, initialBalance, reconnect }: {
+  orderId: string; idToken: string; status: NonNullable<OrderView['pickupPoints']>; initialBalance?: number; reconnect: () => void;
 }) {
+  const [balance, setBalance] = useState(initialBalance);
   const [serial, setSerial] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -533,7 +536,11 @@ function PickupPoints({ orderId, idToken, status, reconnect }: {
       else if (response.status === 400) {
         setError('請核對這筆預購的新罐序號，再試一次。');
         return;
+      } else if (response.status === 409) {
+        setResult('這罐的集點紀錄需要確認，請聯絡匠寵。');
+        return;
       } else throw new Error('unconfirmed');
+      if (Number.isSafeInteger(data.balance) && data.balance >= 0) setBalance(data.balance);
     } catch {
       setResult('暫時無法確認集點結果，請回會員中心確認。');
     } finally {
@@ -542,8 +549,16 @@ function PickupPoints({ orderId, idToken, status, reconnect }: {
     }
   }
 
-  if (result) return <p role="status" className="rounded-2xl bg-[#fff4c4] p-4 font-bold text-[#173f78]">{result}</p>;
-  return <form className="space-y-3 rounded-2xl bg-[#eef5ff] p-4" onSubmit={(event) => {
+  const profile = <Button asChild className="min-h-12 w-full rounded-2xl border border-[#87b7f4] bg-white text-base font-bold text-[#173f78] hover:bg-[#eef5ff]">
+    <a href="/liff/refill?view=profile">{balance == null ? '回會員中心' : '查看我的點數'}</a>
+  </Button>;
+  if (result) return <>
+    <p role="status" className="rounded-2xl bg-[#fff4c4] p-4 font-bold text-[#173f78]">
+      {result}{balance != null && <span className="mt-1 block">目前共有 {balance} 點。</span>}
+    </p>
+    {profile}
+  </>;
+  return <><form className="space-y-3 rounded-2xl bg-[#eef5ff] p-4" onSubmit={(event) => {
     event.preventDefault();
     void submit();
   }}>
@@ -555,7 +570,7 @@ function PickupPoints({ orderId, idToken, status, reconnect }: {
     {error && <p id="serial-error" role="alert" className="text-sm text-red-800">{error}</p>}
     <Button type="submit" className="min-h-12 w-full rounded-xl border-[#173f78] bg-[#173f78] text-base font-bold text-white hover:bg-[#173f78]/90"
       disabled={busy || serial.length !== 8}>{busy ? '正在確認序號…' : '登錄序號集 1 點'}</Button>
-  </form>;
+  </form>{profile}</>;
 }
 
 function Row({ label, value }: { label: string; value: string }) { return <div className="flex justify-between gap-3 border-b border-[#dbe9fb] py-3 last:border-0"><dt className="text-[#5277a8]">{label}</dt><dd className="min-w-0 break-all text-right font-bold">{value}</dd></div>; }

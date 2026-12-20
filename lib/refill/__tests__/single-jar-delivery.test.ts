@@ -49,7 +49,7 @@ function fixture(requestedFlavourId: string | null = 'chicken', held = 0) {
   const readOrder = (include?: Row) => ({
     ...order, deliveredFlavour: include?.deliveredFlavour && order.deliveredFlavourId === stock.flavourId ? stock.flavour : null,
   });
-  const jar = { id: 'serial', status: 'unused', redeemedByCustomerId: null };
+  const jar = { id: 'serial', code: payload.newSerial, status: 'unused', redeemedByCustomerId: null, pointValue: 1 };
   const writes: string[] = [];
   const audits: Row[] = [];
   const reads: string[] = [];
@@ -77,6 +77,7 @@ function fixture(requestedFlavourId: string | null = 'chicken', held = 0) {
       return [{ id: 'row' }];
     },
     refillOrder: {
+      findFirst: async () => null,
       findUnique: async ({ include }: { include?: Row }) => readOrder(include),
       findMany: async ({ where, include }: { where: Row & { status: { in: string[] } }; include?: Row }) => {
         if (!where.requestedFlavourId) {
@@ -104,7 +105,9 @@ function fixture(requestedFlavourId: string | null = 'chicken', held = 0) {
       assert.deepEqual([data.changeQty, data.quantityAfter, data.flavourId], [-1, 0, 'beef']);
       writes.push('stock txn');
     } },
-    refillAuditLog: { create: async ({ data }: { data: Row }) => audits.push(data) },
+    memberPointsLedger: { findFirst: async () => null },
+    statusAuditLog: { findFirst: async () => null },
+    refillAuditLog: { findFirst: async () => null, create: async ({ data }: { data: Row }) => audits.push(data) },
   });
   return { order, stock, jar, reads, writes, audits };
 }
@@ -179,4 +182,18 @@ test('原口味可交付已保留的最後一罐，不產生換款同意', async
   assert.equal((await submit()).repeated, false);
   assert.equal(reads.includes('held'), false);
   assert.equal((audits[0].detail as Row).substitutionConfirmed, false);
+});
+
+test('不可在扣庫後才發現新罐被排除、屬於別店、點數不符或有回收紀錄', async () => {
+  for (const change of [{ code: '79984418' }, { issuedMerchantId: 'other' }, { pointValue: 2 },
+    { returnedAt: new Date() }, { lockedByRefillOrderId: 'prior' }]) {
+    const { jar, stock, writes, order } = fixture('beef');
+    Object.assign(jar, change);
+    const result = await submit({ newSerial: jar.code });
+    assert.equal(result.code, 'SERIAL_USED');
+    assert.equal(stock.quantity, 1);
+    assert.deepEqual(writes, []);
+    assert.equal(order.status, 'paid_waiting_return');
+    assert.equal(notifications.length, 0);
+  }
 });
