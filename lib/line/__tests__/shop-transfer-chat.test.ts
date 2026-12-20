@@ -63,7 +63,8 @@ test('chat keeps the prior manual order separate while adding, reporting, retryi
   assert.ok(added.ok);
   const cart = JSON.stringify(await shop.getLineShopCartMessages(user));
   assert.match(cart, /新商品/);
-  assert.match(cart, /查看付款資訊 LINE-123/);
+  assert.match(cart, /查看上筆訂單.*jd=fm_line_orders&number=LINE-123/);
+  assert.doesNotMatch(cart, /查看付款資訊 LINE-123/);
   assert.doesNotMatch(cart, /舊商品/);
   const saved = session.payload;
   const lookup = '查看付款資訊 LINE-123';

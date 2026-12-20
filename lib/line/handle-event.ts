@@ -86,7 +86,7 @@ export type LineWebhookEvent =
 
 // 這些入口會讀出個人會員、歷史序號或上次購物車，群組只提示私訊。
 const PERSONAL_MENU_ACTIONS = new Set([
-  'fm_bind', 'fm_bind_check', 'fm_pickup', 'partner_apply', 'partner_support',
+  'fm_line_orders', 'fm_bind', 'fm_bind_check', 'fm_pickup', 'partner_apply', 'partner_support',
   'fm_club', 'fm_card', 'jar_member', 'jar_vault', 'vault', 'jar_history',
   'fm_shop', 'shop_home', 'shop_cart', 'jar_start', 'jar_enter', 'jar_reg', 'reg',
   'store', 'sp', 'reg_ok', 'reg_no', 'bind_help', 'bind', 'balance',

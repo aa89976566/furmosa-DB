@@ -245,7 +245,7 @@ export function buildLineShopCartMessages(
   const previous = draft.previousTransfer;
   const previousButton = previous ? [{
     type: 'button', height: 'sm', style: 'link',
-    action: { type: 'message', label: '查看上筆訂單', text: `查看付款資訊 ${previous.orderNumber}` },
+    action: { type: 'postback', label: '查看上筆訂單', data: `jd=fm_line_orders&number=${encodeURIComponent(previous.orderNumber)}` },
   }] : [];
   if (draft.items.length === 0) return [{
     type: 'flex',

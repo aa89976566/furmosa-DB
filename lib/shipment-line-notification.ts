@@ -1,4 +1,4 @@
-import { pushLineText } from '@/lib/line/push';
+import { pushLineMessages, pushLineText } from '@/lib/line/push';
 
 export type ShipmentLineNotificationInput = {
   shipmentNumber: string;
@@ -7,6 +7,7 @@ export type ShipmentLineNotificationInput = {
   lineUserId?: string | null;
   carrier?: string | null;
   trackingNumber?: string | null;
+  lineShop?: boolean;
 };
 
 export type MerchantShipmentLineNotificationInput = {
@@ -65,7 +66,12 @@ export async function notifyShipmentSentLine(
   const lineUserId = input.lineUserId?.trim();
   if (!lineUserId) return { status: 'unbound' };
 
-  const result = await pushLineText(lineUserId, buildShipmentSentLineText(input));
+  const text = buildShipmentSentLineText(input);
+  const result = input.lineShop
+    ? await pushLineMessages(lineUserId, [{
+        type: 'text', text: text + '\n查詢進度或聯繫客服，請輸入「LINE 購物訂單」。',
+      }], { expand: false })
+    : await pushLineText(lineUserId, text);
   if (result.ok) return { status: 'sent' };
   if (result.skipped) return { status: 'skipped', reason: result.error };
   return { status: 'failed', error: result.error };

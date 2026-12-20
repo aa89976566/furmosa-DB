@@ -38,6 +38,7 @@ import {
   notifyShipmentSentLine,
   shouldNotifyShipmentSent,
 } from '@/lib/shipment-line-notification';
+import { claimShopShipmentNotice, sendClaimedShopShipmentNotice } from '@/lib/line/shop-shipment-notification';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import type { Prisma } from '@prisma/client';
@@ -86,12 +87,11 @@ function isRetryableTransactionError(error: unknown) {
   );
 }
 
-async function retryShipmentCommit(operation: () => Promise<void>) {
+async function retryShipmentCommit<T>(operation: () => Promise<T>): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt < SHIPMENT_TRANSACTION_MAX_ATTEMPTS; attempt += 1) {
     try {
-      await operation();
-      return;
+      return await operation();
     } catch (error) {
       lastError = error;
       const isLastAttempt = attempt === SHIPMENT_TRANSACTION_MAX_ATTEMPTS - 1;
@@ -106,14 +106,15 @@ async function retryShipmentCommit(operation: () => Promise<void>) {
   throw lastError;
 }
 
-async function commitShipmentStatus(
-  operation: (tx: Prisma.TransactionClient) => Promise<void>,
+async function commitShipmentStatus<T>(
+  operation: (tx: Prisma.TransactionClient) => Promise<T>,
 ) {
-  await retryShipmentCommit(async () => {
-    await prisma.$transaction(async (tx) => {
-      await operation(tx);
+  return retryShipmentCommit(async () => {
+    return prisma.$transaction(async (tx) => {
+      const result = await operation(tx);
       // Surface deferred inventory/OMS failures before the transaction callback succeeds.
       await tx.$executeRawUnsafe('SET CONSTRAINTS ALL IMMEDIATE');
+      return result;
     }, SHIPMENT_TRANSACTION_OPTIONS);
   });
 }
@@ -204,6 +205,7 @@ async function markShipmentStatusInner(
       order: {
         select: {
           orderNumber: true,
+          source: true,
           omsStatus: true,
           status: true,
           paymentStatus: true,
@@ -430,12 +432,17 @@ async function markShipmentStatusInner(
     }
   }
 
+  const notifySent = shouldNotifyShipmentSent(shipment.status, next);
+  const chatOrder = shipment.type === 'customer_order' && shipment.order?.source === 'line' &&
+    shipment.order.externalStore === 'line-chat';
+  let claimedNotice = false;
   // 一般訂單使用單次資料庫交易，縮短連線池持有交易的時間。
   // Shopify / OMS / 訂閱單仍保留完整鎖定與同步檢查。
   const useShortAtomicCommit = Boolean(
     shipment.orderId &&
       orderUpdate &&
       !recordDispatch &&
+      !(chatOrder && notifySent) &&
       !shipment.order?.omsStatus &&
       !shipment.subscriptionShipmentId &&
       !(shipment.order?.externalStore && shipment.order?.externalOrderId),
@@ -479,7 +486,7 @@ async function markShipmentStatusInner(
     }
   } else {
     // 先完成狀態更新；庫存寫入失敗不可讓「已寄出」整頁炸掉
-    await commitShipmentStatus(async (tx) => {
+    claimedNotice = await commitShipmentStatus(async (tx) => {
       for (const repair of legacyPieceRepairs) {
         await tx.shipmentItem.updateMany({
           where: { id: repair.itemId, variantKey: null },
@@ -562,6 +569,10 @@ async function markShipmentStatusInner(
           await refreshSubscriptionNextShipmentDate(tx, subRow.subscriptionId);
         }
       }
+      if (chatOrder && notifySent && shipment.orderId) {
+        return claimShopShipmentNotice(tx, shipment.orderId, shipmentId);
+      }
+      return false;
     });
   }
 
@@ -575,7 +586,11 @@ async function markShipmentStatusInner(
 
   // LINE 是出貨完成後的附加通知：未綁定、環境未設定或發送失敗，
   // 都不能回滾已成功的出貨狀態。只在首次進入 shipped 時通知，避免重送。
-  if (shouldNotifyShipmentSent(shipment.status, next)) {
+  if (chatOrder) {
+    if (claimedNotice && shipment.orderId) {
+      await sendClaimedShopShipmentNotice(prisma, shipment.orderId, shipmentId);
+    }
+  } else if (notifySent) {
     const notification = await notifyShipmentSentLine({
       shipmentNumber: shipment.shipmentNumber,
       orderNumber: shipment.order?.orderNumber,

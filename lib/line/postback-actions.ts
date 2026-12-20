@@ -29,6 +29,7 @@ import {
 } from '@/lib/line/flex-hubs';
 import { LINE_BTN } from '@/lib/line/line-copy';
 import { showClubMenu } from './club-switch';
+import { lineShopOrderHistoryMessages } from './shop-order-history';
 import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { readLinePointsCard, resolveLineMemberContext } from '@/lib/line/member-context';
@@ -159,6 +160,10 @@ export async function handleLinePostback(
   if (action === 'fm_bind' || action === 'fm_bind_check' || action === 'fm_pickup') {
     const intent = registerDestination(params.getAll('next').length === 1 ? params.get('next') : null);
     await replyLineMessage(replyToken, await membershipHelpMessages(lineUserId, action, intent), { lineUserId });
+    return;
+  }
+  if (action === 'fm_line_orders') {
+    await replyLineMessage(replyToken, await lineShopOrderHistoryMessages(lineUserId, params));
     return;
   }
   const tabReply = menuTabReply(action);

@@ -4,6 +4,7 @@ import { closeCountedHistoricalReceipt } from '../receipt-review-actions';
 import { getCurrentUser } from '@/lib/auth';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
+import { shopShipmentNoticeLabel } from '@/lib/line/shop-shipment-notification';
 import { PageHeader } from '@/components/shared/page-header';
 import { SectionCard } from '@/components/shared/section-card';
 import { Button } from '@/components/ui/button';
@@ -86,6 +87,9 @@ export default async function ShipmentDetailPage(
     },
   });
   if (!shipment) notFound();
+  const lineNotice = shipment.type === 'customer_order' && shipment.order?.source === 'line' &&
+    shipment.order.externalStore === 'line-chat'
+    ? await shopShipmentNoticeLabel(prisma, shipment.order.id) : null;
 
   const totalQty = shipment.items.reduce((s, i) => s + i.quantity, 0);
   const jibaSources = await loadJibaChargeSourcesByOrderIds([shipment.orderId]);
@@ -294,6 +298,7 @@ export default async function ShipmentDetailPage(
             <Row label="電話" value={shipment.recipientPhone ?? '-'} />
             <Row label="地址" value={shipment.recipientAddress ?? '-'} />
             <Row label="物流商" value={shipment.carrier ?? '-'} />
+            {lineNotice && <Row label="LINE 出貨通知" value={lineNotice} />}
             <Row
               label="追蹤碼"
               value={

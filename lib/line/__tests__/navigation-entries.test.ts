@@ -20,7 +20,16 @@ test('six entries, tabs and retired buttons reach current LINE replies without s
   t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'));
   const replies: string[] = [];
   const respond = async (_: string, value: unknown) => replies.push(JSON.stringify(value));
-  substitute('@/lib/prisma', { prisma: { jarCode: { findMany: async () => [] } } });
+  let lookups = 0;
+  substitute('@/lib/prisma', { prisma: {
+    jarCode: { findMany: async () => [] },
+    order: { findMany: async ({ where }: { where: { lineShopPayment: { lineUserId: string } } }) => {
+      assert.equal(where.lineShopPayment.lineUserId, 'orders');
+      lookups++;
+      return [{ orderNumber: 'LINE-123', total: 345, status: 'confirmed', paymentStatus: 'paid',
+        orderedAt: new Date('2026-01-01'), shipments: [] }];
+    } },
+  } });
   substitute('@/lib/line/reply', { replyLineMessage: respond, replyLineText: respond });
   substitute('@/lib/line/menu-throttle', { shouldSendMenu: async () => false });
   substitute('@/lib/line/club-switch', { showClubMenu: async () => true });
@@ -148,7 +157,14 @@ test('six entries, tabs and retired buttons reach current LINE replies without s
     assert.ok(chooser.includes(memberUrl));
     assert.match(chooser, /furmosa.com\/account\/orders.*jd=fm_line_orders/);
     assert.match(await send('官網訂單', 'orders'), /furmosa.com\/account\/orders/);
-    assert.match(await send('LINE 購物訂單', 'orders'), /查看付款資訊.*LINE-.*jd=shop_support/);
+    const history = await send('LINE 購物訂單', 'orders');
+    assert.match(history, /LINE-123.*已付款.*等待出貨.*jd=fm_line_orders&help=1/);
+    assert.doesNotMatch(history, /查看付款資訊/);
+    assert.equal(history, await send('jd=fm_line_orders', 'orders'));
+    for (const input of ['jd=fm_line_orders&number=LINE-123', 'LINE 購物訂單']) {
+      assert.doesNotMatch(await send(input, 'orders', 'group'), /LINE-123|已付款/);
+    }
+    assert.equal(lookups, 2);
     assert.ok((await send('換罐訂單', 'orders')).includes(memberUrl));
     assert.equal(await send('換罐紀錄', 'orders'), await send('jd=jar_history', 'orders'));
     liff = false;

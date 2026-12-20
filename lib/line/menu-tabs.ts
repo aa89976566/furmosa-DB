@@ -11,10 +11,6 @@ function orderReply(action: string): LineReplyMessage[] {
   const memberUrl = getMemberCenterLiffUrlIfConfigured();
   const support = { type: 'action' as const, action: { type: 'postback' as const, label: '聯繫客服', data: 'jd=shop_support' } };
   if (action === 'fm_web_orders') return [{ type: 'text', text: '官網下單的紀錄請登入官網查看。\n' + WEB_ORDERS }];
-  if (action === 'fm_line_orders') return [{
-    type: 'text', text: '請輸入「查看付款資訊」，空一格後加上 LINE- 開頭的完整訂單編號。找不到編號或想查出貨進度，請聯繫客服。',
-    quickReply: { items: [support] },
-  }];
   if (action === 'fm_refill_orders') return memberUrl
     ? [{ type: 'text', text: '請到會員中心的「換罐預購」查看預購編號和領取狀態。\n' + memberUrl }]
     : [{ type: 'text', text: '目前無法開啟換罐預購紀錄，請聯繫客服協助查詢。', quickReply: { items: [support] } }];
@@ -31,7 +27,7 @@ function orderReply(action: string): LineReplyMessage[] {
 }
 
 export function menuTabReply(action: string | null, now = Date.now()): LineReplyMessage[] | null {
-  if (action && ['fm_orders', 'fm_web_orders', 'fm_line_orders', 'fm_refill_orders'].includes(action)) return orderReply(action);
+  if (action && ['fm_orders', 'fm_web_orders', 'fm_refill_orders'].includes(action)) return orderReply(action);
   if (action === 'fm_bind') return memberLinkPrompt('profile');
   if (action === 'fm_events') {
     const messages = now < EVENT_START
