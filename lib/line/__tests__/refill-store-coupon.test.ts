@@ -5,9 +5,33 @@ import {
   buildCouponListMessages,
   buildGroomingRedeemConfirmMessages,
   formatGroomingRedeemSuccessMessage,
+  formatUsedCouponError,
 } from '@/lib/line/coupon-menu';
 
 describe('refill store coupon copy', () => {
+  it('主機為 UTC 時，領券、票夾與已使用提示皆以台北午夜切換月份', () => {
+    const previous = process.env.TZ;
+    try {
+      process.env.TZ = 'UTC';
+      const ticket = {
+        id: 'ticket', couponCode: 'FURMOSA-1234', storeId: 'original', storeName: '原店', discountAmount: 200,
+        type: 'grooming_200', pointsUsed: 10, status: 'redeemed' as const, createdAt: new Date('2027-01-03T00:00:00Z'),
+        expiresAt: new Date('2027-01-31T16:05:00Z'), redeemedAt: new Date('2027-01-31T16:04:00Z'),
+        redeemedStore: '原店', redeemedBy: null,
+      };
+      const card = JSON.stringify(buildCouponListMessages({ available: [], redeemed: [ticket], expired: [] }));
+      assert.ok(card.includes('有效期限：2027/02/01'));
+      assert.ok(card.includes('使用時間：2027/02/01 00:04'));
+      assert.ok(formatGroomingRedeemSuccessMessage({ ...ticket, balanceAfter: 0 }).includes('有效期限：2027/02/01'));
+      assert.ok(formatUsedCouponError(ticket).includes('核銷時間：2027/02/01 00:04'));
+      assert.ok(formatUsedCouponError({ ...ticket, redeemedAt: new Date('2027-01-31T15:59:59Z') })
+        .includes('核銷時間：2027/01/31 23:59'));
+    } finally {
+      if (previous == null) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  });
+
   it('lets members with no issued coupon check their current balance in one tap', () => {
     const raw = JSON.stringify(buildCouponListMessages({ available: [], redeemed: [], expired: [] }));
     assert.match(raw, /查看我的點數/);

@@ -1,5 +1,4 @@
-import { format } from 'date-fns';
-import { zhTW } from 'date-fns/locale';
+import { formatTaipeiDate, formatTaipeiDateTime } from '@/lib/settlements/taipei-display';
 import type { CouponView } from '@/lib/coupons/service';
 import { formatCouponStatus } from '@/lib/coupons/labels';
 import { GROOMING_COUPON_POINTS } from '@/lib/coupons/constants';
@@ -8,10 +7,6 @@ import { WORLD_THEME } from '@/lib/line/card-theme';
 import { LINE_BTN, LINE_COUPON_VERIFY_HINT } from '@/lib/line/line-copy';
 import type { LineRewardOption } from '@/lib/line/reward-menu';
 import type { LineReplyMessage } from '@/lib/line/reply';
-
-function fmtDate(d: Date) {
-  return format(d, 'yyyy/MM/dd', { locale: zhTW });
-}
 
 const COUPONS_PER_PAGE = 8;
 
@@ -29,9 +24,9 @@ function couponRow(c: CouponView) {
       `優惠券編號：${c.couponCode}`,
       `折抵金額：${c.discountAmount} 元`,
       `限用店家：${couponStoreLabel(c.storeName)}（不可跨店）`,
-      `有效期限：${fmtDate(c.expiresAt)}`,
+      `有效期限：${formatTaipeiDate(c.expiresAt)}`,
       `狀態：${formatCouponStatus(c.status)}`,
-      used && c.redeemedAt && `使用時間：${format(c.redeemedAt, 'yyyy/MM/dd HH:mm')}`,
+      used && c.redeemedAt && `使用時間：${formatTaipeiDateTime(c.redeemedAt)}`,
       used && c.redeemedStore && `使用店家：${couponStoreLabel(c.redeemedStore)}`,
     ].filter(Boolean).join('\n'),
   };
@@ -180,7 +175,7 @@ export function formatGroomingRedeemSuccessMessage(opts: {
     `優惠券編號：${opts.couponCode}`,
     `折抵金額：${opts.discountAmount} 元`,
     `適用店家：${opts.storeName}`,
-    `有效期限：${fmtDate(opts.expiresAt)}`,
+    `有效期限：${formatTaipeiDate(opts.expiresAt)}`,
     `剩餘點數：${opts.balanceAfter} 點`,
     '',
     LINE_COUPON_VERIFY_HINT,
@@ -190,6 +185,6 @@ export function formatGroomingRedeemSuccessMessage(opts: {
 export function formatUsedCouponError(c: CouponView) {
   const lines = ['❌ 此優惠券已使用'];
   if (c.redeemedStore) lines.push(`核銷店家：${c.redeemedStore}`);
-  if (c.redeemedAt) lines.push(`核銷時間：${format(c.redeemedAt, 'yyyy/MM/dd HH:mm')}`);
+  if (c.redeemedAt) lines.push(`核銷時間：${formatTaipeiDateTime(c.redeemedAt)}`);
   return lines.join('\n');
 }
