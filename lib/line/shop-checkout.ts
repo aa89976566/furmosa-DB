@@ -77,10 +77,12 @@ const checkoutAction = (label: string) => ({
   action: { type: 'message' as const, label, text: label },
 });
 
-async function replyCheckout(replyToken: string, text: string, items = [
-  checkoutAction('暫停結帳'),
-  checkoutAction('人工客服'),
-] as NonNullable<LineReplyMessage['quickReply']>['items'], showNavigation = false) {
+async function replyCheckout(
+  replyToken: string, text: string,
+  actions: NonNullable<LineReplyMessage['quickReply']>['items'] = [],
+  showNavigation = false,
+) {
+  const items = [...actions, checkoutAction('回購物車'), checkoutAction('取消結帳'), checkoutAction('人工客服')];
   if (!showNavigation) {
     await replyLineMessage(replyToken, [{ type: 'text', text, quickReply: { items } }]);
     return;
@@ -446,7 +448,9 @@ function pausedAfterCartChange(draft: LineShopDraft, previous?: CheckoutStep): S
     delete draft.addressOrStore;
     delete draft.storeId;
     delete draft.editingCheckoutField;
-    if (previous === 'CONFIRM_ORDER' || previous === 'ASK_DESTINATION') return 'PAUSED_ASK_DESTINATION';
+    if (!readCheckoutName(draft.recipientName ?? '')) return 'PAUSED_ASK_NAME';
+    if (!readCheckoutPhone(draft.phone ?? '')) return 'PAUSED_ASK_PHONE';
+    return 'PAUSED_ASK_DESTINATION';
   }
   return `PAUSED_${previous}`;
 }
@@ -500,17 +504,7 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
     return;
   }
   if (current?.draft.orderId && resumableStep(current.session.step) === 'ASK_LAST5') {
-    const { session } = current;
-    const resumed = await prisma.lineChatSession.updateMany({
-      where: { lineUserId, flow: 'shop', step: session.step, payload: session.payload, updatedAt: session.updatedAt },
-      data: { step: 'ASK_LAST5' },
-    });
-    if (resumed.count !== 1) {
-      await replyLineText(replyToken, '購物車已更新，請重新查看付款資訊。');
-      return;
-    }
-    await replyLineShopPayment(replyToken, lineUserId, current.draft, true);
-    return;
+    return resumeLineShopPayment(replyToken, lineUserId, current);
   }
   if (!current || current.draft.items.length === 0) {
     await replyLineMessage(replyToken, buildLineShopCartMessages({ items: [] }), { lineUserId });
@@ -548,7 +542,7 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
     return;
   }
   await save(lineUserId, step, draft);
-  const intro = step === 'ASK_NAME'
+  const intro = step !== 'CONFIRM_ORDER'
     ? `商品小計 ${money(summary.subtotal)}，${summary.shippingLabel}，運費 ${money(summary.shippingFee)}，合計 ${money(summary.total)}。\n\n`
     : '';
   await promptCheckout(replyToken, lineUserId, step, draft, intro);
@@ -634,8 +628,10 @@ async function shopPaymentMessages(
     include: { lineShopPayment: true, items: true, customer: { select: { lineUserId: true } } },
   }) : null;
   const state = shopPaymentState(order, lineUserId, ref);
-  const notice = (text: string): LineReplyMessage[] => [{
-    type: 'text', text, quickReply: { items: [checkoutAction('人工客服')] },
+  const notice = (text: string, canReturn = false): LineReplyMessage[] => [{
+    type: 'text', text, quickReply: { items: [
+      ...(canReturn ? [checkoutAction('回購物車')] : []), checkoutAction('人工客服'),
+    ] },
   }];
   const unavailable = () => notice('目前無法開啟這筆訂單的付款。請勿重複匯款，如有疑問請聯繫客服。');
   if (!order || state === 'unavailable') return unavailable();
@@ -656,7 +652,7 @@ async function shopPaymentMessages(
   }
   const transfer = requireLineShopTransferAccount();
   if (!transfer) return notice('目前無法讀取轉帳資料，請在這裡聯繫客服。');
-  return notice(lineShopPaymentText(orderNumber, order.total, transfer, detached));
+  return notice(lineShopPaymentText(orderNumber, order.total, transfer, detached), true);
 }
 
 async function replyLineShopPayment(replyToken: string, lineUserId: string, draft: LineShopDraft, resumed = false) {
@@ -665,9 +661,23 @@ async function replyLineShopPayment(replyToken: string, lineUserId: string, draf
   ));
 }
 
+async function resumeLineShopPayment(
+  replyToken: string, lineUserId: string, { session, draft }: NonNullable<Awaited<ReturnType<typeof currentShop>>>,
+) {
+  const resumed = await prisma.lineChatSession.updateMany({
+    where: { lineUserId, flow: 'shop', step: session.step, payload: session.payload, updatedAt: session.updatedAt },
+    data: { step: 'ASK_LAST5' },
+  });
+  if (resumed.count !== 1) {
+    await replyLineText(replyToken, '購物車已更新，請重新查看付款資訊。');
+    return;
+  }
+  await replyLineShopPayment(replyToken, lineUserId, draft, true);
+}
+
 export async function selectLineShopBankTransfer(replyToken: string, lineUserId: string, paymentId: string) {
   const current = await currentShop(lineUserId, true);
-  if (!current?.draft.orderId || !paymentId) {
+  if (!current?.draft.orderId || resumableStep(current.session.step) !== 'ASK_LAST5' || !paymentId) {
     await replyLineText(replyToken, '請從目前的訂單重新開啟付款方式。');
     return;
   }
@@ -675,13 +685,21 @@ export async function selectLineShopBankTransfer(replyToken: string, lineUserId:
     await replyLineText(replyToken, '目前無法讀取轉帳資料，請在這裡聯繫客服。');
     return;
   }
-  await prisma.lineShopPayment.updateMany({
-    where: { id: paymentId, lineUserId, orderId: current.draft.orderId, status: 'ready',
-      order: { paymentStatus: 'unpaid', status: { not: 'cancelled' }, deletedAt: null, archivedAt: null },
-    },
+  const where = {
+    id: paymentId, lineUserId, orderId: current.draft.orderId,
+    order: { paymentStatus: 'unpaid', status: { not: 'cancelled' }, deletedAt: null, archivedAt: null },
+  } as const;
+  const changed = await prisma.lineShopPayment.updateMany({
+    where: { ...where, status: 'ready' },
     data: { status: 'transfer' },
   });
-  await replyLineShopPayment(replyToken, lineUserId, current.draft);
+  if (!changed.count && !await prisma.lineShopPayment.findFirst({
+    where: { ...where, status: 'transfer' }, select: { id: true },
+  })) {
+    await replyLineText(replyToken, '請從目前的訂單重新開啟付款方式。');
+    return;
+  }
+  await resumeLineShopPayment(replyToken, lineUserId, current);
 }
 
 async function promptCheckout(replyToken: string, lineUserId: string, step: CheckoutStep, draft: LineShopDraft, intro = '') {
@@ -697,7 +715,6 @@ async function promptCheckout(replyToken: string, lineUserId: string, step: Chec
         ? [{ type: 'action' as const, action: { type: 'uri' as const, label: '查詢 7-ELEVEN 門市', uri: SEVEN_ELEVEN_STORE_FINDER_URL } }]
         : []),
       checkoutAction(returnToConfirmation),
-      checkoutAction('人工客服'),
     ], true);
   }
   switch (step) {
@@ -707,8 +724,6 @@ async function promptCheckout(replyToken: string, lineUserId: string, step: Chec
         return replyCheckout(replyToken,
           `${intro}請一次填好取貨資料。\n\n收件人：\n手機：\n7-ELEVEN 門市名稱：\n7-ELEVEN 門市店號：`, [
             { type: 'action', action: { type: 'uri', label: '查詢 7-ELEVEN 門市', uri: SEVEN_ELEVEN_STORE_FINDER_URL } },
-            checkoutAction('暫停結帳'),
-            checkoutAction('人工客服'),
           ]);
       }
       return replyCheckout(replyToken, `${intro}請提供收件人姓名。也可以把姓名和手機一起貼上。`);
@@ -720,17 +735,14 @@ async function promptCheckout(replyToken: string, lineUserId: string, step: Chec
       }
       return replyCheckout(replyToken, `${intro}請提供 7-ELEVEN 門市名稱和 6 碼店號。可先查門市，再回到這裡貼上。`, [
         { type: 'action', action: { type: 'uri', label: '查詢 7-ELEVEN 門市', uri: SEVEN_ELEVEN_STORE_FINDER_URL } },
-        checkoutAction('暫停結帳'),
-        checkoutAction('人工客服'),
       ]);
     case 'CONFIRM_ORDER': {
       const summary = computeLineShopCartSummary(draft.items);
       return replyCheckout(replyToken,
-        `${intro}請確認取貨資料\n${draft.recipientName}｜手機末 3 碼 ${draft.phone?.slice(-3)}\n${draft.addressOrStore}${draft.storeId ? `（${draft.storeId}）` : ''}\n商品 ${money(summary.subtotal)} ＋ 運費 ${money(summary.shippingFee)} ＝ ${money(summary.total)}\n確認下單後會顯示匯款帳號。`,
+        `${intro}請確認取貨資料｜${summary.shippingLabel}\n${draft.recipientName}｜手機末 3 碼 ${draft.phone?.slice(-3)}\n${draft.addressOrStore}${draft.storeId ? `（${draft.storeId}）` : ''}\n商品 ${money(summary.subtotal)} ＋ 運費 ${money(summary.shippingFee)} ＝ ${money(summary.total)}\n確認下單後會顯示匯款帳號。`,
         [
           checkoutAction('確認下單'),
           ...Object.values(checkoutFieldEdits).map(({ action }) => checkoutAction(action)),
-          checkoutAction('人工客服'),
         ], true,
       );
     }
@@ -898,22 +910,38 @@ function readCheckoutEdit(field: CheckoutField, draft: LineShopDraft, text: stri
   return recipientName ? { recipientName } : null;
 }
 
-async function pauseCheckout(
-  replyToken: string,
-  lineUserId: string,
-  step: CheckoutStep,
-  draft: LineShopDraft,
-  message: string,
-) {
-  await save(lineUserId, `PAUSED_${step}`, draft);
-  const [cart] = buildLineShopCartMessages(draft, step);
-  // Keep the button in the chat history after the quick-reply row is dismissed.
-  const text = `${message} 之後可從 LINE 選單點「線上購物」，或直接輸入「結帳」。`;
-  if (!cart) {
-    await replyLineText(replyToken, text);
+async function returnToCart(replyToken: string, lineUserId: string, message?: string) {
+  await pauseLineShopForNavigation(lineUserId);
+  const cart = await getLineShopCartMessages(lineUserId);
+  await replyLineMessage(replyToken, message ? [{ type: 'text', text: message }, ...cart] : cart);
+}
+
+async function cancelCheckout(replyToken: string, lineUserId: string) {
+  const session = await getLineChatSession(lineUserId);
+  if (session?.flow !== 'shop') {
+    await replyLineText(replyToken, '目前沒有進行中的結帳。已成立的訂單不受影響。');
     return;
   }
-  await replyLineMessage(replyToken, [{ type: 'text', text }, cart]);
+  const step = resumableStep(session.step);
+  const draft: LineShopDraft = parseLineShopDraft(session.payload);
+  if (draft.orderId || step === 'ASK_LAST5') {
+    return returnToCart(replyToken, lineUserId, '已離開付款步驟，不會取消已成立的訂單。如需取消訂單，請聯絡客服。');
+  }
+  if (!step || isShopCartExpired(session.updatedAt.getTime())) return returnToCart(replyToken, lineUserId);
+  // Only discard the unsubmitted checkout. A concurrent submission or a newer cart wins.
+  const cart = { items: draft.items, previousTransfer: draft.previousTransfer };
+  const updated = await prisma.lineChatSession.updateMany({
+    where: { lineUserId, flow: 'shop', step: session.step, payload: session.payload, updatedAt: session.updatedAt },
+    data: { step: 'CART', payload: JSON.stringify(cart), updatedAt: session.updatedAt },
+  });
+  if (updated.count !== 1) {
+    await replyLineText(replyToken, '結帳狀態已更新，請重新查看購物車。');
+    return;
+  }
+  await replyLineMessage(replyToken, [
+    { type: 'text', text: '已取消這次結帳，商品都留在購物車。' },
+    ...buildLineShopCartMessages(cart),
+  ]);
 }
 
 async function handleCheckoutMismatch(
@@ -929,7 +957,7 @@ async function handleCheckoutMismatch(
     await promptCheckout(replyToken, lineUserId, step, draft);
     return;
   }
-  await pauseCheckout(replyToken, lineUserId, step, draft,
+  await returnToCart(replyToken, lineUserId,
     '先把結帳停在這裡。你可以直接留言聊，有需要再點「繼續結帳」。');
 }
 
@@ -954,6 +982,11 @@ export async function handleLineShopMessage(
     return true;
   }
   const intent = checkoutConversationIntent(text);
+  if (intent === 'cart' || intent === 'cancel') {
+    if (intent === 'cancel') await cancelCheckout(replyToken, lineUserId);
+    else await returnToCart(replyToken, lineUserId);
+    return true;
+  }
   if (intent === 'resume') {
     if (text === '查看付款資訊') {
       const current = await currentShop(lineUserId, true);
@@ -978,7 +1011,7 @@ export async function handleLineShopMessage(
   if (!isCheckoutStep(session.step)) return false;
   const step = session.step;
   if (intent === 'pause' || intent === 'support') {
-    await pauseCheckout(replyToken, lineUserId, step, draft, intent === 'pause'
+    await returnToCart(replyToken, lineUserId, intent === 'pause'
       ? '好，這次結帳先暫停。想接著買時，點「繼續結帳」。'
       : '已暫停自動結帳。你可以在這裡留言，讓客服看前面的對話協助你。');
     return true;
@@ -986,11 +1019,19 @@ export async function handleLineShopMessage(
   if (intent === 'delivery') {
     await replyCheckout(replyToken, '目前還沒確認到貨日，需依商品備貨與物流安排。若有指定的日期，可以請客服先確認。', [
       checkoutAction('繼續結帳'),
-      checkoutAction('人工客服'),
     ]);
     return true;
   }
   if (intent === 'ack') return true;
+  if (intent === 'order_action' && step !== 'CONFIRM_ORDER' &&
+      !(draft.editingCheckoutField && text === returnToConfirmation)) {
+    if (text === '取消訂單') {
+      await returnToCart(replyToken, lineUserId, '如需取消已成立的訂單，請聯絡客服。');
+    } else {
+      await promptCheckout(replyToken, lineUserId, step, draft);
+    }
+    return true;
+  }
   if (draft.editingCheckoutField) {
     if (text !== returnToConfirmation) {
       const update = readCheckoutEdit(draft.editingCheckoutField, draft, text);
@@ -1063,15 +1104,6 @@ export async function handleLineShopMessage(
       await promptCheckout(replyToken, lineUserId, editStep, draft);
       return true;
     }
-    if (text === '修改收件資料') {
-      delete draft.recipientName;
-      delete draft.phone;
-      delete draft.addressOrStore;
-      delete draft.storeId;
-      await save(lineUserId, 'ASK_NAME', draft);
-      await promptCheckout(replyToken, lineUserId, 'ASK_NAME', draft);
-      return true;
-    }
     if (text !== '確認下單') {
       await handleCheckoutMismatch(replyToken, lineUserId, step, draft, text);
       return true;
@@ -1080,7 +1112,6 @@ export async function handleLineShopMessage(
     if (!transfer && !acceptsLineShopCardPayments()) {
       await replyCheckout(replyToken, '目前無法取得轉帳資料，這次尚未完成下單。取貨資料已暫存，可以稍後再試，或在這裡請客服協助。', [
         checkoutAction('確認下單'),
-        checkoutAction('人工客服'),
       ]);
       return true;
     }

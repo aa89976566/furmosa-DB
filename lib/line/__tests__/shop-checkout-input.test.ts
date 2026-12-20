@@ -17,6 +17,10 @@ test('結帳期間先辨識物流提問、暫停與人工客服', () => {
     ['好的，我逛官網', 'pause'],
     ['請客服協助', 'support'],
     ['繼續結帳', 'resume'],
+    ['回購物車', 'cart'],
+    ['回到購物車。', 'cart'],
+    ['取消結帳', 'cancel'],
+    ['取消本次結帳！', 'cancel'],
     ['好的', 'ack'],
   ]) {
     assert.equal(checkoutConversationIntent(text), expected);
@@ -25,6 +29,14 @@ test('結帳期間先辨識物流提問、暫停與人工客服', () => {
   assert.equal(readCheckoutName('請問運費多少'), null);
   assert.equal(readCheckoutName('歐陽小明'), '歐陽小明');
   assert.equal(readCheckoutName("Anne-Marie O'Neil"), "Anne-Marie O'Neil");
+});
+
+test('結帳按鈕、舊訊息指令都不能變成姓名', () => {
+  for (const command of ['回購物車', '取消結帳', '修改收件資料', '改姓名', '改手機', '改取貨資料',
+    '返回訂單確認', '取消訂單', '確認下單', '購物車']) {
+    assert.equal(readCheckoutName(`收件人：${command}`), null, command);
+    assert.equal(readCheckoutContact(`${command}，0900000000`), null, command);
+  }
 });
 
 test('接受同一則訊息裡的姓名及手機，並保留前導零', () => {

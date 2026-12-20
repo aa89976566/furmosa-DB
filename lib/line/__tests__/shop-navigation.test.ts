@@ -27,6 +27,14 @@ test('LINE navigation preserves the existing cart, owner, checkout step and sepa
   });
   const a = item('1', '商品A');
   const b = item('2', '商品B', 120);
+  const c = item('3', '商品C', 1198);
+  const d = item('4', '商品D', 1);
+  const products = [a, b, c, d];
+  const order = {
+    id: 'submitted', orderNumber: 'LINE-123', source: 'line', externalStore: 'line-chat',
+    status: 'draft', paymentStatus: 'unpaid', total: 1200, note: '',
+    lineShopPayment: { lineUserId: 'submitted', status: 'transfer', amount: 1200 },
+  };
   const seed = (id: string, age = 0, step = 'ASK_PHONE') => sessions.set(id, {
     lineUserId: id, flow: 'shop', step, updatedAt: new Date(Date.now() - age),
     payload: JSON.stringify({ items: [a], shippingMode: 'home', recipientName: '原收件人' }),
@@ -39,7 +47,22 @@ test('LINE navigation preserves the existing cart, owner, checkout step and sepa
     });
   };
   substitute('@/lib/prisma', { prisma: {
-    productPriceTier: { findMany: async () => [{ shopifyVariantId: '2' }] },
+    productPriceTier: { findMany: async () => products.map(p => ({ shopifyVariantId: p.variantId })) },
+    order: {
+      findUnique: async ({ where }: { where: { orderNumber: string } }) =>
+        where.orderNumber === order.orderNumber ? { ...order } : null,
+      updateMany: async ({ data }: { data: { note: string } }) => {
+        assert.deepEqual(Object.keys(data), ['note']);
+        order.note = data.note;
+        return { count: 1 };
+      },
+    },
+    lineShopPayment: {
+      updateMany: async () => ({ count: 0 }), // already in transfer mode
+      findFirst: async ({ where }: { where: { id: string; lineUserId: string; orderId: string; status: string } }) =>
+        where.id === 'payment' && where.lineUserId === 'submitted' && where.orderId === order.id &&
+        where.status === 'transfer' ? { id: where.id } : null,
+    },
     lineChatSession: {
       findUnique: async ({ where }: SessionWrite) => row(where.lineUserId!) ?? null,
       updateMany: async ({ where, data }: SessionWrite) => {
@@ -79,9 +102,11 @@ test('LINE navigation preserves the existing cart, owner, checkout step and sepa
     pauseJibaUnboxStoreConfirm: async () => {}, isJibaUnboxSessionActive: async () => false,
   });
   substitute('@/lib/line/shop-catalog', {
-    findLineShopProduct: async () => b, listLineShopListing: async () => [],
-    listLineShopProducts: async () => [a, b], selectLineShopVariant: (item: unknown) => item,
+    findLineShopProduct: async (id: string) => products.find(p => p.variantId === id), listLineShopListing: async () => [],
+    listLineShopProducts: async () => products, selectLineShopVariant: (item: unknown) => item,
   });
+  substitute('@/lib/campaigns/jiba-two-piece/transfer-env', { requireJibaTransferAccount: () =>
+    ({ bankName: '模擬銀行', bankCode: '000', account: 'synthetic' }) });
   substitute('@/lib/line/shop-card-payment-service', { acceptsLineShopCardPayments: () => false });
   substitute('@/lib/line/comic-menu', { buildJarLiffCtaMessages: () => [{ type: 'text', text: '換罐計畫' }] });
   substitute('@/lib/line/refill-intro-flex', { buildJarIntroMessages: async () => [] });
@@ -187,4 +212,92 @@ test('LINE navigation preserves the existing cart, owner, checkout step and sepa
   assert.match(await send('expired', 'jd=shop_add&variant=2'), /24 小時/);
   assert.deepEqual(items('expired'), ['商品B']);
   assert.equal(draft('expired').recipientName, undefined);
+
+  await t.test('姓名、手機、地址、門市和修改欄位均可離開，取消只清收件草稿', async () => {
+    for (const [step, mode, edit] of [
+      ['ASK_NAME', 'home'], ['ASK_PHONE', 'home'], ['ASK_DESTINATION', 'home'],
+      ['ASK_DESTINATION', '711'], ['ASK_NAME', 'home', 'name'], ['CONFIRM_ORDER', 'home'],
+    ]) {
+      const id = 'leave-' + step + mode + edit;
+      seed(id, 0, step);
+      const basket = mode === 'home' ? [a] : [c];
+      const previousTransfer = { orderId: 'previous', orderNumber: 'LINE-12', amount: 1200 };
+      row(id).payload = JSON.stringify({
+        items: basket, previousTransfer, shippingMode: mode, editingCheckoutField: edit,
+        recipientName: step !== 'ASK_NAME' || edit ? '原收件人' : undefined,
+        phone: edit || !['ASK_NAME', 'ASK_PHONE'].includes(step) ? '0900000000' : undefined,
+        addressOrStore: edit || step === 'CONFIRM_ORDER' ? '台北市中山路1號' : undefined,
+      });
+      const original = row(id).payload;
+      assert.match(await send(id, '回購物車'), /匠寵購物車/);
+      assert.equal(row(id).step, 'PAUSED_' + step);
+      assert.equal(row(id).payload, original);
+      const actions = await send(id, '繼續結帳');
+      assert.match(actions, /"text":"回購物車"/);
+      assert.match(actions, /"text":"取消結帳"/);
+      assert.equal(row(id).step, step);
+      assert.match(await send(id, '取消結帳'), /已取消.*結帳/);
+      assert.deepEqual(draft(id), { items: basket, previousTransfer });
+      assert.equal(row(id).step, 'CART');
+      await send(id, '取消結帳');
+      assert.deepEqual(draft(id), { items: basket, previousTransfer });
+    }
+  });
+
+  await t.test('同一份收件資料修改單一欄位，來回跨過 1199 元只重問配送資料', async () => {
+    const id = 'threshold';
+    await send(id, 'jd=shop_add&variant=3');
+    assert.match(await send(id, '繼續結帳'), /7-ELEVEN.*NT\$60.*NT\$1,258/);
+    await send(id, '陳小安 0900000000');
+    assert.match(await send(id, '合成門市 001234'), /確認取貨資料/);
+    const details = draft(id);
+    assert.match(await send(id, '修改收件資料'), /改姓名.*改手機.*改取貨資料/);
+    assert.deepEqual(draft(id), details);
+    await send(id, '改手機');
+    assert.match(await send(id, '0911111111'), /陳小安.*111.*合成門市/);
+    await send(id, '改姓名');
+    await send(id, '返回訂單確認');
+    assert.deepEqual(draft(id), { ...details, phone: '0911111111' });
+    await send(id, '改取貨資料');
+    await send(id, '回購物車');
+    await send(id, 'jd=shop_add&variant=4');
+    assert.equal(draft(id).storeId, undefined);
+    assert.equal(draft(id).addressOrStore, undefined);
+    assert.equal(draft(id).editingCheckoutField, undefined);
+    assert.match(await send(id, '繼續結帳'), /宅配免運.*NT\$1,199.*請提供宅配地址/);
+    assert.match(await send(id, '台中市中區模擬路1號'), /台中市.*運費 NT\$0.*NT\$1,199/);
+    await send(id, 'jd=shop_cart');
+    await send(id, 'jd=shop_cart_qty&variant=4&from=1&to=0');
+    assert.equal(draft(id).addressOrStore, undefined);
+    assert.match(await send(id, 'jd=shop_checkout'), /7-ELEVEN.*NT\$60.*NT\$1,258.*請提供 7-ELEVEN/);
+    assert.match(await send(id, '另一門市 000987'), /另一門市.*000987.*NT\$1,258/);
+    assert.equal(draft(id).recipientName, '陳小安');
+    assert.equal(draft(id).phone, '0911111111');
+  });
+
+  await t.test('末五碼階段離開或取消結帳都保留訂單，重開原付款入口才能再回報', async () => {
+    const id = 'submitted';
+    seed(id, 0, 'ASK_LAST5');
+    row(id).payload = JSON.stringify({ ...draft(id), orderId: order.id, orderNumber: order.orderNumber });
+    const original = row(id).payload;
+    for (const input of ['回購物車', '取消結帳', 'jd=shop_cart']) {
+      const cart = await send(id, input);
+      assert.match(cart, /查看付款資訊/);
+      if (input === '取消結帳') assert.match(cart, /未取消|不會取消/);
+      assert.doesNotMatch(cart, /shop_cart_qty|模擬銀行/);
+      assert.equal(row(id).step, 'PAUSED_ASK_LAST5');
+      await send(id, '12345');
+      assert.equal(order.note, '');
+      assert.equal(row(id).payload, original);
+      assert.match(await send(id, 'jd=shop_pay_transfer&id=other'), /重新開啟付款方式/);
+      assert.equal(row(id).step, 'PAUSED_ASK_LAST5');
+      const pay = await send(id, input === 'jd=shop_cart' ? 'jd=shop_pay_transfer&id=payment' : '查看付款資訊');
+      assert.equal(row(id).step, 'ASK_LAST5');
+      assert.match(pay, /模擬銀行.*回購物車/);
+    }
+    assert.match(await send(id, '00123'), /待人工核帳/);
+    assert.match(order.note, /末五碼：00123/);
+    assert.match(await send(id, '取消結帳'), /已收到末五碼/);
+    assert.equal(order.status, 'draft');
+  });
 });

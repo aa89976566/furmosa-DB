@@ -4,6 +4,9 @@ export function normalizeCheckoutText(text: string) {
 
 export function checkoutConversationIntent(raw: string) {
   const text = normalizeCheckoutText(raw).replace(/[。！!？?～~]+$/, '');
+  if (/^(?:回到?|返回|查看|我的)?購物車$/.test(text)) return 'cart';
+  if (/^取消(?:本次)?結帳$/.test(text)) return 'cancel';
+  if (/^(?:修改收件資料|改姓名|改手機|改取貨資料|返回訂單確認|確認下單|取消訂單)$/.test(text)) return 'order_action';
   if (/^(?:結帳|我要結帳|我想結帳|繼續結帳|恢復結帳|查看付款資訊|重試轉帳)$/.test(text)) return 'resume';
   if (/^(?:先暫停|暫停(?:結帳)?|(?:好的?[，, ]*)?(?:我)?(?:想)?(?:先|再|去)?(?:逛逛|逛官網|逛一下|去官網|看看|看官網|繼續逛|晚點再買|先不買))$/.test(text)) return 'pause';
   if (/^(?:人工客服|真人客服|找客服|轉人工|客服|請客服協助)$/.test(text)) return 'support';
