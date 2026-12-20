@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import { prisma } from '@/lib/prisma';
+import { loadStoreLedger } from '@/lib/pos/load-store-ledger';
+
+const at = new Date('2032-01-31T15:59:59Z');
+const next = new Date('2032-01-31T16:00:00Z');
+const merchant = { id: 'm', merchantId: 'MER-CI', name: '合成店家', city: null, phone: null, address: null, contactName: null };
+const buyer = { id: 'a', name: '合成會員' };
+const ticket = {
+  id: 'ticket', customer: buyer, customerId: buyer.id, storeId: 'mer_ci',
+  couponCode: 'FURMOSA-1234', redeemedAt: at, discountAmount: 250,
+};
+const mirror = {
+  id: 'reward', customer: buyer, customerId: buyer.id, couponCode: '  furmosa-1234 ',
+  usedAt: at, reward: { couponFaceValue: 250 },
+};
+
+function fixture(t: TestContext) {
+  function replace(model: object, key: string, fn: (args: any) => Promise<unknown>) {
+    const target = model as Record<string, unknown>;
+    const original = target[key];
+    target[key] = fn;
+    t.after(() => { target[key] = original; });
+  }
+  const rows = { coupons: [ticket], rewards: [mirror], locked: false, unavailable: false };
+  replace(prisma.store, 'findUnique', async () => ({ id: 's', slug: 'mer_ci', name: merchant.name }));
+  for (const model of [prisma.refillOrder, prisma.restockRequest, prisma.merchantStockTxn]) {
+    replace(model, 'findMany', async () => []);
+  }
+  replace(prisma.groomingCoupon, 'findMany', async ({ where }) => {
+    assert.equal(where.status, 'redeemed');
+    return rows.coupons.filter(c => where.redeemedAt.gte <= c.redeemedAt && c.redeemedAt <= where.redeemedAt.lte);
+  });
+  replace(prisma.rewardRedemption, 'findMany', async ({ where }) => {
+    assert.equal(where.partnerMerchantId, merchant.id);
+    assert.equal(where.couponStatus, 'used');
+    return rows.rewards.filter(c => where.usedAt.gte <= c.usedAt && c.usedAt <= where.usedAt.lte);
+  });
+  replace(prisma.settlementSourceItem, 'findMany', async ({ where }) => {
+    assert.equal(where.merchantId, merchant.id);
+    assert.equal(where.voidedAt, null);
+    assert.deepEqual(where.sourceKey.in, ['coupon:furmosa-1234']);
+    if (rows.unavailable) throw Object.assign(new Error('missing fixture table'), { code: 'P2021' });
+    return rows.locked ? [{ sourceKey: 'coupon:furmosa-1234' }] : [];
+  });
+  const read = (stamp = at) => loadStoreLedger({
+    merchantId: merchant.id, periodStart: stamp, periodEnd: stamp,
+  }, Promise.resolve(merchant));
+  return { rows, read };
+}
+
+test('POS 與結算按相同券號去重，沿用原券 250 元，不從店名推算', async t => {
+  const { read } = fixture(t);
+  const result = await read();
+  assert.equal(result.sources.length, 1);
+  assert.deepEqual(result.entries.map(e => [e.sourceId, e.amount, e.couponCode]), [['ticket', 250, ticket.couponCode]]);
+  assert.equal(result.summary.couponSubsidy, 250);
+  assert.equal(result.pending.length, 0);
+});
+
+test('月底已列入結算，隔月同券異寫不重列，撤銷解鎖後才可再計', async t => {
+  const { rows, read } = fixture(t);
+  rows.rewards = [{ ...mirror, usedAt: next }];
+  const first = await read(at);
+  assert.equal(first.summary.couponSubsidy, 250);
+  rows.locked = true;
+  const second = await read(next);
+  assert.equal(second.sources.length, 0);
+  assert.equal(second.lockedSourceCount, 1);
+  assert.equal(second.summary.couponSubsidy, 0);
+  assert.equal(second.entries[0].settlementStatus, 'EXCLUDED');
+  assert.match(second.entries[0].remark!, /已列入結算/);
+  rows.locked = false;
+  const reopened = await read(next);
+  assert.equal(reopened.summary.couponSubsidy, 250);
+  assert.equal(reopened.sources[0].sourceKey, first.sources[0].sourceKey);
+  rows.unavailable = true;
+  const uncertain = await read(next);
+  assert.equal(uncertain.lockStateAvailable, false);
+  assert.equal(uncertain.summary.couponSubsidy, 0);
+  assert.match(uncertain.entries[0].remark!, /待核對/);
+});
+
+test('同券票面衝突、歸屬不明及券號空白時只列待確認', async t => {
+  const { rows, read } = fixture(t);
+  rows.rewards = [{ ...mirror, reward: { couponFaceValue: 200 } }];
+  for (const reason of ['COUPON_SOURCE_CONFLICT', 'COUPON_STORE_AMBIGUOUS', 'COUPON_CODE_MISSING']) {
+    if (reason === 'COUPON_STORE_AMBIGUOUS') rows.coupons = [{ ...ticket, storeId: 'other' }];
+    if (reason === 'COUPON_CODE_MISSING') {
+      rows.coupons = [];
+      rows.rewards = [{ ...mirror, couponCode: ' ' }];
+    }
+    const result = await read();
+    assert.ok(result.pending.some(p => p.reason === reason));
+    assert.deepEqual(result.sources, []);
+    assert.deepEqual(result.entries, []);
+    assert.equal(result.summary.couponSubsidy, 0);
+  }
+});

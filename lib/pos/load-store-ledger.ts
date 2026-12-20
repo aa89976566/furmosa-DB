@@ -23,6 +23,7 @@ import {
   dedupeSources,
   pendingSource,
   storeCollectionSource,
+  type CouponSourceInput,
   type PendingSource,
   type SettlementSourceDraft,
 } from '@/lib/settlements/source-snapshot';
@@ -464,8 +465,6 @@ export async function loadStoreLedger(
     storePromise,
   ]);
 
-  const storeKey = store?.id ?? storeSlug;
-  const couponCodes = new Set<string>();
   const entries: LedgerEntry[] = [];
 
   for (const order of refillOrders) {
@@ -529,45 +528,6 @@ export async function loadStoreLedger(
         }),
       );
     }
-  }
-
-  for (const coupon of coupons) {
-    if (!coupon.redeemedAt) continue;
-    couponCodes.add(coupon.couponCode.toLowerCase());
-    entries.push(
-      classifyCouponSubsidy({
-        id: coupon.id,
-        customerId: coupon.customerId,
-        customerName: coupon.customer.name,
-        couponId: coupon.id,
-        couponCode: coupon.couponCode,
-        discountAmount: coupon.discountAmount,
-        relatedRefillOrderId: null,
-        relatedRefillDisplay: null,
-        storeId: coupon.storeId || storeKey,
-        redeemedAt: coupon.redeemedAt,
-      }),
-    );
-  }
-
-  for (const redemption of redemptions) {
-    const code = (redemption.couponCode ?? '').toLowerCase();
-    if (code && couponCodes.has(code)) continue;
-    if (!redemption.usedAt) continue;
-    entries.push(
-      classifyCouponSubsidy({
-        id: redemption.id,
-        customerId: redemption.customerId,
-        customerName: redemption.customer.name,
-        couponId: redemption.id,
-        couponCode: redemption.couponCode ?? redemption.id,
-        discountAmount: redemption.reward.couponFaceValue,
-        relatedRefillOrderId: null,
-        relatedRefillDisplay: null,
-        storeId: merchant.id,
-        redeemedAt: redemption.usedAt,
-      }),
-    );
   }
 
   const pending: PendingSource[] = [];
@@ -637,6 +597,21 @@ export async function loadStoreLedger(
     else pending.push(classified.pending);
   }
 
+  // Use the very same rows as the settlement snapshot. Do not separately
+  // guess a coupon key from a reward id, or match coupons by display name.
+  const ticketRows = new Map<SettlementSourceDraft, CouponSourceInput>();
+  function addTicket(row: CouponSourceInput) {
+    const classified = classifyCouponSource(row);
+    if (classified.kind === 'source') {
+      rawSources.push(classified.source);
+      ticketRows.set(classified.source, row);
+    } else {
+      pending.push(row.storeAttributionReliable ? classified.pending : {
+        ...classified.pending, label: '折價券歸屬待確認',
+      });
+    }
+  }
+
   // 券補貼：storeId 命中 slug／merchantId／Store.id 才算歸屬可靠；只靠店名不算。
   const reliableStoreKeys = new Set(
     [storeSlug, merchant.merchantId, store?.id].filter((key): key is string => Boolean(key)),
@@ -644,7 +619,7 @@ export async function loadStoreLedger(
   for (const coupon of coupons) {
     if (!coupon.redeemedAt) continue;
     const reliable = reliableStoreKeys.has(coupon.storeId ?? '');
-    const classified = classifyCouponSource({
+    addTicket({
       id: coupon.id,
       model: 'grooming_coupon',
       rawCouponCode: coupon.couponCode,
@@ -658,12 +633,10 @@ export async function loadStoreLedger(
       customerName: coupon.customer.name,
       relatedOrderId: null,
     });
-    if (classified.kind === 'source') rawSources.push(classified.source);
-    else pending.push(classified.pending);
   }
   for (const redemption of redemptions) {
     if (!redemption.usedAt) continue;
-    const classified = classifyCouponSource({
+    addTicket({
       id: redemption.id,
       model: 'reward_redemption',
       rawCouponCode: redemption.couponCode,
@@ -676,8 +649,6 @@ export async function loadStoreLedger(
       customerName: redemption.customer.name,
       relatedOrderId: null,
     });
-    if (classified.kind === 'source') rawSources.push(classified.source);
-    else pending.push(classified.pending);
   }
 
   // 店家代收現金：沿用既有分類結果，只取店家實際收到現金且尚未結清的流水。
@@ -723,6 +694,24 @@ export async function loadStoreLedger(
   );
   const sources = deduped.sources.filter((source) => !lock.lockedKeys.has(source.sourceKey));
   const lockedSourceCount = deduped.sources.length - sources.length;
+
+  for (const source of deduped.sources) {
+    if (source.sourceKind !== 'coupon_subsidy') continue;
+    const row = ticketRows.get(source);
+    if (!row?.customerId || !row.rawCouponCode) throw new Error('無法核對折價券來源。');
+    const included = lock.available && !lock.lockedKeys.has(source.sourceKey);
+    const entry = classifyCouponSubsidy({
+      id: row.id, couponId: row.id, customerId: row.customerId, customerName: row.customerName,
+      couponCode: row.rawCouponCode.trim(), discountAmount: row.faceValue, redeemedAt: row.redeemedAt,
+      storeId: merchant.id, relatedRefillOrderId: null, relatedRefillDisplay: null,
+      settlementStatus: included ? 'UNSETTLED' : 'EXCLUDED',
+    });
+    // Locked means already included in a settlement, not necessarily paid.
+    if (!included) entry.remark = lock.available
+      ? '此券已列入結算，不重複計入本期。'
+      : '此券的結算狀態待核對，暫不計入本期。';
+    entries.push(entry);
+  }
 
   amountNotes.push('進貨單沒有可信成交價，不列入本期金額，會列在待確認。');
   amountNotes.push('忘帶空罐補差額目前是客人線上付給匠寵，不會算進店家應付。');
