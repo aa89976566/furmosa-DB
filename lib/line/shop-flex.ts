@@ -29,9 +29,9 @@ const CATEGORY_LABELS: Record<LineShopListing, string> = {
   budget: 'NT$100 以下',
   all: '全部商品',
   christmas: '聖誕禮盒',
-  weekly: '本週優惠',
+  weekly: '本週優惠（官網限定）',
   chicken: '雞霸專區',
-  five_pack: '5 包 9 折',
+  five_pack: '5 包 9 折（官網限定）',
   group_buy: '團購專區',
   snacks: '寵物零食',
   care: '清潔與照顧',
@@ -120,7 +120,7 @@ function categoryPostback(category: LineShopListing, label: string) {
 
 export function shopCategoryQuickReplies() {
   return [
-    categoryPostback('weekly', '本週優惠'),
+    categoryPostback('weekly', CATEGORY_LABELS.weekly),
     categoryPostback('budget', '百元以下'),
     categoryPostback('snacks', '寵物零食'),
     categoryPostback('toys', '玩具用品'),
@@ -206,7 +206,7 @@ function shopHomeButton(action: Record<string, unknown> & { label: string }, tre
     backgroundColor: treatment === 'primary' ? SHOP_HOME_YELLOW : '#FFFFFF',
     ...(treatment === 'outline' ? { borderWidth: '1px', borderColor: SITE_LINE } : {}),
     cornerRadius: '8px', paddingAll: '8px', height: '40px', action,
-    contents: [{ type: 'text', text: action.label, size: 'sm', weight: 'bold', align: 'center', color: SHOP_HOME_INK, wrap: true }],
+    contents: [{ type: 'text', text: action.label, size: action.label.includes('官網限定') ? 'xs' : 'sm', weight: 'bold', align: 'center', color: SHOP_HOME_INK, wrap: true }],
   };
 }
 
@@ -223,11 +223,11 @@ export function buildShopHomeMessages(showGroupBuy = true): LineReplyMessage[] {
           { type: 'text', text: '匠寵線上購物', size: 'lg', weight: 'bold', color: SHOP_HOME_INK },
           shopHomeButton(categoryButton('christmas', '聖誕禮盒').action, 'primary'),
           shopButtonRow(
-            shopHomeButton(shopPostbackButton('本週優惠', 'shop_weekly').action),
+            shopHomeButton(shopPostbackButton(CATEGORY_LABELS.weekly, 'shop_weekly').action),
             shopHomeButton(categoryButton('chicken', '雞霸專區').action),
           ),
           shopButtonRow(
-            shopHomeButton(categoryButton('five_pack', '5 包 9 折').action),
+            shopHomeButton(categoryButton('five_pack', CATEGORY_LABELS.five_pack).action),
             shopHomeButton(categoryButton('budget', '百元以下').action),
           ),
           shopButtonRow(
@@ -264,8 +264,25 @@ function formatPrice(price: number) {
   return `NT$${Math.round(price).toLocaleString('zh-TW')}`;
 }
 
+function websiteDeal(category: LineShopListing) {
+  return category === 'weekly' || category === 'five_pack';
+}
+
+function hasOptions(product: LineShopProduct) {
+  return (product.variants?.length ?? 0) > 1;
+}
+
+function productPrice(product: LineShopProduct, category: LineShopListing) {
+  const price = hasOptions(product)
+    ? formatPrice(Math.min(...product.variants!.map(v => v.price))) + ' 起'
+    : formatPrice(product.price);
+  return (websiteDeal(category) ? '原價 ' : '') + price;
+}
+
 function productPostback(product: LineShopProduct, category: LineShopListing, action: 'shop_product' | 'shop_add') {
-  const label = action === 'shop_add' ? (category === 'weekly' ? '原價加入 LINE 購物車' : '加入購物車') : '看商品介紹';
+  const label = action === 'shop_add'
+    ? (websiteDeal(category) ? '原價加入 LINE 購物車' : '加入購物車')
+    : (hasOptions(product) ? '看介紹，選規格' : '看商品介紹');
   return {
     type: 'postback',
     label,
@@ -286,7 +303,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
       footer: { backgroundColor: PAPER },
     },
     body: {
-      type: 'box', layout: 'vertical', spacing: 'sm',
+      type: 'box', layout: 'vertical', spacing: 'sm', action: productAction,
       contents: [
         {
           type: 'text', text: product.title, size: 'md', color: BLUE,
@@ -295,8 +312,11 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
         ...(product.description ? [{
           type: 'text', text: product.description, size: 'sm', color: SITE_MUTED, wrap: true, maxLines: 3,
         }] : []),
+        ...(product.variants?.length === 1 && !['單一規格', 'Default Title'].includes(product.variantTitle) &&
+            !product.title.includes(product.variantTitle) && category !== 'weekly'
+          ? [{ type: 'text', text: product.variantTitle, size: 'sm', color: SITE_BLUE, wrap: true }] : []),
         {
-          type: 'text', text: (category === 'weekly' ? '原價 ' : '') + formatPrice(product.price), size: 'lg',
+          type: 'text', text: productPrice(product, category), size: 'lg',
           color: BLUE, weight: 'bold',
         },
       ],
@@ -307,7 +327,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
         category === 'weekly'
           ? websiteButton('到官網享優惠', '/pages/weekly-deals#deal-' + product.id, 'primary')
           : { type: 'button', style: 'link', height: 'sm', action: productAction },
-        ...(product.websiteOnly ? [] : [{ type: 'button', style: category === 'weekly' ? 'link' : 'primary',
+        ...(product.websiteOnly || hasOptions(product) ? [] : [{ type: 'button', style: category === 'weekly' ? 'link' : 'primary',
           color: SITE_BLUE, height: 'sm', action: productPostback(product, category, 'shop_add') }]),
       ],
     },
@@ -380,7 +400,7 @@ export function buildShopProductMessages(
     ] },
   });
   return [
-    ...(category === 'five_pack' ? [{ type: 'text' as const, text: 'LINE 購物車以卡片單價計算，目前尚未套用五包九折。' }] : []),
+    ...(category === 'five_pack' ? [{ type: 'text' as const, text: '5 包 9 折為官網限定，LINE 購物車按原價計算。' }] : []),
     { type: 'flex',
     altText: `匠寵線上購物｜${label}`,
     contents: { type: 'carousel', contents: cards },
@@ -395,6 +415,46 @@ export function buildShopProductMessages(
       ],
     },
   }];
+}
+
+// The variant in a detail postback anchors the page, never a preselected purchase.
+function variantRows(product: LineShopProduct, category: LineShopListing) {
+  const variants = product.variants ?? [];
+  if (variants.length < 2) return [{
+    type: 'box', layout: 'horizontal', alignItems: 'center',
+    contents: [
+      { type: 'text', text: '規格', size: 'xs', color: SITE_MUTED, flex: 0 },
+      { type: 'text', text: product.variantTitle === 'Default Title' ? '單一規格' : product.variantTitle,
+        size: 'sm', color: SITE_BLUE, weight: 'bold', align: 'end', wrap: true },
+    ],
+  }];
+  const size = 5;
+  const index = Math.max(0, variants.findIndex(v => v.id === product.variantId));
+  const start = index - index % size;
+  const pageButton = (i: number, label: string) => ({
+    type: 'button', height: 'sm', style: 'link',
+    action: { ...productPostback({ ...product, variantId: variants[i].id }, category, 'shop_product'),
+      label, displayText: label },
+  });
+  return [
+    { type: 'text', text: '點選規格加入購物車', weight: 'bold', color: SITE_BLUE, size: 'sm' },
+    ...variants.slice(start, start + size).map(variant => ({
+      type: 'box', layout: 'horizontal', spacing: 'sm', alignItems: 'center', paddingAll: '12px',
+      backgroundColor: SITE_BLUE, cornerRadius: '8px',
+      action: productPostback({ ...product, variantId: variant.id, title: product.title + '｜' + variant.title },
+        category, 'shop_add'),
+      contents: [
+        { type: 'text', text: variant.title, color: '#FFFFFF', size: 'sm', wrap: true },
+        { type: 'text', text: formatPrice(variant.price) + ' ＋', color: '#FFFFFF', size: 'sm', flex: 0, weight: 'bold' },
+      ],
+    })),
+    ...(variants.length > size ? [{
+      type: 'box', layout: 'horizontal', contents: [
+        ...(start > 0 ? [pageButton(start - size, '上一頁規格')] : []),
+        ...(start + size < variants.length ? [pageButton(start + size, '下一頁規格')] : []),
+      ],
+    }] : []),
+  ];
 }
 
 export function buildShopProductDetailMessages(
@@ -423,7 +483,7 @@ export function buildShopProductDetailMessages(
     contents: [
       { type: 'text', text: product.productType || '匠寵選物', size: 'xs', color: SITE_MUTED, wrap: true },
       { type: 'text', text: product.title, size: 'lg', color: SITE_BLUE, weight: 'bold', wrap: true, maxLines: 2 },
-      { type: 'text', text: formatPrice(product.price), size: 'xl', color: SITE_BLUE, weight: 'bold' },
+      { type: 'text', text: productPrice(product, category), size: 'xl', color: SITE_BLUE, weight: 'bold', wrap: true },
     ],
   });
   const bubble: Record<string, unknown> = {
@@ -453,30 +513,27 @@ export function buildShopProductDetailMessages(
           contents: [
             { type: 'text', text: '商品介紹', size: 'xs', color: SITE_MUTED },
             { type: 'text', text: description, size: 'sm', color: SITE_BLUE, wrap: true, maxLines: 5 },
+            ...(websiteDeal(category) ? [{
+              type: 'text', text: '優惠限官網使用，LINE 購物車按原價計算。', size: 'sm', color: SITE_BLUE, wrap: true,
+            }] : []),
             { type: 'separator', color: SITE_LINE, margin: 'md' },
-            {
-              type: 'box', layout: 'horizontal', alignItems: 'center',
-              contents: [
-                { type: 'text', text: '規格', size: 'xs', color: SITE_MUTED, flex: 0 },
-                { type: 'text', text: product.variantTitle, size: 'sm', color: SITE_BLUE, weight: 'bold', align: 'end', wrap: true },
-              ],
-            },
+            ...variantRows(product, category),
           ],
         },
       ],
     },
     footer: {
-      type: 'box', layout: category === 'weekly' ? 'vertical' : 'horizontal', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
+      type: 'box', layout: websiteDeal(category) ? 'vertical' : 'horizontal', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
       contents: [
         ...(category === 'weekly' ? [websiteButton('到官網享優惠', '/pages/weekly-deals#deal-' + product.id)] : []),
         {
           type: 'button', style: 'secondary', height: 'sm',
           action: cartAction(),
         },
-        {
+        ...(hasOptions(product) || product.websiteOnly ? [] : [{
           type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
           action: productPostback(product, category, 'shop_add'),
-        },
+        }]),
       ],
     },
   };

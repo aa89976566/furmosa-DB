@@ -83,31 +83,28 @@ function plainDescription(value?: string) {
 const SHOP_ORIGIN = (process.env.LINE_SHOP_URL?.trim() || 'https://furmosa.com')
   .replace(/\/collections\/.*$/, '')
   .replace(/\/$/, '');
-function firstAvailableVariant(product: ShopifyProductJson) {
-  const variants = product.variants ?? [];
-  return (
-    variants.find((variant) => variant.available !== false) ?? variants[0] ?? null
-  );
-}
 
 export function normalizeShopifyProducts(
   payload: ShopifyProductsResponse,
 ): LineShopProduct[] {
   return (payload.products ?? []).flatMap((product) => {
+    const counts = new Map<string, number>();
+    for (const { id } of product.variants ?? []) counts.set(String(id), (counts.get(String(id)) ?? 0) + 1);
     const variants = (product.variants ?? []).flatMap((entry) => {
-      const price = Number(entry.price ?? 0);
-      if (!entry.id || !Number.isFinite(price) || price < 0) return [];
+      const price = Number(entry.price);
+      const id = String(entry.id);
+      if (!/^[1-9]\d*$/.test(id) || counts.get(id) !== 1 ||
+          (typeof entry.id === 'number' && !Number.isSafeInteger(entry.id)) ||
+          !Number.isSafeInteger(price) || price <= 0) return [];
       return [{
-        id: String(entry.id),
+        id,
         title: entry.title?.trim() || '單一規格',
         price,
-        available: entry.available !== false,
+        available: entry.available === true,
       } satisfies LineShopVariant];
     });
-    const variant = firstAvailableVariant(product);
-    if (!product.handle || !variant?.id) return [];
-    const price = Number(variant.price ?? 0);
-    if (!Number.isFinite(price) || price < 0) return [];
+    const variant = variants.find(entry => entry.available) ?? variants[0];
+    if (!product.handle || !variant) return [];
     return [
       {
         id: String(product.id),
@@ -116,10 +113,10 @@ export function normalizeShopifyProducts(
         productType: product.product_type?.trim() ?? '',
         tags: Array.isArray(product.tags) ? product.tags : [],
         imageUrl: product.images?.[0]?.src ?? product.image?.src ?? null,
-        variantId: String(variant.id),
-        variantTitle: variant.title?.trim() || '單一規格',
-        price,
-        available: variant.available !== false,
+        variantId: variant.id,
+        variantTitle: variant.title,
+        price: variant.price,
+        available: variant.available,
         description: plainDescription(product.body_html),
         variants,
       } satisfies LineShopProduct,
@@ -133,7 +130,7 @@ export function selectLineShopVariant(
 ): LineShopProduct | null {
   const variant = product.variants?.find((entry) => entry.id === variantId);
   if (!variant) {
-    return product.variantId === variantId ? product : null;
+    return !product.variants && product.variantId === variantId ? product : null;
   }
   return {
     ...product,
@@ -217,7 +214,15 @@ export async function listLineShopProducts(
   category: LineShopCategory,
   options: { limit?: number; forceRefresh?: boolean } = {},
 ) {
-  return (await collectionProducts('all'))
+  const catalog = await collectionProducts('all');
+  // A product can have options on both sides of the budget cutoff.
+  const products = category === 'budget' ? catalog.flatMap(product => {
+    const variants = product.variants?.filter(v => v.available && v.price <= 100);
+    if (!variants?.length) return [];
+    const selected = selectLineShopVariant(product, variants[0].id);
+    return selected ? [{ ...selected, variants }] : [];
+  }) : catalog;
+  return products
     .filter(product => product.available && productMatchesCategory(product, category))
     .slice(0, options.limit ?? 8);
 }
@@ -283,7 +288,9 @@ export function weeklyProducts(feed: WeeklyFeed, now = Date.now()): LineShopProd
     const estimate = feed.rate > 0 && feed.rate < 100
       ? '，約 NT$' + Math.round(product.price * (100 - feed.rate) / 100) + '／件' : '';
     const spec = product.variantTitle === 'Default Title' ? '' : product.variantTitle + '｜';
-    return [{ ...product, description: spec + '官網' + feed.label + estimate + until }];
+    // The promotional estimate is specific to the variant advertised by the feed.
+    return [{ ...product, variants: product.variants?.filter(v => v.id === product.variantId),
+      description: spec + '官網' + feed.label + estimate + until }];
   });
 }
 
@@ -330,7 +337,7 @@ export async function listLineShopListing(
   if (category === 'christmas') {
     return products.flatMap(product => (product.variants ?? []).flatMap(variant => {
       const selected = selectLineShopVariant(product, variant.id);
-      return selected?.available ? [{ ...selected, title: variant.title }] : [];
+      return selected?.available ? [{ ...selected, title: variant.title, variants: [variant] }] : [];
     }));
   }
   return products;
@@ -343,5 +350,9 @@ export async function findLineShopProduct(
 ) {
   if (!/^\d+$/.test(variantId)) return undefined;
   const products = await listLineShopListing(category, { forceRefresh });
-  return products.find(product => product.variantId === variantId);
+  const matches = products.filter(product => product.variantId === variantId ||
+    product.variants?.some(variant => variant.id === variantId));
+  if (matches.length !== 1) return undefined;
+  const selected = selectLineShopVariant(matches[0], variantId);
+  return selected?.available ? selected : undefined;
 }

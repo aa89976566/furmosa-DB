@@ -23,7 +23,7 @@ test('LINE navigation preserves the existing cart, owner, checkout step and sepa
   const draft = (id: string) => JSON.parse(row(id).payload);
   const items = (id: string) => draft(id).items.map((i: { title: string }) => i.title);
   const item = (variantId: string, title: string, price = 1200) => ({
-    id: 'product-' + variantId, variantId, title, price, variantTitle: '大包', quantity: 1, available: true,
+    id: 'product-' + variantId, productId: 'product-' + variantId, variantId, title, price, variantTitle: '大包', quantity: 1, available: true,
   });
   const a = item('1', '商品A');
   const b = item('2', '商品B', 120);

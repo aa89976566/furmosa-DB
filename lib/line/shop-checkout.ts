@@ -1,4 +1,5 @@
-import { reportShopTransfer, shopPaymentState, type ShopDraft as LineShopDraft, type TransferRef } from './shop-transfer';
+import type { Prisma } from '@prisma/client';
+import { reportShopTransfer, shopPaymentState, type ShopDraft, type TransferRef } from './shop-transfer';
 import { buildLineShopCardPaymentMessage } from '@/lib/line/shop-card-payment';
 import { acceptsLineShopCardPayments, lineShopPaymentUrl, registerLineShopPayment } from '@/lib/line/shop-card-payment-service';
 import { buildShopHomeMessages, buildShopProductMessages, buildShopFallbackMessages, shopCategoryQuickReplies, shoppingNavigationRows } from '@/lib/line/shop-flex';
@@ -42,6 +43,11 @@ import { SHIPPING_FEE_HOME_BLACK_CAT } from '@/lib/shipping-policy';
 
 export const LINE_SHOP_FREE_SHIPPING_THRESHOLD = 1199;
 export const LINE_SHOP_711_FEE = 60;
+
+// Older carts omit this field. A new selection must remain mapped to the same HQ tier.
+type LineShopDraft = Omit<ShopDraft, 'items'> & {
+  items: Array<LineShopCartItem & { priceTierId?: string }>;
+};
 
 type CheckoutStep = 'ASK_NAME' | 'ASK_PHONE' | 'ASK_DESTINATION' | 'CONFIRM_ORDER' | 'ASK_LAST5';
 type ShopStep = 'CART' | CheckoutStep | `PAUSED_${CheckoutStep}`;
@@ -137,15 +143,22 @@ function resetDraftAfterCatalogChange(draft: LineShopDraft, items: LineShopCartI
   return next;
 }
 
-export function revalidateLineShopDraft(draft: LineShopDraft, products: LineShopProduct[]) {
+export function revalidateLineShopDraft(
+  draft: LineShopDraft, products: LineShopProduct[], tiers?: ReadonlyMap<string, { id: string } | null>,
+) {
   const unavailableTitles: string[] = [];
   let changed = false;
   const items = draft.items.map((item) => {
-    const product = products.find((entry) =>
+    const matches = products.filter((entry) =>
       entry.variantId === item.variantId || entry.variants?.some((variant) => variant.id === item.variantId));
-    const selected = product ? selectLineShopVariant(product, item.variantId) : null;
-    if (!selected?.available) {
-      unavailableTitles.push(`${item.title}${item.variantTitle && item.variantTitle !== '單一規格' ? `｜${item.variantTitle}` : ''}`);
+    const selected = matches.length === 1 ? selectLineShopVariant(matches[0], item.variantId) : null;
+    const tier = tiers?.get(item.variantId);
+    if (!selected?.available || selected.id !== item.productId ||
+        (tiers && (!tier || (item.priceTierId && tier.id !== item.priceTierId))) ||
+        !Number.isSafeInteger(item.quantity) || item.quantity <= 0 ||
+        !Number.isSafeInteger(selected.price) || selected.price <= 0 ||
+        !Number.isSafeInteger(selected.price * item.quantity)) {
+      unavailableTitles.push(titleWithVariant(item.title, item.variantTitle));
       return item;
     }
     if (selected.price === item.price && selected.variantTitle === item.variantTitle) return item;
@@ -168,7 +181,8 @@ function money(value: number) {
 const CART_INK = '#25231F';
 const CART_YELLOW = '#FFD84D';
 const CART_LINE = '#E5E1DA';
-const CART_PAGE_SIZE = 5;
+// Leave room for variation names, unit prices, thumbnails and controls in a Flex bubble.
+const CART_PAGE_SIZE = 4;
 
 function cartPostback(label: string, data: string, displayText = label) {
   return { type: 'postback' as const, label, data, displayText };
@@ -181,10 +195,13 @@ function cartAmount(label: string, amount: number, total = false) {
   ] };
 }
 
+function titleWithVariant(title: string, variant?: string) {
+  return variant && !['單一規格', 'Default Title'].includes(variant) && !title.normalize('NFKC').includes(variant.normalize('NFKC'))
+    ? `${title}｜${variant}` : title;
+}
+
 function cartItemRow(item: LineShopCartItem, page: number, editable: boolean) {
-  const variant = item.variantTitle?.trim();
-  const title = variant && variant !== '單一規格' && !item.title.normalize('NFKC').includes(variant.normalize('NFKC'))
-    ? `${item.title}｜${variant}` : item.title;
+  const title = titleWithVariant(item.title, item.variantTitle?.trim());
   const quantityButton = (label: string, quantity: number, displayText: string) => ({
     type: 'box', layout: 'vertical', width: '32px', height: '36px', justifyContent: 'center',
     action: cartPostback(label, `jd=shop_cart_qty&variant=${encodeURIComponent(item.variantId)}&from=${item.quantity}&to=${quantity}&page=${page}`, displayText),
@@ -208,6 +225,7 @@ function cartItemRow(item: LineShopCartItem, page: number, editable: boolean) {
       ...image,
       { type: 'box', layout: 'vertical', spacing: 'xs', contents: [
         { type: 'text', text: title, weight: 'bold', color: CART_INK, size: 'sm', wrap: true, maxLines: 2 },
+        { type: 'text', text: `單價 ${money(item.price)}`, size: 'xs', color: CART_INK },
         { type: 'box', layout: 'horizontal', spacing: 'sm', alignItems: 'center', contents: [
           ...(editable ? [quantity] : [{ type: 'text', text: `數量 ${item.quantity}`, size: 'sm', color: CART_INK }]),
           { type: 'text', text: money(item.price * item.quantity), color: CART_INK, size: 'md', weight: 'bold', align: 'end', flex: 0 },
@@ -266,6 +284,9 @@ export function buildLineShopCartMessages(
       styles: { body: { backgroundColor: '#FFFFFF' }, footer: { backgroundColor: '#FFFFFF' } },
       body: { type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '16px', contents: [
         { type: 'text', text: '匠寵購物車', size: 'xl', color: CART_INK, weight: 'bold' },
+        ...(draft.items.some(item => item.category === 'weekly' || item.category === 'five_pack') ? [{
+          type: 'text', text: '官網限定優惠不適用於 LINE，以下按原價計算。', size: 'sm', color: CART_INK, wrap: true,
+        }] : []),
         ...visibleItems.map(item => cartItemRow(item, page, !draft.orderId && checkoutStep !== 'ASK_LAST5')),
         ...(pageCount > 1 ? [{ type: 'box', layout: 'horizontal', alignItems: 'center', contents: [
           ...(page > 1 ? [{ type: 'button', height: 'sm', action: cartPostback('上一頁', `jd=shop_cart&page=${page - 1}`) }] : []),
@@ -348,26 +369,51 @@ export async function getLineShopCartMessages(lineUserId: string, onlyResumable 
   return buildLineShopCartMessages(current?.draft ?? { items: [] }, step, page);
 }
 
-async function checkoutReadyVariantIds(variantIds: string[]) {
-  const tiers = await prisma.productPriceTier.findMany({
-    where: { shopifyVariantId: { in: variantIds }, status: 'active' },
-    select: { shopifyVariantId: true },
+// Prices come from the current storefront. HQ identifies the exact sellable tier for fulfilment.
+async function activeVariantTiers(variantIds: string[], db: Pick<Prisma.TransactionClient, 'productPriceTier'> = prisma) {
+  const tiers = await db.productPriceTier.findMany({
+    where: {
+      shopifyVariantId: { in: [...new Set(variantIds)] }, status: 'active',
+      product: { status: 'active', productCategory: 'STANDARD' },
+    },
+    select: {
+      id: true, shopifyVariantId: true, productId: true, product: { select: { name: true } },
+      sku: true, shopifySku: true, weightGrams: true, unit: true,
+    },
   });
-  const counts = new Map<string, number>();
-  for (const { shopifyVariantId } of tiers) {
-    if (shopifyVariantId) counts.set(shopifyVariantId, (counts.get(shopifyVariantId) ?? 0) + 1);
+  const unique = new Map<string, (typeof tiers)[number] | null>();
+  for (const tier of tiers) {
+    const id = tier.shopifyVariantId;
+    if (id) unique.set(id, unique.has(id) ? null : tier);
   }
-  return new Set([...counts].filter(([, count]) => count === 1).map(([id]) => id));
+  return unique;
+}
+
+type ActiveTiers = Awaited<ReturnType<typeof activeVariantTiers>>;
+
+async function checkoutReadyProducts(products: LineShopProduct[], category: LineShopListing) {
+  if (!products.length) return [];
+  const ready = await activeVariantTiers(products.flatMap(product =>
+    product.variants?.filter(v => v.available).map(v => v.id) ?? [product.variantId]));
+  return products.flatMap((product): LineShopProduct[] => {
+    if (category === 'weekly') return [{ ...product, websiteOnly: !ready.get(product.variantId) }];
+    if (!product.variants) return product.available && ready.get(product.variantId) ? [product] : [];
+    const variants = product.variants.filter(v => v.available && ready.get(v.id));
+    if (!variants.length) return [];
+    const selected = selectLineShopVariant(product, variants.find(v => v.id === product.variantId)?.id ?? variants[0].id);
+    return selected ? [{ ...selected, variants }] : [];
+  });
 }
 
 export async function listCheckoutReadyLineShopProducts(category: LineShopListing) {
-  const products = await listLineShopListing(category);
-  if (!products.length) return products;
-  const ready = await checkoutReadyVariantIds(products.map(product => product.variantId));
-  if (category === 'weekly') return products.map(product => ({
-    ...product, websiteOnly: !ready.has(product.variantId),
-  }));
-  return products.filter(product => ready.has(product.variantId));
+  return checkoutReadyProducts(await listLineShopListing(category), category);
+}
+
+export async function findCheckoutReadyLineShopProduct(variantId: string, category: LineShopListing = 'all') {
+  const product = await findLineShopProduct(variantId, category, true);
+  if (!product) return;
+  const [ready] = await checkoutReadyProducts([product], category);
+  return ready?.variantId === variantId && !ready.websiteOnly ? ready : undefined;
 }
 
 export async function currentShopHomeMessages(load = listCheckoutReadyLineShopProducts) {
@@ -391,8 +437,12 @@ export async function refreshedShopMessages(load = listCheckoutReadyLineShopProd
   }
 }
 
+async function checkoutTier(variantId: string) {
+  return (await activeVariantTiers([variantId])).get(variantId);
+}
+
 export async function isLineShopVariantCheckoutReady(variantId: string) {
-  return (await checkoutReadyVariantIds([variantId])).has(variantId);
+  return Boolean(await checkoutTier(variantId));
 }
 
 export function cartForNewItem(current?: LineShopDraft): LineShopDraft {
@@ -410,20 +460,25 @@ export async function addLineShopItem(
     return { ok: false as const, error: '你有一筆待付款訂單。輸入「繼續結帳」即可接回原訂單。' };
   }
   const product = await findLineShopProduct(variantId, category, true);
-  if (!product) return { ok: false as const, refresh: true as const, error: '這張商品卡已更新，目前無法加入購物車。' };
-  if (!await isLineShopVariantCheckoutReady(variantId)) {
+  const tier = product && await checkoutTier(variantId);
+  if (!product || !tier) {
     return { ok: false as const, refresh: true as const, error: '這張商品卡已更新，目前無法加入購物車。' };
   }
   const current = await currentShop(lineUserId, true);
   const draft = cartForNewItem(current?.draft);
   const existing = draft.items.find((item) => item.variantId === variantId);
   if (existing) {
+    if (existing.productId !== product.id || (existing.priceTierId && existing.priceTierId !== tier.id)) {
+      return { ok: false as const, error: '規格已更新，請回購物車移除原品項後重新選購。' };
+    }
+    existing.priceTierId = tier.id;
     existing.quantity += 1;
     existing.price = product.price;
     existing.category = category;
   }
   else draft.items.push({
     productId: product.id,
+    priceTierId: tier.id,
     title: product.title,
     variantId: product.variantId,
     variantTitle: product.variantTitle,
@@ -472,8 +527,10 @@ export async function changeLineShopCartQuantity(
 
   if (to > from) {
     const product = await findLineShopProduct(variantId, item.category ?? 'all', true);
-    if (!product) return '這項商品目前無法再增加，請重新開啟商品列表。';
-    if (!await isLineShopVariantCheckoutReady(variantId)) return '這項商品目前無法再增加，需要協助可以聯繫客服。';
+    if (!product || product.id !== item.productId) return '這項商品目前無法再增加，請重新開啟商品列表。';
+    const tier = await checkoutTier(variantId);
+    if (!tier || (item.priceTierId && item.priceTierId !== tier.id)) return '規格已更新，請移除原品項後重新選購。';
+    item.priceTierId = tier.id;
     item.price = product.price;
   }
   item.quantity = to;
@@ -487,6 +544,46 @@ export async function changeLineShopCartQuantity(
       : { step: 'CART', payload: JSON.stringify({ items: [], previousTransfer: draft.previousTransfer }) },
   });
   if (updated.count !== 1) return '購物車已更新，請使用最新的購物車。';
+}
+
+async function replyUnavailableVariants(replyToken: string, titles: string) {
+  await replyCheckout(replyToken,
+    `以下規格目前無法購買，訂單尚未建立：${titles}。請回購物車移除或改選其他規格。`, [], true);
+}
+
+async function verifyCheckoutDraft(replyToken: string, lineUserId: string, draft: LineShopDraft) {
+  let catalog: LineShopProduct[];
+  let tiers: ActiveTiers;
+  try {
+    [catalog, tiers] = await Promise.all([
+      listLineShopProducts('all', { limit: Infinity, forceRefresh: true }),
+      activeVariantTiers(draft.items.map(item => item.variantId)),
+    ]);
+  } catch (error) {
+    console.error('[line/shop] checkout catalog refresh failed', error);
+    await replyLineText(replyToken, '目前無法確認最新商品資料，訂單尚未建立。請稍後再試。');
+    return;
+  }
+  const validation = revalidateLineShopDraft(draft, catalog, tiers);
+  if (validation.status === 'unavailable') {
+    await replyUnavailableVariants(replyToken, validation.unavailableTitles.join('、'));
+    return;
+  }
+  if (validation.status === 'changed') {
+    await save(lineUserId, 'CART', validation.draft);
+    await replyLineMessage(replyToken, [
+      { type: 'text', text: '商品價格或規格已更新，訂單尚未建立。請重新確認購物車後再結帳。' },
+      ...buildLineShopCartMessages(validation.draft),
+    ], { lineUserId });
+    return;
+  }
+  // The payment ledger uses a positive PostgreSQL integer amount.
+  const { total } = computeLineShopCartSummary(draft.items);
+  if (!draft.items.length || !Number.isSafeInteger(total) || total < 1 || total > 2_147_483_647) {
+    await replyLineText(replyToken, '目前無法確認訂單金額，請回購物車確認商品與數量。');
+    return;
+  }
+  return tiers;
 }
 
 export async function startLineShopCheckout(replyToken: string, lineUserId: string) {
@@ -510,35 +607,19 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
     await replyLineMessage(replyToken, buildLineShopCartMessages({ items: [] }), { lineUserId });
     return;
   }
-  let catalog: LineShopProduct[];
-  try {
-    catalog = await listLineShopProducts('all', { limit: Infinity, forceRefresh: true });
-  } catch (error) {
-    console.error('[line/shop] checkout catalog refresh failed', error);
-    await replyLineText(replyToken, '目前無法確認最新商品資料，訂單尚未建立。請稍後再試。');
-    return;
-  }
-  const validation = revalidateLineShopDraft(current.draft, catalog);
-  if (validation.status === 'unavailable') {
-    await replyLineText(replyToken, `以下商品目前無法購買：${validation.unavailableTitles.join('、')}。請回購物車移除或改選其他規格。`);
-    return;
-  }
-  if (validation.status === 'changed') {
-    await save(lineUserId, 'CART', validation.draft);
-    await replyLineMessage(replyToken, buildLineShopCartMessages(validation.draft), { lineUserId });
-    return;
-  }
-  const summary = computeLineShopCartSummary(validation.draft.items);
+  const tiers = await verifyCheckoutDraft(replyToken, lineUserId, current.draft);
+  if (!tiers) return;
+  const summary = computeLineShopCartSummary(current.draft.items);
   const draft: LineShopDraft = {
-    ...validation.draft,
+    ...current.draft,
     shippingMode: summary.shippingMode,
-    checkoutKey: validation.draft.checkoutKey ?? randomUUID(),
+    checkoutKey: current.draft.checkoutKey ?? randomUUID(),
   };
   const step = resumableStep(current.session.step) ?? 'ASK_NAME';
   delete draft.checkoutHintStep;
   if (step === 'CONFIRM_ORDER' && !draft.editingCheckoutField && acceptsLineShopCardPayments()) {
     await save(lineUserId, step, draft);
-    await createAndReplyLineShopPayment(replyToken, lineUserId, draft);
+    await createAndReplyLineShopPayment(replyToken, lineUserId, draft, tiers);
     return;
   }
   await save(lineUserId, step, draft);
@@ -594,8 +675,8 @@ function savedLineShopPaymentCard(
   return buildLineShopCardPaymentMessage({
     orderNumber: order.orderNumber,
     total: payment.amount,
-    items: order.items.map((item) => `${item.productName} ×${item.quantity}`),
-    delivery,
+    items: order.items.map((item) => `${item.productName} ${money(item.unitPrice)} ×${item.quantity}`),
+    delivery: `${delivery}｜商品小計 ${money(order.subtotal)} ＋ 運費 ${money(order.shippingFee)}`,
     paymentUrl,
     resumed,
   });
@@ -738,8 +819,11 @@ async function promptCheckout(replyToken: string, lineUserId: string, step: Chec
       ]);
     case 'CONFIRM_ORDER': {
       const summary = computeLineShopCartSummary(draft.items);
+      const items = draft.items.slice(0, 10).map(item =>
+        `${titleWithVariant(item.title, item.variantTitle)} ${money(item.price)} ×${item.quantity}`).join('、');
+      const more = draft.items.length > 10 ? ` 等 ${draft.items.length} 項` : '';
       return replyCheckout(replyToken,
-        `${intro}請確認取貨資料｜${summary.shippingLabel}\n${draft.recipientName}｜手機末 3 碼 ${draft.phone?.slice(-3)}\n${draft.addressOrStore}${draft.storeId ? `（${draft.storeId}）` : ''}\n商品 ${money(summary.subtotal)} ＋ 運費 ${money(summary.shippingFee)} ＝ ${money(summary.total)}\n確認下單後會顯示匯款帳號。`,
+        `${intro}請確認取貨資料｜${summary.shippingLabel}\n${draft.recipientName}｜手機末 3 碼 ${draft.phone?.slice(-3)}\n${draft.addressOrStore}${draft.storeId ? `（${draft.storeId}）` : ''}\n${items}${more}\n商品 ${money(summary.subtotal)} ＋ 運費 ${money(summary.shippingFee)} ＝ ${money(summary.total)}\n確認下單後會顯示匯款帳號。`,
         [
           checkoutAction('確認下單'),
           ...Object.values(checkoutFieldEdits).map(({ action }) => checkoutAction(action)),
@@ -760,24 +844,7 @@ async function showCheckoutConfirmation(replyToken: string, lineUserId: string, 
   // Persist the checkout key before making the unpaid order so a retry uses the same order.
   draft.checkoutKey ??= randomUUID();
   await save(lineUserId, 'CONFIRM_ORDER', draft);
-  let catalog: LineShopProduct[];
-  try {
-    catalog = await listLineShopProducts('all', { limit: Infinity, forceRefresh: true });
-  } catch {
-    await replyLineText(replyToken, '目前無法核對最新商品價格，請輸入「繼續結帳」再試。');
-    return;
-  }
-  const checked = revalidateLineShopDraft(draft, catalog);
-  if (checked.status === 'unavailable') {
-    await replyLineText(replyToken, `以下商品目前無法購買：${checked.unavailableTitles.join('、')}。請回購物車調整。`);
-    return;
-  }
-  if (checked.status === 'changed') {
-    await save(lineUserId, 'CART', checked.draft);
-    await replyLineMessage(replyToken, buildLineShopCartMessages(checked.draft), { lineUserId });
-    return;
-  }
-  await createAndReplyLineShopPayment(replyToken, lineUserId, checked.draft);
+  await createAndReplyLineShopPayment(replyToken, lineUserId, draft);
 }
 
 function validLast5(text: string) {
@@ -785,7 +852,7 @@ function validLast5(text: string) {
   return match?.[1] ?? null;
 }
 
-async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
+async function createLineShopOrder(lineUserId: string, draft: LineShopDraft, expected: ActiveTiers) {
   if (!draft.checkoutKey) throw new Error('SHOP_CHECKOUT_KEY_MISSING');
   const shipping = resolveLineShopShipping(shopCartSubtotal(draft.items));
   const customer = await findCustomerByLineUserId(lineUserId);
@@ -818,13 +885,13 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
       select: { orderNumber: true },
     });
     const orderNumber = nextSourceOrderNumber(prefix, last?.orderNumber);
-    const tiers = await tx.productPriceTier.findMany({
-      where: { shopifyVariantId: { in: draft.items.map((item) => item.variantId) }, status: 'active' },
-      include: { product: true },
+    const byVariant = await activeVariantTiers(draft.items.map(item => item.variantId), tx);
+    const missing = draft.items.filter(item => {
+      const current = byVariant.get(item.variantId);
+      const prior = expected.get(item.variantId);
+      return !current || !prior || current.id !== prior.id || current.productId !== prior.productId;
     });
-    const byVariant = new Map(tiers.map((tier) => [tier.shopifyVariantId, tier]));
-    const missing = draft.items.filter((item) => !byVariant.has(item.variantId));
-    if (missing.length > 0) throw new Error(`SHOP_VARIANT_NOT_LINKED:${missing.map((item) => item.title).join('、')}`);
+    if (missing.length > 0) throw new Error(`SHOP_VARIANT_NOT_LINKED:${missing.map(item => titleWithVariant(item.title, item.variantTitle)).join('、')}`);
     const subtotal = shopCartSubtotal(draft.items);
     const note = [
       acceptsLineShopCardPayments() ? '[LINE 對話購物｜待付款]' : '[LINE 對話購物｜人工轉帳待核帳]',
@@ -857,9 +924,9 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
           create: draft.items.map((item) => {
             const tier = byVariant.get(item.variantId)!;
             return {
-              variantKey: tier.variantKey || tier.sku || null,
+              variantKey: tier.id,
               productId: tier.productId,
-              productName: tier.product.name,
+              productName: titleWithVariant(tier.product.name, item.variantTitle),
               sku: tier.sku || tier.shopifySku || `SHOPIFY-${item.variantId}`,
               quantity: item.quantity,
               unitPrice: item.price,
@@ -876,9 +943,13 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
   });
 }
 
-async function createAndReplyLineShopPayment(replyToken: string, lineUserId: string, draft: LineShopDraft) {
+async function createAndReplyLineShopPayment(
+  replyToken: string, lineUserId: string, draft: LineShopDraft, verified?: ActiveTiers,
+) {
+  const tiers = verified ?? await verifyCheckoutDraft(replyToken, lineUserId, draft);
+  if (!tiers) return;
   try {
-    const order = await createLineShopOrder(lineUserId, draft);
+    const order = await createLineShopOrder(lineUserId, draft, tiers);
     draft.orderId = order.id;
     draft.orderNumber = order.orderNumber;
     await save(lineUserId, 'ASK_LAST5', draft);
@@ -886,7 +957,7 @@ async function createAndReplyLineShopPayment(replyToken: string, lineUserId: str
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (!message.startsWith('SHOP_VARIANT_NOT_LINKED:')) throw error;
-    await replyLineText(replyToken, `以下商品尚未完成 HQ 規格對應，訂單沒有建立：${message.split(':').slice(1).join(':')}。請聯絡客服協助。`);
+    await replyUnavailableVariants(replyToken, message.slice('SHOP_VARIANT_NOT_LINKED:'.length));
   }
 }
 

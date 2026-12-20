@@ -55,13 +55,13 @@ import {
   buildLineShopCartMessages,
   changeLineShopCartQuantity,
   getLineShopCartMessages,
-  isLineShopVariantCheckoutReady,
+  findCheckoutReadyLineShopProduct,
   listCheckoutReadyLineShopProducts,
   pauseLineShopForNavigation,
   startLineShopCheckout,
   selectLineShopBankTransfer,
 } from '@/lib/line/shop-checkout';
-import { findLineShopProduct, type LineShopListing } from '@/lib/line/shop-catalog';
+import type { LineShopListing } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
   CATEGORY_LABELS,
@@ -235,9 +235,9 @@ export async function handleLinePostback(
     const variantId = params.get('variant') ?? '';
     const category = parseShopCategory(params.get('category')) ?? 'all';
     try {
-      const product = await findLineShopProduct(variantId, category);
-      if (!product || !await isLineShopVariantCheckoutReady(variantId)) {
-        await replyShopCategory(replyToken, category);
+      const product = await findCheckoutReadyLineShopProduct(variantId, category);
+      if (!product) {
+        await replyLineMessage(replyToken, await refreshedShopMessages());
         return;
       }
       await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
