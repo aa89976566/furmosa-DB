@@ -119,6 +119,54 @@ function sessionVersion(session: ChatSession) {
   return { lineUserId, flow, step, updatedAt, payload };
 }
 
+// A staff conversation occupies the same slot as other flows. Do not retain
+// its message text, create a customer, or extend any prior collection window.
+type SupportPause = {
+  savedCart?: SavedCart;
+  signup?: { step: string; updatedMs: number; draft: RegisterDraft };
+};
+
+export async function beginStaffConversation(lineUserId: string) {
+  const current = await getLineChatSession(lineUserId);
+  if (current?.flow === 'support') return;
+  const pause: SupportPause = { savedCart: current ? savedCart(current) : undefined };
+  if (current?.flow === 'register' && isLineSessionRecent(current)) {
+    pause.signup = {
+      step: current.step, updatedMs: current.updatedAt.getTime(), draft: parseRegisterDraft(current.payload),
+    };
+  }
+  const data = {
+    flow: 'support', step: pause.savedCart?.step ?? 'INBOX', payload: JSON.stringify(pause),
+  };
+  if (!current) {
+    await prisma.lineChatSession.create({ data: { lineUserId, ...data } });
+    return;
+  }
+  const result = await prisma.lineChatSession.updateMany({
+    where: sessionVersion(current), data: { ...data, updatedAt: current.updatedAt },
+  });
+  if (result.count !== 1) throw Error('conversation changed');
+}
+
+export async function leaveStaffConversation(lineUserId: string) {
+  const current = await getLineChatSession(lineUserId);
+  if (current?.flow !== 'support') return 'inactive';
+  const { signup } = JSON.parse(current.payload) as SupportPause;
+  if (signup && isLineSessionRecent({ updatedAt: new Date(signup.updatedMs) })) {
+    const data = {
+      flow: 'register', step: signup.step, updatedAt: new Date(signup.updatedMs),
+      payload: JSON.stringify({ ...signup.draft, savedCart: savedCart(current) }),
+    };
+    const result = await prisma.lineChatSession.updateMany({ where: sessionVersion(current), data });
+    if (result.count !== 1) throw Error('conversation changed');
+    return 'register';
+  }
+  if (await restoreSavedCart(current)) return 'cart';
+  const result = await prisma.lineChatSession.deleteMany({ where: sessionVersion(current) });
+  if (result.count !== 1) throw Error('conversation changed');
+  return signup ? 'expired' : 'menu';
+}
+
 export async function upsertLineChatSession(
   lineUserId: string,
   flow: LineChatFlow,
@@ -129,6 +177,7 @@ export async function upsertLineChatSession(
     const current = await getLineChatSession(lineUserId);
     if (flow === 'jiba_unbox') {
       if (current?.flow === 'register') return null;
+      if (current?.flow === 'support') return null;
       if (current?.flow === 'shop' && current.step !== 'CART' && !current.step.startsWith('PAUSED_')) return null;
     }
     const data = { flow, step, payload: JSON.stringify({ ...payload, savedCart: current ? savedCart(current) : undefined }) };

@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { getLineChatSession } from '@/lib/line/chat-session';
+import { timeLineRead } from '@/lib/line/webhook-timing';
 import { getPointsBalance } from '@/lib/jar-exchange/points';
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
@@ -9,7 +11,6 @@ import {
   buildJarAlreadyCreditedFlex,
   buildJarExplainTopicMessages,
   buildJarSuccessFlex,
-  buildPartnerApplyMessages,
 } from '@/lib/line/flex-hubs';
 import {
   getRefillPlanSettings,
@@ -86,7 +87,7 @@ export type LineWebhookEvent =
 
 // 這些入口會讀出個人會員、歷史序號或上次購物車，群組只提示私訊。
 const PERSONAL_MENU_ACTIONS = new Set([
-  'fm_line_orders', 'fm_bind', 'fm_bind_check', 'fm_pickup', 'partner_apply', 'partner_support',
+  'shop_support', 'staff_done', 'fm_signup_note', 'fm_line_orders', 'fm_bind', 'fm_bind_check', 'fm_pickup', 'partner_apply', 'partner_support',
   'fm_club', 'fm_card', 'jar_member', 'jar_vault', 'vault', 'jar_history',
   'fm_shop', 'shop_home', 'shop_cart', 'jar_start', 'jar_enter', 'jar_reg', 'reg',
   'store', 'sp', 'reg_ok', 'reg_no', 'bind_help', 'bind', 'balance',
@@ -166,11 +167,41 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   const parsed = parseLineUserText(msgEvent.message.text);
+  const intentHint = checkoutConversationIntent(msgEvent.message.text);
+  const wantsStaff = intentHint === 'support';
   const wantsHelp = parsed.kind === 'help' || /^(?:幫助|協助|怎麼填|怎麼繼續|下一步)$/u.test(msgEvent.message.text.trim());
+  const leaveStaff = /^(?:結束留言|結束客服|返回原流程)$/u.test(msgEvent.message.text.trim());
+  if (parsed.kind === 'partner_apply' || wantsStaff || leaveStaff) {
+    if (msgEvent.source.type !== 'user') return replyLineText(replyToken, PRIVATE_MENU_HINT);
+    return handleLinePostback(replyToken, lineUserId,
+      leaveStaff ? 'jd=staff_done' : wantsStaff ? 'jd=shop_support' : 'jd=partner_apply');
+  }
+  // Staff messages may contain a phone number, a serial or even the exact
+  // transfer syntax. Keep them out of every collector and transaction.
+  let activeFlow: string | null | undefined;
+  if (['unknown', 'greeting', 'jar_code', 'help', 'redeem_reward'].includes(parsed.kind)) {
+    if (msgEvent.source.type !== 'user') {
+      if (parsed.kind === 'unknown' || parsed.kind === 'greeting') return;
+      return replyLineText(replyToken, PRIVATE_MENU_HINT);
+    }
+    try {
+      const session = await timeLineRead(() => getLineChatSession(lineUserId));
+      activeFlow = session?.flow ?? null;
+      if (activeFlow === 'support') {
+        if (wantsHelp || parsed.kind === 'jar_code' || intentHint ||
+            /^(?:LINE-\d+|查看付款資訊)/i.test(msgEvent.message.text.trim())) {
+          return replyLineText(replyToken, '目前是客服留言，沒有執行交易或登錄序號。輸入「結束留言」即可繼續。');
+        }
+        return;
+      }
+    } catch {
+      return replyLineText(replyToken, '暫時無法確認對話進度，請稍後輸入「說明」再繼續。');
+    }
+  }
   if (wantsHelp) {
     if (msgEvent.source.type !== 'user') return replyLineText(replyToken, PRIVATE_MENU_HINT);
     try {
-      if (await handleRegisterFlowMessage(replyToken, lineUserId, msgEvent.message.text, true)) return;
+      if (activeFlow === 'register' && await handleRegisterFlowMessage(replyToken, lineUserId, msgEvent.message.text, true)) return;
     } catch {
       return replyLineText(replyToken, '暫時無法讀取註冊進度，請稍後再輸入「說明」。');
     }
@@ -207,10 +238,6 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return handleLinePostback(replyToken, lineUserId, `jd=rd&i=${encodeURIComponent(parsed.target)}`);
   }
 
-  if (checkoutConversationIntent(msgEvent.message.text) === 'support') {
-    return handleLinePostback(replyToken, lineUserId, 'jd=shop_support');
-  }
-
   const canonicalHubIntent = canonicalizeParsedKind(parsed.kind);
   const bypassSession = SESSION_BYPASS_KINDS.has(parsed.kind);
   if (bypassSession || canonicalHubIntent) {
@@ -224,7 +251,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   try {
     if (await handleLineShopMessage(
       replyToken, lineUserId, msgEvent.message.text,
-      parsed.kind === 'unknown' || parsed.kind === 'greeting',
+      activeFlow === 'shop' && (parsed.kind === 'unknown' || parsed.kind === 'greeting'),
     )) {
       return;
     }
@@ -294,7 +321,8 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   if (!bypassSession && parsed.kind !== 'jar_code') {
     // 開戶進行中優先於開箱：暱稱／手機不可被 CONFIRM_STORE 吃掉
     try {
-      if (msgEvent.source.type === 'user' && await handleRegisterFlowMessage(replyToken, lineUserId, msgEvent.message.text)) {
+      if (msgEvent.source.type === 'user' && (activeFlow === undefined || activeFlow === 'register') &&
+          await handleRegisterFlowMessage(replyToken, lineUserId, msgEvent.message.text)) {
         return;
       }
     } catch {
@@ -387,10 +415,6 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     }
   }
 
-  if (parsed.kind === 'partner_apply') {
-    await replyLineMessage(replyToken, buildPartnerApplyMessages());
-    return;
-  }
   if (parsed.kind === 'bind_help') return startRegisterFlow(replyToken, lineUserId);
   const member = await resolveLineMemberContext(lineUserId).catch(() => null);
   const intent = parsed.kind === 'jar_code' ? 'enter_code' : parsed.kind === 'rewards_list' ? 'savings' : 'profile';

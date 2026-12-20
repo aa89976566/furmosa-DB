@@ -1013,7 +1013,7 @@ export function buildPartnerApplyMessages(): LineReplyMessage[] {
         '2. 聯絡人與電話',
         '3. 想合作的方式（進貨／寄賣／換罐計畫）',
         '',
-        '請等客服回覆確認收件。收到回覆後，依指示補資料或洽談。這裡不會更動會員的取貨店家。',
+        '請等客服回覆確認收件。已留言不用重傳，輸入「結束留言」可回到原流程。這裡不會更動會員的取貨店家。',
       ].join('\n'),
       dogFrame: true,
       items: [

@@ -20,6 +20,7 @@ test('legacy LINE selection only previews, and a fresh confirmation spends once 
   let transactions = 0;
   let beforeLock: (() => void) | null = null;
   const db = {
+    lineChatSession: { findUnique: async () => null },
     $executeRaw: async (sql: TemplateStringsArray) => {
       assert.match(sql.join(''), /UPDATE "LineChatSession" SET "step" = 'PAUSED_'/);
       return 0;

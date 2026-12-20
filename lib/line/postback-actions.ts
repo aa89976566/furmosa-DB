@@ -29,14 +29,15 @@ import {
 } from '@/lib/line/flex-hubs';
 import { LINE_BTN } from '@/lib/line/line-copy';
 import { showClubMenu } from './club-switch';
-import { lineShopOrderHistoryMessages } from './shop-order-history';
+import { lineShopOrderHistoryMessages, ORDER_SUPPORT_PROMPT } from './shop-order-history';
 import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { readLinePointsCard, resolveLineMemberContext } from '@/lib/line/member-context';
 import {
   memberEntryMessages, membershipHelpMessages, memberReadRetry, registerDestination, registrationGate, storeReferenceHelp,
 } from '@/lib/line/member-entry';
-import { handleRegisterPostback, startRegisterFlow } from '@/lib/line/register-from-chat';
+import { beginStaffConversation, leaveStaffConversation } from '@/lib/line/chat-session';
+import { handleRegisterFlowMessage, handleRegisterPostback, startRegisterFlow } from '@/lib/line/register-from-chat';
 import { postbackNavigation } from '@/lib/line/session-leave';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyMenuHub } from '@/lib/line/reply-menu';
@@ -154,6 +155,42 @@ export async function handleLinePostback(
   const rawAction = params.get('jd');
   const action = rawAction === 'bind' || rawAction === 'bind_help' ? 'fm_bind' :
     rawAction === 'fm_shop' ? 'shop_home' : rawAction;
+  if (action === 'staff_done') {
+    const next = await leaveStaffConversation(lineUserId);
+    if (next === 'register' && await handleRegisterFlowMessage(replyToken, lineUserId, '', true)) return;
+    if (next === 'cart') {
+      await replyLineMessage(replyToken, await getLineShopCartMessages(lineUserId));
+      return;
+    }
+    await replyMenuHub(replyToken, lineUserId, {
+      explicitMenu: true,
+      body: next === 'expired' ? '註冊已逾時，請重新開啟會員中心。'
+        : next === 'inactive' ? '目前沒有暫停中的留言。' : '已離開留言模式。需要協助時可以再聯繫匠寵。',
+    });
+    return;
+  }
+  const orderHelp = action === 'fm_line_orders' && params.get('help') === '1';
+  if (action === 'partner_apply' || action === 'partner_support' || action === 'shop_support' || orderHelp) {
+    try {
+      await beginStaffConversation(lineUserId);
+    } catch {
+      await replyLineText(replyToken, '暫時無法切換到客服留言，請先不要傳送資料，稍後再點一次。');
+      return;
+    }
+    if (action === 'partner_apply') {
+      await replyLineMessage(replyToken, buildPartnerApplyMessages());
+      return;
+    }
+    const prompt = action === 'partner_support'
+      ? '請把上方資料合在一則訊息裡。已留言就不用重傳，請等客服回覆確認收件，或在這裡詢問進度。'
+      : orderHelp ? ORDER_SUPPORT_PROMPT
+      : '請直接在這裡留言，等客服回覆。請勿傳送密碼或驗證碼。';
+    await replyLineMessage(replyToken, [{
+      type: 'text', text: prompt + '\n輸入「結束留言」可回到原本的流程。',
+      quickReply: { items: [{ type: 'action', action: { type: 'postback', label: '結束留言', data: 'jd=staff_done' } }] },
+    }]);
+    return;
+  }
   const legacyEntry = adaptLegacyLineEntry({ type: 'postback', value: data });
   const navigation = postbackNavigation(action);
   if (navigation) await pauseLineShopForNavigation(lineUserId, navigation === 'points' || Boolean(legacyEntry));
@@ -195,23 +232,8 @@ export async function handleLinePostback(
     return;
   }
 
-  if (action === 'shop_browse' || action === 'shop_support') {
-    if (action === 'shop_browse') {
-      await replyLineMessage(replyToken, await currentShopHomeMessages());
-    } else {
-      await replyLineText(replyToken, '請直接在這裡留言，客服會在這個對話回覆你。要接著下單時，可從購物車繼續結帳。');
-    }
-    return;
-  }
-  if (action === 'partner_apply') {
-    await replyLineMessage(replyToken, buildPartnerApplyMessages());
-    return;
-  }
-  if (action === 'partner_support') {
-    await replyLineText(
-      replyToken,
-      '請在這裡留下店家名稱、所在區域、聯絡人、電話和合作方式。請等客服回覆確認收件。如已留言但沒有收到回覆，請在這裡詢問進度。',
-    );
+  if (action === 'shop_browse') {
+    await replyLineMessage(replyToken, await currentShopHomeMessages());
     return;
   }
   if (action === 'shop_weekly') {

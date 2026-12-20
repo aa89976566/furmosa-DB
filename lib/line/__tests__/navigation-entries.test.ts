@@ -23,6 +23,7 @@ test('six entries, tabs and retired buttons reach current LINE replies without s
   let lookups = 0;
   substitute('@/lib/prisma', { prisma: {
     jarCode: { findMany: async () => [] },
+    lineChatSession: { findUnique: async () => null, create: async () => ({}) },
     order: { findMany: async ({ where }: { where: { lineShopPayment: { lineUserId: string } } }) => {
       assert.equal(where.lineShopPayment.lineUserId, 'orders');
       lookups++;

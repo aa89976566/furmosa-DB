@@ -59,11 +59,13 @@ function describe(order: HistoryOrder) {
 
 /** Private chat only. Both bank transfers and card orders retain the LINE identity
  * used at checkout, independent of registration, relinking and payment expiry. */
+export const ORDER_SUPPORT_PROMPT = '請在這裡留下訂單編號和想確認的事，例如取消、退款或配送進度。找不到編號時，請提供下單日期和商品名稱，客服會在這裡回覆。';
+
 export async function lineShopOrderHistoryMessages(
   lineUserId: string, params = new URLSearchParams(), db: Pick<Prisma.TransactionClient, 'order'> = prisma,
 ): Promise<LineReplyMessage[]> {
   if (params.get('help') === '1') {
-    return reply('請在這裡留下訂單編號和想確認的事，例如取消、退款或配送進度。找不到編號時，請提供下單日期和商品名稱，客服會在這裡回覆。', button('回 LINE 購物訂單'));
+    return reply(ORDER_SUPPORT_PROMPT, button('回 LINE 購物訂單'));
   }
   const number = params.get('number');
   const page = params.get('page') ?? '1';

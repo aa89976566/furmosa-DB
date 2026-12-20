@@ -74,7 +74,7 @@ test('LINE navigation preserves the existing cart, owner, checkout step and sepa
         sessions.set(create.lineUserId, { ...create, updatedAt: new Date() });
       },
       deleteMany: async ({ where }: SessionWrite) => {
-        if (match(where)) sessions.delete(where.lineUserId!);
+        return { count: Number(match(where) && sessions.delete(where.lineUserId!)) };
       },
     },
     $executeRaw: async (sql: TemplateStringsArray, id: string) => {
@@ -117,8 +117,8 @@ test('LINE navigation preserves the existing cart, owner, checkout step and sepa
   });
   const { handleLineWebhookEvent } = load('../handle-event') as typeof import('../handle-event');
   const chat = load('../chat-session') as typeof import('../chat-session');
-  const send = async (id: string, input: string) => {
-    const source = { type: 'user', userId: id };
+  const send = async (id: string, input: string, type = 'user') => {
+    const source = { type, userId: id };
     reply = '';
     await handleLineWebhookEvent(input.startsWith('jd=')
       ? { type: 'postback', source, replyToken: 'local', postback: { data: input } }
@@ -168,12 +168,58 @@ test('LINE navigation preserves the existing cart, owner, checkout step and sepa
   seed('unbox');
   assert.equal(await chat.upsertJibaLineChatSessionIfIdle('unbox', 'WAITING', {}), null);
   await send('unbox', 'jd=shop_support');
+  assert.equal(await chat.upsertJibaLineChatSessionIfIdle('unbox', 'WAITING', { phase: '等待' }), null);
+  assert.equal(row('unbox').flow, 'support');
+  assert.match(await send('unbox', '結束留言'), /商品A/);
   await chat.upsertJibaLineChatSessionIfIdle('unbox', 'WAITING', { phase: '等待' });
   assert.equal(row('unbox').flow, 'jiba_unbox');
   await chat.clearLineChatSession('unbox');
   assert.deepEqual(items('unbox'), ['商品A']);
   assert.equal(row('unbox').step, 'PAUSED_ASK_PHONE');
   assert.doesNotMatch(row('unbox').payload, /等待/);
+
+  // Staff mode must precede all field and payment parsers, even exact commands.
+  for (const entry of ['申請合作', 'jd=partner_support', '人工客服', 'jd=fm_line_orders&help=1']) {
+    const id = 'service-' + entry;
+    seed(id);
+    const started = row(id).updatedAt.getTime();
+    await send(id, '加入會員');
+    await send(id, '原暱稱');
+    assert.equal(row(id).step, 'phone');
+    await send(id, entry);
+    assert.equal(row(id).flow, 'support');
+    const before = row(id).payload;
+    assert.equal(await send(id, '合成商行、新北、測試員、0900000000、寄賣'), '');
+    assert.equal(await send(id, '0987654321'), '');
+    assert.match(await send(id, '店家電話 23456789'), /客服留言/);
+    assert.match(await send(id, 'LINE-123 末五碼 00234'), /客服留言/);
+    assert.equal(row(id).payload, before);
+    assert.match(await send(id, 'jd=staff_done'), /手機/);
+    assert.equal(row(id).step, 'phone');
+    assert.equal(chat.parseRegisterDraft(row(id).payload).name, '原暱稱');
+    assert.match(await send(id, '購物車'), /商品A/);
+    assert.equal(row(id).updatedAt.getTime(), started);
+  }
+  seed('expired-register');
+  await send('expired-register', '加入會員');
+  await send('expired-register', '客服');
+  const paused = JSON.parse(row('expired-register').payload);
+  paused.signup.updatedMs -= hour;
+  row('expired-register').payload = JSON.stringify(paused);
+  assert.match(await send('expired-register', '結束留言'), /商品A/);
+  assert.equal(row('expired-register').flow, 'shop');
+  for (const input of ['人工客服', 'jd=shop_support', '申請合作', 'jd=partner_support', 'jd=fm_signup_note', '結束留言']) {
+    assert.match(await send('private', input, 'group'), /一對一/);
+    assert.equal(sessions.has('private'), false);
+  }
+  seed('submitted', 0, 'ASK_LAST5');
+  await send('submitted', 'jd=shop_support');
+  assert.match(await send('submitted', 'LINE-123 末五碼 00234'), /客服留言/);
+  assert.equal(await send('submitted', '00234'), '');
+  assert.equal(order.note, '');
+  assert.equal(row('submitted').flow, 'support');
+  await send('submitted', '結束留言');
+  sessions.delete('submitted');
 
   seed('shipping', 0, 'CONFIRM_ORDER');
   row('shipping').payload = JSON.stringify({ ...draft('shipping'),

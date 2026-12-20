@@ -64,7 +64,7 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
         sessions.set(current, { ...sessions.get(current)!, ...data, updatedAt: new Date() });
         return { count: 1 };
       },
-      deleteMany: async () => sessions.delete(current),
+      deleteMany: async () => ({ count: Number(sessions.delete(current)) }),
     },
     $queryRaw: async () => (await read()) ? [{
       ...member, pointsBalance: 3, jarsDeposited: 2, availableCouponCount: 0, pendingPreorderCount: 0,
@@ -227,7 +227,8 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
     assert.match(await send('jd=partner_support'), /等客服回覆.*詢問進度/);
     badRead = false;
     assert.deepEqual([creates, writes, credits], before);
-    assert.equal(sessions.has(current), false);
+    assert.equal(sessions.get(current)?.flow, 'support');
+    assert.equal(sessions.get(current)?.payload, '{}');
   });
   for (const [intent, text, action, keyword, query, expected] of destinations) {
     await t.test(intent + ' 初次註冊、補店、舊按鈕、讀取失敗', async () => {
