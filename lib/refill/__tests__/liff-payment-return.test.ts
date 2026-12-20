@@ -86,6 +86,8 @@ test('manual return and browser result preserve the original order but never ass
 async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated', pickupPoints?: 'available' | 'duplicate' | 'credited' | 'review' | 'timeout', listing?: 'many' | 'remaining' | 'recent' | 'prior-with-draft') {
   const calls: string[] = [];
   const submissions: string[] = [];
+  window.history.replaceState({ list: true }, '', '/liff/refill' + (searchParams.orderId === 'A' ? '?orderId=A' : ''));
+  t.after(() => { window.history.replaceState(null, '', '/liff/refill'); });
   const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' }, unavailable: false, block: '' };
   t.mock.method(window.HTMLFormElement.prototype, 'submit', function (this: HTMLFormElement) {
     submissions.push(String(new window.FormData(this).get('TotalAmount')));
@@ -162,6 +164,9 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
         return Response.json({ code: checkout.block === 'stock-offline' ? 'FLAVOUR_OUT_OF_STOCK' : checkout.block }, { status: 409 });
       }
       assert.equal(request.requestedOrderType, 'first');
+      if (checkout.block === 'created') return Response.json({ reused: false, order: {
+        ...order, id: 'B', status: 'draft', orderType: 'first', totalAmount: 129, requestedFlavour: { id: 'y', name: '菜菜雞' },
+      } }, { status: 201 });
       if (cardTrial?.priorOrderId) {
         assert.equal(request.previewPriorOrderId, 'A');
         if (createFailure === 'committed') return new Response('Gateway timeout', { status: 504 });
@@ -172,7 +177,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
     }
     if (url === '/api/refill/orders/A/cancel') {
       assert.deepEqual(JSON.parse(String(opts.body)), { idToken: 'offline', reason: 'customer_restart_selection' });
-      if (listing === 'remaining') return Response.json({ cancelled: true });
+      if (listing === 'remaining' || checkout.block === 'after-cancel-offline') return Response.json({ ok: true, status: 'cancelled' });
+      if (checkout.block === 'cancel-incomplete') return Response.json({ ok: true });
       Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
       return Response.json({ code: 'PAYMENT_PENDING' }, { status: 409 });
     }
@@ -199,7 +205,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       });
     }
     if (url === '/api/refill/eligibility' && checkout.block === 'expired') return new Response(null, { status: 401 });
-    if (url === '/api/refill/eligibility' && checkout.block === 'offline') throw Error('offline');
+    if (url === '/api/refill/eligibility' && ['offline', 'after-cancel-offline'].includes(checkout.block)) throw Error('offline');
+    if (url === '/api/refill/orders/B' && !cardTrial && createFailure === 'committed') return new Response(null, { status: 401 });
     if (url === '/api/refill/eligibility') return Response.json({
       recoveredOrderId: recover && createFailure !== 'unrelated' ? 'B' : null,
       hasIssuedJar: true, hasAvailableJar: checkout.block !== 'NO_RETURNABLE_JAR',
@@ -414,6 +421,7 @@ test('invalid top-up data never suggests a zero balance or gives permission to p
 test('if cancellation races checkout, return to that order without offering another charge', async (t) => {
   const view = await fixture(t, 'payment_failed');
   await view.click(/取消這筆/);
+  assert.equal(window.location.search, '?orderId=A');
   assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/cancel', '/api/refill/orders/A']);
   assert.match(view.visible(), /請勿重複付款/);
   assert.doesNotMatch(view.visible(), /綠界付款|取消這筆/);
@@ -482,6 +490,47 @@ test('missing or foreign order cannot fall back to another order', async (t) => 
   await view.click(/更新付款狀態/);
   assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
 });
+
+for (const state of ['after-cancel-offline', 'cancel-incomplete']) {
+  test('只有已確認取消才移除原單網址，取消後載入失敗仍能回會員中心 ' + state, async t => {
+    const view = await fixture(t, 'payment_failed');
+    view.checkout.block = state;
+    await view.click(/取消這筆/, true);
+    if (state === 'after-cancel-offline') {
+      assert.equal(window.location.search, '');
+      assert.match(view.visible(), /已取消.*回會員中心/);
+      assert.doesNotMatch(view.visible(), /更新付款|前往綠界/);
+      assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/cancel', '/api/refill/eligibility']);
+    } else {
+      assert.equal(window.location.search, '?orderId=A');
+      assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/cancel', '/api/refill/orders/A']);
+    }
+    assert.deepEqual(view.submissions, []);
+  });
+}
+
+for (const state of ['created', 'recovered', 'expired', 'unrelated']) {
+  test('從 A 另選 B 後重整與重登只回到已確認的訂單 ' + state, async t => {
+    const view = await fixture(t, 'payment_failed', { orderId: 'A' }, undefined,
+      state === 'unrelated' ? 'unrelated' : state === 'expired' ? 'committed' : undefined);
+    for (const label of [/保留這筆，另選口味/, /第一次買罐/, /菜菜雞/, /確認這一罐/]) await view.click(label);
+    assert.equal(window.location.search, '?orderId=A');
+    if (state === 'created') {
+      view.checkout.block = 'created';
+      view.checkout.unavailable = true;
+    }
+    await view.click(/前往綠界付款/, true);
+    assert.equal(window.location.href, origin + '/liff/refill?orderId=' + (state === 'unrelated' ? 'A' : 'B'));
+    assert.equal(window.history.state.list, true);
+    if (state === 'expired') {
+      assert.match(view.visible(), /重新連線 LINE/);
+      assert.equal(document.querySelector('a')?.getAttribute('href'), '/liff/refill?orderId=B');
+    }
+    assert.equal(view.calls.filter(c => c === '/api/refill/orders').length, 1);
+    assert.deepEqual(view.calls.filter(c => /payment|cancel/.test(c)), state === 'created' ? ['/api/refill/orders/B/payment'] : []);
+    assert.deepEqual(view.submissions, []);
+  });
+}
 
 test('a late first-jar insert recovers only the matching draft without retry or automatic payment', async t => {
   const view = await fixture(t, 'payment_failed', {});

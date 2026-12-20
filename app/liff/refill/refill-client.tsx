@@ -60,6 +60,16 @@ function orderStep(order: OrderView): Step {
   return 'error';
 }
 
+// A direct link can outlive cancellation or the creation of a different order.
+// Only replace it after the server has identified the customer's order.
+function rememberOrder(id: string | null) {
+  if (id !== null && !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return;
+  const path = id ? '/liff/refill?orderId=' + encodeURIComponent(id) : '/liff/refill';
+  try {
+    window.history.replaceState(window.history.state, '', path);
+  } catch { /* An embedded browser may block history updates. Keep the verified order on screen. */ }
+}
+
 function newCheckoutKey() {
   return `line-refill-${typeof crypto !== 'undefined' ? crypto.randomUUID() : Date.now()}`;
 }
@@ -259,6 +269,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         }
         if (!createRes.ok) throw new Error(created.error ?? REFILL_COPY.genericError);
         const createdOrder = created.order as OrderView;
+        rememberOrder(createdOrder.id);
         activeOrder = createdOrder;
         setOrder(createdOrder);
         if (createdOrder.id === previewPriorOrderId || created.reused || createdOrder.status !== 'draft' || createdOrder.paymentPending || !createdOrder.canPay) {
@@ -331,6 +342,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
             ? current.cardTrial?.allowed && current.cardTrial.trialOrderId
             : current.recoveredOrderId;
           if (original && original !== previewPriorOrderId && !elig?.openOrders.some(o => o.id === original)) {
+            rememberOrder(original);
             checkOriginal(original, '已找回剛才的預購，請確認品項與金額。');
             return;
           }
@@ -388,10 +400,11 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken, reason: 'customer_restart_selection' }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        checkOriginal(order.id, data.error ?? '無法取消預購，請確認原單狀態。');
+      if (!res.ok || data?.ok !== true || data.status !== 'cancelled') {
+        checkOriginal(order.id, data?.error ?? '無法取消預購，請確認原單狀態。');
         return;
       }
+      rememberOrder(null);
       setLookup(null);
       setStep('load');
       setOrder(null);
@@ -400,8 +413,13 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       setSelectedFlavourId(null);
       setExpandedFlavourId(null);
       setIdempotencyKey(newCheckoutKey());
-      const current = await loadEligibility();
-      if (current) showEligibility(current, true);
+      try {
+        const current = await loadEligibility();
+        if (current) showEligibility(current, true);
+      } catch {
+        setError('原預購已取消，暫時無法載入可預購的口味。');
+        setStep('error');
+      }
     } catch {
       checkOriginal(order.id, '暫時無法確認取消結果，請查看原預購狀態。');
     } finally { paymentInFlight.current = false; setBusy(false); }
