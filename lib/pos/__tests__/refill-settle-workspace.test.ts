@@ -61,6 +61,8 @@ test('結算狀態讀取失敗不能顯示相抵、已防重或可送出', async
 
 test('有完整金額但未開寫入功能，仍可看到金額和原因', async t => {
   const visible = await workspace(t, true, false);
+  assert.match(visible(), /換罐新券 10 點兌換 NT\$200/);
+  assert.match(visible(), /依核銷票面金額補貼店家/);
   assert.match(visible(), /相抵/);
   assert.match(visible(), /暫停送出/);
   assert.doesNotMatch(visible(), /本期結算狀態待核對/);

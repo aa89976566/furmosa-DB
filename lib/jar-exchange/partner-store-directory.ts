@@ -115,7 +115,7 @@ export function mergePartnerStoreDirectory(
       types: [],
       canRedeem: true,
       hasJarExchangeMerchant: false,
-      groomingDiscountAmount: store.groomingDiscountAmount,
+      groomingDiscountAmount: getGroomingCouponDiscountForStore(slug, store.name),
       merchantRecordId: null,
       merchantId: confirmedMerchantIdForSlug(slug, decisions),
     });

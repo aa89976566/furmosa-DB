@@ -3,6 +3,8 @@ import { describe, it } from 'node:test';
 import {
   GROOMING_COUPON_DISCOUNT_DEFAULT,
   GROOMING_COUPON_DISCOUNT_ZHUWO,
+  formatGroomingCouponDiscountAmount,
+  formatGroomingCouponDiscountForStore,
   getGroomingCouponDiscountForStore,
   getGroomingCouponTypeForDiscount,
   isZhuwoPartnerStore,
@@ -35,32 +37,28 @@ describe('grooming coupon store discount', () => {
     assert.equal(isZhuwoPartnerStore('custom', '新豬窩合作店'), false);
   });
 
-  it('returns an explicit refill reward tier', () => {
-    assert.deepEqual(getRefillRewardPolicyForStore('MER-0019', '豬窩 板橋店'), {
-      points: 10,
-      discountAmount: 250,
-      tier: 'zhuwo_250',
-    });
-    assert.deepEqual(getRefillRewardPolicyForStore('MER-0014', '柒沐寵物美容'), {
-      points: 10,
-      discountAmount: 200,
-      tier: 'standard_200',
-    });
+  it('keeps new offers, LINE binding, issuance and the HQ/POS policy at 10 points for NT$200', () => {
+    assert.equal(GROOMING_COUPON_DISCOUNT_ZHUWO, 200);
+    assert.equal(GROOMING_COUPON_DISCOUNT_DEFAULT, 200);
+    for (const [slug, merchantId, name] of [
+      ['zhuwo_zhonghe', 'MER-0016', '豬窩 中和店'],
+      ['zhuwo_banqiao', 'MER-0019', '豬窩 板橋店'],
+      ['zhuwo_tucheng', 'MER-0020', '豬窩 土城店'],
+      ['mer_0014', 'MER-0014', '柒沐寵物美容'],
+    ]) {
+      for (const id of [slug, merchantId, merchantId.toLowerCase().replace('-', '_'), 'unknown']) {
+        assert.deepEqual(getRefillRewardPolicyForStore(id, name), {
+          points: 10, discountAmount: 200, tier: 'standard_200',
+        });
+        assert.equal(getGroomingCouponDiscountForStore(id, name), 200);
+        assert.equal(getRefillStoreCouponDiscount(id, name), 200);
+        assert.equal(formatGroomingCouponDiscountForStore(id, name), `${name} · 200 元`);
+        assert.match(buildPostBindPointsHint({ storeId: id, storeName: name }), /10 點.*NT\$200/);
+      }
+    }
   });
 
-  it('returns 250 for zhuwo and 200 for other partner stores', () => {
-    assert.equal(
-      getGroomingCouponDiscountForStore('zhuwo_zhonghe', '豬窩 中和店'),
-      GROOMING_COUPON_DISCOUNT_ZHUWO,
-    );
-    assert.equal(
-      getGroomingCouponDiscountForStore('zhuwo_banqiao', '豬窩 板橋店'),
-      GROOMING_COUPON_DISCOUNT_ZHUWO,
-    );
-    assert.equal(
-      getGroomingCouponDiscountForStore('mer_0016', '豬窩 中和店'),
-      GROOMING_COUPON_DISCOUNT_ZHUWO,
-    );
+  it('uses the standard discount for other partner stores', () => {
     assert.equal(
       getGroomingCouponDiscountForStore('niuniu', '淡水妞妞'),
       GROOMING_COUPON_DISCOUNT_DEFAULT,
@@ -88,7 +86,7 @@ describe('grooming coupon store discount', () => {
     assert.equal(formatLineStorePickerLabel('豬窩 中和店', 'zhuwo_zhonghe'), '豬窩 中和店');
   });
 
-  it('builds post-bind points hint with store-detected discount', () => {
+  it('names the bound store in the standard post-bind points hint', () => {
     const zhuwo = buildPostBindPointsHint({
       storeId: 'zhuwo_zhonghe',
       storeName: '豬窩 中和店',
@@ -112,7 +110,9 @@ describe('grooming coupon store discount', () => {
     assert.equal(getRefillStoreCouponDiscount('mer_0014', '柒沐寵物美容'), 200);
   });
 
-  it('maps discount amount to coupon type', () => {
+  it('keeps issued coupon types and display amounts tied to the original face value', () => {
+    assert.equal(formatGroomingCouponDiscountAmount(250), '250 元');
+    assert.equal(formatGroomingCouponDiscountAmount(200), '200 元');
     assert.equal(getGroomingCouponTypeForDiscount(250), 'grooming_250');
     assert.equal(getGroomingCouponTypeForDiscount(200), 'grooming_200');
   });

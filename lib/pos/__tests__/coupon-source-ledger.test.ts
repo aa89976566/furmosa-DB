@@ -17,7 +17,7 @@ const mirror = {
   usedAt: at, reward: { couponFaceValue: 250 },
 };
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, name = merchant.name) {
   function replace(model: object, key: string, fn: (args: any) => Promise<unknown>) {
     const target = model as Record<string, unknown>;
     const original = target[key];
@@ -25,7 +25,7 @@ function fixture(t: TestContext) {
     t.after(() => { target[key] = original; });
   }
   const rows = { coupons: [ticket], rewards: [mirror], locked: false, unavailable: false, cash: false };
-  replace(prisma.store, 'findUnique', async () => ({ id: 's', slug: 'mer_ci', name: merchant.name }));
+  replace(prisma.store, 'findUnique', async () => ({ id: 's', slug: 'mer_ci', name }));
   replace(prisma.store, 'findMany', async () => [{ id: 's2', slug: 'mer_other' }]);
   replace(prisma.merchant, 'findMany', async () => [{ id: 'm2', merchantId: 'MER-OTHER' }]);
   replace(prisma.refillOrder, 'findMany', async () => rows.cash ? [{
@@ -56,7 +56,7 @@ function fixture(t: TestContext) {
   });
   const read = (stamp = at) => loadStoreLedger({
     merchantId: merchant.id, periodStart: stamp, periodEnd: stamp,
-  }, Promise.resolve(merchant));
+  }, Promise.resolve({ ...merchant, name }));
   return { rows, read };
 }
 
@@ -86,6 +86,14 @@ test('POS 與結算按相同券號去重，沿用原券 250 元，不從店名�
   assert.deepEqual(result.entries.map(e => [e.sourceId, e.amount, e.couponCode]), [['ticket', 250, ticket.couponCode]]);
   assert.equal(result.summary.couponSubsidy, 250);
   assert.equal(result.pending.length, 0);
+});
+
+test('豬窩 POS 顯示新券 10 點換 200，已核銷的歷史券仍按原票面 250 列帳', async t => {
+  const { read } = fixture(t, '豬窩 板橋店');
+  const result = await read();
+  assert.deepEqual(result.rewardPolicy, { points: 10, discountAmount: 200, tier: 'standard_200' });
+  assert.deepEqual(result.entries.map(row => row.amount), [250]);
+  assert.equal(result.summary.couponSubsidy, 250);
 });
 
 test('月底已列入結算，隔月同券異寫不重列，撤銷解鎖後才可再計', async t => {

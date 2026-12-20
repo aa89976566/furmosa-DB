@@ -97,7 +97,7 @@ function StoreCard({ row }: { row: PartnerStoreDirectoryRow }) {
       <div className="flex items-start justify-between gap-4">
         <StoreIdentity row={row} />
         <p className="shrink-0 text-sm tabular-nums text-muted-foreground">
-          {formatGroomingCouponDiscountAmount(row.groomingDiscountAmount)}
+          新券 {formatGroomingCouponDiscountAmount(row.groomingDiscountAmount)}
         </p>
       </div>
       <StoreActions row={row} layout="mobile" />
@@ -122,7 +122,7 @@ export function PartnerStoresDirectory({ rows }: { rows: PartnerStoreDirectoryRo
         <thead>
           <tr className="border-b text-left text-xs text-muted-foreground">
             <th className="px-5 py-3 font-medium">店家</th>
-            <th className="px-5 py-3 font-medium">折價</th>
+            <th className="px-5 py-3 font-medium">新券面額</th>
             <th className="px-5 py-3 text-right font-medium">操作</th>
           </tr>
         </thead>

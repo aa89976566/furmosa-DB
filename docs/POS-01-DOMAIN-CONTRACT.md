@@ -67,7 +67,7 @@ Furmosa 店家 POS 之後會處理寄賣銷售、LINE／綠界收款、庫存、
 
 | ID | 項目 | 為什麼不能猜 |
 |----|------|----------------|
-| O3 | **豬窩三店正式 immutable IDs** | 禁止用「豬窩」店名比對；正式 ID 未定前，券額只能用明確的面額層級（`standard_200`／`zhuwo_250`） |
+| O3 | **豬窩三店正式 immutable IDs** | 不可用「豬窩」店名比對。所有合作店新券使用 `standard_200`，歷史券依原票面處理 |
 | O4 | **SKU 與店家商務設定實際值** | 每家店可獨立啟用寄賣、買斷與換罐模組；SKU 的一般／Premium、寄賣預設、買斷預設，以及店家特約例外尚須由 HQ 設定，不得由工程師猜測 |
 
 O1 退款庫存已凍結為 R11／`POS_01_REFUND_INVENTORY_POLICY`，**不再**列為 OPEN。
@@ -309,7 +309,7 @@ paid / cancelled → （終態）
 | 時區 | `Asia/Taipei`（無 DST） |
 | 有效 | 發券時寫死 `expiresAt = issuedAt + 30×24h` |
 | 可用 | `now < expiresAt` |
-| 面額 | `standard_200`＝200；`zhuwo_250`＝250。未知 tier throw |
+| 面額 | 每 10 點兌換的新券一律為 `standard_200`＝200。僅歷史券保留 `zhuwo_250`＝250。未知 tier throw |
 | 使用 | 該次美容服務總額 **>** 券額 |
 | 核銷後帳務 | Furmosa 欠店家固定券額；**不再**計普通佣金 |
 | 取消 | 獨立 CancellationRequest；見 §3.10 |

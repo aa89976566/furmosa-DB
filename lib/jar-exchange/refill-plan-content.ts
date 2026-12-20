@@ -1,3 +1,5 @@
+import { REFILL_REWARD_POINTS, REFILL_STORE_COUPON_DISCOUNT } from '@/lib/coupons/store-discount';
+
 /**
  * 換罐計劃正式內容（單一來源）。
  * LINE Flex／FAQ／後台說明都讀這裡，避免規則散落。
@@ -15,9 +17,8 @@ export const REFILL_PLAN_RULES = {
   stockDisclaimer: '依合作店當期庫存為準',
   serialDigits: 8,
   pointsPerJar: 1,
-  pointsForDiscount: 10,
-  /** 預設折抵；實際綁定店可能為豬窩 250，顯示時再依店家覆寫 */
-  discountAmountDefault: 200,
+  pointsForDiscount: REFILL_REWARD_POINTS,
+  discountAmountDefault: REFILL_STORE_COUPON_DISCOUNT,
   heroImagePath: '/images/refill-plan/refill-flavours-v2.jpg',
   heroAlt: '匠寵換罐計劃口味介紹',
 } as const;

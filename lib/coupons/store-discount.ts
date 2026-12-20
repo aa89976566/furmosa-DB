@@ -1,7 +1,8 @@
-export const GROOMING_COUPON_DISCOUNT_ZHUWO = 250;
-export const GROOMING_COUPON_DISCOUNT_DEFAULT = 200;
 export const REFILL_REWARD_POINTS = 10;
 export const REFILL_STORE_COUPON_DISCOUNT = 200;
+export const GROOMING_COUPON_DISCOUNT_DEFAULT = REFILL_STORE_COUPON_DISCOUNT;
+/** @deprecated 豬窩新券與一般門市同額。歷史券請讀取券上的 discountAmount。 */
+export const GROOMING_COUPON_DISCOUNT_ZHUWO = REFILL_STORE_COUPON_DISCOUNT;
 
 type CatalogueReward = { rewardType: string; pointsRequired: number };
 
@@ -19,11 +20,10 @@ export function refillRewardOption<T extends CatalogueReward & { rewardName: str
 export type RefillRewardPolicy = {
   points: number;
   discountAmount: number;
-  tier: 'standard_200' | 'zhuwo_250';
+  tier: 'standard_200';
 };
 
-/** 未綁定店家時的籠統說明（清單不列金額；綁定後由系統偵測對應面額） */
-export const GROOMING_COUPON_DISCOUNT_LABEL = '依你綁定的合作門市';
+export const GROOMING_COUPON_DISCOUNT_LABEL = `NT$${REFILL_STORE_COUPON_DISCOUNT}（限綁定店家）`;
 
 export function isZhuwoPartnerStore(storeId: string, storeName?: string | null): boolean {
   const id = storeId.trim().toLowerCase().replace(/-/g, '_');
@@ -43,17 +43,15 @@ export function isZhuwoPartnerStore(storeId: string, storeName?: string | null):
   return false;
 }
 
+/** 僅供新券規則與說明使用。核銷、對帳一律依發券當時保存的票面。 */
 export function getRefillRewardPolicyForStore(
-  storeId: string,
-  storeName?: string | null,
+  _storeId: string,
+  _storeName?: string | null,
 ): RefillRewardPolicy {
-  const zhuwo = isZhuwoPartnerStore(storeId, storeName);
   return {
     points: REFILL_REWARD_POINTS,
-    discountAmount: zhuwo
-      ? GROOMING_COUPON_DISCOUNT_ZHUWO
-      : GROOMING_COUPON_DISCOUNT_DEFAULT,
-    tier: zhuwo ? 'zhuwo_250' : 'standard_200',
+    discountAmount: REFILL_STORE_COUPON_DISCOUNT,
+    tier: 'standard_200',
   };
 }
 
@@ -61,7 +59,7 @@ export function getGroomingCouponDiscountForStore(
   storeId: string,
   storeName?: string | null,
 ): number {
-  return getRefillRewardPolicyForStore(storeId, storeName).discountAmount;
+  return getRefillStoreCouponDiscount(storeId, storeName);
 }
 
 /** 新版換罐計畫固定回饋：所有合作店均為 NT$200 店家折價券。 */
@@ -80,7 +78,7 @@ export function formatGroomingCouponDiscountAmount(amount: number): string {
   return `${amount} 元`;
 }
 
-/** 單一店家的折價說明，例：豬窩 中和店 · 250 元（綁定後／確認用） */
+/** 綁定後顯示該店的新券面額。 */
 export function formatGroomingCouponDiscountForStore(
   storeId: string,
   storeName?: string | null,
@@ -92,7 +90,7 @@ export function formatGroomingCouponDiscountForStore(
 
 /**
  * LINE 店家清單／選店按鈕：只顯示店名，不露出折價金額。
- * 金額改在開戶綁定後，依系統偵測門市再通知。
+ * 開戶綁定後再告知新券金額及限用門市。
  */
 export function formatLineStorePickerLabel(name: string, _slug?: string): string {
   return name.trim();
@@ -104,7 +102,7 @@ export function buildPostBindPointsHint(opts: {
   storeName?: string | null;
   pointsToRedeem?: number;
 }): string {
-  const points = opts.pointsToRedeem ?? 10;
+  const points = opts.pointsToRedeem ?? REFILL_REWARD_POINTS;
   const amount = getRefillStoreCouponDiscount(opts.storeId, opts.storeName);
   const store = opts.storeName?.trim() || '你綁定的合作門市';
   return [

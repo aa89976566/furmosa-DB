@@ -10,7 +10,7 @@ import {
   partnerStoreExceptionLabel,
   partnerStoreNeedsIdentityNote,
 } from '@/lib/jar-exchange/partner-store-directory';
-import { GROOMING_COUPON_DISCOUNT_DEFAULT, GROOMING_COUPON_DISCOUNT_ZHUWO } from '@/lib/coupons/store-discount';
+import { GROOMING_COUPON_DISCOUNT_DEFAULT } from '@/lib/coupons/store-discount';
 import type { PartnerStoreView } from '@/lib/stores/partner-stores';
 import { merchantToStoreSlug } from '@/lib/stores/sync-merchant-stores';
 
@@ -202,25 +202,25 @@ describe('mergePartnerStoreDirectory', () => {
     assert.equal(rows[0].name, '第一筆');
   });
 
-  it('uses Zhuwo grooming discount from the store row when merged', () => {
+  it('shows the new offer even if an old store listing still says NT$250', () => {
     const rows = mergePartnerStoreDirectory({
       stores: [
         store({
           slug: 'zhuwo_banqiao',
           name: '豬窩 板橋店',
-          groomingDiscountAmount: GROOMING_COUPON_DISCOUNT_ZHUWO,
+          groomingDiscountAmount: 250,
         }),
       ],
       merchants: [merchant({ merchantId: 'ZHUWO-BANQIAO', name: '豬窩板橋店' })],
     });
-    assert.equal(rows[0].groomingDiscountAmount, GROOMING_COUPON_DISCOUNT_ZHUWO);
+    assert.equal(rows[0].groomingDiscountAmount, 200);
   });
 
-  it('infers Zhuwo discount for a backend-only 豬窩 merchant', () => {
+  it('offers the same NT$200 for a backend-only 豬窩 merchant', () => {
     const rows = mergePartnerStoreDirectory({
       stores: [],
-      merchants: [merchant({ merchantId: 'MER-0019', name: '豬窩土城店' })],
+      merchants: [merchant({ merchantId: 'MER-0020', name: '豬窩土城店' })],
     });
-    assert.equal(rows[0].groomingDiscountAmount, GROOMING_COUPON_DISCOUNT_ZHUWO);
+    assert.equal(rows[0].groomingDiscountAmount, 200);
   });
 });
