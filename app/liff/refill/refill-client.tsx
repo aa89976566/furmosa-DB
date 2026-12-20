@@ -40,7 +40,7 @@ type OrderView = {
   deliveredQuantity?: number | null;
   merchantName: string; requestedFlavour: { id: string; name: string; weightGrams: number } | null;
 };
-type Step = 'load' | 'orders' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'confirming' | 'review' | 'view' | 'closed' | 'error';
+type Step = 'load' | 'eligibility-error' | 'orders' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'confirming' | 'review' | 'view' | 'closed' | 'error';
 type Lookup = { id: string; attempt: number; notice?: string; manual?: boolean; blocked?: 'stock' | 'store' };
 
 // Only query our authenticated order detail endpoint. A browser return never
@@ -89,6 +89,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   const [checkResult, setCheckResult] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [elig, setElig] = useState<Eligibility | null>(null);
+  const [eligibilityAttempt, setEligibilityAttempt] = useState(0);
   const [keptOrder, setKeptOrder] = useState<{ id: string; flavourId?: string } | null>(null);
   const [selectedOrderType, setSelectedOrderType] = useState<'first' | 'exchange' | null>(null);
   const [selectedFlavourId, setSelectedFlavourId] = useState<string | null>(null);
@@ -99,13 +100,14 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   const [idempotencyKey, setIdempotencyKey] = useState(newCheckoutKey);
   const [previewPriorOrderId, setPreviewPriorOrderId] = useState<string>();
 
-  const loadEligibility = useCallback(async (checkoutKey?: string) => {
+  const loadEligibility = useCallback(async (checkoutKey?: string, signal?: AbortSignal) => {
     setError(null);
     const res = await fetch('/api/refill/eligibility', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken, checkoutKey }),
-      signal: AbortSignal.timeout(orderRequestTimeout),
+      signal: signal ?? AbortSignal.timeout(orderRequestTimeout),
     });
     const data = await res.json().catch(() => null);
+    if (signal?.aborted) throw new Error(REFILL_COPY.genericError);
     if (isExpiredLogin(res.status, data?.error)) { setStep('reconnect'); return null; }
     if (!data) throw new Error(REFILL_COPY.genericError);
     if (res.status === 404 && data.code === 'NOT_REGISTERED') { setStep('register'); return null; }
@@ -196,17 +198,21 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   useEffect(() => {
     if (orderId || missingOrder) return;
     let cancelled = false;
+    const request = new AbortController();
+    const deadline = setTimeout(() => request.abort(), orderRequestTimeout);
     (async () => {
       try {
-        const current = await loadEligibility();
+        const current = await loadEligibility(undefined, request.signal);
         if (cancelled || !current) return;
         showEligibility(current);
-      } catch (err) {
-        if (!cancelled) { setError(err instanceof Error ? err.message : REFILL_COPY.genericError); setStep('error'); }
+      } catch {
+        if (!cancelled) setStep('eligibility-error');
+      } finally {
+        clearTimeout(deadline);
       }
     })();
-    return () => { cancelled = true; };
-  }, [loadEligibility, orderId, missingOrder, showEligibility]);
+    return () => { cancelled = true; clearTimeout(deadline); request.abort(); };
+  }, [loadEligibility, orderId, missingOrder, showEligibility, eligibilityAttempt]);
 
   function checkOriginal(id: string, notice?: string, blocked?: Lookup['blocked']) {
     setStep('load');
@@ -462,6 +468,14 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     </div>;
   }
   if (step === 'load') return <p className="text-sm text-muted-foreground">幫你準備中…</p>;
+  if (step === 'eligibility-error') return <div className="space-y-4">
+    <LiffStatus message="暫時無法讀取預購資料，請再試一次。重新讀取不會建立訂單或扣款。" variant="error" />
+    <Button type="button" className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white"
+      onClick={() => { setStep('load'); setEligibilityAttempt(eligibilityAttempt + 1); }}>
+      重新讀取預購
+    </Button>
+    <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>
+  </div>;
   if (step === 'error') return <div className="space-y-4"><LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />{refresh ?? <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>}</div>;
   if (step === 'orders' && elig) return <section className="space-y-4 text-[#173f78]">
     <h2 className="text-2xl font-black">要查看哪一筆預購？</h2>

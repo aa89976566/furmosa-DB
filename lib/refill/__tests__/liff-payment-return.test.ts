@@ -83,7 +83,8 @@ test('manual return and browser result preserve the original order but never ass
   assert.deepEqual(callbacks, ['B']);
 });
 
-async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated', pickupPoints?: 'available' | 'duplicate' | 'credited' | 'review' | 'timeout', listing?: 'many' | 'remaining' | 'recent' | 'prior-with-draft') {
+async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated', pickupPoints?: 'available' | 'duplicate' | 'credited' | 'review' | 'timeout', listing?: 'many' | 'remaining' | 'recent' | 'prior-with-draft',
+  firstEligibility?: (opts: RequestInit) => Response | Promise<Response>) {
   const calls: string[] = [];
   const submissions: string[] = [];
   window.history.replaceState({ list: true }, '', '/liff/refill' + (searchParams.orderId === 'A' ? '?orderId=A' : ''));
@@ -122,6 +123,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
   t.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     calls.push(url);
     assert.equal(opts.method, 'POST');
+    if (url === '/api/refill/eligibility' && calls.length === 1 && firstEligibility) return firstEligibility(opts);
     if (status === 'expired-at-entry') return new Response('login required', { status: 401 });
     if (url === '/api/refill/orders/A/serial') {
       assert.deepEqual(JSON.parse(String(opts.body)), { idToken:'offline', serial:'01234567' });
@@ -660,6 +662,62 @@ test('a paid test order alongside an older draft never opens a new test or resum
     ['/liff/refill?orderId=A', '/liff/refill?orderId=PAST']);
   assert.doesNotMatch(view.visible(), /另開一次|前往綠界付款/);
   assert.deepEqual(view.calls, ['/api/refill/eligibility']);
+  assert.deepEqual(view.submissions, []);
+});
+
+for (const [failure, firstRead, mode] of [
+  ['連線中止', () => { throw new DOMException('Fetch is aborted', 'AbortError'); }, 'one'],
+  ['逾時', () => { throw new DOMException('Request timed out', 'TimeoutError'); }, 'none'],
+  ['回應中斷', () => new Response(new ReadableStream({
+    start(controller) { controller.error(new DOMException('Fetch is aborted', 'AbortError')); },
+  }), { status: 200 }), 'many'],
+  ['連線失敗', () => { throw new TypeError('Failed to fetch'); }, 'one'],
+] as const) {
+  test('首次預購讀取' + failure + '後只手動重讀一次，依實際訂單數顯示 ' + mode, async t => {
+    const view = await fixture(t, 'paid_waiting_return', {},
+      mode === 'none' ? { member: 'offline', allowed: false } : undefined,
+      undefined, undefined, mode === 'many' ? 'many' : undefined, firstRead);
+    const read = '/api/refill/eligibility';
+    assert.match(view.visible(), /暫時無法讀取預購.*重新讀取預購/);
+    assert.doesNotMatch(view.visible(), /fetch|aborted|timed out|系統忙碌|付款|註冊/i);
+    assert.deepEqual(view.calls, [read]);
+    assert.equal(view.timers.size, 0);
+    await view.click(/重新讀取預購/, true);
+    assert.deepEqual(view.calls, mode === 'one' ? [read, read, '/api/refill/orders/A'] : [read, read]);
+    assert.match(view.visible(), mode === 'one' ? /待領取|等待到店領取/ : mode === 'none' ? /這次要換罐嗎/ : /要查看哪一筆預購/);
+    assert.deepEqual(view.submissions, []);
+  });
+}
+
+for (const [status, code, message] of [
+  [404, 'NOT_REGISTERED', /先去註冊/],
+  [409, 'STORE_NOT_BOUND', /補上取貨店家/],
+  [409, 'STORE_NOT_READY', /聯絡匠寵協助更換合作店家/],
+] as const) {
+  test('首次預購讀取保留專用引導 ' + code, async t => {
+    const view = await fixture(t, 'paid_waiting_return', {}, undefined, undefined, undefined, undefined,
+      () => Response.json({ code, error: '請聯絡匠寵協助更換合作店家' }, { status }));
+    assert.match(view.visible(), message);
+    assert.doesNotMatch(view.visible(), /重新讀取預購|綠界付款/);
+    assert.deepEqual(view.calls, ['/api/refill/eligibility']);
+    assert.deepEqual(view.submissions, []);
+  });
+}
+
+test('離開預購入口會中止舊讀取，遲到的回應不能蓋過原單', async t => {
+  let signal: AbortSignal | undefined;
+  let finish!: (value: Response) => void;
+  const view = await fixture(t, 'paid_waiting_return', {}, undefined, undefined, undefined, undefined, opts => {
+    signal = opts.signal ?? undefined;
+    return new Promise<Response>(resolve => { finish = resolve; });
+  });
+  assert.equal(signal?.aborted, false);
+  await view.reopen('/liff/refill?orderId=A');
+  assert.equal(signal?.aborted, true);
+  await act(async () => finish(Response.json({ code: 'STORE_NOT_BOUND' }, { status: 409 })));
+  assert.match(view.visible(), /待領取|等待到店領取/);
+  assert.doesNotMatch(view.visible(), /補上取貨店家|重新讀取預購/);
+  assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A']);
   assert.deepEqual(view.submissions, []);
 });
 

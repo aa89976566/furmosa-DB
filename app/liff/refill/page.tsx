@@ -1,5 +1,6 @@
 import { isRefillPaymentAvailable } from '@/lib/refill/payment';
 import { getLiffIdIfConfigured } from '@/lib/line/liff-config';
+import { refillReturn } from '@/lib/line/refill-return';
 import { LiffProfileClient } from '../profile/profile-client';
 import { LiffRefillClient } from './refill-client';
 
@@ -11,7 +12,7 @@ export default async function LiffRefillPage(
       storeId?: string;
       orderId?: string | string[];
       returnType?: string;
-      'liff.state'?: string;
+      'liff.state'?: string | string[];
       paid?: string;
       view?: string;
       mode?: string;
@@ -31,12 +32,13 @@ export default async function LiffRefillPage(
 
   // The primary LIFF redirect may still have the original query in liff.state.
   // Only a fixed view can be restored. A payment return keeps its order context.
-  const state = searchParams?.['liff.state'];
-  const nested = new URLSearchParams(typeof state === 'string' ? state.slice(state.indexOf('?') + 1) : '');
-  const returning = searchParams?.orderId !== undefined || searchParams?.paid !== undefined ||
-    searchParams?.returnType !== undefined || ['orderId', 'returnType', 'paid'].some(key => nested.has(key));
-  const view = searchParams?.view ?? nested.get('view');
-  if (!returning && (view === 'profile' || searchParams?.mode === 'merchant-bind')) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(searchParams ?? {})) {
+    if (typeof value === 'string') query.append(key, value);
+    else if (Array.isArray(value)) for (const item of value) query.append(key, item);
+  }
+  const { orderId, path, view } = refillReturn(query);
+  if (!path && (view === 'profile' || searchParams?.mode === 'merchant-bind')) {
     return (
       <LiffProfileClient
         liffId={liffId}
@@ -46,27 +48,15 @@ export default async function LiffRefillPage(
     );
   }
 
-  const nestedIds = nested.getAll('orderId');
-  const directId = searchParams?.orderId;
-  const conflict = nestedIds.length > 1 || (directId !== undefined && nestedIds.length === 1 && directId !== nestedIds[0]);
-  const rawId = conflict ? null : directId ?? nestedIds[0];
-  const orderId = typeof rawId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(rawId) ? rawId : null;
-  const returnType = searchParams?.returnType ?? nested.get('returnType');
-  const legacyReturn = searchParams?.paid === '1' || nested.get('paid') === '1';
-  const missingOrder = !orderId && returning;
-  const reconnect = new URLSearchParams();
-  if (orderId) reconnect.set('orderId', orderId);
-  if (returnType === 'result') reconnect.set('returnType', 'result');
-  else if (missingOrder) reconnect.set('returnType', 'back');
-  else if (legacyReturn) reconnect.set('paid', '1');
-  if (!orderId && !missingOrder && searchParams?.storeId) reconnect.set('storeId', searchParams.storeId);
+  const store = searchParams?.storeId;
+  const reconnectPath = path ?? (store ? '/liff/refill?' + new URLSearchParams({ storeId: store }) : '/liff/refill');
 
   return (
     <LiffRefillClient
       liffId={liffId}
       orderId={orderId}
-      missingOrder={missingOrder}
-      reconnectPath={reconnect.size ? `/liff/refill?${reconnect}` : '/liff/refill'}
+      missingOrder={!orderId && !!path}
+      reconnectPath={reconnectPath}
       paymentAvailable={isRefillPaymentAvailable()}
     />
   );
