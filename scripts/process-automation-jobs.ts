@@ -1,3 +1,4 @@
+import { runChristmasSend } from '../lib/automation/christmas26-send';
 import { prisma } from '../lib/prisma';
 import { processDueAutomationJobs } from '../lib/automation/line-jobs';
 import { retryFailedShopifyIntakes } from '../lib/shopify/recovery';
@@ -50,10 +51,14 @@ async function runExistingJobs() {
 }
 
 async function main() {
+  // Start independently of slow syncs. Never include contact IDs or API errors in logs.
+  const christmas = runChristmasSend(prisma).then(result => {
+    if (result) console.log('[line-xmas26] ' + JSON.stringify(result));
+  }).catch(() => { console.error('[line-xmas26] CHECK_FAILED'); });
   try {
     await runExistingJobs();
   } finally {
-    await processCatalogSchedule();
+    await Promise.all([processCatalogSchedule(), christmas]);
   }
 }
 
