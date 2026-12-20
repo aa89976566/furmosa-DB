@@ -7,7 +7,6 @@ import {
 import { isGroomingCouponReward, redeemRewardForCustomer, rewardRevision, STALE_REWARD } from '@/lib/jar-exchange/redeem-reward';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
-import { JAR_ENTER_BLOCKED_GUEST } from '@/lib/line/brand-worlds';
 import {
   handleJibaUnboxPostback,
 } from '@/lib/line/campaigns/jiba-unbox/flow';
@@ -26,20 +25,17 @@ import {
   parseLinePostbackData,
 } from '@/lib/line/flex-menu';
 import {
-  buildEnterCodePromptMessages,
   buildJarExplainTopicMessages,
-  buildMemberHubMessages,
-  buildJarStartMessages,
-  buildRegisterGateMessages,
 } from '@/lib/line/flex-hubs';
-import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
 import { showClubMenu } from './club-switch';
-import { buildJarLiffCtaMessages } from './comic-menu';
 import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { resolveLineMemberContext } from '@/lib/line/member-context';
-import { handleRegisterPostback } from '@/lib/line/register-from-chat';
+import {
+  memberEntryMessages, memberReadRetry, registerDestination, registrationGate, storeReferenceHelp,
+} from '@/lib/line/member-entry';
+import { handleRegisterPostback, startRegisterFlow } from '@/lib/line/register-from-chat';
 import { postbackNavigation } from '@/lib/line/session-leave';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyMenuHub } from '@/lib/line/reply-menu';
@@ -173,15 +169,13 @@ export async function handleLinePostback(
     return;
   }
   if (action === 'fm_refill' || legacyEntry?.intent === 'refill_plan') {
-    const messages = buildJarLiffCtaMessages();
+    const member = await resolveLineMemberContext(lineUserId).catch(() => null);
+    if (!member) return replyLineMessage(replyToken, memberReadRetry('refill'));
+    const messages = await memberEntryMessages(member, 'refill', { compactRefill: true });
     if (messages.length) {
       await replyLineMessage(replyToken, messages, { lineUserId });
       return;
     }
-    const member = await resolveLineMemberContext(lineUserId).catch((err) => {
-      console.error('[line] find member on legacy entry failed', err);
-      return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
-    });
     await replyLineMessage(
       replyToken,
       await buildJarExplainTopicMessages('intro', { registered: member.state !== 'guest' }),
@@ -307,14 +301,15 @@ export async function handleLinePostback(
     return;
   }
 
-  let member: Awaited<ReturnType<typeof resolveLineMemberContext>>;
-  try {
-    member = await resolveLineMemberContext(lineUserId);
-  } catch (err) {
-    console.error('[line] findCustomerByLineUserId failed', err);
-    await replyLineText(replyToken, '目前無法查詢會員資料，請稍後再試，不用重新註冊。');
-    return;
+  if (action === 'jar_reg' || action === 'reg') {
+    return startRegisterFlow(replyToken, lineUserId, {
+      resumeAfter: registerDestination(params.get('next')), chatFallback: true,
+    });
   }
+  const couponEntry = action?.startsWith('cp_') || action === 'rd' || action === 'redeem' || action === 'jar_rewards';
+  const intent = action === 'jar_start' ? 'refill' : action === 'jar_enter' ? 'enter_code' : couponEntry ? 'savings' : 'profile';
+  const member = await resolveLineMemberContext(lineUserId).catch(() => null);
+  if (!member) return replyLineMessage(replyToken, memberReadRetry(intent));
   const customer = member.customer;
   const registered = Boolean(customer);
 
@@ -339,113 +334,25 @@ export async function handleLinePostback(
     return;
   }
 
-  if (action === 'jar_reg' || action === 'reg') {
-    if (customer) {
-      await replyLineMessage(
-        replyToken,
-        buildJarStartMessages({
-          registered: true,
-          customerName: customer.name,
-          registerLiffUrl: getLiffUrlIfConfigured('register'),
-          refillLiffUrl: getLiffUrlIfConfigured('refill'),
-        }),
-      );
-      return;
-    }
-    await replyLineMessage(
-      replyToken,
-      buildRegisterGateMessages('點一下就會打開新版開戶頁。', {
-        registerLiffUrl: getLiffUrlIfConfigured('register'),
-      }),
-    );
-    return;
-  }
-
-  if (action === 'jar_start') {
-    if (member.state === 'member_missing_store') {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
-        mode: 'complete_store',
-        registerLiffUrl: getLiffUrlIfConfigured('register'),
-        returnIntent: 'refill',
-      }));
-      return;
-    }
-    await replyLineMessage(
-      replyToken,
-      buildJarStartMessages({
-        registered,
-        customerName: customer?.name ?? null,
-        registerLiffUrl: getLiffUrlIfConfigured('register'),
-        refillLiffUrl: getLiffUrlIfConfigured('refill'),
-      }),
-    );
-    return;
-  }
-
-  if (action === 'jar_enter') {
-    if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST, {
-        returnIntent: 'enter_code',
-      }));
-      return;
-    }
-    await replyLineMessage(replyToken, buildEnterCodePromptMessages());
-    return;
-  }
-
-  if (action === 'fm_card' || action === 'fm_club' || action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
+  if (action === 'jar_start' || action === 'jar_enter' || action === 'fm_card' || action === 'fm_club' ||
+      action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
     if (action === 'fm_club') await showClubMenu(lineUserId, registered);
-    if (!customer) {
-      const messages = buildRegisterGateMessages(undefined, {
-        returnIntent: 'profile',
-        reason: 'profile',
-      });
-      messages[messages.length - 1].quickReply = { items: [
-        { type: 'action', action: { type: 'message', label: '免費註冊', text: '加入會員' } },
-        { type: 'action', action: { type: 'postback', label: '官網會員申請綁定', data: 'jd=fm_bind', displayText: '申請綁定' } },
-        { type: 'action', action: { type: 'message', label: '我的訂單', text: '我的訂單' } },
-        { type: 'action', action: { type: 'message', label: '申請合作', text: '申請合作' } },
-      ] };
-      await replyLineMessage(replyToken, messages);
-      return;
-    }
-    const snapshot = await loadVaultSnapshot(customer);
-    const messages = buildMemberHubMessages(snapshot, {
-      refillLiffUrl: getLiffUrlIfConfigured('refill'),
-    });
-    if (member.state === 'member_missing_store') {
-      messages.push(...buildRegisterGateMessages(undefined, {
-        mode: 'complete_store',
-        registerLiffUrl: getLiffUrlIfConfigured('register'),
-        returnIntent: 'profile',
-      }));
-    }
-    messages[messages.length - 1].quickReply = { items: [
-      { type: 'action', action: { type: 'message', label: '我的訂單', text: '我的訂單' } },
-      { type: 'action', action: { type: 'message', label: '點數折價券', text: '點數折價券' } },
-      { type: 'action', action: { type: 'message', label: '申請合作', text: '申請合作' } },
-    ] };
-    await replyLineMessage(replyToken, messages);
-    return;
+    return replyLineMessage(replyToken, await memberEntryMessages(member, intent));
   }
 
   if (action === 'jar_history') {
-    if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
-        returnIntent: 'profile', reason: 'profile',
-      }));
-      return;
-    }
+    if (!customer) return replyLineMessage(replyToken, await memberEntryMessages(member, 'profile'));
     const snapshot = await loadVaultSnapshot(customer);
     await replyLineText(replyToken, formatHistoryStatusMessage(snapshot));
     return;
   }
 
+  if (couponEntry) {
+    const gate = registrationGate(member, 'savings');
+    if (gate) return replyLineMessage(replyToken, gate);
+  }
   if (action === 'cp_list') {
-    if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages());
-      return;
-    }
+    if (!customer) return replyLineMessage(replyToken, memberReadRetry('savings'));
     const groups = await listCouponsForCustomer(customer.id, { readOnly: true });
     await replyLineMessage(replyToken, buildCouponListMessages(groups));
     return;
@@ -456,10 +363,7 @@ export async function handleLinePostback(
   const catalogueEntry = action === 'rd' || action === 'cp_reward_ok';
   let couponConfirmation = action === 'cp_groom_ok' ? revision : null;
   if (catalogueEntry || action === 'cp_groom' || (action === 'cp_groom_ok' && !revision)) {
-    if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages());
-      return;
-    }
+    if (!customer) return replyLineMessage(replyToken, memberReadRetry('savings'));
     const { storeId, storeName } = resolveCustomerStore(customer);
     const [snapshot, rewards] = await Promise.all([
       getPointsSnapshot(prisma, customer.id),
@@ -502,14 +406,7 @@ export async function handleLinePostback(
         : result.error);
       return;
     }
-    if (!storeId || !storeName) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
-        mode: 'complete_store',
-        registerLiffUrl: getLiffUrlIfConfigured('register'),
-        returnIntent: 'profile',
-      }));
-      return;
-    }
+    if (!storeId || !storeName) return replyLineMessage(replyToken, storeReferenceHelp());
     if (!snapshot || pointsBalance < GROOMING_COUPON_POINTS) {
       const { progressLine } = rewardProgress(pointsBalance);
       await replyLineText(
@@ -539,10 +436,7 @@ export async function handleLinePostback(
   }
 
   if (couponConfirmation) {
-    if (!customer) {
-      await replyLineText(replyToken, JAR_ENTER_BLOCKED_GUEST);
-      return;
-    }
+    if (!customer) return replyLineMessage(replyToken, memberReadRetry('savings'));
     const result = await redeemGroomingCouponForCustomer(customer.id, couponConfirmation);
     if (!result.ok) {
       // Only a definitive stale/insufficient balance can reopen an offer. Never
@@ -571,10 +465,7 @@ export async function handleLinePostback(
   }
 
   if (action === 'redeem' || action === 'jar_rewards') {
-    if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages());
-      return;
-    }
+    if (!customer) return replyLineMessage(replyToken, memberReadRetry('savings'));
     const rewards = await listActiveRewardsForLine();
     const stats = await getJarExchangeStatsForCustomer(customer.id);
     await replyLineMessage(replyToken, buildRedeemPickerMessages(rewards, stats.pointsBalance));

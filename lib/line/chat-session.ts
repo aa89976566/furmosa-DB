@@ -1,7 +1,7 @@
 import type { LineShopListing } from '@/lib/line/shop-catalog';
 import { prisma } from '@/lib/prisma';
 
-export type RegisterResumeAfter = 'enter_code';
+export type RegisterResumeAfter = 'enter_code' | 'profile' | 'refill' | 'savings';
 
 export type RegisterDraft = {
   signupStore?: string | null;
@@ -15,6 +15,9 @@ export type RegisterDraft = {
   petBirthday?: string | null;
   /** 開戶完成後自動接回的下一步（例：從輸入序號閘道進來） */
   resumeAfter?: RegisterResumeAfter | null;
+  /** 只由已驗證的聊天室建立，舊選店按鈕不可補綁另一個對話。 */
+  completeStoreFor?: string;
+  pickerKey?: string;
   /** 各步驟最後一次提示時間（ISO），24 小時內不重複追問 */
   stepPromptAt?: Partial<Record<string, string>>;
 };

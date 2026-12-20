@@ -1,49 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { LiffShell } from '@/components/liff/liff-shell';
 import { LiffStatus } from '@/components/liff/liff-status';
-
-type Dashboard =
-  | { registered: false }
-  | {
-      registered: true;
-      name: string;
-      customerCode: string;
-      petName: string | null;
-      petSpeciesLabel: string | null;
-      petAgeYears: number | null;
-      petBirthday: string | null;
-      phone: string | null;
-      storeName: string | null;
-      pointsBalance: number;
-      jarsDeposited: number;
-      rewardsRedeemed: number;
-      rewardProgress: {
-        current: number;
-        target: number;
-        remaining: number;
-        canRedeem: boolean;
-        label: string;
-      };
-      recentCodes: { code: string; redeemedAt: string | null }[];
-      recentPreorders: {
-        id: string;
-        orderType: string;
-        totalAmount: number;
-        status: string;
-        statusLabel: string;
-        createdAt: string;
-        flavourName: string | null;
-        storeName: string;
-      }[];
-      availableCoupons: {
-        couponCode: string;
-        discountAmount: number;
-        storeName: string;
-        expiresAt: string;
-      }[];
-    };
+import { MemberRetry, useMemberDashboard } from '../register/member-query';
+import { memberEntries, memberEntry, unavailableStoreMessage } from '../register/member-return';
 
 type Props = {
   liffId: string;
@@ -52,17 +14,21 @@ type Props = {
 };
 
 export function LiffProfileClient({ liffId, mode = 'profile', bindToken }: Props) {
+  const requested = memberEntry(useSearchParams() ?? new URLSearchParams());
+  const intent = requested === 'savings' || requested === 'enter_code' ? requested : 'profile';
   return (
     <LiffShell
       liffId={liffId}
-      reconnectPath={mode === 'profile' ? '/liff/refill?view=profile' : undefined}
-      title={mode === 'merchant-bind' ? '綁定店家 LINE 通知' : '會員中心'}
+      reconnectPath={mode === 'profile' ? memberEntries[intent].path : undefined}
+      title={mode === 'merchant-bind' ? '綁定店家 LINE 通知'
+        : intent === 'savings' ? '點數與折價券' : intent === 'enter_code' ? '輸入序號' : '會員中心'}
+      variant={mode === 'profile' ? 'sunny' : 'default'}
     >
       {({ idToken }) =>
         mode === 'merchant-bind' ? (
           <MerchantBindBody idToken={idToken} bindToken={bindToken} />
         ) : (
-          <ProfileBody idToken={idToken} />
+          <ProfileBody idToken={idToken} intent={intent} />
         )
       }
     </LiffShell>
@@ -125,52 +91,21 @@ function MerchantBindBody({
   );
 }
 
-function ProfileBody({ idToken }: { idToken: string }) {
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' | 'savings' | 'enter_code' }) {
+  const { dashboard, error, retry } = useMemberDashboard(idToken);
+  if (error) return <MemberRetry reconnectPath={memberEntries[intent].path} expired={error === 'expired'} retry={retry} />;
+  if (!dashboard) return <p className="text-sm text-muted-foreground">載入中…</p>;
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/line/liff/me', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken }),
-      });
-      const data = (await res.json()) as { dashboard?: Dashboard; error?: string };
-      if (!res.ok) throw new Error(data.error ?? '讀取失敗');
-      setDashboard(data.dashboard ?? { registered: false });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '讀取失敗');
-    } finally {
-      setLoading(false);
-    }
-  }, [idToken]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  if (loading) {
-    return <p className="text-sm text-muted-foreground">載入中…</p>;
-  }
-
-  if (error) {
-    return <LiffStatus message={error} variant="error" />;
-  }
-
-  if (!dashboard?.registered) {
+  if (!dashboard.registered) {
     return (
       <div className="space-y-4">
         <LiffStatus
-          message="還沒有找到會員資料。完成一次註冊後，會員中心就會直接顯示毛孩、合作店家、點數與預購紀錄。"
+          message={`請先完成匠寵會員註冊，接著就能${memberEntries[intent].action}。`}
           variant="info"
         />
         <a
-          href="/liff/register?return=%2Fliff%2Frefill%3Fview%3Dprofile"
-          className="flex min-h-[48px] w-full items-center justify-center rounded-xl bg-primary px-4 font-medium text-primary-foreground"
+          href={memberEntries[intent].registration}
+          className="flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#2368b5] px-4 font-bold text-white"
         >
           完成會員註冊
         </a>
@@ -178,6 +113,26 @@ function ProfileBody({ idToken }: { idToken: string }) {
     );
   }
 
+  const missingStore = !dashboard.hasStoreBinding && !dashboard.storeName && !dashboard.storeUnavailable;
+  const storeNotice = dashboard.storeUnavailable && <LiffStatus message={unavailableStoreMessage(dashboard)} variant="info" />;
+  const backToProfile = <a href={memberEntries.profile.path} className="block p-3 text-center font-bold underline">回會員中心</a>;
+  const completeStore = missingStore && (
+    <div className="space-y-3">
+      <p className="text-sm">只補上目前空白的店家，儲存後就能{memberEntries[intent].action}。</p>
+      <a href={memberEntries[intent].registration}
+        className="flex min-h-12 items-center justify-center rounded-full bg-[#2368b5] px-4 font-bold text-white">
+        補上合作店家
+      </a>
+    </div>
+  );
+  if (intent !== 'profile' && missingStore) return completeStore;
+  if (intent === 'enter_code') {
+    return <div className="space-y-4">
+      {storeNotice}
+      {!dashboard.storeReferenceOnly && <LiffStatus message="領取後，回到匠寵 LINE 聊天室輸入新罐罐底的 8 位序號，驗證成功可得 1 點。" variant="info" />}
+      {backToProfile}
+    </div>;
+  }
   const petBits = [
     dashboard.petSpeciesLabel,
     dashboard.petName ? `「${dashboard.petName}」` : null,
@@ -187,7 +142,8 @@ function ProfileBody({ idToken }: { idToken: string }) {
 
   return (
     <div className="space-y-5">
-      <section className="rounded-xl border bg-card p-4 shadow-sm">
+      {storeNotice}
+      {intent === 'profile' && <section className="rounded-xl border bg-card p-4 shadow-sm">
         <h2 className="text-sm font-medium text-muted-foreground">會員</h2>
         <p className="mt-1 text-lg font-semibold">{dashboard.name}</p>
         <p className="mt-1 text-xs text-muted-foreground">會員編號 {dashboard.customerCode}</p>
@@ -199,22 +155,10 @@ function ProfileBody({ idToken }: { idToken: string }) {
         )}
         <div className="mt-3 flex items-center justify-between border-t pt-3 text-sm">
           <span className="text-muted-foreground">綁定合作店家</span>
-          <strong>{dashboard.storeName ?? '尚未選擇'}</strong>
+          <strong>{dashboard.storeName ?? (missingStore ? '尚未選擇' : '請聯絡匠寵確認')}</strong>
         </div>
-        {!dashboard.storeName ? (
-          <div className="mt-3 space-y-2 border-t pt-3">
-            <p className="text-xs leading-5 text-muted-foreground">
-              只補上目前空白的店家；完成後，預購、點數與折價券會連到該店 POS。
-            </p>
-            <a
-              href="/liff/register?return=%2Fliff%2Frefill%3Fview%3Dprofile"
-              className="flex min-h-[48px] w-full items-center justify-center rounded-xl bg-primary px-4 font-medium text-primary-foreground"
-            >
-              補上合作店家
-            </a>
-          </div>
-        ) : null}
-      </section>
+        {completeStore}
+      </section>}
 
       <section className="rounded-xl border-2 border-[#8cbaf2] bg-[#eef6ff] p-4 shadow-[4px_5px_0_#ffd84d]">
         <h2 className="text-sm font-medium text-muted-foreground">罐罐點數</h2>
@@ -227,15 +171,15 @@ function ProfileBody({ idToken }: { idToken: string }) {
         </div>
       </section>
 
-      <section className="grid grid-cols-2 gap-3">
+      {intent === 'profile' && <section className="grid grid-cols-2 gap-3">
         <StatCard label="已登錄罐數" value={dashboard.jarsDeposited} suffix="罐" />
         <StatCard label="已兌換獎勵" value={dashboard.rewardsRedeemed} suffix="次" />
-      </section>
+      </section>}
 
-      <section className="space-y-3 rounded-xl border bg-card p-4">
+      {intent === 'profile' && <section className="space-y-3 rounded-xl border bg-card p-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-semibold">換罐預購</h2>
-          <a href="/liff/refill" className="text-sm font-medium text-primary">線上預購</a>
+          {!dashboard.storeUnavailable && !missingStore && <a href="/liff/refill" className="text-sm font-medium text-primary">線上預購</a>}
         </div>
         {dashboard.recentPreorders.length > 0 ? (
           <div className="divide-y">
@@ -260,7 +204,7 @@ function ProfileBody({ idToken }: { idToken: string }) {
             ))}
           </div>
         ) : <p className="text-sm text-muted-foreground">目前沒有預購紀錄。</p>}
-      </section>
+      </section>}
 
       <section className="space-y-3 rounded-xl border bg-card p-4">
         <h2 className="font-semibold">我的店家折價券</h2>
@@ -270,23 +214,24 @@ function ProfileBody({ idToken }: { idToken: string }) {
             <p className="mt-1 text-xs text-muted-foreground">限 {coupon.storeName} · 到期 {formatMemberDate(coupon.expiresAt)}</p>
           </div>
         )) : <p className="text-sm text-muted-foreground">
-          {!dashboard.storeName ? '請先補上合作店家，再兌換折價券。'
+          {dashboard.storeReferenceOnly ? '目前沒有可用的店家折價券。' : missingStore ? '請先補上合作店家，再兌換折價券。'
             : dashboard.rewardProgress.canRedeem
               ? '回 LINE 聊天室輸入「兌換店家折價券」，確認後就能用 10 點換 NT$200 折價券。'
               : `再集 ${dashboard.rewardProgress.remaining} 點，就能換 NT$200 店家折價券。`}
         </p>}
       </section>
 
-      <section className="space-y-3 rounded-xl border bg-card p-4">
+      {intent === 'profile' ? <section className="space-y-3 rounded-xl border bg-card p-4">
         <h2 className="font-semibold">最近輸入的序號</h2>
         {dashboard.recentCodes.length > 0 ? (
           <div className="space-y-2">{dashboard.recentCodes.map((item) => <div key={item.code} className="flex justify-between gap-3 text-sm"><code>{item.code}</code><span className="text-muted-foreground">{item.redeemedAt ? formatMemberDate(item.redeemedAt) : '已入帳'}</span></div>)}</div>
-        ) : <p className="text-sm text-muted-foreground">領取後，輸入新罐罐底的 8 位序號，驗證成功可得 1 點。</p>}
-      </section>
+        ) : <p className="text-sm text-muted-foreground">{dashboard.storeReferenceOnly || missingStore
+          ? '目前沒有登錄紀錄。' : '領取後，輸入新罐罐底的 8 位序號，驗證成功可得 1 點。'}</p>}
+      </section> : backToProfile}
 
       <button
         type="button"
-        onClick={() => void load()}
+        onClick={retry}
         className="w-full text-center text-xs text-primary underline-offset-2 hover:underline"
       >
         重新整理

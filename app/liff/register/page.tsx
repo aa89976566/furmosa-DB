@@ -2,12 +2,22 @@ import { Suspense } from 'react';
 import { getLiffId, isLiffConfigured } from '@/lib/line/liff-config';
 import { listSignupStores } from '@/lib/stores/signup-stores';
 import { LiffRegisterClient } from './register-client';
+import { memberEntries, memberEntry } from './member-return';
 
 export const dynamic = 'force-dynamic';
 
-export default async function LiffRegisterPage() {
+export default async function LiffRegisterPage(props: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   if (!isLiffConfigured()) {
-    return <LiffSetupMissing page="register" />;
+    const params = await props.searchParams;
+    const intent = memberEntry({ get: key => {
+      const value = params?.[key];
+      return typeof value === 'string' ? value : null;
+    } });
+    return <div className="mx-auto max-w-md p-6 text-sm text-[#17345f]">
+      目前無法開啟會員頁，請回到匠寵 LINE 一對一聊天室，輸入「{memberEntries[intent ?? 'profile'].fallback}」繼續。
+    </div>;
   }
 
   const liffId = getLiffId('register');
@@ -19,13 +29,5 @@ export default async function LiffRegisterPage() {
         stores={stores.map(({ slug, name }) => ({ slug, name }))}
       />
     </Suspense>
-  );
-}
-
-function LiffSetupMissing({ page }: { page: string }) {
-  return (
-    <div className="mx-auto max-w-md p-6 text-sm text-muted-foreground">
-      LIFF 尚未設定（{page}）。請在 Vercel 設定 LINE_LIFF_ID 或 LINE_LIFF_ID_REGISTER 後重新部署。
-    </div>
   );
 }

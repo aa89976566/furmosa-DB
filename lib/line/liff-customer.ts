@@ -10,9 +10,12 @@ import { listCouponsForCustomer } from '@/lib/coupons/service';
 import { formatRefillOrderStatus, memberRewardProgress } from '@/lib/line/member-dashboard';
 import { resolvePartnerStoreLabel } from '@/lib/stores/partner-stores';
 import { requireSignupStore, SignupStoreUnavailableError } from '@/lib/stores/signup-stores';
+import { unavailableBoundStore } from '@/lib/line/bound-preorder';
 
 export type LineRegisterInput = {
   idToken: string;
+  /** 由註冊入口指定。避免舊表單覆蓋已完成的會員資料。 */
+  registerOnly?: boolean;
   name: string;
   phone?: string | null;
   signupStore?: string | null;
@@ -42,8 +45,21 @@ export async function completeMissingLineCustomerStore(input: {
   signupStore: string;
 }) {
   const { lineUserId } = await authenticateLineIdToken(input.idToken);
+  return completeMissingStoreForLineUser({ lineUserId, signupStore: input.signupStore });
+}
+
+/** 僅接受已驗證的 LIFF 身分或 webhook 的發訊者，不以按鈕參數辨認會員。 */
+export async function completeMissingStoreForLineUser(input: {
+  lineUserId: string;
+  signupStore: string;
+  expectedCustomerId?: string;
+}) {
+  const { lineUserId } = input;
   const customer = await findCustomerByLineUserId(lineUserId);
   if (!customer) throw new LineCustomerInputError('找不到會員資料，請先完成會員註冊');
+  if (input.expectedCustomerId && customer.id !== input.expectedCustomerId) {
+    throw new LineCustomerInputError('會員資料已更新，請重新開啟會員中心。');
+  }
 
   if (customer.storeId || customer.signupStore || customer.storeName?.trim()) {
     const currentStoreId = customer.storeId ?? customer.signupStore;
@@ -97,6 +113,14 @@ export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
 
   const existing = await findCustomerByLineUserId(lineUserId);
 
+  if (existing && input.registerOnly) {
+    return {
+      customerId: existing.id,
+      customerCode: existing.customerId,
+      lineUserId,
+      isNew: false,
+    };
+  }
   if (existing) {
     await prisma.$transaction(async (tx) => {
       await tx.customer.updateMany({
@@ -197,9 +221,12 @@ export async function getLineMemberDashboard(idToken: string) {
     listCouponsForCustomer(customer.id, { readOnly: true }),
   ]);
 
-  if (!full) return { registered: false as const };
+  if (!full) throw new Error('目前無法讀取會員資料，請稍後再試。');
 
-  const storeId = full.storeId ?? full.signupStore;
+  const storeId = full.storeId?.trim() || full.signupStore?.trim() || null;
+  const hasStoreBinding = Boolean(full.storeId || full.signupStore || full.storeName?.trim());
+  const storeReferenceOnly = hasStoreBinding && !storeId;
+  const storeUnavailable = hasStoreBinding && (storeReferenceOnly || await unavailableBoundStore(full));
   const storeName =
     full.storeName ?? (storeId ? await resolvePartnerStoreLabel(storeId) : null);
   const rewardProgress = memberRewardProgress(stats.pointsBalance);
@@ -214,7 +241,9 @@ export async function getLineMemberDashboard(idToken: string) {
     petBirthday: full.petBirthday?.toISOString().slice(0, 10) ?? null,
     phone: full.phone,
     storeName,
-    hasStoreBinding: Boolean(full.storeId || full.signupStore || full.storeName?.trim()),
+    hasStoreBinding,
+    storeReferenceOnly,
+    storeUnavailable,
     pointsBalance: stats.pointsBalance,
     jarsDeposited: stats.codesRedeemed,
     rewardsRedeemed: stats.rewardsRedeemed,

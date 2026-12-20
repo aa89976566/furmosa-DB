@@ -14,6 +14,12 @@ export type LineMemberContext =
       storeName: string | null;
     }
   | {
+      state: 'member_store_reference';
+      customer: LineMemberCustomer;
+      storeId: null;
+      storeName: string | null;
+    }
+  | {
       state: 'member_ready';
       customer: LineMemberCustomer;
       storeId: string;
@@ -59,7 +65,9 @@ function classifyMember(customer: LineMemberCustomer | null): LineMemberContext 
   const storeId = customer.storeId?.trim() || customer.signupStore?.trim() || null;
   if (!storeId) {
     return {
-      state: 'member_missing_store',
+      // 舊資料僅有店名或非空欄位也屬於原店，不能由會員自行改綁。
+      state: customer.storeName?.trim() || customer.storeId || customer.signupStore
+        ? 'member_store_reference' : 'member_missing_store',
       customer,
       storeId: null,
       storeName: customer.storeName ?? null,
@@ -78,6 +86,7 @@ export async function resolveLineMemberContext(
   options?: MemberContextOptions,
 ): Promise<LineMemberContext> {
   const key = lineUserId.trim();
+  if (!key) throw new Error('Missing LINE identity');
   const existing = inFlightLookups.get(key);
   if (existing) return existing;
 

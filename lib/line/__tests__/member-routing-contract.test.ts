@@ -4,6 +4,7 @@ import test from 'node:test';
 
 const handleEventSource = readFileSync(new URL('../handle-event.ts', import.meta.url), 'utf8');
 const postbackSource = readFileSync(new URL('../postback-actions.ts', import.meta.url), 'utf8');
+const entrySource = readFileSync(new URL('../member-entry.ts', import.meta.url), 'utf8');
 const registerSource = readFileSync(new URL('../register-from-chat.ts', import.meta.url), 'utf8');
 
 test('LINE refill entry resolves membership before building the canonical refill intro', () => {
@@ -30,8 +31,9 @@ test('repeat registration routes an existing member forward instead of restartin
   assert.match(existingBranch[1], /member\.state === 'member_missing_store'/);
   assert.match(existingBranch[1], /mode: 'complete_store'/);
   assert.match(existingBranch[1], /getLiffUrlIfConfigured\('register'\)/);
-  assert.match(existingBranch[1], /buildJarStartMessages\(\{/);
-  assert.match(existingBranch[1], /registered: true/);
+  assert.match(existingBranch[1], /memberEntryMessages\(member, intent\)/);
+  assert.match(entrySource, /buildJarStartMessages\(\{\s*registered: true/);
+  assert.match(entrySource, /buildMemberHubMessages\(snapshot/);
   assert.doesNotMatch(existingBranch[1], /upsertLineChatSession\([^)]*'register'/);
 });
 

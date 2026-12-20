@@ -20,6 +20,7 @@ import {
   getMemberCenterLiffUrlIfConfigured,
 } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
+import type { RegisterResumeAfter } from '@/lib/line/chat-session';
 import { REFILL_STORE_COUPON_DISCOUNT } from '@/lib/coupons/store-discount';
 import type { JarDepositSnapshot } from '@/lib/line/jar-deposit-copy';
 import { memberRewardProgress } from '@/lib/line/member-dashboard';
@@ -626,23 +627,25 @@ export function buildRegisterGateMessages(
   text?: string,
   opts?: {
     registerLiffUrl?: string | null;
-    returnIntent?: 'enter_code' | 'profile' | 'refill';
-    reason?: 'enter_code' | 'profile' | 'savings';
+    returnIntent?: RegisterResumeAfter;
+    reason?: RegisterResumeAfter;
     mode?: 'register' | 'complete_store';
   },
 ): LineReplyMessage[] {
   const theme = WORLD_THEME.jar;
   const mode = opts?.mode ?? 'register';
-  const reason = opts?.reason ?? 'enter_code';
+  const reason = opts?.reason ?? opts?.returnIntent ?? 'enter_code';
   const title = mode === 'complete_store' ? '補上合作店家' : '先幫毛孩開戶';
   const subtitle = text ?? (
     mode === 'complete_store'
-      ? '會員資料已找到，只要選擇合作店家，就能接著使用預購、點數與折價券。'
+      ? '選好平常換罐的店家，就能繼續' + ({
+          enter_code: '輸入序號', profile: '查看會員資料', refill: '換罐預購', savings: '查看點數與折價券',
+        } as const)[reason] + '。不用重新註冊。'
       : reason === 'profile'
         ? '完成會員註冊後，就能查看會員資料、毛孩資料、綁定店家、預購與換罐紀錄。'
         : reason === 'savings'
           ? '完成會員註冊後，就能查看換罐點數與店家折價券。'
-          : JAR_ENTER_BLOCKED_GUEST
+          : reason === 'refill' ? '完成會員註冊並選擇合作店家，就能繼續換罐預購。' : JAR_ENTER_BLOCKED_GUEST
   );
   const registerLiffUrl =
     opts && 'registerLiffUrl' in opts
@@ -651,6 +654,14 @@ export function buildRegisterGateMessages(
   const returnUrl = registerLiffUrl && opts?.returnIntent
     ? appendRegisterReturnIntent(registerLiffUrl, opts.returnIntent)
     : registerLiffUrl;
+  const fallback: MenuButtonItem = {
+    label: mode === 'complete_store' ? '在聊天室補上店家' : '在聊天室註冊',
+    action: {
+      type: 'postback', data: returnUrl && !opts?.returnIntent ? 'jd=jar_reg'
+        : 'jd=jar_reg&next=' + (opts?.returnIntent ?? reason),
+    },
+    style: returnUrl ? 'link' : 'primary',
+  };
   return [
     buildButtonMenuFlex({
       altText: title,
@@ -658,30 +669,21 @@ export function buildRegisterGateMessages(
       title,
       subtitle: subtitle.replace(/\n/g, ' '),
       dogFrame: true,
-      items: [
-        {
-          label: mode === 'complete_store' ? '補上合作店家' : LINE_BTN.registerNow,
-          action: returnUrl
-            ? { type: 'uri', uri: returnUrl }
-            : {
-                type: 'postback',
-                data: 'jd=jar_reg&next=enter',
-                displayText: LINE_BTN.registerNow,
-              },
-          style: 'primary',
-        },
-      ],
+      items: returnUrl ? [{
+        label: mode === 'complete_store' ? '補上合作店家' : LINE_BTN.registerNow,
+        action: { type: 'uri', uri: returnUrl }, style: 'primary',
+      }, fallback] : [fallback],
     }),
   ];
 }
 
 function appendRegisterReturnIntent(
   registerLiffUrl: string,
-  intent: 'enter_code' | 'profile' | 'refill',
+  intent: RegisterResumeAfter,
 ): string {
   const url = new URL(registerLiffUrl);
-  if (intent === 'enter_code') {
-    url.searchParams.set('next', 'enter_code');
+  if (intent === 'enter_code' || intent === 'savings') {
+    url.searchParams.set('next', intent);
   } else {
     url.searchParams.set(
       'return',
@@ -789,7 +791,7 @@ export function buildJarStartMessages(opts: {
               ? { type: 'uri', uri: registerLiffUrl }
               : {
                   type: 'postback',
-                  data: 'jd=jar_reg&next=enter',
+                  data: 'jd=jar_reg&next=refill',
                   displayText: '幫毛孩開戶',
                 },
             style: 'primary',
@@ -971,7 +973,9 @@ export function buildPointsCouponsMessages(
         `累積換罐：${snapshot.jarsDeposited} 罐`,
         ...(snapshot.availableCouponCount == null ? [] : [`可用折價券：${snapshot.availableCouponCount} 張`]),
         `綁定店家：${store}`,
-        snapshot.storeId ? couponProgressText(progress) : '請先補上合作店家，再兌換折價券。',
+        snapshot.storeId ? couponProgressText(progress) : snapshot.storeName?.trim()
+          ? '請聯絡匠寵核對原店資料，再兌換折價券。'
+          : '請先補上合作店家，再兌換折價券。',
       ].join('\n'),
       items,
     }),

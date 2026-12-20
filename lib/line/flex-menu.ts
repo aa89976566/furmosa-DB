@@ -60,8 +60,9 @@ export function buildMainMenuMessages(opts?: {
   return buildThreeWorldsMenuMessages({ body: opts?.body ?? defaultBody });
 }
 
-export async function buildStorePickerMessages(): Promise<LineReplyMessage[]> {
+export async function buildStorePickerMessages(pickerKey?: string): Promise<LineReplyMessage[]> {
   const stores = await listSignupStores();
+  const key = pickerKey ? '&pick=' + encodeURIComponent(pickerKey) : '';
   const storeButtons: FlexButton[] = stores.map((s) => ({
     type: 'button',
     style: 'secondary',
@@ -69,13 +70,13 @@ export async function buildStorePickerMessages(): Promise<LineReplyMessage[]> {
     action: {
       type: 'postback',
       label: formatLineStorePickerLabel(s.name, s.slug),
-      data: `jd=store&c=${s.slug}`,
+      data: `jd=store&c=${encodeURIComponent(s.slug)}${key}`,
     },
   }));
   if (!stores.length) {
     storeButtons.push({
       type: 'button', style: 'primary', height: 'sm',
-      action: { type: 'postback', label: '重新載入合作店家', data: 'jd=store&c=' },
+      action: { type: 'postback', label: '重新載入合作店家', data: 'jd=store&c=' + key },
     });
   }
 
@@ -95,7 +96,8 @@ export async function buildStorePickerMessages(): Promise<LineReplyMessage[]> {
           },
           {
             type: 'text',
-            text: stores.length ? LINE_STORE_PROMPT : '目前沒有可選的合作店家，請稍後再試。',
+            text: !stores.length ? '目前沒有可選的合作店家，請稍後再試。'
+              : pickerKey ? '請選擇平常換罐的店家。點選後會直接綁定，日後換店需由原店或匠寵協助。' : LINE_STORE_PROMPT,
             size: 'xs',
             color: '#5C5346',
             wrap: true,

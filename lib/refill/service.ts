@@ -330,7 +330,7 @@ export async function listRefillBookings(input: {
 }
 
 /** 會員、店家與 POS 的對應必須一致。舊店下架時，不可只憑同名改到新店。 */
-async function boundPreorderStore(customer: CustomerStoreIdentity) {
+export async function boundPreorderStore(customer: CustomerStoreIdentity) {
   const key = customer.storeId?.trim() || customer.signupStore?.trim();
   if (!key && !customer.storeName?.trim()) {
     throw new RefillError('請先補上合作店家。', 'STORE_NOT_BOUND', 409);

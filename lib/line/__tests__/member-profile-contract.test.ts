@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+const memberReturnSource = readFileSync(new URL('../../../app/liff/register/member-return.ts', import.meta.url), 'utf8');
 const profileSource = readFileSync(
   new URL('../../../app/liff/profile/profile-client.tsx', import.meta.url),
   'utf8',
@@ -35,10 +36,8 @@ test('member centre shows the member identity and bound partner store', () => {
 
 test('an existing member without a store gets one clear completion action', () => {
   assert.match(profileSource, /!dashboard\.storeName/);
-  assert.match(
-    profileSource,
-    /href="\/liff\/register\?return=%2Fliff%2Frefill%3Fview%3Dprofile"/,
-  );
+  assert.match(profileSource, /const completeStore = missingStore && [\s\S]*href=\{memberEntries\[intent\]\.registration\}/);
+  assert.match(memberReturnSource, /registration: '\/liff\/register\?return=%2Fliff%2Frefill%3Fview%3Dprofile'/);
   assert.match(profileSource, /補上合作店家/);
   assert.match(profileSource, /只補上目前空白的店家/);
 });
@@ -49,7 +48,8 @@ test('member centre explains that points come from the new jar serial, not an em
 });
 
 test('an unregistered visitor gets one clear registration action that returns to the member centre', () => {
-  assert.match(profileSource, /href="\/liff\/register\?return=%2Fliff%2Frefill%3Fview%3Dprofile"/);
+  assert.match(profileSource, /if \(!dashboard\.registered\)[\s\S]*href=\{memberEntries\[intent\]\.registration\}/);
+  assert.match(memberReturnSource, /registration: '\/liff\/register\?return=%2Fliff%2Frefill%3Fview%3Dprofile'/);
   assert.match(profileSource, /完成會員註冊/);
 });
 

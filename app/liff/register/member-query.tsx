@@ -1,0 +1,68 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { LiffStatus } from '@/components/liff/liff-status';
+import type { getLineMemberDashboard } from '@/lib/line/liff-customer';
+
+export type MemberDashboard = Awaited<ReturnType<typeof getLineMemberDashboard>>;
+
+export function isExpiredLogin(status: number, error?: string) {
+  return status === 401 || /Id\s*Token (?:has )?expired/i.test(error ?? '');
+}
+
+export function MemberRetry({ reconnectPath, expired, retry }: {
+  reconnectPath: string; expired: boolean; retry?: () => void;
+}) {
+  async function reconnectLine() {
+    try {
+      const liff = (await import('@line/liff')).default;
+      if (liff.isLoggedIn()) liff.logout();
+    } catch {
+      // The SDK can also be unavailable. Reopen only the known entry.
+    }
+    window.location.replace(reconnectPath);
+  }
+  return <div className="space-y-4">
+    <LiffStatus variant="error" message={expired
+      ? 'LINE 登入已過期，請重新連線後再儲存。'
+      : '目前無法確認會員資料，請再試一次。'} />
+    <button type="button" className="min-h-12 w-full rounded-full bg-[#2368b5] font-bold text-white"
+      onClick={expired ? reconnectLine : retry}>{expired ? '重新連線 LINE' : '重新讀取會員資料'}</button>
+  </div>;
+}
+
+export function useMemberDashboard(idToken: string) {
+  const [revision, setRevision] = useState(0);
+  const [dashboard, setDashboard] = useState<MemberDashboard | null>(null);
+  const [error, setError] = useState<'expired' | 'retry' | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setDashboard(null);
+    setError(null);
+    void (async () => {
+      try {
+        const res = await fetch('/api/line/liff/me', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const data = await res.json() as { dashboard?: MemberDashboard; error?: string };
+        if (!active) return;
+        if (isExpiredLogin(res.status, data.error)) return setError('expired');
+        const member = data.dashboard;
+        if (!res.ok || data.error || !member || typeof member.registered !== 'boolean') return setError('retry');
+        if (member.registered && (!member.rewardProgress || !Array.isArray(member.recentPreorders) ||
+            !Array.isArray(member.availableCoupons) || !Array.isArray(member.recentCodes) ||
+            (!member.storeName && typeof member.hasStoreBinding !== 'boolean'))) return setError('retry');
+        setDashboard(member);
+      } catch {
+        if (active) setError('retry');
+      }
+    })();
+    return () => { active = false; };
+  }, [idToken, revision]);
+
+  return { dashboard, error, retry: () => setRevision(value => value + 1) };
+}

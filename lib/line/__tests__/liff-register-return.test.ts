@@ -1,0 +1,243 @@
+import assert from 'node:assert/strict';
+import Module, { createRequire } from 'node:module';
+import { test, type TestContext } from 'node:test';
+import { memberEntries, memberEntry } from '../../../app/liff/register/member-return';
+
+// Exercise the real LIFF components with synthetic members. No SDK login, chat messages or database.
+const require = createRequire(import.meta.url);
+const { JSDOM } = require('jsdom');
+const dom = new JSDOM('<div id="root"></div>', { url: 'https://member.example.test/liff/register' });
+const React = require('react');
+const { act } = React;
+let params = new URLSearchParams();
+let reconnectPath: string;
+const redirects: string[] = [];
+const testWindow = Object.create(dom.window);
+Object.defineProperty(testWindow, 'location', { value: { replace: (path: string) => redirects.push(path) } });
+Object.assign(globalThis, { window: testWindow, document: dom.window.document, FormData: dom.window.FormData, React, IS_REACT_ACT_ENVIRONMENT: true });
+const { createRoot } = require('react-dom/client');
+const internal = Module as typeof Module & { _load: (...args: unknown[]) => unknown };
+const originalLoad = internal._load.bind(Module);
+let registeredElsewhere = false;
+let registrationInput: Record<string, unknown> | null = null;
+const followups: string[] = [];
+internal._load = (request, ...rest) => {
+  if (request === 'next/navigation') return { useSearchParams: () => params };
+  if (request === 'next/image') return () => null;
+  if (request === '@/lib/line/liff-config') return { isLiffConfigured: () => false };
+  if (request === '@/lib/stores/signup-stores') return { isSignupStoreId: async () => true };
+  if (request === '@/lib/line/liff-customer') return {
+    registerOrUpdateLineCustomer: async (input: Record<string, unknown>) => {
+      registrationInput = input;
+      return { isNew: !registeredElsewhere, lineUserId: 'offline' };
+    },
+  };
+  if (request === '@/lib/refill/line-session') return {
+    REFILL_LINE_SESSION_COOKIE: 'synthetic', createRefillLineSession: () => 'offline', refillLineSessionCookieOptions: () => ({}),
+  };
+  if (request === '@/lib/line/defer') return { runAfterReply: () => {} };
+  if (request === '@/lib/line/flex-menu') return { buildMainMenuMessages: () => 'welcome' };
+  if (request === '@/lib/line/flex-hubs') return { buildEnterCodePromptMessages: () => 'prompt' };
+  if (request === '@/lib/line/push') return {
+    pushLineMessages: async (_id: string, value: string) => { followups.push(value); return { ok: true }; },
+  };
+  if (request === '@line/liff') return { isInClient: () => false, isLoggedIn: () => false };
+  if (request === '@/components/liff/liff-shell') return {
+    LiffShell: (props: { reconnectPath: string; children: (ctx: { idToken: string }) => unknown }) => {
+      reconnectPath = props.reconnectPath;
+      return props.children({ idToken: 'offline' });
+    },
+  };
+  return originalLoad(request, ...rest);
+};
+const { LiffRegisterClient } = require('../../../app/liff/register/register-client');
+const { LiffProfileClient } = require('../../../app/liff/profile/profile-client');
+const { POST } = require('../../../app/api/line/liff/register/route');
+const registerPage = require('../../../app/liff/register/page').default;
+internal._load = originalLoad;
+
+const guest = { registered: false };
+const member = {
+  registered: true, name: '合成會員', customerCode: 'test-001', storeName: '甲店', hasStoreBinding: true,
+  storeUnavailable: false, petAgeYears: null, pointsBalance: 7, jarsDeposited: 7, rewardsRedeemed: 0,
+  rewardProgress: { label: '還差 3 點', remaining: 3, target: 10, canRedeem: false },
+  recentPreorders: [{ id: 'my-order', storeName: '甲店', createdAt: '2026-01-01', status: 'completed', totalAmount: 129 }],
+  availableCoupons: [{ couponCode: 'example-coupon', storeName: '甲店', discountAmount: 200, expiresAt: '2027-01-01' }],
+  recentCodes: [],
+};
+const unbound = { ...member, hasStoreBinding: false, storeName: null };
+const stores = [{ name: '甲店', slug: 'a' }];
+const visible = () => document.body.textContent ?? '';
+const pathParams = (path: string) => new URL(path, 'https://member.example.test').searchParams;
+
+async function fixture(t: TestContext, path: string, dashboard: unknown, options: {
+  status?: number; expired?: boolean; disconnected?: boolean; noStores?: boolean; existing?: boolean;
+} = {}) {
+  const calls: string[] = [];
+  const writes: Record<string, unknown>[] = [];
+  redirects.length = 0;
+  params = pathParams(path);
+  const root = createRoot(document.querySelector('#root'));
+  t.after(async () => { await act(async () => root.unmount()); });
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push(url);
+    if (url === '/api/line/liff/me') {
+      if (calls.length > 1) return Response.json({ dashboard: member });
+      return Response.json({ dashboard }, { status: options.status ?? 200 });
+    }
+    assert.ok(['/api/line/liff/register', '/api/line/liff/store'].includes(url));
+    writes.push(JSON.parse(String(init.body)));
+    if (options.expired) return Response.json({ error: 'IdToken expired.' }, { status: 401 });
+    if (options.disconnected) throw Error('offline');
+    return Response.json({ ok: true, isNew: !options.existing });
+  });
+  const component = path.startsWith('/liff/register') ? LiffRegisterClient : LiffProfileClient;
+  await act(async () => root.render(React.createElement(component, { liffId: 'offline', stores: options.noStores ? [] : stores })));
+  const submitTwice = async () => {
+    const form = document.querySelector('form')!;
+    const name = form.querySelector('input[name=name]') as HTMLInputElement | null;
+    if (name) name.value = '合成會員';
+    form.querySelector('select')!.value = 'a';
+    await act(async () => {
+      for (let i = 0; i < 2; i++) form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+    });
+  };
+  return { calls, writes, submitTwice };
+}
+
+for (const [intent, target] of Object.entries(memberEntries)) {
+  test('LIFF ' + intent + ' retains only its known intent through the initial LINE redirect', () => {
+    const nested = new URLSearchParams({ 'liff.state': target.registration + '&serial=12345678' });
+    assert.equal(memberEntry(nested), intent);
+    assert.ok(!target.path.includes('12345678'));
+  });
+  for (const [state, dashboard] of [['visitor', guest], ['missing', unbound], ['bound', member]] as const) {
+    test('LIFF ' + intent + ' resumes ' + state + ' once without replaying personal fields or serials', async t => {
+      const flow = await fixture(t, target.registration + '&serial=12345678', dashboard);
+      assert.equal(reconnectPath, target.registration);
+      if (state === 'bound') {
+        assert.equal(document.querySelector('form'), null);
+        assert.equal(flow.writes.length, 0);
+      } else {
+        assert.equal(!!document.querySelector('[name=name]'), state === 'visitor');
+        assert.equal(document.querySelectorAll('form').length, 1);
+        await flow.submitTwice();
+        assert.equal(flow.writes.length, 1);
+        assert.deepEqual(flow.calls, ['/api/line/liff/me', state === 'visitor' ? '/api/line/liff/register' : '/api/line/liff/store']);
+        assert.equal(JSON.stringify(flow.writes).includes('12345678'), false);
+        if (state === 'visitor') assert.equal(flow.writes[0].next, intent);
+        else assert.deepEqual(flow.writes[0], { idToken: 'offline', signupStore: 'a' });
+      }
+      assert.deepEqual(redirects, [target.path]);
+    });
+  }
+}
+
+test('return targets are limited to the four supported member destinations', () => {
+  for (const value of ['https://unrelated.example.test', '/liff/register', '/liff/refill?orderId=other', '/liff/refill/../../']) {
+    assert.equal(memberEntry(new URLSearchParams({ return: value })), null);
+  }
+  assert.equal(memberEntry(new URLSearchParams('next=12345678')), null);
+});
+test('a failed or incomplete membership read only allows retry and cannot start registration', async t => {
+  const flow = await fixture(t, '/liff/register', { registered: true });
+  assert.equal(document.querySelector('form'), null);
+  assert.match(visible(), /重新讀取會員資料/);
+  await act(async () => document.querySelector('button')!.click());
+  assert.match(visible(), /我的會員資料/);
+  assert.deepEqual(flow.calls, ['/api/line/liff/me', '/api/line/liff/me']);
+});
+test('a lookup failure cannot show the registration link on the points page', async t => {
+  await fixture(t, memberEntries.savings.path, guest, { status: 500 });
+  assert.match(visible(), /重新讀取會員資料/);
+  assert.equal(document.querySelector('a'), null);
+});
+test('an empty store list only allows reloading the canonical entry', async t => {
+  await fixture(t, memberEntries.savings.registration, unbound, { noStores: true });
+  assert.equal(document.querySelector('form'), null);
+  await act(async () => document.querySelector('button')!.click());
+  assert.deepEqual(redirects, [memberEntries.savings.registration]);
+});
+for (const initial of [guest, unbound]) {
+  test('expired LINE login preserves intent without resubmitting ' + (initial.registered ? 'store' : 'registration'), async t => {
+    const flow = await fixture(t, memberEntries.enter_code.registration, initial, { expired: true });
+    await flow.submitTwice();
+    assert.equal(reconnectPath, memberEntries.enter_code.registration);
+    assert.match(visible(), /重新連線 LINE/);
+    assert.doesNotMatch(visible(), /IdToken|12345678/);
+    assert.equal(document.querySelector('form'), null);
+    assert.equal(flow.writes.length, 1);
+    assert.deepEqual(redirects, []);
+  });
+}
+test('interrupted binding checks membership again without writing twice', async t => {
+  const flow = await fixture(t, memberEntries.refill.registration, unbound, { disconnected: true });
+  await flow.submitTwice();
+  assert.deepEqual(flow.calls, ['/api/line/liff/me', '/api/line/liff/store', '/api/line/liff/me']);
+  assert.deepEqual(redirects, ['/liff/refill']);
+});
+test('serial continuation only explains where to enter the serial', async t => {
+  const flow = await fixture(t, memberEntries.enter_code.path, member);
+  assert.match(visible(), /LINE 聊天室輸入新罐罐底的 8 位序號/);
+  assert.equal(document.querySelector('form'), null);
+  assert.deepEqual(flow.calls, ['/api/line/liff/me']);
+});
+test('points continuation displays actual balance and coupon instead of opening a preorder', async t => {
+  const flow = await fixture(t, memberEntries.savings.path, member);
+  assert.match(visible(), /7點.*還差 3 點.*example-coupon/);
+  assert.doesNotMatch(visible(), /線上預購|輸入的序號/);
+  assert.deepEqual(flow.calls, ['/api/line/liff/me']);
+});
+test('a retired partner with no label retains history and cannot be rebound from the profile', async t => {
+  await fixture(t, memberEntries.profile.path, { ...member, storeName: null, storeUnavailable: true });
+  assert.match(visible(), /請聯絡匠寵.*7點.*my-order.*example-coupon/);
+  assert.doesNotMatch(visible(), /補上合作店家|線上預購|尚未選擇/);
+  assert.equal(document.querySelector('a[href^="/liff/register"]'), null);
+});
+
+test('a concurrent registration only reloads the member and continues to the same entry', async t => {
+  const flow = await fixture(t, memberEntries.savings.registration, guest, { existing: true });
+  await flow.submitTwice();
+  assert.deepEqual(flow.calls, ['/api/line/liff/me', '/api/line/liff/register', '/api/line/liff/me']);
+  assert.deepEqual(redirects, [memberEntries.savings.path]);
+  assert.doesNotMatch(visible(), /會員資料已更新/);
+});
+test('unavailable LIFF setup offers only the correct one-to-one chat command for each entry', async () => {
+  const { renderToStaticMarkup } = require('react-dom/server');
+  for (const target of Object.values(memberEntries)) {
+    const searchParams = Promise.resolve(Object.fromEntries(pathParams(target.registration)));
+    const text = renderToStaticMarkup(await registerPage({ searchParams }));
+    assert.ok(text.includes(target.fallback));
+    assert.equal(text.match(/聊天補登/g)?.length, 1);
+    assert.doesNotMatch(text, /Vercel|LINE_LIFF_ID/);
+  }
+});
+test('registration API ignores client update requests, and only new chat registrations get one prompt or welcome', async t => {
+  t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected network request'); });
+  for (const next of [undefined, 'enter_code', 'savings', 'profile', 'refill']) {
+    for (const existing of [false, true]) {
+      registeredElsewhere = existing;
+      followups.length = 0;
+      const response = await POST(new Request('https://member.example.test/api/line/liff/register', {
+        method: 'POST',
+        body: JSON.stringify({ idToken: 'offline', name: '合成會員', registerOnly: false, next, signupStore: 'a', serial: '12345678' }),
+      }));
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).isNew, !existing);
+      assert.equal(registrationInput?.registerOnly, true);
+      assert.equal(registrationInput?.serial, undefined);
+      assert.deepEqual(followups, existing ? [] : next === 'enter_code' ? ['prompt'] : !next ? ['welcome'] : []);
+    }
+  }
+});
+test('a historical store label alone requires assistance before entering serials', async t => {
+  await fixture(t, memberEntries.enter_code.path, { ...member, storeUnavailable: true, storeReferenceOnly: true });
+  assert.match(visible(), /原店資料需要核對/);
+  assert.doesNotMatch(visible(), /補上合作店家|8 位序號/);
+  assert.equal(document.querySelector('form'), null);
+});
+test('retired partner with an actual store ID still has the original serial instructions', async t => {
+  await fixture(t, memberEntries.enter_code.path, { ...member, storeUnavailable: true, storeReferenceOnly: false });
+  assert.match(visible(), /請聯絡匠寵.*8 位序號/);
+  assert.doesNotMatch(visible(), /補上合作店家|線上預購/);
+});

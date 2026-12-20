@@ -536,7 +536,8 @@ describe('換罐說明', () => {
     const raw = JSON.stringify(msgs);
     assert.match(raw, /開始換罐/);
     assert.match(raw, /幫毛孩開戶/);
-    assert.match(raw, /jar_reg&next=enter/);
+    assert.match(raw, /jar_reg&next=refill/);
+    assert.doesNotMatch(raw, /jar_reg&next=enter/);
     assert.match(raw, /"text":"查看合作店"/);
     assert.doesNotMatch(raw, /輸入序號/);
     assert.doesNotMatch(raw, /已開戶/);

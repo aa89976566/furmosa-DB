@@ -37,8 +37,9 @@ test('six entries, tabs and retired buttons reach current LINE replies without s
   const resolve = async (id: string) => {
     if (id === 'guest') return { state: 'guest', customer: null };
     if (id === 'missing') return { state: 'member_missing_store', customer: { ...customer, storeId: null, storeName: null } };
-    return { state: 'member', customer, storeId: customer.storeId, storeName: customer.storeName };
+    return { state: 'member_ready', customer, storeId: customer.storeId, storeName: customer.storeName };
   };
+  substitute('@/lib/refill/service', { boundPreorderStore: async () => ({}) });
   substitute('@/lib/line/member-context', {
     resolveLineMemberContext: resolve,
     readLinePointsCard: async (id: string) => ({ member: await resolve(id), pointsBalance: 3, jarsDeposited: 3 }),

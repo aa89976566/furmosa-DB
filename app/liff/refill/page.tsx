@@ -29,7 +29,14 @@ export default async function LiffRefillPage(
     );
   }
 
-  if (searchParams?.view === 'profile' || searchParams?.mode === 'merchant-bind') {
+  // The primary LIFF redirect may still have the original query in liff.state.
+  // Only a fixed view can be restored. A payment return keeps its order context.
+  const state = searchParams?.['liff.state'];
+  const nested = new URLSearchParams(typeof state === 'string' ? state.slice(state.indexOf('?') + 1) : '');
+  const returning = searchParams?.orderId !== undefined || searchParams?.paid !== undefined ||
+    searchParams?.returnType !== undefined || ['orderId', 'returnType', 'paid'].some(key => nested.has(key));
+  const view = searchParams?.view ?? nested.get('view');
+  if (!returning && (view === 'profile' || searchParams?.mode === 'merchant-bind')) {
     return (
       <LiffProfileClient
         liffId={liffId}
@@ -39,12 +46,10 @@ export default async function LiffRefillPage(
     );
   }
 
-  // The primary LIFF redirect may still have the original query in liff.state.
-  // Read only the order reference and entry type, never a destination URL.
-  const state = searchParams?.['liff.state'];
-  const nested = new URLSearchParams(typeof state === 'string' ? state.slice(state.indexOf('?') + 1) : '');
   const nestedIds = nested.getAll('orderId');
-  const rawId = searchParams?.orderId ?? (nestedIds.length > 1 ? nestedIds : nestedIds[0]);
+  const directId = searchParams?.orderId;
+  const conflict = nestedIds.length > 1 || (directId !== undefined && nestedIds.length === 1 && directId !== nestedIds[0]);
+  const rawId = conflict ? null : directId ?? nestedIds[0];
   const orderId = typeof rawId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(rawId) ? rawId : null;
   const returnType = searchParams?.returnType ?? nested.get('returnType');
   const legacyReturn = searchParams?.paid === '1' || nested.get('paid') === '1';

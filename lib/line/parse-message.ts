@@ -4,6 +4,8 @@ import { LINE_ENTRIES, parseCanonicalLineIntent } from '@/lib/line/canonical-int
 
 // 只接受已知按鈕標題，絕不將來訊或舊交易參數拼進 postback。
 const TAB_TEXT = new Map<string, string>([
+  ['聊天補登 會員', 'jar_reg&next=profile'], ['聊天補登 預購', 'jar_reg&next=refill'],
+  ['聊天補登 序號', 'jar_reg&next=enter_code'], ['聊天補登 點數', 'jar_reg&next=savings'],
   ['我的活動', 'fm_events'], ['活動報名', 'fm_signup'], ['申請綁定', 'fm_bind'],
   ['我的優惠券', 'cp_list'], ['聯繫客服', 'shop_support'],
   ['換罐紀錄', 'jar_history'], ['本週優惠', 'shop_weekly'],

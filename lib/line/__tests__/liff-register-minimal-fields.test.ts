@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
+const memberQuerySource = readFileSync(new URL('../../../app/liff/register/member-query.tsx', import.meta.url), 'utf8');
+const memberReturnSource = readFileSync(new URL('../../../app/liff/register/member-return.ts', import.meta.url), 'utf8');
 const registerClientSource = readFileSync(
   new URL('../../../app/liff/register/register-client.tsx', import.meta.url),
   'utf8',
@@ -40,10 +42,11 @@ test('LINE LIFF registration renders and submits only the minimal pet fields', (
 });
 
 test('LINE LIFF registration detects existing members before rendering the form', () => {
-  assert.match(registerClientSource, /fetch\('\/api\/line\/liff\/me'/);
-  assert.match(registerClientSource, /if \(dashboard\.registered\) return <ExistingMember/);
-  assert.match(registerClientSource, /不用再次註冊/);
-  assert.match(registerClientSource, /需要更換合作店家時，由原店或 HQ 協助變更/);
+  assert.match(memberQuerySource, /fetch\('\/api\/line\/liff\/me'/);
+  assert.match(registerClientSource, /useMemberDashboard\(idToken\)/);
+  assert.match(registerClientSource, /if \(dashboard\.registered && \(dashboard\.hasStoreBinding \|\| dashboard\.storeName \|\| dashboard\.storeUnavailable\)\) \{\s*return <ExistingMember/);
+  assert.match(registerClientSource, /我的會員資料/);
+  assert.match(registerClientSource, /需要更換合作店家時，請聯絡原店或匠寵/);
 });
 
 test('LINE registration persists a valid partner store for new members', () => {
@@ -53,10 +56,12 @@ test('LINE registration persists a valid partner store for new members', () => {
 });
 
 test('successful LINE registration returns directly to its originating chat and keeps non-chat navigation inside LINE', () => {
-  assert.match(registerClientSource, /const nextIntent = searchParams\.get\('next'\)/);
-  assert.match(registerClientSource, /next: nextIntent === 'enter_code' \? 'enter_code' : undefined/);
-  assert.match(registerClientSource, /returnPath && returnPath\.startsWith\('\/liff\/'\)/);
-  assert.match(registerClientSource, /window\.location\.href = returnPath;\s*return;/);
+  assert.match(registerClientSource, /const intent = memberEntry\(useSearchParams\(\)\)/);
+  assert.match(memberReturnSource, /next === 'enter_code' \|\| next === 'savings'/);
+  assert.match(registerClientSource, /next: intent \?\? undefined/);
+  assert.doesNotMatch(registerClientSource, /returnPath\.startsWith\('\/liff\/'\)/);
+  assert.match(memberReturnSource, /path === memberEntries\.refill\.path/);
+  assert.match(registerClientSource, /window\.location\.replace\(destination\.path\);\s*return;/);
   assert.match(registerClientSource, /liff\.isInClient\(\)/);
   assert.match(registerClientSource, /context\?\.type === 'utou'/);
   assert.match(registerClientSource, /liff\.closeWindow\(\)/);
@@ -70,17 +75,18 @@ test('successful LINE registration returns directly to its originating chat and 
 });
 
 test('existing members continue to the requested LIFF page without seeing registration again', () => {
-  assert.match(registerClientSource, /<ExistingMember dashboard=\{dashboard\} returnPath=\{returnPath\} \/>/);
-  assert.match(registerClientSource, /returnPath && returnPath\.startsWith\('\/liff\/'\)/);
-  assert.match(registerClientSource, /href=\{safeReturnPath\}/);
+  assert.match(registerClientSource, /<ExistingMember dashboard=\{dashboard\} intent=\{intent\} \/>/);
+  assert.match(registerClientSource, /if \(destination\) window\.location\.replace\(destination\.path\)/);
+  assert.match(registerClientSource, /href=\{destination\.path\}/);
 });
 
 test('existing members missing a store can complete it once and return to refill', () => {
-  assert.match(registerClientSource, /dashboard\.registered && !dashboard\.hasStoreBinding/);
+  assert.match(registerClientSource, /if \(dashboard\.registered\) return <MissingStoreForm/);
   assert.match(registerClientSource, /<MissingStoreForm/);
   assert.match(registerClientSource, /fetch\('\/api\/line\/liff\/store'/);
   assert.match(registerClientSource, /補上合作店家/);
-  assert.match(registerClientSource, /window\.location\.href = safeReturnPath \?\? '\/liff\/refill'/);
+  assert.match(registerClientSource, /memberEntries\[intent \?\? 'refill'\]/);
+  assert.match(registerClientSource, /if \(res\.ok && data\.ok\) return window\.location\.replace\(destination\.path\)/);
   assert.match(storeRouteSource, /completeMissingLineCustomerStore/);
   assert.match(liffCustomerSource, /export async function completeMissingLineCustomerStore/);
   assert.match(liffCustomerSource, /storeId: null/);
@@ -90,11 +96,11 @@ test('existing members missing a store can complete it once and return to refill
 });
 
 test('an expired LINE login offers one clear reconnect action instead of a raw English error', () => {
-  assert.match(registerClientSource, /IdToken expired/i);
-  assert.match(registerClientSource, /LINE 登入已過期，請重新連線後再儲存/);
-  assert.match(registerClientSource, /重新連線 LINE/);
-  assert.match(registerClientSource, /liff\.logout\(\)/);
-  assert.match(registerClientSource, /window\.location\.replace\(reconnectPath\)/);
+  assert.match(memberQuerySource, /status === 401/);
+  assert.match(memberQuerySource, /LINE 登入已過期，請重新連線後再儲存/);
+  assert.match(memberQuerySource, /重新連線 LINE/);
+  assert.match(memberQuerySource, /liff\.logout\(\)/);
+  assert.match(memberQuerySource, /window\.location\.replace\(reconnectPath\)/);
 });
 
 test('store binding keeps expected guidance but never reflects unexpected internal errors', () => {
@@ -111,7 +117,7 @@ test('store binding keeps expected guidance but never reflects unexpected intern
 });
 
 test('first-time LIFF registration continues in chat with the registered main menu', () => {
-  assert.match(routeSource, /if \(result\.isNew \|\| nextIntent === 'enter_code'\)/);
+  assert.match(routeSource, /if \(result\.isNew && !resumeInLiff\)/);
   assert.match(routeSource, /pushLineMessages\(/);
   assert.match(routeSource, /result\.lineUserId/);
   assert.match(routeSource, /buildMainMenuMessages\(\{/);
@@ -156,13 +162,15 @@ test('official LINE URL is isolated from server-only brand link configuration', 
 });
 
 test('LINE registration uses the branded single-column form and a single success state', () => {
-  assert.match(registerClientSource, /title="加入匠寵會員"/);
+  assert.match(registerClientSource, /title="匠寵會員" variant="sunny"/);
   assert.match(registerClientSource, /約 30 秒/);
   assert.match(registerClientSource, /嗨！先告訴我怎麼稱呼你？/);
   assert.match(registerClientSource, /完成並回到 LINE/);
   assert.match(registerClientSource, /if \(status\.type === 'ok'\) \{\s*return \(/);
   assert.match(registerClientSource, /已加入匠寵會員/);
-  assert.match(registerClientSource, /會員資料已更新/);
+  assert.doesNotMatch(registerClientSource, /會員資料已更新/);
+  assert.match(registerClientSource, /if \(!data\.isNew\) return retry\(\)/);
+  assert.match(routeSource, /registerOnly: true/);
   assert.match(registerClientSource, /正在帶您回到 LINE…/);
   assert.doesNotMatch(registerClientSource, />已完成</);
   assert.doesNotMatch(registerClientSource, /status\.type === 'ok' \? '已完成'/);

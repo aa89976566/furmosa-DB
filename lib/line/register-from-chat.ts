@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { completeMissingStoreForLineUser } from '@/lib/line/liff-customer';
+import { memberEntryMessages, memberReadRetry, registerDestination } from '@/lib/line/member-entry';
 import { showClubMenu } from './club-switch';
 import { runAfterReply } from './defer';
 import { createLineCustomerRecord } from '@/lib/customers/create-customer';
@@ -18,7 +21,7 @@ import {
   buildRegisterConfirmMessages,
   buildStorePickerMessages,
 } from '@/lib/line/flex-menu';
-import { buildEnterCodePromptMessages, buildJarStartMessages, buildRegisterGateMessages, buildWorldHubMessages } from '@/lib/line/flex-hubs';
+import { buildRegisterGateMessages } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import {
   LINE_BTN,
@@ -28,9 +31,7 @@ import {
   resolveSignupStoreLabel,
 } from '@/lib/line/line-copy';
 import {
-  buildPostBindPointsHint,
   formatGroomingCouponDiscountForStore,
-  GROOMING_COUPON_POINTS,
 } from '@/lib/coupons/constants';
 import { isSignupStoreId, listSignupStores, SignupStoreUnavailableError } from '@/lib/stores/signup-stores';
 import type { PartnerStoreView } from '@/lib/stores/partner-stores';
@@ -43,7 +44,6 @@ import {
 import { prisma } from '@/lib/prisma';
 import { PET_SPECIES_CODES } from '@/lib/customers/pet-fields';
 import type { RegisterResumeAfter } from '@/lib/line/chat-session';
-import { JAR_ENTER_HINT_REGISTERED } from '@/lib/line/brand-worlds';
 import { pauseJibaUnboxStoreConfirm } from '@/lib/line/campaigns/jiba-unbox/flow';
 import { isRegisterNavLeaveText } from '@/lib/line/session-leave';
 
@@ -104,10 +104,35 @@ async function askForSignupStore(replyToken: string, lineUserId: string, draft: 
   delete draft.signupStore;
   delete draft.signupStoreName;
   await upsertLineChatSession(lineUserId, 'register', 'store', draft);
-  await replyLineMessage(replyToken, await buildStorePickerMessages());
+  await replyLineMessage(replyToken, await buildStorePickerMessages(draft.pickerKey));
+}
+
+async function replyRegisteredDestination(
+  replyToken: string, lineUserId: string, draft: RegisterDraft, customerId: string, receipt: string,
+) {
+  const intent = registerDestination(draft.resumeAfter);
+  const member = await resolveLineMemberContext(lineUserId).catch(() => null);
+  if (!member?.customer || member.customer.id !== customerId) {
+    return replyLineMessage(replyToken, memberReadRetry(intent));
+  }
+  await replyLineMessage(replyToken, [
+    { type: 'text', text: receipt },
+    ...await memberEntryMessages(member, intent),
+  ]);
 }
 
 async function acceptSignupStore(replyToken: string, lineUserId: string, draft: ChatRegisterDraft, store: PartnerStoreView) {
+  if (draft.completeStoreFor) {
+    const result = await completeMissingStoreForLineUser({
+      lineUserId, signupStore: store.slug, expectedCustomerId: draft.completeStoreFor,
+    }).catch(() => null);
+    if (!result) {
+      return replyLineMessage(replyToken, memberReadRetry(registerDestination(draft.resumeAfter)));
+    }
+    await clearLineChatSession(lineUserId);
+    return replyRegisteredDestination(replyToken, lineUserId, draft, draft.completeStoreFor,
+      result.updated ? '已補上合作店家「' + result.storeName + '」。' : '已有綁定店家，已保留原本的資料。');
+  }
   draft.signupStore = store.slug;
   draft.signupStoreName = store.name;
   if (draft.petName && draft.petSpecies) {
@@ -150,40 +175,26 @@ async function replyRegisterStepPromptOnce(
 export async function startRegisterFlow(
   replyToken: string,
   lineUserId: string,
-  opts?: { resumeAfter?: RegisterResumeAfter | null },
+  opts?: { resumeAfter?: RegisterResumeAfter | null; chatFallback?: boolean },
 ) {
-  const member = await resolveLineMemberContext(lineUserId);
+  const intent = registerDestination(opts?.resumeAfter);
+  const member = await resolveLineMemberContext(lineUserId).catch(() => null);
+  if (!member) return replyLineMessage(replyToken, memberReadRetry(intent));
   const existing = member.customer;
   if (existing) {
     if (member.state === 'member_missing_store') {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+      if (opts?.chatFallback) {
+        return askForSignupStore(replyToken, lineUserId, {
+          resumeAfter: intent, completeStoreFor: existing.id, pickerKey: randomUUID(),
+        });
+      }
+      return replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
         mode: 'complete_store',
         registerLiffUrl: getLiffUrlIfConfigured('register'),
-        returnIntent: opts?.resumeAfter === 'enter_code' ? 'enter_code' : 'refill',
+        returnIntent: intent,
       }));
-      return;
     }
-    if (opts?.resumeAfter === 'enter_code') {
-      await replyLineMessage(replyToken, [
-        {
-          type: 'text',
-          text: `這隻毛孩已經開過戶囉（${existing.name}），直接輸入序號就可以了。`,
-        },
-        ...buildEnterCodePromptMessages(),
-      ]);
-      return;
-    }
-    // 舊介紹卡「立即開戶」／重複開戶：改回「開始換罐」下一步卡，不重跑開戶文案
-    await replyLineMessage(
-      replyToken,
-      buildJarStartMessages({
-        registered: true,
-        customerName: existing.name,
-        registerLiffUrl: getLiffUrlIfConfigured('register'),
-        refillLiffUrl: getLiffUrlIfConfigured('refill'),
-      }),
-    );
-    return;
+    return replyLineMessage(replyToken, await memberEntryMessages(member, intent));
   }
 
   // 開戶接手：清掉開箱錯誤門市候選，避免暱稱被當成「選門市」
@@ -192,7 +203,7 @@ export async function startRegisterFlow(
   });
 
   await upsertLineChatSession(lineUserId, 'register', 'name', {
-    resumeAfter: opts?.resumeAfter ?? null,
+    resumeAfter: intent,
   });
   await replyLineText(
     replyToken,
@@ -217,7 +228,7 @@ export async function handleRegisterFlowMessage(
     await clearLineChatSession(lineUserId);
     await replyMenuHub(replyToken, lineUserId, {
       registered: Boolean(await findCustomerByLineUserId(lineUserId)),
-      body: '好喔，開戶先幫你暫停。想繼續再開時，再點「開戶」就好。',
+      body: draft.completeStoreFor ? '已取消補登，沒有更動會員資料。' : '好喔，開戶先幫你暫停。想繼續再開時，再點「開戶」就好。',
     });
     return true;
   }
@@ -229,15 +240,11 @@ export async function handleRegisterFlowMessage(
   }
 
   if (session.step === 'store') {
-    if (registerStoreStepAction(trimmed) === 'cancel') {
-      await clearLineChatSession(lineUserId);
-      await replyMenuHub(replyToken, lineUserId, {
-        registered: false,
-        body: '好，開戶先暫停。',
-      });
+    // 補店按下即生效，不能以模糊店名代替有效按鈕。
+    if (draft.completeStoreFor) {
+      await replyLineMessage(replyToken, await buildStorePickerMessages(draft.pickerKey));
       return true;
     }
-
     // 按鈕之外也接受直接輸入店名，避免 LINE 顯示文字或使用者手打時陷入重複選店。
     const typedStore = await resolveTypedSignupStore(trimmed);
     if (typedStore) {
@@ -246,7 +253,7 @@ export async function handleRegisterFlowMessage(
     }
 
     // 找不到才重送一次乾淨的店家卡，不再額外回「打字未開放」。
-    await replyLineMessage(replyToken, await buildStorePickerMessages());
+    await replyLineMessage(replyToken, await buildStorePickerMessages(draft.pickerKey));
     return true;
   }
 
@@ -337,20 +344,28 @@ export async function handleRegisterPostback(
 
   const session = await getActiveRegisterSession(lineUserId);
   if (!session) {
-    if (action === 'store' || action === 'sp') {
-      await replyLineText(replyToken, `請先點「${LINE_BTN.register}」重新開始。`);
-      return true;
-    }
-    return false;
+    await replyLineText(replyToken, '這次操作已結束，請重新點「會員中心」確認資料。');
+    return true;
   }
 
   const draft = parseRegisterDraft(session.payload);
-
+  if (draft.completeStoreFor && (action !== 'store' || !draft.pickerKey)) {
+    await replyLineMessage(replyToken, await buildStorePickerMessages(draft.pickerKey));
+    return true;
+  }
   if (action === 'store') {
+    if (session.step !== 'store') {
+      await replyLineText(replyToken, '這個選店按鈕已失效，請依最新的訊息繼續。');
+      return true;
+    }
+    if ((draft.pickerKey ?? null) !== params.get('pick')) {
+      await replyLineMessage(replyToken, await buildStorePickerMessages(draft.pickerKey));
+      return true;
+    }
     const code = params.get('c');
     const store = code && (await listSignupStores()).find(row => row.slug === code);
     if (!store) {
-      await replyLineMessage(replyToken, await buildStorePickerMessages());
+      await replyLineMessage(replyToken, await buildStorePickerMessages(draft.pickerKey));
       return true;
     }
     await acceptSignupStore(replyToken, lineUserId, draft, store);
@@ -368,7 +383,7 @@ export async function handleRegisterPostback(
 
   if (action === 'sp') {
     const code = params.get('c');
-    if (!code || !PET_SPECIES_CODES.includes(code as PetSpeciesCode)) {
+    if (session.step !== 'species' || !code || !PET_SPECIES_CODES.includes(code as PetSpeciesCode)) {
       await replyLineText(replyToken, '請點選下方毛孩種類按鈕。');
       return true;
     }
@@ -386,7 +401,7 @@ export async function handleRegisterPostback(
 
   if (action === 'reg_ok') {
     if (session.step === 'store') {
-      await replyLineMessage(replyToken, await buildStorePickerMessages());
+      await replyLineMessage(replyToken, await buildStorePickerMessages(draft.pickerKey));
       return true;
     }
     if (session.step !== 'confirm' || !draft.name || !draft.phone || !draft.petName || !draft.petSpecies) {
@@ -400,8 +415,17 @@ export async function handleRegisterPostback(
       return true;
     }
 
+    const existing = await resolveLineMemberContext(lineUserId).catch(() => null);
+    const intent = registerDestination(draft.resumeAfter);
+    if (!existing || existing.customer) {
+      if (existing) await clearLineChatSession(lineUserId);
+      await replyLineMessage(replyToken, existing
+        ? await memberEntryMessages(existing, intent) : memberReadRetry(intent));
+      return true;
+    }
+    let created;
     try {
-      const created = await createLineCustomerRecord({
+      created = await createLineCustomerRecord({
         name: draft.name,
         phone: draft.phone,
         lineUserId,
@@ -414,51 +438,18 @@ export async function handleRegisterPostback(
         petBirthday: null,
       });
       await ensureJarExchangeService(prisma, created.id);
-      runAfterReply(showClubMenu(lineUserId, true, true));
-      const resumeAfter = draft.resumeAfter;
-      await clearLineChatSession(lineUserId);
-
-      const petLabel = resolvePetSpeciesLabel(
-        draft.petSpecies ?? null,
-        draft.petSpeciesOther ?? null,
-      );
-      const storeLabel = created.storeName;
-      const storeLine = storeLabel ? `\n合作店：${storeLabel}` : '';
-      const doneText = `開戶完成囉，謝謝你～${draft.name}${storeLine}\n毛孩：${petLabel ?? ''} · ${draft.petName}`;
-      const storeId = draft.signupStore ?? '';
-      const nextHint =
-        storeId && storeLabel
-          ? buildPostBindPointsHint({
-              storeId,
-              storeName: storeLabel,
-              pointsToRedeem: GROOMING_COUPON_POINTS,
-            })
-          : JAR_ENTER_HINT_REGISTERED;
-
-      if (resumeAfter === 'enter_code') {
-        await replyLineMessage(replyToken, [
-          { type: 'text', text: `${doneText}\n\n接下來可以這樣做～` },
-          { type: 'text', text: nextHint },
-        ]);
-      } else {
-        await replyLineMessage(replyToken, [
-          {
-            type: 'text',
-            text: `${doneText}\n\n${nextHint}`,
-          },
-          ...buildWorldHubMessages('jar', { registered: true }),
-        ]);
-      }
     } catch (e) {
       if (e instanceof SignupStoreUnavailableError) {
         await askForSignupStore(replyToken, lineUserId, draft);
-        return true;
+      } else {
+        await replyLineMessage(replyToken, memberReadRetry(intent));
       }
-      await replyLineText(
-        replyToken,
-        e instanceof Error ? e.message : '開戶好像沒成功，晚點再試一次，或直接跟我們說喔。',
-      );
+      return true;
     }
+    await clearLineChatSession(lineUserId);
+    runAfterReply(showClubMenu(lineUserId, true, true));
+    await replyRegisteredDestination(replyToken, lineUserId, draft, created.id,
+      '註冊完成，合作店家為「' + created.storeName + '」。');
     return true;
   }
 
@@ -474,7 +465,7 @@ export function formatRegisterSummary(draft: ChatRegisterDraft): string {
     const storeId = draft.signupStore ?? '';
     lines.push(`合作店：${storeLabel}`);
     if (storeId) {
-      lines.push(`可折美容：${formatGroomingCouponDiscountForStore(storeId, storeLabel)}`);
+      lines.push(`店家折價券：${formatGroomingCouponDiscountForStore(storeId, storeLabel)}`);
     }
   }
   if (draft.petName) {

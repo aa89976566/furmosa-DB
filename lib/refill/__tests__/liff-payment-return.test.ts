@@ -35,6 +35,31 @@ const page = require('../../../app/liff/refill/page').default;
 const { GET, POST } = require('../../../app/api/payments/ecpay/return/route');
 internal._load = originalLoad;
 
+test('LINE 首次轉址保留會員入口，付款回跳優先鎖定原單，矛盾的編號不猜測', async t => {
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected request'));
+  const entry = async (q: Record<string, string | undefined>) => page({ searchParams: Promise.resolve(q) });
+  const profile = await entry({ view: 'profile' });
+  for (const next of ['savings', 'enter_code']) {
+    const restored = await entry({ 'liff.state': '/?view=profile&next=' + next });
+    assert.equal(restored.type, profile.type);
+    assert.equal(restored.props.mode, 'profile');
+  }
+  for (const query of [
+    { view: 'profile', 'liff.state': '/?orderId=A&returnType=result' },
+    { orderId: 'A', 'liff.state': '/?view=profile&next=savings' },
+  ]) {
+    const result = await entry(query);
+    assert.notEqual(result.type, profile.type);
+    assert.equal(result.props.orderId, 'A');
+  }
+  for (const state of ['/?orderId=B', '/?orderId=A&orderId=A']) {
+    const result = await entry({ orderId: 'A', 'liff.state': state });
+    assert.equal(result.props.orderId, null);
+    assert.equal(result.props.missingOrder, true);
+    assert.equal(result.props.reconnectPath, '/liff/refill?returnType=back');
+  }
+});
+
 test('manual return and browser result preserve the original order but never assert payment', async (t) => {
   t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected network request'); });
   const originalEnv = process.env.VERCEL_ENV;

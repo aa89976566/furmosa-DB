@@ -6,7 +6,7 @@ import { buildEnterCodePromptMessages } from '@/lib/line/flex-hubs';
 import { pushLineMessages } from '@/lib/line/push';
 import type { PetSpeciesCode } from '@/lib/customers/pet-fields';
 import { PET_SPECIES_CODES } from '@/lib/customers/pet-fields';
-import { isSignupStoreId } from '@/lib/stores/signup-stores';
+import { isSignupStoreId, SignupStoreUnavailableError } from '@/lib/stores/signup-stores';
 import {
   createRefillLineSession,
   REFILL_LINE_SESSION_COOKIE,
@@ -47,6 +47,7 @@ export async function POST(req: Request) {
 
     const result = await registerOrUpdateLineCustomer({
       idToken,
+      registerOnly: true,
       name: String(body.name ?? ''),
       phone: body.phone ?? null,
       petSpecies,
@@ -58,7 +59,8 @@ export async function POST(req: Request) {
       petBirthday: null,
     });
 
-    if (result.isNew || nextIntent === 'enter_code') {
+    const resumeInLiff = body.next === 'profile' || body.next === 'refill' || body.next === 'savings';
+    if (result.isNew && !resumeInLiff) {
       const followupMessages =
         nextIntent === 'enter_code'
           ? buildEnterCodePromptMessages()
@@ -82,7 +84,7 @@ export async function POST(req: Request) {
     const response = NextResponse.json({
       ok: true,
       isNew: result.isNew,
-      message: result.isNew ? '註冊完成！之後直接傳 8 位序號就能存罐入帳。' : '資料已更新。',
+      message: result.isNew ? '註冊完成！' : '您已是匠寵會員。',
     });
     response.cookies.set(
       REFILL_LINE_SESSION_COOKIE,
@@ -91,7 +93,12 @@ export async function POST(req: Request) {
     );
     return response;
   } catch (e) {
-    const message = e instanceof Error ? e.message : '註冊失敗';
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (e instanceof Error && /Id\s*Token (?:has )?expired/i.test(e.message)) {
+      return NextResponse.json({ error: 'LINE 登入已過期，請重新連線。' }, { status: 401 });
+    }
+    if (e instanceof SignupStoreUnavailableError || (e instanceof Error && e.message === '請填寫您的稱呼')) {
+      return NextResponse.json({ error: e.message }, { status: 400 });
+    }
+    return NextResponse.json({ error: '目前無法確認註冊結果，請重新讀取會員資料。' }, { status: 500 });
   }
 }
