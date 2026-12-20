@@ -1,3 +1,4 @@
+import { FURMOSA_OFFICIAL_LINE_CHAT_URL, FURMOSA_OFFICIAL_LINE_URL } from '../official-line.ts';
 import type { LineReplyMessage } from '../reply';
 
 export const answers = ['A', 'B', 'C', 'D'] as const;
@@ -11,8 +12,8 @@ export const choices = {
   D: { label: '往門外衝', title: '換你陪牠加班', line: '你才剛下班，牠的散步班表正要開始。' },
 };
 
-export const addFriend = 'https://line.me/R/ti/p/%40furmosa';
-const chat = (words: string) => 'https://line.me/R/oaMessage/%40furmosa/?' + encodeURIComponent(words);
+export const addFriend = FURMOSA_OFFICIAL_LINE_URL;
+const chat = (words: string) => FURMOSA_OFFICIAL_LINE_CHAT_URL + '?' + encodeURIComponent(words);
 export const entryUrl = chat(keyword);
 const share = (copy: string) => 'https://line.me/R/share?text=' + encodeURIComponent(copy);
 export function inviteUrl(code: string) {

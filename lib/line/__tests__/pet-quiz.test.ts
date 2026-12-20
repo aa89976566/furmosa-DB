@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { FURMOSA_OFFICIAL_LINE_CHAT_URL, FURMOSA_OFFICIAL_LINE_URL } from '../official-line.ts';
 import { isQuizInput, noteQuizFollow, playPetQuiz, quizType } from '../campaigns/pet-quiz.ts';
 import { answers, choices, entryUrl, keyword, marker } from '../campaigns/pet-quiz-cards.ts';
 
@@ -49,12 +50,13 @@ function session() {
 
 function invitation(message: unknown) {
   const raw = JSON.stringify(message);
+  assert.ok(raw.includes(FURMOSA_OFFICIAL_LINE_URL));
   const links = [...raw.matchAll(/"uri":"(https:\/\/line\.me\/R\/share\?text=[^"]+)"/g)];
   assert.equal(links.length, 1);
   assert.ok(links[0][1].length <= 1000);
   const text = new URL(links[0][1]).searchParams.get('text')!;
   const link = new URL(text.split('\n').at(-1)!);
-  assert.equal(link.origin + link.pathname, 'https://line.me/R/oaMessage/%40furmosa/');
+  assert.equal(link.origin + link.pathname, FURMOSA_OFFICIAL_LINE_CHAT_URL);
   const words = decodeURIComponent(link.search.slice(1));
   assert.match(words, /^我(來猜|接力) [\w-]{12}$/);
   return { text, words, code: words.slice(4) };
