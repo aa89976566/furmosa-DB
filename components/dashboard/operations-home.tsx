@@ -8,6 +8,10 @@ import {
   ClipboardCheck,
   Calculator,
   ChevronRight,
+  Home,
+  Package,
+  ClipboardList,
+  BarChart3,
 } from 'lucide-react';
 import { getDashboardData } from '@/features/dashboard/queries';
 import { loadDashboardProcurement } from '@/lib/inventory/load-dashboard-procurement';
@@ -47,65 +51,78 @@ function Loading({ title }: { title: string }) {
   );
 }
 
+const dashboardTabs = [
+  ['home', '今日營運', '/dashboard'],
+  ['operations', '今日工作', '/dashboard?view=operations'],
+  ['directory', '工作入口', '/dashboard?view=directory'],
+  ['insights', '營運數據', '/dashboard?view=insights'],
+] as const;
+
+export function DashboardHeader({ active, title, action = false }: {
+  active: typeof dashboardTabs[number][0];
+  title: string;
+  action?: boolean;
+}) {
+  const mobileLinks = [
+    ['主頁', '/dashboard', Home],
+    ['商品', '/products', Package],
+    ['訂單', '/orders', ClipboardList],
+    ['報表', '/dashboard?view=insights', BarChart3],
+  ] as const;
+  return <>
+    <div className="hq-dashboard-header">
+      <div className="hq-dashboard-heading">
+        <div className="min-w-0">
+          <h1>{title}</h1>
+          <p>{new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: 'long', day: 'numeric', weekday: 'short' }).format(new Date())}</p>
+        </div>
+        {action && <Link prefetch={false} href="/orders/new" className="hq-dashboard-primary"><FilePlus size={17} aria-hidden /> 新增訂單</Link>}
+      </div>
+      <nav aria-label="Dashboard 顯示模式" className="hq-dashboard-tabs">
+        {dashboardTabs.map(([key, label, href]) => <Link key={key} href={href} prefetch={false} aria-current={active === key ? 'page' : undefined}>{label}</Link>)}
+      </nav>
+    </div>
+    <nav aria-label="手機快捷導覽" className="hq-mobile-dock">
+      {mobileLinks.map(([label, href, Icon]) => <Link key={href} href={href} prefetch={false} aria-current={(label === '主頁' && active !== 'insights') || (label === '報表' && active === 'insights') ? 'page' : undefined}><Icon size={20} aria-hidden /><span>{label}</span></Link>)}
+    </nav>
+  </>;
+}
+
 export function OperationsHome() {
   const metrics = loadMetrics();
   return (
-    <div className="mx-auto max-w-[1500px] space-y-4 p-3 sm:p-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-3xl font-black">今日營運</h1>
-        <span className="text-sm">
-          {new Intl.DateTimeFormat('zh-TW', {
-            timeZone: 'Asia/Taipei',
-            month: 'long',
-            day: 'numeric',
-            weekday: 'short',
-          }).format(new Date())}
-        </span>
-        <Link prefetch={false} href="/dashboard?view=operations" className="ml-auto text-sm underline">
-          今日工作
-        </Link>
-        <Link prefetch={false} href="/dashboard?view=directory" className="inline-flex min-h-10 items-center rounded-lg border bg-card px-3 text-sm font-bold hover:bg-muted">工作入口</Link>
-        <Link prefetch={false} href="/tasks" className="text-sm underline">任務看板</Link>
-        <Link prefetch={false} href="/dashboard?view=insights" className="text-sm underline">
-          營運數據
-        </Link>
-        <Link
-          prefetch={false}
-          className="rounded-lg bg-[#ffcf19] px-4 py-2 font-bold text-black"
-          href="/orders/new"
-        >
-          ＋ 新增訂單
-        </Link>
+    <div className="hq-dashboard-shell">
+      <DashboardHeader active="home" title="今日營運" action />
+      <div className="hq-home-grid">
+        <div className="hq-home-actions">
+          <Suspense fallback={<Loading title="需要處理" />}><Tasks metrics={metrics} /></Suspense>
+        </div>
+        <div className="hq-home-team">
+          <section className="hq-dashboard-panel">
+            <h2>今日工作</h2>
+            <div className="hq-home-role-list">
+              {([['ming', 'Ming'], ['cc', 'CC'], ['jia-jun', '佳君'], ['jie-xin', '潔心']] as const).map(([role, name]) =>
+                <Link prefetch={false} key={role} href={'/dashboard?view=operations&role=' + role}><span>{name}</span><ChevronRight size={16} aria-hidden /></Link>)}
+            </div>
+            <Link prefetch={false} href="/dashboard?view=operations" className="hq-outline-action">查看全部工作</Link>
+          </section>
+        </div>
+        <div className="hq-home-summary">
+          <Suspense fallback={<Loading title="營運摘要" />}><Summary metrics={metrics} /></Suspense>
+        </div>
       </div>
-
-      <Suspense fallback={<Loading title="營運數據" />}>
-        <Summary metrics={metrics} />
-      </Suspense>
-      <div className="grid gap-4 lg:grid-cols-[3fr_2fr]">
-        <Suspense fallback={<Loading title="待辦事項" />}>
-          <Tasks metrics={metrics} />
-        </Suspense>
-        <section className={card + ' flex flex-col'}>
-          <h2 className="mb-3 text-xl font-bold">快速操作</h2>
-          <div className="grid flex-1 grid-cols-2 gap-2">
-            {shortcuts.map(([title, href, Icon]) => (
-              <Link
-                prefetch={false}
-                key={title}
-                href={href}
-                className="flex min-h-20 flex-col items-center justify-center gap-1 rounded-xl bg-amber-50 text-sm font-semibold text-black hover:bg-amber-100"
-              >
-                <Icon />
-                {title}
-              </Link>
-            ))}
-          </div>
-        </section>
-
-        <Suspense fallback={<Loading title="銷售趨勢" />}>
-          <Trends metrics={metrics} />
-        </Suspense>
-      </div>
+      <section className="hq-dashboard-panel">
+        <h2>快速操作</h2>
+        <div className="hq-quick-actions">
+          {shortcuts.map(([title, href, Icon]) => <Link prefetch={false} key={title} href={href}><Icon size={18} aria-hidden />{title}</Link>)}
+        </div>
+      </section>
+      <details className="hq-dashboard-panel">
+        <summary className="cursor-pointer font-semibold">銷售趨勢與熱銷商品</summary>
+        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+          <Suspense fallback={<Loading title="銷售趨勢" />}><Trends metrics={metrics} /></Suspense>
+        </div>
+      </details>
     </div>
   );
 }
@@ -123,7 +140,9 @@ async function Summary({ metrics }: { metrics: Metrics }) {
     );
   const today = data.revenueTrend?.find((d) => d.date === taipeiDateInput());
   return (
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <section className="hq-dashboard-panel hq-summary-panel">
+      <h2>營運摘要</h2>
+      <div className="hq-summary-grid">
       {[
         ['今日營收', today ? formatCurrency(today.total) : '—'],
         ['本月營收', formatCurrency(data.kpis.monthRevenue)],
@@ -140,13 +159,14 @@ async function Summary({ metrics }: { metrics: Metrics }) {
                 ? '/orders'
                 : '/dashboard?view=insights'
           }
-          className={card + ' hover:border-amber-400'}
+          className="hq-summary-item"
         >
-          <span className="text-sm font-bold">{label}</span>
-          <strong className="mt-2 block break-words text-lg tabular-nums sm:text-2xl">{value}</strong>
+          <span>{label}</span>
+          <strong>{value}</strong>
         </Link>
       ))}
-    </div>
+      </div>
+    </section>
   );
 }
 async function Tasks({ metrics }: { metrics: Metrics }) {
@@ -155,13 +175,13 @@ async function Tasks({ metrics }: { metrics: Metrics }) {
     readPanel('queue', pendingQueueCounts),
   ]);
   return (
-    <section className={card}>
-      <h2 className="mb-2 text-xl font-bold">待辦事項</h2>
+    <section className="hq-dashboard-panel hq-today-action-panel">
+      <h2>需要處理</h2>
       <div className="divide-y">
         <TaskRows
           tasks={[
-            ['緊急', '待出貨', queue?.pendingCount, '筆', '/shipments?status=pending'],
             ['今日', '待審核', reviews ? reviewInboxTotal(reviews) : undefined, '筆', '/reviews'],
+            ['緊急', '待出貨', queue?.pendingCount, '筆', '/shipments?status=pending'],
           ]}
         />
         <Suspense
@@ -205,7 +225,16 @@ async function StockTasks({ metrics }: { metrics: Metrics }) {
     ['本週', '店家補貨提醒', stock.merchantStockCount, '項', detail + 'purchase-merchant'],
   ] as const;
 
-  return <TaskRows tasks={tasks} />;
+  return <>
+    <TaskRows tasks={[
+      ['今日', '待收貨', stock.purchases.length, '張', '/inventory/purchases?view=pending'],
+      ['緊急', '需補貨', stock.reorderAlerts.orderNow.length, '項', detail + 'purchase-now'],
+    ]} />
+    <details className="hq-more-actions">
+      <summary>查看製作、盤點及其他提醒</summary>
+      <div className="divide-y"><TaskRows tasks={tasks} /></div>
+    </details>
+  </>;
 }
 function TaskRows({
   tasks,
@@ -220,11 +249,11 @@ function TaskRows({
           prefetch={false}
           key={title}
           href={href}
-          className="flex min-h-11 items-center gap-3 py-2 text-sm font-semibold hover:bg-muted"
+          className="hq-action-row"
         >
           <span
             className={
-              'rounded px-2 py-1 text-xs ' +
+              'hq-action-status rounded px-2 py-1 text-xs ' +
               (!count || tag === '本週'
                 ? 'bg-muted'
                 : tag === '緊急'
@@ -232,10 +261,10 @@ function TaskRows({
                   : 'bg-amber-100 text-amber-900')
             }
           >
-            {count === undefined ? '待查' : count ? tag : '完成'}
+            {count === undefined ? '待查' : count ? tag : '無待辦'}
           </span>
-          {title}
-          <span className="ml-auto">{count === undefined ? '暫無資料' : count + ' ' + unit}</span>
+          <span className="hq-action-title">{title}</span>
+          <span className="hq-action-count">{count === undefined ? '暫無資料' : count + ' ' + unit}</span>
           <ChevronRight size={16} />
         </Link>
       ))}

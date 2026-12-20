@@ -55,3 +55,106 @@
  .dashboard-operations section[id^='purchase-'] .divide-y > * { min-width:0; overflow-wrap:anywhere; }
  .dashboard-operations nav[aria-label='庫存待辦分類'] a:nth-child(odd) { border-left:0; }
 }
+
+/* Shared Dashboard shell — compact header, action-first homepage and role workspace.
+   Scoped to /dashboard so ordering, payments and other workspaces stay unchanged. */
+[data-dashboard=true] .hq-dashboard-shell { max-width:1440px; margin-inline:auto; display:grid; gap:18px; padding:24px clamp(16px,2.4vw,36px) 28px; border-bottom:0; }
+[data-dashboard=true] .hq-dashboard-header { display:grid; gap:16px; }
+[data-dashboard=true] .hq-dashboard-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+[data-dashboard=true] .hq-dashboard-heading h1 { margin:0; font-size:clamp(23px,2.6vw,32px); line-height:1.16; font-weight:800; letter-spacing:-.03em; overflow-wrap:anywhere; }
+.hq-dashboard-heading p { margin:5px 0 0; color:hsl(var(--muted-foreground)); font-size:13px; }
+.hq-dashboard-primary { display:inline-flex; min-height:42px; align-items:center; justify-content:center; gap:6px; flex-shrink:0; border:1px solid #ffcf19; border-radius:10px; padding:8px 14px; background:#ffcf19; color:#14231c; font-size:14px; font-weight:700; white-space:nowrap; }
+.hq-dashboard-primary:hover { background:#f3be00; }
+.hq-dashboard-primary:focus-visible, .hq-role-tab:focus-visible, .hq-action-row:focus-visible, .hq-outline-action:focus-visible, .hq-task-check:focus-visible { outline:2px solid #b98900; outline-offset:2px; }
+[data-dashboard=true] nav.hq-dashboard-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0; max-width:680px; padding:0; border-bottom:1px solid hsl(var(--border)); }
+[data-dashboard=true] nav.hq-dashboard-tabs a { display:flex; min-height:44px; align-items:center; justify-content:center; text-align:center; font-size:14px; font-weight:600; padding:0 6px; color:hsl(var(--muted-foreground)); border-bottom:3px solid transparent; }
+[data-dashboard=true] nav.hq-dashboard-tabs a[aria-current=page] { border-bottom-color:#ffcf19; color:hsl(var(--foreground)); font-weight:800; }
+.hq-dashboard-content { display:grid; gap:16px; min-width:0; }
+.hq-dashboard-panel { background:hsl(var(--card)); border:1px solid hsl(var(--border)); border-radius:13px; padding:16px; min-width:0; }
+.hq-dashboard-panel h2, .hq-dashboard-panel h3 { margin:0 0 9px; font-size:17px; line-height:1.35; font-weight:750; }
+.hq-home-grid { display:grid; gap:14px; grid-template-areas:"actions" "summary" "team"; grid-template-columns:minmax(0,1fr); align-items:start; }
+.hq-home-actions { grid-area:actions; min-width:0; }
+.hq-home-summary { grid-area:summary; min-width:0; }
+.hq-home-team { grid-area:team; min-width:0; }
+.hq-action-row { display:flex; align-items:center; min-height:44px; gap:8px; padding:7px 0; font-size:14px; font-weight:600; min-width:0; }
+.hq-action-row:hover, .hq-home-role-list a:hover, .hq-summary-item:hover, .hq-quick-link:hover { background:hsl(var(--muted) / .65); }
+.hq-action-title { flex:1; min-width:0; overflow-wrap:anywhere; }
+.hq-action-row .hq-action-count { flex-shrink:0; font-variant-numeric:tabular-nums; color:hsl(var(--foreground)); }
+.hq-action-status { flex-shrink:0; font-size:10px; font-weight:600; }
+.hq-more-actions { padding:8px 0 0; font-size:13px; color:hsl(var(--muted-foreground)); }
+.hq-more-actions summary { cursor:pointer; padding:6px 0; }
+.hq-home-role-list { display:grid; }
+.hq-home-role-list a { display:flex; align-items:center; justify-content:space-between; min-height:44px; border-bottom:1px solid hsl(var(--border)); padding:6px 0; font-weight:600; font-size:14px; }
+.hq-outline-action { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:42px; border:1px solid hsl(var(--border)); border-radius:9px; padding:7px 12px; font-size:14px; font-weight:650; text-align:center; }
+.hq-outline-action:hover { border-color:#d6aa00; background:hsl(var(--muted) / .55); }
+.hq-home-team .hq-outline-action { margin-top:12px; }
+.hq-summary-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.hq-summary-item { display:flex; min-width:0; flex-direction:column; gap:5px; padding:9px 10px; border-top:1px solid hsl(var(--border)); }
+.hq-summary-item:nth-child(even) { border-left:1px solid hsl(var(--border)); }
+.hq-summary-item span { font-size:12px; font-weight:600; color:hsl(var(--muted-foreground)); }
+.hq-summary-item strong { font-size:clamp(19px,2.1vw,25px); font-weight:800; line-height:1.25; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.hq-quick-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.hq-quick-actions a, .hq-quick-link { display:flex; align-items:center; gap:8px; min-height:43px; border:1px solid hsl(var(--border)); border-radius:9px; padding:8px 10px; font-size:13px; font-weight:600; overflow-wrap:anywhere; }
+.hq-role-worklinks { display:grid; gap:7px; }
+.hq-role-worklinks h3 { margin-bottom:2px; }
+.hq-workspace, .hq-task-column, .hq-work-side { display:grid; gap:14px; min-width:0; }
+.hq-work-grid { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:14px; }
+.hq-role-tabs { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px; }
+.hq-role-tab { display:flex; min-height:44px; align-items:center; justify-content:center; gap:4px; padding:4px 5px; border-radius:9px; border:1px solid hsl(var(--border)); background:hsl(var(--card)); font-size:13px; font-weight:650; white-space:nowrap; min-width:0; }
+.hq-role-tab:hover { background:hsl(var(--muted)); }
+.hq-role-tab[aria-current=page] { background:#ffcf19; border-color:#ffcf19; color:#192218; font-weight:800; }
+.hq-role-count { font-size:11px; font-variant-numeric:tabular-nums; opacity:.8; }
+.hq-work-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+.hq-role-title { font-size:clamp(19px,2vw,24px); font-weight:750; margin:0; line-height:1.3; }
+.hq-work-stats { display:flex; flex-wrap:wrap; gap:5px 12px; margin-top:5px; font-size:12px; color:hsl(var(--muted-foreground)); }
+.hq-work-stats b { font-weight:750; font-variant-numeric:tabular-nums; }
+.hq-overdue { color:hsl(var(--destructive)); }
+.hq-work-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.hq-work-board-link { font-size:13px; text-decoration:underline; text-underline-offset:3px; padding:8px 2px; }
+.hq-add-task-form { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.hq-task-panel { padding:12px 14px; }
+.hq-task-panel h3 { border-left:4px solid #ffcf19; padding-left:9px; display:flex; align-items:center; gap:8px; margin-bottom:4px; }
+.hq-task-panel h3 span { font-size:12px; color:hsl(var(--muted-foreground)); font-weight:600; }
+.hq-task-row { display:flex; align-items:center; flex-wrap:wrap; gap:5px; padding:4px 0; min-height:54px; }
+.hq-task-row:hover { background:hsl(var(--muted) / .45); }
+.hq-task-check { display:grid; place-items:center; width:40px; height:40px; flex-shrink:0; border-radius:8px; }
+.hq-task-check-box { display:grid; place-items:center; width:20px; height:20px; border-radius:5px; border:1.5px solid hsl(var(--border)); background:hsl(var(--card)); }
+.hq-task-check:hover .hq-task-check-box { border-color:#b98900; }
+.hq-task-check-done { border-color:hsl(var(--primary)); background:hsl(var(--primary)); color:hsl(var(--primary-foreground)); }
+.hq-task-remove { display:grid; place-items:center; width:36px; height:40px; flex-shrink:0; border-radius:8px; }
+.hq-task-row .hq-owner-select { font-size:12px; min-height:36px; max-width:110px; }
+.hq-trello-panel { display:grid; gap:8px; }
+.hq-trello-panel h3 { margin-bottom:0; }
+.hq-mobile-dock { display:none; }
+[data-dashboard=true] > aside { background:#12392c; color:#f7faf6; border-right-color:#12392c; }
+[data-dashboard=true] > aside nav[aria-label="主要功能"] a { color:#f7faf6; min-height:44px; }
+[data-dashboard=true] > aside nav[aria-label="主要功能"] a:hover { background:#285443; color:#fff; }
+[data-dashboard=true] > aside nav[aria-label="主要功能"] a[aria-current=page] { background:#ffcf19; color:#13231b; }
+[data-dashboard=true] > aside form button, [data-dashboard=true] > aside .text-muted-foreground { color:#d5e6db; }
+@media(min-width:1050px) {
+  .hq-home-grid { grid-template-columns:1.1fr 1fr; grid-template-areas:"actions team" "summary summary"; }
+  .hq-work-grid { grid-template-columns:minmax(0,1fr) minmax(210px,250px); gap:18px; }
+  .hq-summary-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .hq-summary-item:not(:first-child) { border-left:1px solid hsl(var(--border)); }
+  .hq-quick-actions { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media(min-width:1320px) { .hq-work-grid { grid-template-columns:minmax(0,1fr) 285px; } .hq-quick-actions { grid-template-columns:repeat(6,minmax(0,1fr)); } }
+@media(max-width:767px) {
+  [data-dashboard=true] .hq-dashboard-shell { padding:15px 12px calc(88px + env(safe-area-inset-bottom,0px)); gap:14px; }
+  [data-dashboard=true] .hq-dashboard-header { gap:10px; }
+  [data-dashboard=true] .hq-dashboard-heading h1 { font-size:24px; }
+  [data-dashboard=true] nav.hq-dashboard-tabs a { font-size:13px; padding:0 2px; }
+  .hq-dashboard-panel { padding:12px; border-radius:11px; }
+  .hq-dashboard-primary { padding:7px 10px; font-size:13px; }
+  .hq-role-tabs { gap:4px; }
+  .hq-role-tab { font-size:12px; gap:2px; padding:4px 2px; }
+  .hq-role-count { font-size:10px; }
+  .hq-task-row { gap:3px; }
+  .hq-task-check { width:36px; }
+  .hq-task-remove { width:31px; }
+  .hq-action-status { display:none; }
+  .hq-task-row .hq-owner-select { max-width:92px; }
+  .hq-mobile-dock { position:fixed; z-index:20; bottom:0; left:0; right:0; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); background:hsl(var(--card)); border-top:1px solid hsl(var(--border)); padding:4px 4px calc(4px + env(safe-area-inset-bottom,0px)); }
+  .hq-mobile-dock a { min-height:49px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; font-size:11px; font-weight:600; color:hsl(var(--muted-foreground)); }
+  .hq-mobile-dock a[aria-current=page] { color:#866000; font-weight:800; }
+}

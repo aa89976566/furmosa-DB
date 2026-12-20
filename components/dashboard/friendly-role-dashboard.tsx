@@ -54,14 +54,14 @@ export function TeamShortcuts({ selected, tasks, navigationOnly = false }: { sel
   const plan = selected && plans[selected];
   const open = tasks.filter(task => task.status !== 'done');
   return <section aria-label="工作分工" className="space-y-3">
-    <nav aria-label="切換工作分工" className="flex gap-2 overflow-x-auto pb-2">
+    <nav aria-label="切換工作分工" className="hq-role-tabs">
       {[null, ...roles].map(key => (
         <Link key={key ?? 'all'} prefetch={false}
           href={key ? '/dashboard?view=operations&role=' + key : '/dashboard?view=operations'}
           aria-current={selected === key ? 'page' : undefined}
-          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border bg-card px-3 text-sm font-bold hover:bg-muted aria-[current=page]:border-[#ffcf19] aria-[current=page]:bg-[#ffcf19] aria-[current=page]:text-black">
+          className="hq-role-tab">
           {key ? team[key] : '全公司'}
-          <span className="text-xs tabular-nums opacity-75">看板待辦 {open.filter(task => inScope(task, key)).length}</span>
+          {open.filter(task => inScope(task, key)).length > 0 && <span className="hq-role-count" aria-label="HQ 待辦數">{open.filter(task => inScope(task, key)).length}</span>}
         </Link>
       ))}
     </nav>
@@ -74,7 +74,7 @@ export function TeamShortcuts({ selected, tasks, navigationOnly = false }: { sel
 }
 
 export function TeamRoleTitle({ selected }: { selected: RoleKey | null }) {
-  return <h2 className="text-xl font-bold tracking-tight">{selected ? plans[selected].title : '全公司進度'}</h2>;
+  return <h2 className="hq-role-title">{selected ? plans[selected].title : '全公司進度'}</h2>;
 }
 
 export function TeamWorkLinks({ selected }: { selected: RoleKey | null }) {
@@ -83,10 +83,10 @@ export function TeamWorkLinks({ selected }: { selected: RoleKey | null }) {
     { title: '查看完整任務看板', href: '/tasks', icon: ClipboardList },
     { title: '全部工作入口', href: '/dashboard?view=directory', icon: Lightbulb },
   ];
-  return <section aria-label="角色工作入口" className="space-y-2 rounded-2xl border bg-card p-4">
-    <h3 className="mb-1 font-bold">工作入口</h3>
+  return <section aria-label="角色工作入口" className="hq-dashboard-panel hq-role-worklinks">
+    <h3>工作入口</h3>
     {links.map(({ title, href, icon: Icon }) =>
-      <Link key={href} href={href} prefetch={false} className="flex min-h-11 items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium hover:border-[#ffcf19] hover:bg-muted">
+      <Link key={href} href={href} prefetch={false} className="hq-quick-link">
         <Icon size={18} aria-hidden /> <span className="min-w-0 flex-1">{title}</span><span aria-hidden>→</span>
       </Link>)}
   </section>;

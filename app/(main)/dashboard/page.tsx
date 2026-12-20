@@ -4,13 +4,10 @@ import { WorkDirectory } from '@/components/dashboard/work-directory';
 import { boardLinks } from '@/lib/work-directory';
 import { isRole, type RoleKey } from '@/lib/team-work';
 import { DashboardTodayTasks } from '@/components/dashboard/dashboard-today-tasks';
-import { OperationsHome } from '@/components/dashboard/operations-home';
+import { DashboardHeader, OperationsHome } from '@/components/dashboard/operations-home';
 import Link from 'next/link';
 import nextDynamic from 'next/dynamic';
 import { Suspense } from 'react';
-import { Plus } from 'lucide-react';
-import { PageHeader } from '@/components/shared/page-header';
-import { Button } from '@/components/ui/button';
 import { PurchaseWork } from '@/components/orders/purchase-work';
 import { OmsDashboard } from '@/components/orders/oms-dashboard';
 import { getTaskAssignees, getTodayTasksForDashboard } from '@/lib/dashboard-tasks';
@@ -39,17 +36,11 @@ export default async function DashboardPage(props: DashboardPageProps) {
   const [todayTasks, dashboardData, assignees] = workbench
     ? await Promise.all([getTodayTasksForDashboard(), getDashboardData(), getTaskAssignees()])
     : [[], null, []];
-  return <>
-    <PageHeader tone="overview" title={directory ? '工作入口' : insights ? '財務與報表' : workbench ? '角色工作台預覽' : '今日工作'}
-      description={directory ? '選擇要處理的事，右側標示在哪個系統操作。' : insights ? '看懂近期營運變化，需要時再深入完整報表。' : workbench ? '用自己的工作視角開始今天，資料仍來自同一套 HQ。' : '切換角色，查看今天的工作與操作入口。'}
-      actions={directory ? <Link className="text-sm font-bold underline" href="/dashboard">回營運首頁</Link> : workbench ? <Button size="sm" variant="outline" asChild><Link href="/dashboard?view=insights">看營運數據</Link></Button> : <Button size="sm" asChild><Link href="/orders/new"><Plus className="mr-1 h-4 w-4" />新增訂單</Link></Button>} />
-    <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-5 sm:px-6 sm:py-7">
-      {insights ? <OperationTabs section="finance" active="營運數據" /> : <nav aria-label="Dashboard 顯示模式" className="flex flex-wrap gap-4 text-sm font-semibold">
-        <Link aria-current={!directory && !workbench ? 'page' : undefined} href="/dashboard?view=operations" className="flex items-center">今日工作</Link>
-        <Link aria-current={directory ? 'page' : undefined} href="/dashboard?view=directory" className="flex items-center">工作入口</Link>
-        <Link href="/tasks" className="flex items-center">任務看板</Link>
-        <Link href="/dashboard?view=insights" className="flex items-center">營運數據</Link>
-      </nav>}
+  return <div className="hq-dashboard-shell">
+    <DashboardHeader active={directory ? 'directory' : insights ? 'insights' : 'operations'}
+      title={directory ? '工作入口' : insights ? '營運數據' : workbench ? '角色工作台預覽' : '今日工作'} />
+    <div className="hq-dashboard-content">
+      {insights && <OperationTabs section="finance" active="營運數據" />}
       {!directory && !insights && !workbench && <Suspense fallback={<p>團隊待辦載入中…</p>}>
         <TeamTasks role={role} boards={boards} />
       </Suspense>}
@@ -65,8 +56,8 @@ export default async function DashboardPage(props: DashboardPageProps) {
               </div>
             </details>}
       {workbench && <Suspense fallback={null}><PurchaseWork today /></Suspense>}
-    </main>
-  </>;
+    </div>
+  </div>;
 }
 
 async function TeamTasks({ role, boards }: { role: RoleKey | null; boards: string[] }) {
