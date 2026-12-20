@@ -1,3 +1,4 @@
+import { REFILL_QUERY_INTERVAL_MS, claimAndReconcileRefillPayment } from '@/lib/refill/payment-reconciliation';
 import { isEcpayCheckoutAllowed, isEcpayConfigured, isPreviewCardRun, previewCardMemberAllowed } from '@/lib/payments/ecpay/config';
 import { blockingRefillPayments, isUnresolvedRefillPayment, refillPaymentState, type RefillPaymentSnapshot } from '@/lib/refill/payment-state';
 import { merchantCommercialPeriodStatus } from '@/lib/merchants/commercial-module-input';
@@ -665,8 +666,6 @@ async function loadCustomerOrder(orderId: string, customerId: string) {
   return order;
 }
 
-const REFILL_QUERY_INTERVAL_MS = 10 * 60_000;
-
 export async function getRefillOrderForCustomer(orderId: string, customerId: string) {
   const order = await loadCustomerOrder(orderId, customerId);
   const state = refillPaymentState(order);
@@ -682,20 +681,9 @@ export async function getRefillOrderForCustomer(orderId: string, customerId: str
     p.provider === 'ecpay' && isUnresolvedRefillPayment(p)
     && p.createdAt.getTime() <= due && p.updatedAt.getTime() <= due);
   if (!attempt) return serializeOrder(order);
-  const claimed = await prisma.paymentOrder.updateMany({
-    where: {
-      id: attempt.id, refillOrderId: order.id, merchantTradeNo: attempt.merchantTradeNo,
-      amount: attempt.amount, status: attempt.status, updatedAt: attempt.updatedAt,
-      refillOrder: { customerId, status: order.status },
-    },
-    data: { updatedAt: now },
+  await claimAndReconcileRefillPayment({
+    orderId: order.id, customerId, orderStatus: order.status, attempt, now,
   });
-  if (claimed.count === 1) {
-    const { reconcileRefillTrade } = await import('@/lib/refill/callback');
-    await reconcileRefillTrade({
-      merchantTradeNo: attempt.merchantTradeNo, amount: attempt.amount, orderId: order.id,
-    });
-  }
   // Both the signed query and an independent server callback may have settled
   // this order while the customer was waiting. Never infer payment from a URL.
   return serializeOrder(await loadCustomerOrder(orderId, customerId));

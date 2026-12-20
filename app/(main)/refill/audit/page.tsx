@@ -7,6 +7,7 @@ import {
   type RefillHistoryAnomalyType,
 } from '@/lib/refill/history-audit';
 import { prisma } from '@/lib/prisma';
+import { listPreviewRefillPaymentReviews } from '@/lib/refill/preview-payment-reconciliation';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +36,7 @@ export default async function RefillAuditPage() {
   if (!AUDIT_ROLES.has(session.role)) notFound();
 
   const report = await loadRefillHistoryAudit(prisma);
+  const paymentReviews = await listPreviewRefillPaymentReviews();
   const total = report.anomalies.length;
   const visible = report.anomalies.slice(0, 200);
 
@@ -42,9 +44,30 @@ export default async function RefillAuditPage() {
     <>
       <PageHeader
         title="換罐歷史異常盤點"
-        description="只讀取正式資料並產生檢查結果，不會修改訂單、付款、庫存、點數或對帳"
+        description={paymentReviews
+          ? '本頁只讀取隔離的測試資料，不會修改訂單或付款。'
+          : '只讀取正式資料並產生檢查結果，不會修改訂單、付款、庫存、點數或對帳'}
       />
       <div className="space-y-5 p-4 sm:p-6">
+        {paymentReviews?.length ? (
+          <section className="overflow-hidden rounded-2xl border border-border bg-card">
+            <div className="border-b border-border p-4 sm:p-5">
+              <h2 className="font-semibold">待核對的測試付款</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                付款超過 30 分鐘仍未確認，請核對綠界原單，勿再次收款。按時間列出最早的 50 筆。
+              </p>
+            </div>
+            <div className="divide-y divide-border">
+              {paymentReviews.map(payment => (
+                <article key={payment.merchantTradeNo} className="grid gap-1 p-4 text-sm sm:p-5">
+                  <p className="font-medium">NT${payment.amount} · {taipeiTime(payment.createdAt.toISOString())}</p>
+                  <p className="break-all">綠界特店交易編號 {payment.merchantTradeNo}</p>
+                  <p className="break-all text-muted-foreground">換罐訂單 {payment.refillOrderId}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null}
         <section className="rounded-2xl border border-border bg-card p-4 sm:p-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>

@@ -1,0 +1,161 @@
+import type { Prisma } from '@prisma/client';
+import targets from '@/config/deployment-targets.json';
+import {
+  isEcpayCheckoutAllowed, isEcpayConfigured, isPreviewCardRun, previewCardMemberAllowed,
+} from '@/lib/payments/ecpay/config';
+import { prisma } from '@/lib/prisma';
+import { writeRefillAudit } from '@/lib/refill/audit';
+import {
+  claimAndReconcileRefillPayment, REFILL_QUERY_INTERVAL_MS,
+} from '@/lib/refill/payment-reconciliation';
+import { priorCardTrialId, trialKey, trialPrefix } from '@/lib/refill/preview-card';
+
+// Preview trial only. After 30 minutes a final inconclusive query requests
+// human review. Neither the timeout nor a gateway error proves non-payment.
+const REVIEW_AFTER_MS = 3 * REFILL_QUERY_INTERVAL_MS;
+const REVIEW_ACTION = 'ecpay_query_timeout_requires_review';
+const BATCH_SIZE = 2;
+
+function usesPreviewDatabase() {
+  // Match the database actually selected by lib/prisma.ts at runtime.
+  const value = process.env.DATABASE_URL?.trim() || process.env.POSTGRES_PRISMA_URL?.trim() ||
+    process.env.POSTGRES_URL?.trim();
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    const { projectRef, databaseName } = targets.preview.database;
+    const direct = url.hostname === `db.${projectRef}.supabase.co`;
+    const pooled = url.hostname.endsWith('.pooler.supabase.com') &&
+      decodeURIComponent(url.username) === `postgres.${projectRef}`;
+    return ['postgres:', 'postgresql:'].includes(url.protocol) && (direct || pooled) &&
+      decodeURIComponent(url.pathname) === `/${databaseName}`;
+  } catch {
+    return false;
+  }
+}
+
+function isIsolatedPreview() {
+  return process.env.APP_ENV === 'preview' && process.env.VERCEL_ENV === 'preview' &&
+    process.env.VERCEL_GIT_COMMIT_REF === 'codex/rf1216' &&
+    process.env.EXTERNAL_EFFECTS_MODE === 'disabled' && usesPreviewDatabase();
+}
+
+function trialEnabled() {
+  return process.env.ECPAY_PREVIEW_RECONCILE_ENABLED === 'true' && isIsolatedPreview() &&
+    isPreviewCardRun() && isEcpayCheckoutAllowed() && isEcpayConfigured();
+}
+
+// The HQ audit page checks its existing role gate first. Reviews stay readable
+// after the trial expires, but a delayed settlement removes the row from view.
+export async function listPreviewRefillPaymentReviews() {
+  if (!isIsolatedPreview()) return null;
+  return prisma.paymentOrder.findMany({
+    where: {
+      provider: 'ecpay', purpose: 'refill', status: 'pending', paidAt: null,
+      auditLogs: { some: { action: REVIEW_ACTION, actorType: 'system', success: false } },
+      refillOrder: {
+        status: 'payment_pending', paidAt: null,
+        payments: { none: { status: { in: ['paid', 'duplicate_paid'] } } },
+      },
+    },
+    select: { refillOrderId: true, merchantTradeNo: true, amount: true, createdAt: true },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    take: 50,
+  });
+}
+
+async function requestReview(
+  scope: Prisma.PaymentOrderWhereInput,
+  paymentOrderId: string,
+  refillOrderId: string,
+  claimedAt: Date,
+) {
+  return prisma.$transaction(async tx => {
+    // A verified callback may have settled while the query was in flight.
+    await tx.$queryRaw`SELECT id FROM refill_orders WHERE id = ${refillOrderId} FOR UPDATE`;
+    const unresolved = await tx.paymentOrder.findFirst({
+      where: { ...scope, id: paymentOrderId, refillOrderId, updatedAt: claimedAt },
+      select: { id: true },
+    });
+    if (!unresolved) return false;
+    const jobKey = `preview:refill-payment-review:${paymentOrderId}`;
+    await tx.automationJob.upsert({
+      where: { jobKey }, update: {},
+      create: {
+        jobKey, type: 'refill.payment_review', status: 'manual_required',
+        entityType: 'refill_order', entityId: refillOrderId,
+        payload: { refillOrderId, paymentOrderId },
+        lastError: '綠界測試付款超過 30 分鐘仍未確認，請客服核對原單，勿重複收款。',
+      },
+    });
+    await writeRefillAudit(tx, {
+      action: REVIEW_ACTION, actorType: 'system', success: false,
+      refillOrderId, paymentOrderId, detail: { reviewAfterMinutes: REVIEW_AFTER_MS / 60_000 },
+    });
+    return true;
+  });
+}
+
+/** Standalone consumer. No LINE delivery, order creation or checkout here. */
+export async function processPreviewRefillPayments() {
+  if (!trialEnabled()) return null;
+  const members = (process.env.ECPAY_PREVIEW_TEST_MEMBERS ?? '').split(',').filter(Boolean);
+  if (!members.length) return null;
+  const prior = priorCardTrialId();
+  // Mirror the isolated one-time card pilot. Only its new pending first jars
+  // are eligible, never a prior purchase, top-up or another merchant's trade.
+  const scope: Prisma.PaymentOrderWhereInput = {
+    provider: 'ecpay', purpose: 'refill', amount: 129, status: 'pending', paidAt: null,
+    merchantTradeNo: { startsWith: 'RF' },
+    auditLogs: { none: { action: REVIEW_ACTION } },
+    refillOrder: {
+      status: 'payment_pending', paidAt: null, orderType: 'first', deliveryMode: 'first',
+      baseAmount: 129, totalAmount: 129, extraAmount: 0,
+      customer: { customerId: { in: members } },
+      merchant: { name: '好好寵物美容' }, requestedFlavour: { name: '菜菜雞' },
+      payments: { none: { status: { in: ['paid', 'duplicate_paid'] } } },
+      ...(prior && {
+        id: { not: prior }, idempotencyKey: { startsWith: trialPrefix, endsWith: ':' + prior },
+      }),
+    },
+  };
+  const started = Date.now();
+  const due = new Date(started - REFILL_QUERY_INTERVAL_MS);
+  const attempts = await prisma.paymentOrder.findMany({
+    where: { ...scope, createdAt: { lte: due }, updatedAt: { lte: due } },
+    orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }], take: BATCH_SIZE,
+    select: {
+      id: true, merchantTradeNo: true, provider: true, purpose: true, amount: true,
+      createdAt: true, updatedAt: true, status: true, callbackPayload: true,
+      refillOrder: { select: {
+        id: true, status: true, customerId: true, idempotencyKey: true,
+        customer: { select: { customerId: true } },
+      } },
+    },
+  });
+  const result = { examined: attempts.length, queried: 0, updated: 0, manualReview: 0, errors: 0 };
+  for (const attempt of attempts) {
+    // Leave room for the gateway timeout and the existing settlement transaction.
+    if (Date.now() - started >= 20_000 || !trialEnabled()) break;
+    const order = attempt.refillOrder;
+    if (!previewCardMemberAllowed(order.customer.customerId) ||
+        !/^RF[A-Z0-9]{6,18}$/.test(attempt.merchantTradeNo) ||
+        (prior && (order.id === prior || order.idempotencyKey !== trialKey(order.customerId, prior)))) continue;
+    const now = new Date();
+    try {
+      const outcome = await claimAndReconcileRefillPayment({
+        orderId: order.id, customerId: order.customerId, orderStatus: order.status,
+        attempt, now, scope,
+      });
+      if (!outcome) continue;
+      result.queried++;
+      if (outcome.updated) result.updated++;
+      else if (now.getTime() - attempt.createdAt.getTime() >= REVIEW_AFTER_MS &&
+          await requestReview(scope, attempt.id, order.id, now)) result.manualReview++;
+    } catch {
+      // Retain the cooldown on failures. Do not expose provider or database details.
+      result.errors++;
+    }
+  }
+  return result;
+}
