@@ -41,7 +41,7 @@ type OrderView = {
   merchantName: string; requestedFlavour: { id: string; name: string; weightGrams: number } | null;
 };
 type Step = 'load' | 'eligibility-error' | 'orders' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'confirming' | 'review' | 'view' | 'closed' | 'error';
-type Lookup = { id: string; attempt: number; notice?: string; manual?: boolean; blocked?: 'stock' | 'store' };
+type Lookup = { id: string; attempt: number; notice?: string; manual?: boolean; blocked?: 'stock' | 'store'; retriedRead?: boolean };
 
 // Only query our authenticated order detail endpoint. A browser return never
 // starts checkout or decides whether money was received.
@@ -128,16 +128,22 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     let cancelled = false;
     let timer: number | undefined;
     const { id, attempt } = lookup;
+    const request = new AbortController();
+    const deadline = setTimeout(() => request.abort(), orderRequestTimeout);
     setChecking(true);
     setCheckResult('');
     (async () => {
       try {
         const res = await fetch(`/api/refill/orders/${encodeURIComponent(id)}`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
-          signal: AbortSignal.timeout(orderRequestTimeout),
+          signal: request.signal, cache: 'no-store',
         });
-        const data = await res.json().catch(() => null);
+        const data = await res.json().catch(error => {
+          if (res.ok) throw error;
+          return null;
+        });
         if (cancelled) return;
+        if (request.signal.aborted) throw new Error('Order read interrupted');
         if (isExpiredLogin(res.status, data?.error)) {
           setOrder(null);
           setStep('reconnect');
@@ -166,19 +172,28 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
           timer = window.setTimeout(() => setLookup({ id, attempt: attempt + 1 }), refreshDelays[attempt]);
         }
       } catch {
-        if (!cancelled) {
-          setStep('error');
-          setError('暫時無法查詢原預購，請稍後更新付款狀態，請勿重複付款。');
+        if (cancelled) return;
+        // Only retry the very first interrupted detail read. Never repeat a
+        // checkout, user action, authorization failure or background poll.
+        if (orderId === id && !lookup.retriedRead && !lookup.manual && !lookup.notice && attempt === 0) {
+          setCheckResult('連線中斷，正在重新讀取這筆預購…');
+          timer = window.setTimeout(() => setLookup({ ...lookup, retriedRead: true }), 800);
+          return;
         }
+        setStep('error');
+        setError('暫時讀不到這筆預購。重新讀取不會建立訂單或扣款。');
       } finally {
+        clearTimeout(deadline);
         if (!cancelled) setChecking(false);
       }
     })();
     return () => {
       cancelled = true;
+      clearTimeout(deadline);
+      request.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [idToken, lookup]);
+  }, [idToken, lookup, orderId]);
 
   const showEligibility = useCallback((current: Eligibility, afterCancel = false) => {
     const open = current.openOrders;
@@ -438,7 +453,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       <Button type="button" variant={secondaryLookup ? 'link' : 'default'}
         className={secondaryLookup ? 'min-h-12 text-[#173f78] underline' : 'min-h-12 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white'}
         disabled={checking || busy} onClick={() => setLookup({ id: lookup.id, attempt: lookup.attempt, manual: true })}>
-        {checking ? '正在查詢…' : '更新付款狀態'}
+        {checking ? '正在查詢…' : step === 'error' ? '重新讀取這筆預購' : '更新付款狀態'}
       </Button>
       {checkResult && <p role="status" className="mt-2 text-sm text-[#173f78]">{checkResult}</p>}
     </div>
@@ -467,7 +482,9 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       <Button asChild className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white"><a href={`/liff/register?return=${encodeURIComponent('/liff/refill')}`}>補上取貨店家</a></Button>
     </div>;
   }
-  if (step === 'load') return <p className="text-sm text-muted-foreground">幫你準備中…</p>;
+  if (step === 'load') return <p role="status" className="text-sm text-muted-foreground">
+    {lookup ? checkResult || '正在讀取這筆預購…' : '幫你準備中…'}
+  </p>;
   if (step === 'eligibility-error') return <div className="space-y-4">
     <LiffStatus message="暫時無法讀取預購資料，請再試一次。重新讀取不會建立訂單或扣款。" variant="error" />
     <Button type="button" className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white"
@@ -476,7 +493,11 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     </Button>
     <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>
   </div>;
-  if (step === 'error') return <div className="space-y-4"><LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />{refresh ?? <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>}</div>;
+  if (step === 'error') return <div className="space-y-4">
+    <LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />
+    {refresh}
+    <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>
+  </div>;
   if (step === 'orders' && elig) return <section className="space-y-4 text-[#173f78]">
     <h2 className="text-2xl font-black">要查看哪一筆預購？</h2>
     <div className="rounded-3xl border-2 border-[#87b7f4] bg-white p-5">

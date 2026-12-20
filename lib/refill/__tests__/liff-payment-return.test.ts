@@ -84,7 +84,8 @@ test('manual return and browser result preserve the original order but never ass
 });
 
 async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated', pickupPoints?: 'available' | 'duplicate' | 'credited' | 'review' | 'timeout', listing?: 'many' | 'remaining' | 'recent' | 'prior-with-draft',
-  firstEligibility?: (opts: RequestInit) => Response | Promise<Response>) {
+  firstEligibility?: (opts: RequestInit) => Response | Promise<Response>,
+  readOrder?: (attempt: number, opts: RequestInit) => Response | Promise<Response> | undefined) {
   const calls: string[] = [];
   const submissions: string[] = [];
   window.history.replaceState({ list: true }, '', '/liff/refill' + (searchParams.orderId === 'A' ? '?orderId=A' : ''));
@@ -246,6 +247,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       totalAmount: 129, requestedFlavour: { id: 'y', name: '菜菜雞' },
     } });
     assert.equal(url, '/api/refill/orders/A');
+    const response = readOrder?.(calls.length, opts);
+    if (response) return response;
     if (order.status === 'login-expired') return Response.json({ code: 'LINE_TOKEN_EXPIRED' }, { status: 401 });
     if (order.status === 'denied') return Response.json({ code: 'ORDER_NOT_FOUND' }, { status: 404 });
     return Response.json({ order });
@@ -321,6 +324,67 @@ test('原單已收款但另有待核對款時，保留取貨提示，不另開�
   assert.match(view.visible(), /待領取/);
   assert.doesNotMatch(view.visible(), /綠界付款|另開一次|取消這筆/);
   assert.deepEqual(view.submissions, []);
+});
+
+for (const [label, interrupted] of [
+  ['網路中斷', () => { throw new TypeError('Load failed'); }],
+  ['LINE 取消首次請求', () => { throw new DOMException('Fetch is aborted', 'AbortError'); }],
+  ['回應中斷', () => new Response(new ReadableStream({
+    start(controller) { controller.error(new DOMException('Fetch is aborted', 'AbortError')); },
+  }), { status: 200 })],
+] as const) {
+  test(label + '後只重讀同一張已領取預購一次', async t => {
+    const view = await fixture(t, 'completed', { 'liff.state': '/?orderId=A' }, priorTrial,
+      undefined, 'credited', undefined, undefined, n => n === 1 ? interrupted() : undefined);
+    assert.match(view.visible(), /重新讀取/);
+    await view.next();
+    assert.match(view.visible(), /已領取.*菜菜雞.*129/);
+    assert.doesNotMatch(view.visible(), /更新付款狀態|綠界付款|另開一次|取消這筆/);
+    assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
+    assert.equal(view.timers.size, 0);
+    assert.deepEqual(view.submissions, []);
+  });
+}
+
+test('兩次中斷即停止，只提供重新讀取原單與回會員中心', async t => {
+  const view = await fixture(t, 'completed', { orderId: 'A' }, priorTrial, undefined,
+    'credited', undefined, undefined, n => {
+      if (n <= 2) throw new TypeError('offline');
+      return undefined;
+    });
+  await view.next();
+  assert.equal(view.timers.size, 0);
+  assert.match(view.visible(), /重新讀取這筆預購.*回會員中心/);
+  assert.doesNotMatch(view.visible(), /更新付款狀態|前往綠界|取消這筆|已領取|待領取|offline/);
+  await view.click(/重新讀取這筆預購/, true);
+  assert.match(view.visible(), /已領取/);
+  assert.deepEqual(view.calls, Array(3).fill('/api/refill/orders/A'));
+  assert.deepEqual(view.submissions, []);
+});
+
+test('已離開原單就取消待重讀的計時器，不再查詢', async t => {
+  const view = await fixture(t, 'completed', { orderId: 'A' }, undefined, undefined,
+    undefined, undefined, undefined, () => { throw new TypeError('Load failed'); });
+  assert.equal(view.timers.size, 1);
+  await view.reopen('/liff/refill?returnType=back');
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('原單登入過期、查無資料或不同單號都不自動重讀', async t => {
+  let response = new Response('', { status: 401 });
+  const view = await fixture(t, 'completed', { orderId: 'A' }, undefined, undefined,
+    undefined, undefined, undefined, () => response);
+  assert.match(view.visible(), /重新連線 LINE/);
+  assert.equal(view.timers.size, 0);
+  for (const next of [Response.json({}, { status: 404 }), Response.json({ order: { id: 'B', status: 'completed' } })]) {
+    response = next;
+    await view.reopen('/liff/refill?orderId=A');
+    assert.equal(view.timers.size, 0);
+    assert.doesNotMatch(view.visible(), /已領取|前往綠界/);
+  }
+  assert.deepEqual(view.calls, Array(3).fill('/api/refill/orders/A'));
 });
 
 test('automatic checks are bounded and manual refresh still checks only the same order', async (t) => {
@@ -499,8 +563,8 @@ test('原單登入過期即使沒有 JSON，重新連線仍只回原單，不啟
 test('missing or foreign order cannot fall back to another order', async (t) => {
   const view = await fixture(t, 'denied');
   assert.match(view.visible(), /找不到這筆預購/);
-  assert.doesNotMatch(view.visible(), /測試店|綠界付款/);
-  await view.click(/更新付款狀態/);
+  assert.doesNotMatch(view.visible(), /測試店|綠界付款|更新付款狀態/);
+  await view.click(/重新讀取這筆預購/);
   assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
 });
 
