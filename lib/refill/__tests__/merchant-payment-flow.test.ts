@@ -97,7 +97,7 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
   const jobs = new Set<string>();
   const sales: Row[] = [];
   const jar = { id: 'jar-1', code: '22222222', status: 'unused', redeemedByCustomerId: null, pointValue: 1 };
-  const oldJar = { id: 'old', code: '11111111', status: 'used', redeemedByCustomerId: customer.id, lockedByRefillOrderId: order.id };
+  const oldJar = { id: 'old', code: '11111111', status: 'used', returnedAt: null, redeemedByCustomerId: customer.id, lockedByRefillOrderId: order.id };
   const stock = { id: 'stock-1', flavourId: 'flavour-1', isAvailable: true, quantity: 3,
     flavour: { ...order.requestedFlavour, isActive: true } };
   const readOrder = ({ include, select }: Query & { include?: Row; select?: Row }) => ({
@@ -152,7 +152,7 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
     jarCode: {
       findFirst: async ({ where }: Query) => matches(oldJar, where) ? oldJar : null,
       findUnique: async ({ where }: Query) => matches(jar, where) ? { ...jar } : null,
-      updateMany: async (args: Write) => updateMany([jar], args),
+      updateMany: async (args: Write) => updateMany([jar, oldJar], args),
       findMany: async ({ where }: Query) => [jar].filter(row => matches(row, where)), count: async () => 0,
     },
     merchantRefillStock: { findUnique: async () => ({ ...stock }), updateMany: async (args: Write) => updateMany([stock], args) },
@@ -205,7 +205,7 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
     statusAuditLog: { findFirst: async () => null },
     refillAuditLog: { findFirst: async () => null, create: async ({ data }: Write) => audit.push(String(data.action)) },
   });
-  return { order, payments, audit, beforeWrite, events, jobs, points, stock, product, stockTxns, productTxns, jar, sales };
+  return { order, payments, audit, beforeWrite, events, jobs, points, stock, product, stockTxns, productTxns, jar, oldJar, sales };
 }
 
 test('領取頁只在指定的測試 LINE 開放，僅顯示本人、同店、已付款交付罐的帳本紀錄', async () => {
@@ -314,7 +314,7 @@ async function payAndReplay(customerId: string, purpose: Payment['purpose'], amo
 
 for (const [type, topup, amount] of [['first', false, 129], ['exchange', false, 99], ['exchange', true, 99]] as const) {
   test(`離線重送：${type} ${amount}${topup ? ' + 30' : ''}，會員、HQ、POS 同單，交付與序號登錄只生效一次`, async () => {
-    const { order, payments, audit, events, jobs, stock, product, stockTxns, productTxns, jar, points, sales } = fixture(type);
+    const { order, payments, audit, events, jobs, stock, product, stockTxns, productTxns, jar, oldJar, points, sales } = fixture(type);
     order.status = 'draft';
     order.paidAt = null;
     payments.length = 0;
@@ -334,7 +334,11 @@ for (const [type, topup, amount] of [['first', false, 129], ['exchange', false, 
       await assert.rejects(initiateRefillPayment({
         orderId: order.id, customerId: 'wrong-member', purpose: 'extra_topup',
       }), { code: 'ORDER_NOT_FOUND' });
+      assert.equal(oldJar.lockedByRefillOrderId, order.id);
       await payAndReplay(order.customerId, 'extra_topup', 30);
+      assert.equal(oldJar.lockedByRefillOrderId, null);
+      assert.equal(order.oldContainerSerial, null);
+      assert.equal(audit.filter(a => a === 'topup_released_old_jar').length, 1);
     }
     const member = await getRefillOrderForCustomer(order.id, order.customerId);
     const hq = (await loadCustomerDetail(order.customerId))?.openRefillOrders;
@@ -373,7 +377,13 @@ for (const [type, topup, amount] of [['first', false, 129], ['exchange', false, 
     assert.deepEqual(stockTxns.map(row => row.changeQty), [-1]);
     assert.deepEqual(productTxns.map(row => [row.quantity, row.companyRevenue, row.settlementQuantity]), [[-1, 0, 0]]);
     assert.equal(audit.filter(action => action === 'refill_delivered').length, 1);
-    assert.deepEqual([...jobs], ['line:refill-paid:refill-1', 'line:refill-completed:refill-1']);
+    assert.deepEqual([...jobs], [
+      'line:refill-paid:refill-1', ...(topup ? ['line:refill-topup:refill-1'] : []), 'line:refill-completed:refill-1',
+    ]);
+    if (topup) {
+      assert.deepEqual([oldJar.redeemedByCustomerId, oldJar.status, oldJar.returnedAt, oldJar.lockedByRefillOrderId],
+        [order.customerId, 'used', null, null]);
+    }
     assert.equal(jar.status, 'issued');
     assert.equal(jar.redeemedByCustomerId, order.customerId);
     const scope = { refillOrderId: order.id };

@@ -27,6 +27,7 @@ type OrderView = {
   pickupPoints?: 'available' | 'credited' | 'review';
   pickupBalance?: number;
   canCheckPickup?: boolean;
+  extraAmount: number;
   id: string; status: string; orderType: string; deliveryMode: string; totalAmount: number; petName: string | null;
   canPay: boolean; canCancel: boolean; paymentPending: boolean; paymentReview?: boolean; extraDueAmount: number;
   deliveredFlavour?: { id: string; name: string; weightGrams: number } | null;
@@ -425,7 +426,9 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     const completed = order.status === 'completed';
     const first = order.orderType === 'first' || order.deliveryMode === 'first';
     const pickup = order.status === 'old_container_verified' ? '空罐已確認，請向店員領取新罐。'
-      : first ? '首罐不用帶空罐，到店出示這一頁即可。' : '請帶完整空罐，到店出示這一頁。';
+      : order.orderType === 'exchange' && first && order.extraAmount > 0
+        ? `已補差額 NT$${order.extraAmount}，不用帶空罐。到店出示這一頁即可。`
+        : first ? '首罐不用帶空罐，到店出示這一頁即可。' : '請帶完整空罐，到店出示這一頁。';
     return <div className="space-y-5 text-[#173f78]">
       {order.paymentReview && <LiffStatus message="另有款項待核對，請勿重複付款。取貨狀態以這筆預購為準。" />}
       {showTest && <div className="space-y-3 rounded-2xl bg-[#eef5ff] p-4 text-[#173f78]">

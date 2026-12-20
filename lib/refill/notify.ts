@@ -1,3 +1,4 @@
+import { REFILL_PRICES, type PaymentPurpose } from '@/lib/refill/constants';
 import { prisma } from '@/lib/prisma';
 import { pushLineMessages } from '@/lib/line/push';
 import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
@@ -12,7 +13,7 @@ function refillProgressUrl(orderId: string): string | null {
   return `${baseUrl}${separator}orderId=${encodeURIComponent(orderId)}&paid=1`;
 }
 
-export async function notifyRefillPaid(refillOrderId: string) {
+export async function notifyRefillPaid(refillOrderId: string, purpose: PaymentPurpose = 'refill') {
   const order = await prisma.refillOrder.findUnique({
     where: { id: refillOrderId },
     include: {
@@ -21,14 +22,25 @@ export async function notifyRefillPaid(refillOrderId: string) {
       appointment: { select: { startsAt: true, petName: true } },
     },
   });
-  if (!order?.customer.lineUserId) return;
+  // Read current state on every attempt. Do not send an obsolete pickup
+  // instruction if the customer has since paid the difference or collected.
+  if (!order?.customer.lineUserId || !order.paidAt || order.status !== 'paid_waiting_return') return;
+  const topup = purpose === 'extra_topup';
+  if (topup) {
+    if (order.orderType !== 'exchange' || order.deliveryMode !== 'first' ||
+        order.baseAmount !== REFILL_PRICES.exchange || order.extraAmount !== REFILL_PRICES.extraTopup ||
+        order.totalAmount !== order.baseAmount + order.extraAmount) return;
+  } else if (order.extraAmount || order.orderType !== order.deliveryMode) return;
 
   const pet = order.petName ?? order.appointment?.petName ?? '毛孩';
   const pickup = order.appointment
     ? `${order.merchant.name}｜${formatLocalDate(order.appointment.startsAt)} ${formatLocalTime(order.appointment.startsAt)}`
     : `${order.merchant.name}｜等店家通知即可領取`;
   const isFirstJar = order.orderType === 'first' || order.deliveryMode === 'first';
-  const text = [
+  const text = topup ? [
+    `已補差額 NT$${order.extraAmount}，合計已付 NT$${order.totalAmount}。`,
+    `這次不用帶空罐，請到${order.merchant.name}出示預購畫面領取。`,
+  ].join('\n') : [
     '付款完成啦',
     `${pet} 的換罐已經預約好`,
     '',

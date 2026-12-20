@@ -1,3 +1,4 @@
+import type { PaymentPurpose } from '@/lib/refill/constants';
 import { Prisma } from '@prisma/client';
 import { pushLineText } from '@/lib/line/push';
 import { prisma } from '@/lib/prisma';
@@ -22,16 +23,20 @@ type AutomationJobDb = Pick<Prisma.TransactionClient, 'automationJob'>;
 export async function enqueueRefillPaidNotification(
   refillOrderId: string,
   db: AutomationJobDb = prisma,
+  purpose: PaymentPurpose = 'refill',
 ) {
+  // Keep the existing primary key and payload for jobs queued before top-ups.
+  const topup = purpose === 'extra_topup';
+  const jobKey = topup ? `line:refill-topup:${refillOrderId}` : `line:refill-paid:${refillOrderId}`;
   return db.automationJob.upsert({
-    where: { jobKey: `line:refill-paid:${refillOrderId}` },
+    where: { jobKey },
     update: {},
     create: {
-      jobKey: `line:refill-paid:${refillOrderId}`,
+      jobKey,
       type: AUTOMATION_JOB_TYPES.refillPaidLine,
       entityType: 'refill_order',
       entityId: refillOrderId,
-      payload: { refillOrderId } satisfies RefillPaidPayload,
+      payload: { refillOrderId, ...(topup ? { purpose } : {}) } satisfies RefillPaidPayload,
     },
   });
 }
@@ -72,7 +77,8 @@ async function deliver(type: string, payload: Prisma.JsonValue) {
   if (!refillOrderId) throw new Error('自動作業缺少 refillOrderId');
 
   if (type === AUTOMATION_JOB_TYPES.refillPaidLine) {
-    await notifyRefillPaid(refillOrderId);
+    if (data.purpose !== undefined && data.purpose !== 'extra_topup') throw new Error('換罐付款通知用途不符');
+    await notifyRefillPaid(refillOrderId, data.purpose === 'extra_topup' ? 'extra_topup' : 'refill');
     return;
   }
   if (type === AUTOMATION_JOB_TYPES.refillCompletedLine) {

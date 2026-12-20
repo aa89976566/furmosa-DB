@@ -39,7 +39,7 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
   const { processPreviewRefillPayments, listPreviewRefillPaymentReviews, listPreviewRefillPaymentConflicts } =
     await import('@/lib/refill/preview-payment-reconciliation');
   const { trialKey } = await import('@/lib/refill/preview-card');
-  const { handleEcpayCallback } = await import('@/lib/refill/callback');
+  const { handleEcpayCallback, reconcileRefillTrade } = await import('@/lib/refill/callback');
   const { getRefillOrderForCustomer } = await import('@/lib/refill/service');
   const key = randomUUID();
   const iv = randomUUID();
@@ -309,6 +309,79 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
       assert.equal(await prisma.paymentOrder.count({
         where: { refillOrderId: x.order.id, purpose: 'extra_topup' },
       }), 0);
+    }
+  });
+
+  await t.test('補差額釋放自己的原罐一次，保留下次領取、失敗、其他訂單占用均不解除', async () => {
+    const { markMissingContainer } = await import('@/lib/refill/merchant');
+    const { refillJarReservationWhere } = await import('@/lib/refill/service');
+    for (const kind of ['used', 'issued', 'other order', 'other member', 'returned'] as const) {
+      const x = await fixture(15);
+      const other = await fixture(15);
+      const row = x.order;
+      const serial = String(80000000 + ['used', 'issued', 'other order', 'other member', 'returned'].indexOf(kind));
+      const eligible = kind === 'used' || kind === 'issued';
+      const original = await prisma.jarCode.create({ data: {
+        code: serial, status: kind === 'issued' || kind === 'returned' ? kind : 'used',
+        returnedAt: kind === 'returned' ? new Date() : null,
+        redeemedByCustomerId: kind === 'other member' ? other.order.customerId : row.customerId,
+        lockedByRefillOrderId: kind === 'other order' ? other.order.id : row.id,
+      } });
+      const readJar = () => prisma.jarCode.findUniqueOrThrow({ where: { id: original.id } });
+      await prisma.refillOrder.update({
+        where: { id: row.id },
+        data: {
+          oldContainerSerial: serial, orderType: 'exchange', deliveryMode: 'exchange', baseAmount: 99, totalAmount: 99,
+          payments: { update: { where: { merchantTradeNo: x.trade }, data: { amount: 99 } } },
+        },
+      });
+      await handleEcpayCallback(x.sign({ TradeAmt: '99', RtnCode: '1' }));
+      const info = { orderId: row.id, merchantId: merchant.id, actorId: 'ci' };
+      await markMissingContainer({ ...info, choice: 'keep' });
+      assert.deepEqual(await readJar(), original);
+      await markMissingContainer({ ...info, choice: 'topup' });
+      assert.deepEqual(await readJar(), original);
+      const extra = async (result: string) => {
+        const trade = 'RF' + randomBytes(8).toString('hex').toUpperCase();
+        await prisma.paymentOrder.create({ data: {
+          refillOrderId: row.id, merchantTradeNo: trade, purpose: 'extra_topup', amount: 30,
+        } });
+        const params = { MerchantTradeNo: trade, TradeNo: randomUUID(), TradeAmt: '30' };
+        const notice = x.sign({ ...params, RtnCode: result });
+        if (result === '1' && kind === 'issued') {
+          respond = async () => new Response(new URLSearchParams(x.sign({ ...params, TradeStatus: '1' })));
+          assert.equal((await reconcileRefillTrade({ merchantTradeNo: trade, amount: 30, orderId: row.id })).updated, true);
+          assert.equal(calls.filter(no => no === trade).length, 1);
+        }
+        return () => handleEcpayCallback(notice);
+      };
+      const failed = await extra('10100251');
+      assert.equal((await failed()).reason, 'failed');
+      assert.deepEqual(await readJar(), original);
+      const success = await extra('1');
+      assert.equal((await Promise.all([success(), success()])).filter(v => v.updated).length, kind === 'issued' ? 0 : 1);
+      const paid = await prisma.refillOrder.findUniqueOrThrow({ where: { id: row.id }, include: { financialEvents: true } });
+      assert.deepEqual([paid.orderType, paid.deliveryMode, paid.totalAmount, paid.extraAmount, paid.oldContainerReturnedAt, paid.pointsAwardedAt],
+        ['exchange', 'first', 129, 30, null, null]);
+      assert.deepEqual(paid.financialEvents.map(e => e.amountTwd).sort((a, b) => a - b), [30, 99]);
+      assert.deepEqual(await prisma.automationJob.findMany({
+        where: { type: 'line.refill_paid', entityId: row.id },
+        select: { jobKey: true, payload: true, attempts: true }, orderBy: { jobKey: 'asc' },
+      }), [
+        { jobKey: 'line:refill-paid:' + row.id, payload: { refillOrderId: row.id }, attempts: 0 },
+        { jobKey: 'line:refill-topup:' + row.id, payload: { refillOrderId: row.id, purpose: 'extra_topup' }, attempts: 0 },
+      ]);
+      assert.deepEqual(await readJar(), eligible ? { ...original, lockedByRefillOrderId: null } : original);
+      assert.equal(paid.oldContainerSerial, eligible ? null : serial);
+      const action = eligible ? 'topup_released_old_jar' : 'topup_reservation_requires_review';
+      assert.equal(await x.audits(action), 1);
+      assert.equal(await prisma.jarCode.count({ where: { code: serial, ...refillJarReservationWhere(row.customerId) } }), eligible ? 1 : 0);
+      if (eligible) {
+        await prisma.jarCode.update({ where: { id: original.id }, data: { lockedByRefillOrderId: other.order.id } });
+        assert.equal((await success()).updated, false);
+        assert.equal((await readJar()).lockedByRefillOrderId, other.order.id);
+        assert.equal(await x.audits(action), 1);
+      }
     }
   });
 

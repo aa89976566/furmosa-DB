@@ -7,7 +7,7 @@ export const AUTOMATION_JOB_TYPES = {
 export type AutomationJobType =
   (typeof AUTOMATION_JOB_TYPES)[keyof typeof AUTOMATION_JOB_TYPES];
 
-export type RefillPaidPayload = { refillOrderId: string };
+export type RefillPaidPayload = { refillOrderId: string; purpose?: 'extra_topup' };
 export type RefillCompletedPayload = {
   refillOrderId: string;
   pointsAwarded: boolean;

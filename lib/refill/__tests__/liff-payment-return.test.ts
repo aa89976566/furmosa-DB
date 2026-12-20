@@ -366,6 +366,19 @@ test('customer can discover a store-initiated top-up from the waiting screen wit
   assert.deepEqual(view.submissions, []);
 });
 
+test('補款完成保留原單、顯示總額與免帶空罐，不再稱首罐或要求再付款', async t => {
+  const view = await fixture(t, 'awaiting_extra_payment');
+  Object.assign(view.order, {
+    status: 'paid_waiting_return', deliveryMode: 'first', baseAmount: 99, extraAmount: 30,
+    totalAmount: 129, extraDueAmount: 0, canPay: false,
+  });
+  await view.click(/更新付款狀態/);
+  assert.match(view.visible(), /已補差額 NT\$30.*不用帶空罐.*已付款\s*NT\$129/);
+  assert.doesNotMatch(view.visible(), /首罐|請帶完整空罐|補付 NT|綠界付款|更新付款狀態/);
+  assert.deepEqual(view.submissions, []);
+  assert.equal(view.timers.size, 0);
+});
+
 test('first jar and already checked containers do not ask for another empty jar', async (t) => {
   const view = await fixture(t, 'old_container_verified');
   assert.match(view.visible(), /空罐已確認/);

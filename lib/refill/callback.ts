@@ -266,11 +266,31 @@ async function applySettlement(
   if (claimed.count !== 1) return ignored('not_pending');
   assertTransition(refill.status as RefillOrderStatus, 'paid_waiting_return');
   const top = amountsAfterExtraTopup(refill.baseAmount);
+  // A settled top-up removes the need to hand over the original jar. Never
+  // consume ownership or unlock a different reservation, including on replay.
+  let released = false;
+  if (topup && refill.oldContainerSerial) {
+    if (!refill.oldContainerReturnedAt) {
+      const result = await tx.jarCode.updateMany({
+        where: {
+          code: refill.oldContainerSerial, lockedByRefillOrderId: orderId,
+          redeemedByCustomerId: refill.customerId, status: { in: ['used', 'issued'] }, returnedAt: null,
+        },
+        data: { lockedByRefillOrderId: null },
+      });
+      released = result.count === 1;
+    }
+    await writeRefillAudit(tx, {
+      ...audit, serial: refill.oldContainerSerial, success: released,
+      action: released ? 'topup_released_old_jar' : 'topup_reservation_requires_review',
+    });
+  }
   await tx.refillOrder.update({
     where: { id: orderId, status: refill.status },
     data: topup ? {
       status: 'paid_waiting_return',
       deliveryMode: 'first',
+      ...(released ? { oldContainerSerial: null } : {}),
       extraAmount: top.extraAmount,
       totalAmount: top.totalAmount,
       missingContainerNote: refill.missingContainerNote
@@ -295,7 +315,7 @@ async function applySettlement(
     },
   });
   await writeRefillAudit(tx, { ...audit, action: 'ecpay_payment_paid', detail });
-  const job = await enqueueRefillPaidNotification(orderId, tx);
+  const job = await enqueueRefillPaidNotification(orderId, tx, payment.purpose);
   return { ack: '1|OK', updated: true, notificationJobId: job.id };
 }
 
