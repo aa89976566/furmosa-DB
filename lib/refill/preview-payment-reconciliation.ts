@@ -34,7 +34,7 @@ function usesPreviewDatabase() {
   }
 }
 
-function isIsolatedPreview() {
+export function isIsolatedPreview() {
   return process.env.APP_ENV === 'preview' && process.env.VERCEL_ENV === 'preview' &&
     process.env.VERCEL_GIT_COMMIT_REF === 'codex/rf1216' &&
     process.env.EXTERNAL_EFFECTS_MODE === 'disabled' && usesPreviewDatabase();
@@ -44,7 +44,7 @@ function previewLookupEnabled() {
   return isIsolatedPreview() && isPreviewCardRun() && isEcpayCheckoutAllowed() && isEcpayConfigured();
 }
 
-function trialEnabled() {
+export function trialEnabled() {
   return process.env.ECPAY_PREVIEW_RECONCILE_ENABLED === 'true' && previewLookupEnabled();
 }
 
@@ -211,11 +211,15 @@ async function* duePayments(scope: Prisma.PaymentOrderWhereInput, started: numbe
 }
 
 /** Standalone consumer. No LINE delivery, order creation or checkout here. */
-export async function processPreviewRefillPayments() {
+export async function processPreviewRefillPayments(onlyPaymentId?: string) {
   if (!trialEnabled()) return null;
   const trial = previewPaymentScope();
   if (!trial) return null;
   const { scope, prior } = trial;
+  if (onlyPaymentId !== undefined) {
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(onlyPaymentId)) return null;
+    scope.id = onlyPaymentId;
+  }
   const started = Date.now();
   const result = { examined: 0, queried: 0, updated: 0, manualReview: 0, errors: 0 };
   let remaining = BATCH_SIZE;

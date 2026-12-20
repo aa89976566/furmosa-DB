@@ -671,7 +671,9 @@ export async function getRefillOrderForCustomer(orderId: string, customerId: str
     p.provider === 'ecpay' && isUnresolvedRefillPayment(p)
     && p.createdAt.getTime() <= due && p.updatedAt.getTime() <= due);
   if (!attempt) return serializeOrder(order);
-  const preview = isPreviewCardRun() ? await import('@/lib/refill/preview-payment-reconciliation') : null;
+  // Missing pilot metadata must not turn a Preview read into an unscoped lookup.
+  const preview = process.env.VERCEL_ENV?.trim() === 'preview' || process.env.APP_ENV?.trim() === 'preview'
+    ? await import('@/lib/refill/preview-payment-reconciliation') : null;
   const scope = preview?.previewOwnerLookupScope(customerId, attempt.merchantTradeNo);
   if (scope === null) return serializeOrder(order);
   const outcome = await claimAndReconcileRefillPayment({

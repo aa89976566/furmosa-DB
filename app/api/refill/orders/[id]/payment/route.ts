@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { requireRefillCustomer } from '@/lib/refill/auth-customer';
 import { initiateRefillPayment } from '@/lib/refill/payment';
 import { toRefillHttp } from '@/lib/refill/errors';
@@ -19,6 +19,16 @@ export async function POST(
       customerId: customer.customerId,
       purpose: 'refill',
     });
+    if (process.env.VERCEL_ENV === 'preview' && process.env.ECPAY_PREVIEW_RECONCILE_ENABLED === 'true') {
+      // The payment has already been created. A queue outage must never prompt
+      // a second checkout. Publish from this request, not the customer's phone.
+      after(async () => {
+        try {
+          const { schedulePaymentLookups } = await import('@/lib/refill/preview-payment-queue');
+          await schedulePaymentLookups(result.paymentOrderId);
+        } catch { console.warn('refill-preview: schedule unavailable'); }
+      });
+    }
     return NextResponse.json(result);
   } catch (e) {
     const { status, body } = toRefillHttp(e);

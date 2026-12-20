@@ -255,6 +255,14 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
   return {
     order, calls, timers, submissions, checkout,
     visible: () => container.textContent!,
+    reopen: async (href: string) => {
+      const target = new URL(href, origin);
+      assert.equal(target.origin + target.pathname, origin + '/liff/refill');
+      await act(async () => root.render(null));
+      window.history.replaceState(null, '', target.href);
+      const params = Object.fromEntries(target.searchParams);
+      await act(async () => root.render(await page({ searchParams: Promise.resolve(params) })));
+    },
     next: async () => {
       const first = timers.entries().next().value;
       assert.ok(first, 'missing follow-up status check');
@@ -855,7 +863,7 @@ for (const allowed of [false, true]) {
   });
 }
 
-test('Preview browser return stays on the branch unless explicitly bound to the isolated test app', async t => {
+function configurePreviewReturn(t: TestContext) {
   const saved = { ...process.env };
   t.after(() => { process.env = saved; });
   const testApp = '2011004252-lFGArUGj';
@@ -864,6 +872,11 @@ test('Preview browser return stays on the branch unless explicitly bound to the 
     ECPAY_PREVIEW_STAGE_ENABLED: 'true', LINE_LIFF_ID_REFILL: testApp,
     ECPAY_PREVIEW_LIFF_ID: testApp, LINE_LOGIN_CHANNEL_ID: '2011004252',
   });
+  return testApp;
+}
+
+test('Preview browser return stays on the branch unless explicitly bound to the isolated test app', async t => {
+  const testApp = configurePreviewReturn(t);
   const url = 'https://refill-test.vercel.app/api/payments/ecpay/return?orderId=N&paid=1';
   const read = async () => (await GET(new Request(url))).headers.get('location');
   assert.equal(await read(), 'https://liff.line.me/' + testApp + '?orderId=N');
@@ -872,6 +885,49 @@ test('Preview browser return stays on the branch unless explicitly bound to the 
   process.env.LINE_LOGIN_CHANNEL_ID = '2011004252';
   process.env.ECPAY_PREVIEW_LIFF_ID = process.env.LINE_LIFF_ID_REFILL = '123-other';
   assert.equal(await read(), 'https://refill-test.vercel.app/liff/refill?orderId=N');
+});
+
+test('Preview 手機回跳模擬，登入過期後仍只讀同一筆首罐的待領取與已領取狀態', async t => {
+  const testApp = configurePreviewReturn(t);
+  const before = [...callbacks];
+  const network = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'));
+  const response = await GET(new Request('https://refill-test.vercel.app/api/payments/ecpay/return?orderId=A&paid=1'));
+  assert.equal(response.status, 303);
+  const target = new URL(response.headers.get('location'));
+  assert.equal(target.href, 'https://liff.line.me/' + testApp + '?orderId=A');
+  assert.equal(network.mock.callCount(), 0);
+  network.mock.restore();
+
+  // Simulate LINE carrying the redirect query into the first LIFF load.
+  const view = await fixture(t, 'login-expired', { 'liff.state': '/' + target.search }, priorTrial, undefined, 'available');
+  const href = document.querySelector('a')?.getAttribute('href');
+  assert.equal(href, '/liff/refill?orderId=A');
+  assert.equal(reconnectPath, href);
+  assert.match(view.visible(), /登入已過期.*重新連線 LINE/);
+  assert.doesNotMatch(view.visible(), /已付款|綠界付款|取消這筆/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+
+  Object.assign(view.order, { status: 'paid_waiting_return', canCheckPickup: true });
+  await view.reopen(href);
+  assert.equal(reconnectPath, href);
+  const summary = /好好寵物美容.*菜菜雞.*已付款NT\$129.*預購編號A/;
+  assert.match(view.visible(), /已付款，待領取/);
+  assert.match(view.visible(), summary);
+  assert.doesNotMatch(view.visible(), /更新付款狀態|綠界付款|另開一次|取消這筆/);
+  assert.equal(document.querySelector('#jar-serial'), null);
+  assert.equal(view.timers.size, 0);
+
+  view.order.status = 'completed';
+  await view.click(/查看取貨進度/);
+  assert.match(view.visible(), /已領取/);
+  assert.match(view.visible(), summary);
+  assert.doesNotMatch(view.visible(), /待領取|查看取貨進度|更新付款狀態|綠界付款|另開一次|取消這筆/);
+  assert.ok(document.querySelector('#jar-serial'));
+  assert.equal(window.location.pathname + window.location.search, href);
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.calls, Array(3).fill('/api/refill/orders/A'));
+  assert.deepEqual(view.submissions, []);
+  assert.deepEqual(callbacks, before);
 });
 
 test('付款前缺貨會重讀原單，只允許明確取消並改選，無自動取消或付款', async t => {

@@ -1,6 +1,11 @@
 {
   "ignoreCommand": "node scripts/vercel-ignore-build.mjs",
   "buildCommand": "node scripts/vercel-preview-build.mjs",
+  "functions": {
+    "app/api/cron/preview-refill-queue/route.ts": {
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "rf1216-refill-check" }]
+    }
+  },
   "crons": [
     {
       "path": "/api/cron/expire-coupons",

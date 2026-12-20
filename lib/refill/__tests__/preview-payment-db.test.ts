@@ -137,6 +137,22 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
     return { order, trade, code: buyer.customerId, read, notify, response, jobs, audits, reviews, queries, check, sign, conflicts };
   }
 
+  await t.test('Preview 未設定試行 LIFF 時讀原單，不降級為一般查款或占用查款間隔', async () => {
+    const x = await fixture(15);
+    const before = await prisma.paymentOrder.findUniqueOrThrow({ where: { merchantTradeNo: x.trade } });
+    const trial = process.env;
+    try {
+      process.env = { ...trial };
+      delete process.env.ECPAY_PREVIEW_LIFF_ID;
+      respond = async () => x.response('1');
+      assert.equal((await x.read()).status, 'payment_pending');
+      assert.equal((await request()).status, 404);
+      assert.equal(x.queries(), 0);
+      assert.deepEqual(await prisma.paymentOrder.findUniqueOrThrow({ where: { id: before.id } }), before);
+      await x.check(false);
+    } finally { process.env = trial; }
+  });
+
   await t.test('舊資料不符合試行資格時向後查，並保留每輪最多兩筆及原有冷卻', async () => {
     const invalidKey = await fixture(15);
     const invalidNo = await fixture(14);
@@ -163,6 +179,44 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
     await last.check(true);
     await invalidKey.check(false);
     assert.deepEqual(await prisma.paymentOrder.findUnique({ where: { id: bad.id } }), bad);
+  });
+
+  await t.test('關閉 LINE 後延遲補查只處理原付款，重送、延遲通知與同店另一筆不重複入帳', async () => {
+    const { schedulePaymentLookups, consumePaymentLookup } = await import('../preview-payment-queue');
+    const x = await fixture(15);
+    const other = await fixture(17);
+    const payment = await prisma.paymentOrder.findUniqueOrThrow({ where: { merchantTradeNo: x.trade } });
+    const trial = process.env;
+    process.env = { ...trial, ECPAY_PREVIEW_TEST_MEMBERS: [x.code, other.code].join(','),
+      VERCEL_DEPLOYMENT_ID: 'dpl_test1', ECPAY_PREVIEW_QUEUE_SECRET: randomUUID(),
+      ECPAY_PREVIEW_UNTIL: String(Date.now() + 3600000) };
+    const messages: { topic: string; tick: { paymentId: string; proof: string; due: number }; delay: number }[] = [];
+    const orig = Date.now;
+    try {
+      assert.equal(await schedulePaymentLookups(payment.id, async (topic, tick, options) => {
+        messages.push({ topic, tick, delay: options.delaySeconds });
+      }), 4);
+      assert.deepEqual(messages.map(x => x.delay), [615, 1230, 1845, 2460]);
+      const { topic, tick } = messages[0];
+      assert.ok(!JSON.stringify(messages).includes(x.trade));
+      await assert.rejects(consumePaymentLookup(tick, topic), /not due/);
+      Date.now = () => tick.due + 10;
+      await consumePaymentLookup({ ...tick, paymentId: 'other' }, topic);
+      await consumePaymentLookup(tick, 'other');
+      process.env.VERCEL_DEPLOYMENT_ID = 'dpl_test2';
+      await consumePaymentLookup(tick, topic);
+      process.env.VERCEL_DEPLOYMENT_ID = 'dpl_test1';
+      assert.equal(x.queries(), 0);
+      respond = async () => x.response('1');
+      await Promise.all([consumePaymentLookup(tick, topic), consumePaymentLookup(tick, topic)]);
+      await x.notify();
+      Date.now = () => messages[1].tick.due;
+      await consumePaymentLookup(messages[1].tick, topic);
+      assert.equal(x.queries(), 1);
+      assert.equal(other.queries(), 0);
+      await x.check(true);
+      await other.check(false);
+    } finally { Date.now = orig; process.env = trial; }
   });
 
   await t.test('會員離開後兩次觸發，無需開頁就查到付款，通知重送仍只入帳一次', async () => {
