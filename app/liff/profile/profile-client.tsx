@@ -1,5 +1,6 @@
 'use client';
 
+import { MemberPreorderList, formatMemberDate } from '../refill/member-preorder-list';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { LiffShell } from '@/components/liff/liff-shell';
@@ -193,27 +194,7 @@ function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' |
           {!dashboard.storeUnavailable && !missingStore && <a href="/liff/refill" className="text-sm font-medium text-primary">線上預購</a>}
         </div>
         {dashboard.recentPreorders.length > 0 ? (
-          <div className="divide-y">
-            {dashboard.recentPreorders.map((order) => (
-              <a key={order.id} href={`/liff/refill?orderId=${encodeURIComponent(order.id)}`}
-                className="block rounded-lg py-3 first:pt-0 last:pb-0 focus-visible:ring-2 focus-visible:ring-[#2368b5]">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-medium">{order.flavourName ?? (order.orderType === 'exchange' ? '換罐預購' : '第一罐')}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{order.storeName} · {formatMemberDate(order.createdAt)}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">預購尾碼 {order.id.slice(-4)}</p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <p className="font-medium">NT${order.totalAmount}</p>
-                    <p className="mt-1 text-xs text-primary">{order.statusLabel}</p>
-                    <p className="mt-2 text-sm font-semibold text-[#2368b5] underline underline-offset-4">
-                      {order.status === 'completed' ? '查看領取紀錄' : '查看預購'}
-                    </p>
-                  </div>
-                </div>
-              </a>
-            ))}
-          </div>
+          <MemberPreorderList scope="recent" idToken={idToken} initial={dashboard.recentPreorders} more={dashboard.morePreorders} />
         ) : <p className="text-sm text-muted-foreground">目前沒有預購紀錄。</p>}
       </section>}
 
@@ -249,10 +230,6 @@ function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' |
       </button>
     </div>
   );
-}
-
-function formatMemberDate(value: string) {
-  return new Intl.DateTimeFormat('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
 }
 
 function StatCard({ label, value, suffix }: { label: string; value: number; suffix: string }) {

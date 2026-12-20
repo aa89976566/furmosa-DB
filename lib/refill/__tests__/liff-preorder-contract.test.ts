@@ -83,7 +83,7 @@ describe('LINE 換罐預購流程契約', () => {
 
   it('返回預購頁會接回既有未付款訂單，而不是讓客人誤付另一個品項', () => {
     assert.match(clientSource, /type Step = .*'resume'/);
-    assert.match(clientSource, /current\.openOrders\?\.\[0\]/);
+    assert.match(clientSource, /open\.length > 1[\s\S]*?setStep\('orders'\)[\s\S]*?open\.length === 1[\s\S]*?setLookup/);
     assert.match(clientSource, /setStep\('resume'\)/);
     assert.match(clientSource, /繼續前往綠界付款/);
     assert.match(clientSource, /goToPayment\(order\)/);

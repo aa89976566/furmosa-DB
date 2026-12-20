@@ -3,12 +3,12 @@ import { assertRefillStockAvailable, refillHoldCounts, requireRefillPreorderStor
 import { REFILL_QUERY_INTERVAL_MS, claimAndReconcileRefillPayment } from '@/lib/refill/payment-reconciliation';
 import { isEcpayCheckoutAllowed, isEcpayConfigured, isPreviewCardRun, previewCardMemberAllowed } from '@/lib/payments/ecpay/config';
 import { blockingRefillPayments, isUnresolvedRefillPayment, refillPaymentState, type RefillPaymentSnapshot } from '@/lib/refill/payment-state';
+import { memberPreorders } from '@/lib/refill/member-preorders';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import {
   REFILL_ACTIVE_STATUSES,
   REFILL_CHECKOUT_TRANSACTION,
-  REFILL_PAID_OPEN_STATUSES,
   amountsForOrderType,
   type RefillOrderType,
   type RefillOrderStatus,
@@ -362,7 +362,7 @@ export async function getRefillEligibility(input: {
   checkoutKey?: string;
 }) {
   const checkoutKey = input.checkoutKey;
-  const [issuedCount, customer, activeFlavours, openPaid, recovered] = await Promise.all([
+  const [issuedCount, customer, activeFlavours, openPage, recovered] = await Promise.all([
     countIssuedJars(input.customerId),
     prisma.customer.findUnique({
       where: { id: input.customerId },
@@ -375,23 +375,7 @@ export async function getRefillEligibility(input: {
       },
     }),
     listActiveRefillFlavours(),
-    prisma.refillOrder.findMany({
-      where: {
-        customerId: input.customerId,
-        status: {
-          in: [...REFILL_PAID_OPEN_STATUSES, 'payment_pending', 'payment_failed', 'draft'],
-        },
-      },
-      orderBy: { createdAt: 'desc' as const },
-      take: 5,
-      select: {
-        id: true,
-        status: true,
-        totalAmount: true,
-        merchantId: true,
-        requestedFlavourId: true,
-      },
-    }),
+    memberPreorders(input.customerId, 'open'),
     // An identical flavour and amount in another tab cannot identify this request.
     typeof checkoutKey === 'string' && /^line-refill-[a-zA-Z0-9-]{1,80}$/.test(checkoutKey)
       ? prisma.refillOrder.findUnique({
@@ -455,7 +439,8 @@ export async function getRefillEligibility(input: {
       name: customer.storeName ?? storeAccess.merchantName,
     },
     flavours,
-    openOrders: openPaid,
+    openOrders: openPage.orders,
+    moreOpenOrders: openPage.more,
     recoveredOrderId: recovered?.id ?? null,
   };
 }

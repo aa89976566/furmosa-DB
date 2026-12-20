@@ -154,5 +154,27 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
     where: { storeId: store.id },
     select: { flavourId: true, changeQty: true, quantityAfter: true, reason: true },
   }), [{ flavourId: chicken.id, changeQty: -1, quantityAfter: 0, reason: 'refill_delivery' }]);
+  // Six failed attempts with the same timestamp, plus a completed order and a different member.
+  const { memberPreorders } = await import('@/lib/refill/member-preorders');
+  const customerId = paid.customerId;
+  const ids = Array.from({ length: 6 }, (_, index) => 'open-' + key + '-' + index).reverse();
+  const createdAt = new Date(Date.now() + 60_000);
+  await prisma.refillOrder.createMany({ data: ids.map(id => ({
+    id, createdAt, customerId, merchantId: merchant.id, requestedFlavourId: chicken.id,
+    orderType: 'first', deliveryMode: 'first', baseAmount: 129, totalAmount: 129, status: 'payment_failed',
+  })) });
+  const start = await getRefillEligibility({ customerId, customerName: '測試' });
+  assert.equal(start.moreOpenOrders, true);
+  assert.deepEqual(start.openOrders.map(o => o.id), ids.slice(0, 5));
+  const tail = await memberPreorders(customerId, 'open', ids[4]);
+  assert.equal(tail.more, false);
+  assert.deepEqual(tail.orders.map(o => o.id), [ids[5], alternative.id]);
+  assert.equal(tail.orders[0].flavourName, '菜菜雞');
+  assert.equal(tail.orders[0].storeName, merchant.name);
+  assert.equal(tail.orders[0].statusLabel, '付款失敗');
+  assert.ok(tail.orders.every(o => o.status !== 'completed' && !('payments' in o) && !('auditLogs' in o)));
+  const history = await memberPreorders(customerId, 'recent', ids[4]);
+  assert.ok(history.orders.some(o => o.status === 'completed'));
+  await assert.rejects(() => memberPreorders(first.customerId, 'open', ids[4]), { code: 'ORDER_NOT_FOUND' });
   assert.deepEqual(await shoppingRows(), before, '換罐預購與領取不建立一般購物訂單、付款或出貨單');
 });

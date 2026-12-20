@@ -83,7 +83,7 @@ test('manual return and browser result preserve the original order but never ass
   assert.deepEqual(callbacks, ['B']);
 });
 
-async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated', pickupPoints?: 'available' | 'duplicate' | 'credited' | 'review' | 'timeout') {
+async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated', pickupPoints?: 'available' | 'duplicate' | 'credited' | 'review' | 'timeout', listing?: 'many' | 'remaining' | 'recent' | 'prior-with-draft') {
   const calls: string[] = [];
   const submissions: string[] = [];
   const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' }, unavailable: false, block: '' };
@@ -110,6 +110,11 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
     merchantName: '好好寵物美容', orderType: 'first', deliveryMode: 'first', totalAmount: 129,
     requestedFlavour: { id: 'y', name: '菜菜雞' },
   });
+  const records = ['A', 'B', 'C', 'D', 'E', 'F'].map(id => ({
+    id, orderType: 'first', flavourName: '菜菜雞', totalAmount: 129, storeName: '好好寵物美容',
+    status: 'paid_waiting_return', statusLabel: '等待到店領取', createdAt: '2026-12-17T00:10:00Z',
+  }));
+  let pageReads = 0;
   let attemptedKey: string | undefined;
   t.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     calls.push(url);
@@ -120,11 +125,24 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       if (pickupPoints === 'duplicate') return Response.json({ alreadyCredited:true, balance:13 }, { status:409 });
       return Response.json({ pointsEarned:1, balance:4 });
     }
+    if (listing && listing !== 'prior-with-draft' && ['/api/line/liff/me', '/api/refill/eligibility'].includes(url)) {
+      const after = JSON.parse(String(opts.body)).ordersAfter;
+      if (after) {
+        assert.equal(after, 'E');
+        if (++pageReads === 1) return Response.json({ error: 'timeout' }, { status: 503 });
+        return Response.json({ orders: records.slice(5), more: false });
+      }
+      if (url === '/api/refill/eligibility') return Response.json({
+        store: { name: '好好寵物美容', merchantId: 'store' },
+        openOrders: records.slice(listing === 'remaining' ? 1 : 0, 5), moreOpenOrders: true, flavours: [],
+      });
+    }
     if (url === '/api/line/liff/me') return Response.json({ dashboard: {
       registered: true, name: '會員', storeName: '好好寵物美容', pointsBalance: 0,
       petAgeYears: null, jarsDeposited: 0, rewardProgress: { label: '0/10' },
       recentCodes: [], availableCoupons: [],
-      recentPreorders: ['B', 'A'].map(id => ({
+      morePreorders: listing === 'recent',
+      recentPreorders: listing === 'recent' ? records.slice(0, 5) : ['B', 'A'].map(id => ({
         id, flavourName: '菜菜雞', totalAmount: 129, storeName: '好好寵物美容',
         status: 'paid_waiting_return', statusLabel: '等待到店領取', createdAt: '2026-12-17T00:10:00Z',
       })),
@@ -144,6 +162,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
     }
     if (url === '/api/refill/orders/A/cancel') {
       assert.deepEqual(JSON.parse(String(opts.body)), { idToken: 'offline', reason: 'customer_restart_selection' });
+      if (listing === 'remaining') return Response.json({ cancelled: true });
       Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
       return Response.json({ code: 'PAYMENT_PENDING' }, { status: 409 });
     }
@@ -171,8 +190,10 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
     if (url === '/api/refill/eligibility') return Response.json({
       recoveredOrderId: recover && createFailure !== 'unrelated' ? 'B' : null,
       cardTrial, store: { name: cardTrial ? '好好寵物美容' : '測試店', merchantId: 'store' }, openOrders: cardTrial?.priorOrderId ? [
-        { id: 'A', merchantId: 'store', status, requestedFlavourId: 'y', totalAmount: 129 },
-        { id: 'PAST', merchantId: 'store', status: 'draft', requestedFlavourId: 'x', totalAmount: 129 },
+        { ...records[0], id: 'A', merchantId: 'store', status, requestedFlavourId: 'y', totalAmount: 129 },
+        ...(listing === 'prior-with-draft' ? [
+          { ...records[1], id: 'PAST', merchantId: 'store', status: 'draft', statusLabel: '尚未付款', requestedFlavourId: 'x', totalAmount: 129 },
+        ] : []),
       ] : cardTrial ? [] : [
         { id: 'A', merchantId: 'store', requestedFlavourId: 'x', totalAmount: 99 },
         ...(calls.includes('/api/refill/orders') ? [
@@ -474,6 +495,38 @@ test('member centre links identical purchases by order ID and reconnects to the 
   assert.deepEqual(view.calls, ['/api/line/liff/me']);
   assert.deepEqual(view.submissions, []);
 });
+
+test('a paid test order alongside an older draft never opens a new test or resumes a charge', async t => {
+  const view = await fixture(t, 'paid_waiting_return', {}, priorTrial, undefined, undefined, 'prior-with-draft');
+  assert.match(view.visible(), /等待到店領取.*尚未付款/);
+  assert.deepEqual([...document.querySelectorAll('a[href*="orderId="]')].map(a => a.getAttribute('href')),
+    ['/liff/refill?orderId=A', '/liff/refill?orderId=PAST']);
+  assert.doesNotMatch(view.visible(), /另開一次|前往綠界付款/);
+  assert.deepEqual(view.calls, ['/api/refill/eligibility']);
+  assert.deepEqual(view.submissions, []);
+});
+
+for (const mode of ['many', 'remaining', 'recent'] as const) {
+  test('多筆預購依編號選單，分頁失敗可重讀，不誤付、不自動打開最新一筆 ' + mode, async t => {
+    const params = mode === 'recent' ? { view: 'profile' } : mode === 'remaining' ? { orderId: 'A' } : {};
+    const view = await fixture(t, 'payment_failed', params, undefined, undefined, undefined, mode);
+    if (mode === 'remaining') await view.click(/取消這筆/, true);
+    const links = () => [...document.querySelectorAll('a[href*="orderId="]')].map(a => a.getAttribute('href'));
+    const expected = (mode === 'remaining' ? ['B', 'C', 'D', 'E'] : ['A', 'B', 'C', 'D', 'E'])
+      .map(id => '/liff/refill?orderId=' + id);
+    assert.deepEqual(links(), expected);
+    assert.match(view.visible(), /菜菜雞.*好好寵物美容.*NT\$129.*等待到店領取/);
+    assert.doesNotMatch(view.visible(), /前往綠界|取消這筆|另開一次|第一次買罐/);
+    await view.click(/查看更多預購/, true);
+    assert.match(view.visible(), /無法載入/);
+    assert.deepEqual(links(), expected);
+    await view.click(/重新載入/);
+    assert.deepEqual(links(), [...expected, '/liff/refill?orderId=F']);
+    const list = mode === 'recent' ? '/api/line/liff/me' : '/api/refill/eligibility';
+    assert.deepEqual(view.calls, [...(mode === 'remaining' ? ['/api/refill/orders/A', '/api/refill/orders/A/cancel'] : []), list, list, list]);
+    assert.deepEqual(view.submissions, []);
+  });
+}
 
 test('a same-state pickup check gives visible feedback and never opens checkout', async t => {
   const view = await fixture(t, 'paid_waiting_return');

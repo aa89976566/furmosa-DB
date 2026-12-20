@@ -1,5 +1,7 @@
 'use client';
 
+import { MemberPreorderList } from './member-preorder-list';
+import type { MemberPreorder } from '@/lib/refill/member-preorders';
 import Image from 'next/image';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LiffShell } from '@/components/liff/liff-shell';
@@ -20,9 +22,7 @@ type Eligibility = {
   registered: boolean; customerName: string; petName: string | null; hasIssuedJar: boolean;
   orderType: 'first' | 'exchange'; amount: number; message: string | null;
   store: { merchantId: string; merchantCode: string; name: string };
-  flavours: Flavour[]; openOrders: {
-    id: string; status: string; totalAmount: number; merchantId: string; requestedFlavourId: string | null;
-  }[];
+  flavours: Flavour[]; openOrders: MemberPreorder[]; moreOpenOrders?: boolean;
 };
 type OrderView = {
   pickupPoints?: 'available' | 'credited' | 'review';
@@ -35,7 +35,7 @@ type OrderView = {
   deliveredQuantity?: number | null;
   merchantName: string; requestedFlavour: { id: string; name: string; weightGrams: number } | null;
 };
-type Step = 'load' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'confirming' | 'review' | 'view' | 'closed' | 'error';
+type Step = 'load' | 'orders' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'confirming' | 'review' | 'view' | 'closed' | 'error';
 type Lookup = { id: string; attempt: number; notice?: string; manual?: boolean; blocked?: 'stock' | 'store' };
 
 // Only query our authenticated order detail endpoint. A browser return never
@@ -159,6 +159,21 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     };
   }, [idToken, lookup]);
 
+  const showEligibility = useCallback((current: Eligibility, afterCancel = false) => {
+    const open = current.openOrders;
+    if (!Array.isArray(open) || (!open.length && current.moreOpenOrders)) throw new Error(REFILL_COPY.genericError);
+    if (open.length > 1 || current.moreOpenOrders || (afterCancel && open.length)) {
+      setStep('orders');
+    } else if (open.length === 1) {
+      setLookup({ id: open[0].id, attempt: 0 });
+    } else if (current.flavours.length === 0) {
+      setError('目前沒有可預購的換罐品項，請稍後再試。');
+      setStep('error');
+    } else {
+      setStep('pick');
+    }
+  }, []);
+
   useEffect(() => {
     if (orderId || missingOrder) return;
     let cancelled = false;
@@ -166,21 +181,13 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       try {
         const current = await loadEligibility();
         if (cancelled || !current) return;
-        const existing = current.openOrders?.[0];
-        if (existing) {
-          setLookup({ id: existing.id, attempt: 0 });
-          return;
-        }
-        if (current.flavours.length === 0) {
-          setError('目前沒有可預購的換罐品項，請稍後再試。'); setStep('error'); return;
-        }
-        setStep('pick');
+        showEligibility(current);
       } catch (err) {
         if (!cancelled) { setError(err instanceof Error ? err.message : REFILL_COPY.genericError); setStep('error'); }
       }
     })();
     return () => { cancelled = true; };
-  }, [loadEligibility, orderId, missingOrder]);
+  }, [loadEligibility, orderId, missingOrder, showEligibility]);
 
   function checkOriginal(id: string, notice?: string, blocked?: Lookup['blocked']) {
     setStep('load');
@@ -313,7 +320,8 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   }
 
   async function onCancelExistingOrder() {
-    if (!order?.canCancel || orderStep(order) !== 'resume') return;
+    if (!order?.canCancel || orderStep(order) !== 'resume' || paymentInFlight.current || checking) return;
+    paymentInFlight.current = true;
     setBusy(true); setError(null);
     try {
       const res = await fetch(`/api/refill/orders/${order.id}/cancel`, {
@@ -329,10 +337,10 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       setOrder(null);
       setIdempotencyKey(newCheckoutKey());
       const current = await loadEligibility();
-      if (current) setStep('pick');
+      if (current) showEligibility(current, true);
     } catch {
       checkOriginal(order.id, '暫時無法確認取消結果，請查看原預購狀態。');
-    } finally { setBusy(false); }
+    } finally { paymentInFlight.current = false; setBusy(false); }
   }
 
   const secondaryLookup = step === 'view' && order?.status === 'awaiting_extra_payment' &&
@@ -372,6 +380,13 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   }
   if (step === 'load') return <p className="text-sm text-muted-foreground">幫你準備中…</p>;
   if (step === 'error') return <div className="space-y-4"><LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />{refresh ?? <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>}</div>;
+  if (step === 'orders' && elig) return <section className="space-y-4 text-[#173f78]">
+    <h2 className="text-2xl font-black">要查看哪一筆預購？</h2>
+    <div className="rounded-3xl border-2 border-[#87b7f4] bg-white p-5">
+      <MemberPreorderList idToken={idToken} scope="open" initial={elig.openOrders} more={elig.moreOpenOrders} />
+    </div>
+    <a className="block py-3 text-center font-bold underline" href="/liff/refill?view=profile">回會員中心</a>
+  </section>;
   if (step === 'review' && order) return <div className="space-y-5 text-[#173f78]">
     <h2 className="text-2xl font-black">付款待核對</h2>
     <p>請勿重複付款。需要協助時，請把預購編號傳給匠寵。</p>
@@ -415,7 +430,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
             setIdempotencyKey(newCheckoutKey()); setStep('pick');
           }}>保留這筆，另選口味</Button>
       )}
-      {!pending && blocked !== 'store' && order.canCancel && <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button>}
+      {!pending && blocked !== 'store' && order.canCancel && <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy || checking} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button>}
     </div>;
   }
   if (step === 'view' && order) {

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireRefillCustomer } from '@/lib/refill/auth-customer';
+import { memberPreorders } from '@/lib/refill/member-preorders';
 import { getRefillEligibility } from '@/lib/refill/service';
 import { toRefillHttp } from '@/lib/refill/errors';
 import { isPreviewCardRun, previewCardMemberAllowed } from '@/lib/payments/ecpay/config';
@@ -13,8 +14,12 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       idToken?: string;
       checkoutKey?: string;
+      ordersAfter?: string;
     };
     const customer = await requireRefillCustomer(body.idToken ?? '');
+    if (body.ordersAfter !== undefined) {
+      return NextResponse.json(await memberPreorders(customer.customerId, 'open', body.ordersAfter));
+    }
     const data = await getRefillEligibility({
       customerId: customer.customerId,
       customerName: customer.name,
@@ -30,7 +35,7 @@ export async function POST(req: Request) {
         where: { idempotencyKey: trialKey(customer.customerId, prior), customerId: customer.customerId },
         select: { id: true },
       }) : null;
-      const canOffer = !trial && prior && priorOrder && priorOrder.status === 'paid_waiting_return' &&
+      const canOffer = !data.moreOpenOrders && !trial && prior && priorOrder && priorOrder.status === 'paid_waiting_return' &&
         priorOrder.totalAmount === 129 && data.store.merchantId === priorOrder.merchantId &&
         data.store.name === '好好寵物美容' && data.flavours.some(f =>
           f.id === priorOrder.requestedFlavourId && f.name === '菜菜雞' && f.available) &&

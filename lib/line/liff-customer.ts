@@ -1,5 +1,4 @@
-import { refillPaymentState } from '@/lib/refill/payment-state';
-import { hasPaymentReview, orderReviewSelection } from '@/lib/refill/payment-review';
+import { memberPreorders } from '@/lib/refill/member-preorders';
 import { prisma } from '@/lib/prisma';
 import { createLineCustomerRecord } from '@/lib/customers/create-customer';
 import { validatePetFieldsConsistency, type ParsedPetFields } from '@/lib/customers/pet-fields';
@@ -9,7 +8,7 @@ import { resolvePetSpeciesLabel } from '@/lib/customers/pet-fields';
 import { verifyLineIdToken } from '@/lib/line/verify-id-token';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
 import { listCouponsForCustomer } from '@/lib/coupons/service';
-import { formatRefillOrderStatus, memberRewardProgress } from '@/lib/line/member-dashboard';
+import { memberRewardProgress } from '@/lib/line/member-dashboard';
 import { resolvePartnerStoreLabel } from '@/lib/stores/partner-stores';
 import { requireSignupStore, SignupStoreUnavailableError } from '@/lib/stores/signup-stores';
 import { unavailableBoundStore } from '@/lib/line/bound-preorder';
@@ -175,9 +174,19 @@ export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
   };
 }
 
-export async function getLineMemberDashboard(idToken: string) {
+async function dashboardCustomer(idToken: string) {
   const { lineUserId } = await authenticateLineIdToken(idToken);
-  const customer = await findCustomerByLineUserId(lineUserId);
+  return findCustomerByLineUserId(lineUserId);
+}
+
+export async function moreMemberPreorders(idToken: string, after: string) {
+  const customer = await dashboardCustomer(idToken);
+  if (!customer) throw new Error('請先完成會員註冊。');
+  return memberPreorders(customer.id, 'recent', after);
+}
+
+export async function getLineMemberDashboard(idToken: string) {
+  const customer = await dashboardCustomer(idToken);
   if (!customer) {
     return { registered: false as const };
   }
@@ -206,27 +215,7 @@ export async function getLineMemberDashboard(idToken: string) {
       take: 5,
       select: { code: true, redeemedAt: true },
     }),
-    prisma.refillOrder.findMany({
-      where: { customerId: customer.id },
-      orderBy: { createdAt: 'desc' },
-      take: 5,
-      select: {
-        ...orderReviewSelection,
-        id: true,
-        merchantId: true,
-        orderType: true,
-        deliveryMode: true,
-        paidAt: true,
-        baseAmount: true,
-        extraAmount: true,
-        payments: { select: { purpose: true, status: true, amount: true, callbackPayload: true } },
-        totalAmount: true,
-        status: true,
-        createdAt: true,
-        requestedFlavour: { select: { name: true } },
-        merchant: { select: { name: true } },
-      },
-    }),
+    memberPreorders(customer.id, 'recent'),
     listCouponsForCustomer(customer.id, { readOnly: true }),
   ]);
 
@@ -261,16 +250,8 @@ export async function getLineMemberDashboard(idToken: string) {
       code: row.code,
       redeemedAt: row.redeemedAt?.toISOString() ?? null,
     })),
-    recentPreorders: recentPreorders.map((order) => ({
-      id: order.id,
-      orderType: order.orderType,
-      totalAmount: order.totalAmount,
-      status: order.status,
-      statusLabel: formatRefillOrderStatus(order.status, hasPaymentReview(order), refillPaymentState(order).paymentPending),
-      createdAt: order.createdAt.toISOString(),
-      flavourName: order.requestedFlavour?.name ?? null,
-      storeName: order.merchant.name,
-    })),
+    recentPreorders: recentPreorders.orders,
+    morePreorders: recentPreorders.more,
     availableCoupons: coupons.available.map((coupon) => ({
       couponCode: coupon.couponCode,
       discountAmount: coupon.discountAmount,
