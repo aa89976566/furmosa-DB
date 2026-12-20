@@ -60,9 +60,12 @@ test('catalog writes require a fresh admin role, fingerprint and one transaction
   assert.match(actionSource, /尚未建立庫存或猜測成本/);
 });
 
-test('retired HQ products retain history without blocking the active catalog audit', () => {
+test('registered HQ products outside STANDARD/active are visible for identity review but not in the mutable sync plan', () => {
   assert.match(
     serviceSource,
-    /where:\s*\{\s*productCategory:\s*'STANDARD',\s*status:\s*'active'\s*\}/,
+    /allHqProducts\.filter\(product => product\.productCategory === 'STANDARD' && product\.status === 'active'\)/,
   );
+  assert.match(serviceSource, /existingCatalogRegistrations\(shopifyProducts, allHqProducts\)/);
+  assert.match(serviceSource, /shopifyVariantId: \{ not: null \}/);
+  assert.match(serviceSource, /plan\.unmatchedShopifyVariants\.filter\(row => !registeredIds\.has\(row\.variantId\)\)/);
 });
