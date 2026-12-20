@@ -10,6 +10,8 @@ import {
 import { replyLineMessage, type LineReplyMessage } from '@/lib/line/reply';
 
 type MenuReplyOpts = {
+  /** 顧客主動要求選單時，必須提供可點擊的入口，不受附帶選單的冷卻限制。 */
+  explicitMenu?: boolean;
   registered?: boolean;
   promptFlags?: OnboardingPromptFlags;
   /** 內文已顯示的開戶／存罐提示（送出後寫入節流） */
@@ -86,6 +88,10 @@ export async function replyMenuHub(
   lineUserId: string,
   opts: { body: string; registered?: boolean } & MenuReplyOpts,
 ) {
+  if (opts.explicitMenu) {
+    await replyLineMessage(replyToken, buildMainMenuMessages({ body: opts.body }));
+    return;
+  }
   const registered = opts.registered;
   const flags = opts.promptFlags ?? (await getOnboardingPromptFlags(lineUserId));
   const menuSent = await shouldSendMenu(lineUserId);

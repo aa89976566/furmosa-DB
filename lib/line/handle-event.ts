@@ -14,9 +14,7 @@ import { buildRedeemPickerMessages, parseLinePostbackData } from '@/lib/line/fle
 import {
   buildJarAlreadyCreditedFlex,
   buildJarExplainTopicMessages,
-  buildJarStartMessages,
   buildJarSuccessFlex,
-  buildMemberHubMessages,
   buildPartnerApplyMessages,
   buildPointsCouponsMessages,
   buildRegisterGateMessages,
@@ -68,7 +66,7 @@ import {
   buildShopFallbackMessages,
   buildShopProductMessages,
 } from '@/lib/line/shop-flex';
-import { currentShopHomeMessages, getLineShopCartMessages, handleLineShopMessage, listCheckoutReadyLineShopProducts, pauseLineShopForNavigation } from '@/lib/line/shop-checkout';
+import { getLineShopCartMessages, handleLineShopMessage, listCheckoutReadyLineShopProducts, pauseLineShopForNavigation } from '@/lib/line/shop-checkout';
 
 type LineMessageEvent = {
   type: 'message';
@@ -100,6 +98,13 @@ export type LineWebhookEvent =
   | { type: string; replyToken?: string };
 
 type BoundCustomer = LineMemberCustomer;
+
+// 這些入口會讀出個人會員、歷史序號或上次購物車，群組只提示私訊。
+const PERSONAL_MENU_ACTIONS = new Set([
+  'fm_club', 'fm_card', 'jar_member', 'jar_vault', 'vault', 'jar_history',
+  'fm_shop', 'shop_home', 'shop_cart', 'jar_start',
+]);
+const PRIVATE_MENU_HINT = '請在匠寵的一對一聊天室查詢會員、訂單或購物車。';
 
 async function replyPoints(replyToken: string, lineUserId: string) {
   const [snapshot] = await Promise.all([
@@ -187,7 +192,12 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       return;
     }
 
-    const action = parseLinePostbackData(pb.postback.data).get('jd');
+    const params = parseLinePostbackData(pb.postback.data);
+    const action = params.getAll('jd').length === 1 ? params.get('jd') : null;
+    if (action && PERSONAL_MENU_ACTIONS.has(action) && pb.source.type !== 'user') {
+      await replyLineText(pb.replyToken, PRIVATE_MENU_HINT);
+      return;
+    }
     if ((action?.startsWith('cp_') || action === 'rd' || action === 'jar_rewards' || action === 'redeem') && pb.source.type !== 'user') {
       await replyLineText(pb.replyToken, '請在匠寵的一對一聊天室查看點數與折價券。');
       return;
@@ -212,11 +222,23 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   const parsed = parseLineUserText(msgEvent.message.text);
-  if (['savings', 'redeem_coupon', 'redeem_reward', 'rewards_list'].includes(parsed.kind) && msgEvent.source.type !== 'user') {
+  if (msgEvent.source.type !== 'user' && (parsed.kind === 'status' ||
+      PERSONAL_MENU_ACTIONS.has(parsed.kind === 'menu_action' ? parsed.action : parsed.kind))) {
+    await replyLineText(replyToken, PRIVATE_MENU_HINT);
+    return;
+  }
+  if ((['savings', 'redeem_coupon', 'redeem_reward', 'rewards_list'].includes(parsed.kind) ||
+      (parsed.kind === 'menu_action' && parsed.action === 'cp_list')) && msgEvent.source.type !== 'user') {
     await replyLineText(replyToken, '請在匠寵的一對一聊天室查看點數。');
     return;
   }
   if (parsed.kind === 'savings') return replyPoints(replyToken, lineUserId);
+  if (parsed.kind === 'menu_action') return handleLinePostback(replyToken, lineUserId, 'jd=' + parsed.action);
+  if (parsed.kind === 'status') return handleLinePostback(replyToken, lineUserId, 'jd=jar_member');
+  if (parsed.kind === 'shop_home') return handleLinePostback(replyToken, lineUserId, 'jd=shop_home');
+  if (parsed.kind === 'jar_start' || parsed.kind === 'jar_enter' || parsed.kind === 'jar_stores') {
+    return handleLinePostback(replyToken, lineUserId, 'jd=' + parsed.kind);
+  }
   if (parsed.kind === 'redeem_coupon') {
     return handleLinePostback(replyToken, lineUserId, 'jd=cp_groom');
   }
@@ -232,13 +254,11 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
   const canonicalHubIntent = canonicalizeParsedKind(parsed.kind);
   const bypassSession = SESSION_BYPASS_KINDS.has(parsed.kind);
-  // Serial/store shortcuts delegate to the same postback handler as the menu.
-  if ((bypassSession || canonicalHubIntent) && parsed.kind !== 'jar_enter' && parsed.kind !== 'jar_stores') {
-    await pauseLineShopForNavigation(lineUserId);
+  if (bypassSession || canonicalHubIntent) {
+    await pauseLineShopForNavigation(lineUserId, canonicalHubIntent === 'main_menu');
   }
-  if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
-    const messages = await getLineShopCartMessages(lineUserId, parsed.kind === 'shop_home');
-    await replyLineMessage(replyToken, [...messages, ...(parsed.kind === 'shop_home' ? await currentShopHomeMessages() : [])], { lineUserId });
+  if (parsed.kind === 'shop_cart') {
+    await replyLineMessage(replyToken, await getLineShopCartMessages(lineUserId), { lineUserId });
     return;
   }
 
@@ -283,20 +303,17 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
           await replyLineMessage(replyToken, messages, { lineUserId });
           return;
         }
-      }
-      const member = await resolveLineMemberContext(lineUserId).catch((err) => {
-        console.error('[line] find member on canonical hub failed', err);
-        return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
-      });
-      if (canonicalHubIntent === 'refill_plan') {
+        const member = await resolveLineMemberContext(lineUserId).catch((err) => {
+          console.error('[line] find member on canonical hub failed', err);
+          return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
+        });
         await replyLineMessage(replyToken, await buildJarIntroMessages({ registered: member.state !== 'guest' }), {
           lineUserId,
         });
       } else {
         await replyMenuHub(replyToken, lineUserId, {
           body: '選一個想處理的功能，我會接著帶你完成。',
-          registered: member.state !== 'guest',
-          alwaysReplyBody: true,
+          explicitMenu: true,
         });
       }
     } catch (err) {
@@ -426,36 +443,6 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
   const customer = member.customer;
   const registered = Boolean(customer);
-  if (parsed.kind === 'jar_start') {
-    if (member.state === 'member_missing_store') {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
-        mode: 'complete_store',
-        registerLiffUrl: getLiffUrlIfConfigured('register'),
-        returnIntent: 'refill',
-      }));
-      return;
-    }
-    await replyLineMessage(
-      replyToken,
-      buildJarStartMessages({
-        registered,
-        customerName: customer?.name ?? null,
-        refillLiffUrl: getLiffUrlIfConfigured('refill'),
-      }),
-      { lineUserId },
-    );
-    return;
-  }
-  if (parsed.kind === 'jar_enter') {
-    await handleLinePostback(replyToken, lineUserId, 'jd=jar_enter');
-    return;
-  }
-  if (parsed.kind === 'jar_stores') {
-    // 與 postback jd=jar_stores 同一套清單（不列折價金額）
-    await handleLinePostback(replyToken, lineUserId, 'jd=jar_stores');
-    return;
-  }
-
   if (parsed.kind === 'help') {
     await replyTriggerOnce(lineUserId, 'help', async () => {
       await replyMenuHub(replyToken, lineUserId, {
@@ -474,29 +461,6 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
   if (parsed.kind === 'bind_help') {
     await startRegisterFlow(replyToken, lineUserId);
-    return;
-  }
-
-  if (parsed.kind === 'status') {
-    if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
-        returnIntent: 'profile',
-        reason: 'profile',
-      }));
-      return;
-    }
-    const snapshot = await loadVaultSnapshot(customer);
-    const messages = buildMemberHubMessages(snapshot, {
-      refillLiffUrl: getLiffUrlIfConfigured('refill'),
-    });
-    if (member.state === 'member_missing_store') {
-      messages.push(...buildRegisterGateMessages(undefined, {
-        mode: 'complete_store',
-        registerLiffUrl: getLiffUrlIfConfigured('register'),
-        returnIntent: 'profile',
-      }));
-    }
-    await replyLineMessage(replyToken, messages);
     return;
   }
 

@@ -18,6 +18,7 @@ const LEGACY_POSTBACK_KIND: Readonly<Record<string, string>> = {
   hub_chaos: 'hub_chaos',
   hub_wild: 'hub_wild',
   hub_home: 'hub_wild',
+  wild_story: 'hub_wild',
   activity: 'hub_chaos',
   unbox: 'hub_chaos',
   contact: 'hub_wild',
@@ -34,11 +35,14 @@ export function adaptLegacyLineEntry(
     return { intent, source: 'legacy_text' };
   }
 
-  const action = new URLSearchParams(entry.value).get('jd');
+  const params = new URLSearchParams(entry.value);
+  if (params.getAll('jd').length !== 1) return null;
+  const action = params.get('jd');
   if (!action) return null;
-  const parsedKind = action.startsWith('chaos_')
-    ? 'hub_chaos'
-    : LEGACY_POSTBACK_KIND[action];
+  const oldHub = action.startsWith('chaos_') || action.startsWith('hub_');
+  const parsedKind = Object.hasOwn(LEGACY_POSTBACK_KIND, action)
+    ? LEGACY_POSTBACK_KIND[action]
+    : oldHub ? 'hub_chaos' : null;
   if (!parsedKind) return null;
   const intent = canonicalizeParsedKind(parsedKind);
   return intent ? { intent, source: 'legacy_postback' } : null;

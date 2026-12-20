@@ -1,8 +1,22 @@
 import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes';
 import { isJibaUnboxEntryIntent } from '@/lib/line/campaigns/jiba-unbox/intent';
-import { parseCanonicalLineIntent } from '@/lib/line/canonical-intents';
+import { LINE_ENTRIES, parseCanonicalLineIntent } from '@/lib/line/canonical-intents';
+
+// 只接受已知按鈕標題，絕不將來訊或舊交易參數拼進 postback。
+const TAB_TEXT = new Map<string, string>([
+  ['我的活動', 'fm_events'], ['活動報名', 'fm_signup'], ['申請綁定', 'fm_bind'],
+  ['我的優惠券', 'cp_list'], ['聯繫客服', 'shop_support'],
+  ['換罐紀錄', 'jar_history'], ['本週優惠', 'shop_weekly'],
+  ['百元以下', 'shop_category&category=budget'], ['團購專區', 'shop_category&category=group_buy'],
+  ['我的訂單', 'fm_orders'], ['訂單查詢', 'fm_orders'], ['查詢訂單', 'fm_orders'],
+  ['官網訂單', 'fm_web_orders'], ['網站訂單', 'fm_web_orders'],
+  ['LINE 購物訂單', 'fm_line_orders'], ['LINE 購物單', 'fm_line_orders'], ['LINE 訂單', 'fm_line_orders'],
+  ['換罐訂單', 'fm_refill_orders'], ['換罐預購紀錄', 'fm_refill_orders'],
+]);
 
 export type ParsedLineText =
+  | { kind: 'main_menu' }
+  | { kind: 'menu_action'; action: string }
   | { kind: 'jar_code'; code: string }
   | { kind: 'bind'; identifier: string }
   | { kind: 'bind_help' }
@@ -62,8 +76,6 @@ const HUB_CHAOS_RE = /^(?:(?:🔥|🎉|🐾)\s*)?(?:一起搞事|一起野放)$/
 const HUB_WILD_RE = /^(?:(?:🌿|🏠)\s*)?(?:野放中|回家)$/;
 /** 四格漫畫 Rich Menu */
 const COMIC_ROAM_RE = /^(?:一起野放|野放一下)$/;
-/** 舊圖文選單相容：匠寵沒有預約服務，導回現行線上購物。 */
-const LEGACY_GROOMING_RE = /^(?:預約美容|漂亮一下)$/;
 const COMIC_HOME_RE = /^(?:回家|還有很多故事)$/;
 /** 換罐說明子選單（按鈕 displayText／使用者直接打字） */
 const JAR_EXPLAIN_MENU_RE = /^換罐計劃是什麼$/;
@@ -72,7 +84,7 @@ const JAR_EXPLAIN_FLOW_RE = /^流程$/;
 const JAR_EXPLAIN_FAQ_RE = /^(?:毛爸媽常問|常見問題|Q&A|QA)$/i;
 const JAR_ENTER_RE = /^(?:兌換序號|輸入序號)$/;
 /** 介紹卡主 CTA：點擊後依當下開戶狀態分流 */
-const JAR_START_RE = /^開始換罐$/;
+const JAR_START_RE = /^(?:開始換罐|我要換罐|換罐預購|線上預購換罐)$/;
 /** 須先於「兌換 xxx」模糊規則，避免被拆成 redeem_reward */
 const REDEEM_COUPON_RE =
   /^(?:點數換折價|換成美容折價|兌換優惠券|兌換優惠卷|兌換美容折價券|兌換店家折價券|兌換折價券)$/;
@@ -90,27 +102,25 @@ export function parseLineUserText(raw: string): ParsedLineText {
   const text = normalizeLineUserText(raw);
   if (!text) return { kind: 'unknown', text: '' };
 
-  // 六個正式入口先共用 canonical registry；舊別名仍由下方相容規則處理，
-  // 避免舊 renderer 在轉接完成前改變既有交易分支。
   const canonicalIntent = parseCanonicalLineIntent(text);
-  if (text === '線上購物' && canonicalIntent === 'shop') return { kind: 'shop_home' };
-  if ((text === '換罐計畫' || text === '換罐計劃') && canonicalIntent === 'refill_plan') {
-    return { kind: 'hub_jar' };
+  if (canonicalIntent && canonicalIntent !== 'main_menu') {
+    return { kind: LINE_ENTRIES[canonicalIntent].kind };
   }
-  if (text === '會員中心' && canonicalIntent === 'member_center') return { kind: 'status' };
-  if (text === '輸入序號' && canonicalIntent === 'redeem_serial') return { kind: 'jar_enter' };
-  if (canonicalIntent === 'points_coupons') return { kind: 'savings' };
-  if (text === '申請合作' && canonicalIntent === 'partner_apply') return { kind: 'partner_apply' };
+  const action = TAB_TEXT.get(text);
+  if (action) return { kind: 'menu_action', action };
+  if (/^12[／/]27\s*活動報名(?:[＋+\s]|$)/.test(text)) {
+    return { kind: 'menu_action', action: 'fm_signup_note' };
+  }
 
   const bind = text.match(BIND_RE);
   if (bind?.[1]) {
     return { kind: 'bind', identifier: bind[1].trim() };
   }
 
-  // 四格漫畫優先（與舊三世界別名重疊時走漫畫引導文案）
+  // 保留舊版標題的解析結果，回覆統一由目前選單接手。
   if (COMIC_ROAM_RE.test(text)) return { kind: 'comic_roam' };
-  if (LEGACY_GROOMING_RE.test(text)) return { kind: 'shop_home' };
   if (COMIC_HOME_RE.test(text)) return { kind: 'comic_home' };
+  if (canonicalIntent === 'main_menu') return { kind: 'main_menu' };
   if (HUB_JAR_RE.test(text)) return { kind: 'hub_jar' };
   if (HUB_CHAOS_RE.test(text)) return { kind: 'hub_chaos' };
   if (HUB_WILD_RE.test(text)) return { kind: 'hub_wild' };

@@ -7,10 +7,7 @@ import {
 import { isGroomingCouponReward, redeemRewardForCustomer, rewardRevision, STALE_REWARD } from '@/lib/jar-exchange/redeem-reward';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
-import {
-  BRAND_STORY,
-  JAR_ENTER_BLOCKED_GUEST,
-} from '@/lib/line/brand-worlds';
+import { JAR_ENTER_BLOCKED_GUEST } from '@/lib/line/brand-worlds';
 import {
   handleJibaUnboxPostback,
 } from '@/lib/line/campaigns/jiba-unbox/flow';
@@ -38,6 +35,7 @@ import {
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
 import { showClubMenu } from './club-switch';
+import { buildJarLiffCtaMessages } from './comic-menu';
 import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { resolveLineMemberContext } from '@/lib/line/member-context';
@@ -112,7 +110,7 @@ async function loadVaultSnapshot(
       take: 10,
       select: { code: true },
     }),
-    listCouponsForCustomer(customer.id),
+    listCouponsForCustomer(customer.id, { readOnly: true }),
   ]);
   const { needMore } = rewardProgress(stats.pointsBalance);
   return {
@@ -152,58 +150,43 @@ export async function handleLinePostback(
   data: string,
 ): Promise<void> {
   const params = parseLinePostbackData(data);
-  const action = params.get('jd');
-  const navigation = postbackNavigation(action);
-  if (navigation) await pauseLineShopForNavigation(lineUserId, navigation === 'points');
-  if (action === 'fm_club' || action === 'fm_card') {
-    const context = await resolveLineMemberContext(lineUserId).catch(() => null);
-    if (!context) {
-      await replyLineText(replyToken, '目前無法查詢會員資料，請稍後再試，不用重新註冊。');
-      return;
-    }
-    const linked = Boolean(context.customer);
-    if (action === 'fm_club' && await showClubMenu(lineUserId, linked)) return;
-    if (context.customer) {
-      const snapshot = await loadVaultSnapshot(context.customer);
-      await replyLineMessage(replyToken, buildMemberHubMessages(snapshot, {
-        refillLiffUrl: getLiffUrlIfConfigured('refill'),
-      }));
-    } else {
-      await replyLineMessage(replyToken, [{
-        type: 'text', text: '歡迎加入匠子俱樂部！首次使用請選「免費註冊」。已有官網會員請選「申請綁定」，由客服協助核對，不用重複開戶。',
-        quickReply: { items: [
-          { type: 'action', action: { type: 'message', label: '免費註冊', text: '加入會員' } },
-          { type: 'action', action: { type: 'postback', label: '申請綁定', data: 'jd=fm_bind', displayText: '申請綁定' } },
-        ] },
-      }]);
-    }
+  if (params.getAll('jd').length !== 1) {
+    await replyMenuHub(replyToken, lineUserId, { explicitMenu: true, body: '請重新選擇功能。' });
     return;
   }
+  const rawAction = params.get('jd');
+  const action = rawAction === 'fm_shop' ? 'shop_home' : rawAction;
+  const legacyEntry = adaptLegacyLineEntry({ type: 'postback', value: data });
+  const navigation = postbackNavigation(action);
+  if (navigation) await pauseLineShopForNavigation(lineUserId, navigation === 'points' || Boolean(legacyEntry));
   const tabReply = menuTabReply(action);
   if (tabReply) {
     await replyLineMessage(replyToken, tabReply);
     return;
   }
 
-  const legacyEntry = adaptLegacyLineEntry({ type: 'postback', value: data });
-  if (legacyEntry) {
+  if (legacyEntry?.intent === 'main_menu') {
+    await replyMenuHub(replyToken, lineUserId, {
+      body: '選一個想處理的功能，我會接著帶你完成。',
+      explicitMenu: true,
+    });
+    return;
+  }
+  if (action === 'fm_refill' || legacyEntry?.intent === 'refill_plan') {
+    const messages = buildJarLiffCtaMessages();
+    if (messages.length) {
+      await replyLineMessage(replyToken, messages, { lineUserId });
+      return;
+    }
     const member = await resolveLineMemberContext(lineUserId).catch((err) => {
       console.error('[line] find member on legacy entry failed', err);
       return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
     });
-    if (legacyEntry.intent === 'refill_plan') {
-      await replyLineMessage(
-        replyToken,
-        await buildJarExplainTopicMessages('intro', { registered: member.state !== 'guest' }),
-        { lineUserId },
-      );
-    } else {
-      await replyMenuHub(replyToken, lineUserId, {
-        body: '舊版選單已更新，請從這裡選擇要使用的功能。',
-        registered: member.state !== 'guest',
-        alwaysReplyBody: true,
-      });
-    }
+    await replyLineMessage(
+      replyToken,
+      await buildJarExplainTopicMessages('intro', { registered: member.state !== 'guest' }),
+      { lineUserId },
+    );
     return;
   }
 
@@ -228,7 +211,7 @@ export async function handleLinePostback(
   }
   if (action === 'shop_home') {
     const resume = await getLineShopCartMessages(lineUserId, true);
-    await replyLineMessage(replyToken, [...resume, ...await currentShopHomeMessages()]);
+    await replyLineMessage(replyToken, [...resume, ...await currentShopHomeMessages()], { lineUserId });
     return;
   }
   if (action === 'shop_category' || action === 'shop_more') {
@@ -319,13 +302,18 @@ export async function handleLinePostback(
     return;
   }
 
-  let member: Awaited<ReturnType<typeof resolveLineMemberContext>> = {
-    state: 'guest', customer: null, storeId: null, storeName: null,
-  };
+  if (action === 'jar_stores' || action === 'wild_stores') {
+    await replyPartnerStores(replyToken);
+    return;
+  }
+
+  let member: Awaited<ReturnType<typeof resolveLineMemberContext>>;
   try {
     member = await resolveLineMemberContext(lineUserId);
   } catch (err) {
     console.error('[line] findCustomerByLineUserId failed', err);
+    await replyLineText(replyToken, '目前無法查詢會員資料，請稍後再試，不用重新註冊。');
+    return;
   }
   const customer = member.customer;
   const registered = Boolean(customer);
@@ -348,14 +336,6 @@ export async function handleLinePostback(
     await replyLineMessage(replyToken, await buildJarExplainTopicMessages('faq'), {
       lineUserId,
     });
-    return;
-  }
-  if (action === 'jar_stores' || action === 'wild_stores') {
-    await replyPartnerStores(replyToken);
-    return;
-  }
-  if (action === 'wild_story') {
-    await replyLineText(replyToken, BRAND_STORY);
     return;
   }
 
@@ -413,12 +393,20 @@ export async function handleLinePostback(
     return;
   }
 
-  if (action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
+  if (action === 'fm_card' || action === 'fm_club' || action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
+    if (action === 'fm_club') await showClubMenu(lineUserId, registered);
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+      const messages = buildRegisterGateMessages(undefined, {
         returnIntent: 'profile',
         reason: 'profile',
-      }));
+      });
+      messages[messages.length - 1].quickReply = { items: [
+        { type: 'action', action: { type: 'message', label: '免費註冊', text: '加入會員' } },
+        { type: 'action', action: { type: 'postback', label: '官網會員申請綁定', data: 'jd=fm_bind', displayText: '申請綁定' } },
+        { type: 'action', action: { type: 'message', label: '我的訂單', text: '我的訂單' } },
+        { type: 'action', action: { type: 'message', label: '申請合作', text: '申請合作' } },
+      ] };
+      await replyLineMessage(replyToken, messages);
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);
@@ -432,13 +420,20 @@ export async function handleLinePostback(
         returnIntent: 'profile',
       }));
     }
+    messages[messages.length - 1].quickReply = { items: [
+      { type: 'action', action: { type: 'message', label: '我的訂單', text: '我的訂單' } },
+      { type: 'action', action: { type: 'message', label: '點數折價券', text: '點數折價券' } },
+      { type: 'action', action: { type: 'message', label: '申請合作', text: '申請合作' } },
+    ] };
     await replyLineMessage(replyToken, messages);
     return;
   }
 
   if (action === 'jar_history') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST));
+      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+        returnIntent: 'profile', reason: 'profile',
+      }));
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);

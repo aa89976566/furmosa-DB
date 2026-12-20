@@ -1,3 +1,5 @@
+import { LINE_ENTRIES } from './canonical-intents';
+
 export const LINE_RICH_MENU_SIZE = { width: 2500, height: 1686 } as const;
 
 export type RichMenuAction =
@@ -16,27 +18,27 @@ export type RichMenuArea = {
 export const LINE_RICH_MENU_AREAS: readonly RichMenuArea[] = [
   {
     bounds: { x: 0, y: 200, width: 1375, height: 1260 },
-    action: { type: 'message', text: '線上購物' },
+    action: { type: 'message', text: LINE_ENTRIES.shop.label },
   },
   {
     bounds: { x: 1375, y: 200, width: 1125, height: 1260 },
-    action: { type: 'message', text: '換罐計畫' },
+    action: { type: 'message', text: LINE_ENTRIES.refill_plan.label },
   },
   {
     bounds: { x: 0, y: 1460, width: 625, height: 226 },
-    action: { type: 'message', text: '會員中心' },
+    action: { type: 'message', text: LINE_ENTRIES.member_center.label },
   },
   {
     bounds: { x: 625, y: 1460, width: 625, height: 226 },
-    action: { type: 'message', text: '輸入序號' },
+    action: { type: 'message', text: LINE_ENTRIES.redeem_serial.label },
   },
   {
     bounds: { x: 1250, y: 1460, width: 625, height: 226 },
-    action: { type: 'message', text: '點數折價券' },
+    action: { type: 'message', text: LINE_ENTRIES.points_coupons.label },
   },
   {
     bounds: { x: 1875, y: 1460, width: 625, height: 226 },
-    action: { type: 'message', text: '申請合作' },
+    action: { type: 'message', text: LINE_ENTRIES.partner_apply.label },
   },
 ] as const;
 
