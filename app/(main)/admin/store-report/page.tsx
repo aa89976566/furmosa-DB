@@ -8,7 +8,6 @@ import {
 } from '@/components/admin/store-redemption-report-ui';
 import { GROOMING_COUPON_DISCOUNT_LABEL } from '@/lib/coupons/constants';
 import {
-  expireCoupons,
   getStoreRedemptionReport,
   listStoreRedemptionDetails,
 } from '@/lib/coupons/service';
@@ -23,15 +22,15 @@ export default async function StoreReportPage(
   }
 ) {
   const searchParams = await props.searchParams;
-  await expireCoupons();
 
   const stores = await listPartnerStoresFromDb();
   const params = parseStoreRedemptionReportParams(searchParams, stores);
 
-  const [rows, details] = await Promise.all([
-    getStoreRedemptionReport(params.filter),
-    listStoreRedemptionDetails(params.filter),
-  ]);
+  const filter = params.filter;
+  const [rows, details] = filter ? await Promise.all([
+    getStoreRedemptionReport(filter),
+    listStoreRedemptionDetails(filter),
+  ]) : [[], []];
 
   const totalCount = rows.reduce((sum, row) => sum + row.redeemedCount, 0);
   const totalPayable = rows.reduce((sum, row) => sum + row.totalPayable, 0);
@@ -42,11 +41,13 @@ export default async function StoreReportPage(
       <PageHeader
         tone="supply"
         title="店家核銷報表"
-        description={`換罐計畫店家折價券（${GROOMING_COUPON_DISCOUNT_LABEL}）· 依店家與期間統計核銷張數，計算應付店家結帳金額`}
+        description={`換罐計畫店家折價券（${GROOMING_COUPON_DISCOUNT_LABEL}）· 依店家與期間查看核銷紀錄`}
       />
 
       <div className="space-y-6 p-4 sm:p-6">
         <StoreRedemptionFilterPanel
+          key={JSON.stringify([params.storeSlug, params.from, params.to, params.error])}
+          error={params.error}
           from={params.from}
           to={params.to}
           storeSlug={params.storeSlug}
@@ -54,18 +55,19 @@ export default async function StoreReportPage(
           stores={stores}
         />
 
-        <StoreRedemptionKpiStrip
-          totalCount={totalCount}
-          totalPayable={totalPayable}
-          storeCount={rows.length}
-          storeLabel={params.storeLabel}
-        />
-
-        <StoreRedemptionSummaryTable rows={rows} showStoreColumn={showStoreSummary} />
-
-        <StoreRedemptionDetailTable details={details} storeLabel={params.storeLabel} />
-
-        <StoreRedemptionLinkPanel storeSlug={params.storeSlug} />
+        {filter && (
+          <>
+            <StoreRedemptionKpiStrip
+              totalCount={totalCount}
+              totalPayable={totalPayable}
+              storeCount={rows.length}
+              storeLabel={params.storeLabel}
+            />
+            <StoreRedemptionSummaryTable rows={rows} showStoreColumn={showStoreSummary} />
+            <StoreRedemptionDetailTable details={details} storeLabel={params.storeLabel} />
+            <StoreRedemptionLinkPanel storeSlug={params.storeSlug} />
+          </>
+        )}
       </div>
     </>
   );

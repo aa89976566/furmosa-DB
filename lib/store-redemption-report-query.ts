@@ -2,6 +2,7 @@ import {
   defaultTaipeiMonthToTodayInputs,
   parseTaipeiDateRange,
   previousTaipeiMonthInputs,
+  taipeiDateInput,
 } from '@/lib/taipei-date';
 import type { StoreRedemptionReportFilter } from '@/lib/coupons/service';
 
@@ -10,8 +11,9 @@ export type StoreRedemptionReportParams = {
   to: string;
   storeSlug: string | null;
   storeLabel: string | null;
-  filter: StoreRedemptionReportFilter;
-  range: { start: Date; end: Date };
+  filter: StoreRedemptionReportFilter | null;
+  range: { start: Date; end: Date } | null;
+  error: 'store' | 'dates' | null;
 };
 
 function pickParam(
@@ -39,26 +41,29 @@ export function parseStoreRedemptionReportParams(
   const defaults = defaultTaipeiMonthToTodayInputs();
   const fromInput = pickParam(searchParams, 'from') ?? defaults.from;
   const toInput = pickParam(searchParams, 'to') ?? defaults.to;
-  const range =
-    parseTaipeiDateRange(fromInput, toInput) ??
-    parseTaipeiDateRange(defaults.from, defaults.to)!;
+  const parsed = parseTaipeiDateRange(fromInput, toInput);
+  const range = parsed && taipeiDateInput(parsed.start) === fromInput && taipeiDateInput(parsed.end) === toInput &&
+    !Array.isArray(searchParams.from) && !Array.isArray(searchParams.to) ? parsed : null;
 
   const rawStore = pickParam(searchParams, 'store');
   const matchedStore = rawStore ? stores.find((s) => s.slug === rawStore) : null;
   const storeSlug = matchedStore?.slug ?? null;
   const storeLabel = matchedStore?.name ?? null;
 
-  const filter: StoreRedemptionReportFilter = {
+  // 只有未指定或表單明確選「全部店家」時能跨店查詢。
+  const invalidStore = searchParams.store !== undefined && searchParams.store !== '' && !matchedStore;
+  const filter: StoreRedemptionReportFilter | null = range && !invalidStore ? {
     redeemedFrom: range.start,
     redeemedTo: range.end,
     storeId: storeSlug ?? undefined,
-  };
+  } : null;
 
   return {
     from: fromInput,
     to: toInput,
     storeSlug,
     storeLabel,
+    error: invalidStore ? 'store' : !range ? 'dates' : null,
     filter,
     range,
   };

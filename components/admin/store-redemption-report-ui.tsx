@@ -20,6 +20,7 @@ import { formatCurrency, formatDate, formatDateTime, formatNumber } from '@/lib/
 import {
   buildStoreReportHref,
   storeReportQuickPresets,
+  type StoreRedemptionReportParams,
 } from '@/lib/store-redemption-report-query';
 import { buildUnifiedStoreRedeemUrl } from '@/lib/stores/redeem-url';
 import { cn } from '@/lib/utils';
@@ -44,6 +45,7 @@ type PartnerStoreOption = {
 };
 
 export function StoreRedemptionFilterPanel({
+  error,
   from,
   to,
   storeSlug,
@@ -55,6 +57,7 @@ export function StoreRedemptionFilterPanel({
   storeSlug: string | null;
   storeLabel: string | null;
   stores: PartnerStoreOption[];
+  error: StoreRedemptionReportParams['error'];
 }) {
   const presets = storeReportQuickPresets(storeSlug);
   const resetHref = buildStoreReportHref({
@@ -70,6 +73,13 @@ export function StoreRedemptionFilterPanel({
       description="選擇店家與期間，統計應付金額以便與合作店家對帳"
       contentClassName="pt-6"
     >
+      {error && (
+        <p role="alert" className="mb-3 text-sm text-destructive">
+          {error === 'store'
+            ? '找不到唯一對應的店家，請重新選擇店家。要查全部店家，請按「重設」。'
+            : '請確認起訖日期有效，且結束日不早於開始日。'}
+        </p>
+      )}
       <form
         method="get"
         className="space-y-4 rounded-2xl border border-border/70 bg-gradient-to-br from-card via-card to-muted/20 p-4 sm:p-5"
@@ -83,9 +93,10 @@ export function StoreRedemptionFilterPanel({
               id="store"
               name="store"
               defaultValue={storeSlug ?? ''}
+              required={error === 'store'}
               className={fieldSelectCls}
             >
-              <option value="">全部店家</option>
+              <option value="" disabled={error === 'store'}>{error === 'store' ? '請重新選擇店家' : '全部店家'}</option>
               {stores.map((store) => (
                 <option key={store.slug} value={store.slug}>
                   {store.name}
@@ -115,7 +126,7 @@ export function StoreRedemptionFilterPanel({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
+        {error !== 'store' && <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
           <span className="text-xs font-medium text-muted-foreground">快速期間</span>
           {presets.map((preset) => (
             <Link
@@ -131,10 +142,10 @@ export function StoreRedemptionFilterPanel({
               {preset.label}
             </Link>
           ))}
-        </div>
+        </div>}
       </form>
 
-      <div className="mt-4 flex flex-wrap gap-2">
+      {!error && <div className="mt-4 flex flex-wrap gap-2">
         <Badge variant="outline">
           {formatDate(from)} ～ {formatDate(to)}
         </Badge>
@@ -142,7 +153,7 @@ export function StoreRedemptionFilterPanel({
           {storeLabel ? storeLabel : '全部店家'}
         </Badge>
         <Badge variant="success">依券面金額</Badge>
-      </div>
+      </div>}
     </SectionCard>
   );
 }
