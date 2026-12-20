@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { getPointsBalance } from '@/lib/jar-exchange/points';
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
@@ -165,6 +166,20 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   const parsed = parseLineUserText(msgEvent.message.text);
+  const wantsHelp = parsed.kind === 'help' || /^(?:幫助|協助|怎麼填|怎麼繼續|下一步)$/u.test(msgEvent.message.text.trim());
+  if (wantsHelp) {
+    if (msgEvent.source.type !== 'user') return replyLineText(replyToken, PRIVATE_MENU_HINT);
+    try {
+      if (await handleRegisterFlowMessage(replyToken, lineUserId, msgEvent.message.text, true)) return;
+    } catch {
+      return replyLineText(replyToken, '暫時無法讀取註冊進度，請稍後再輸入「說明」。');
+    }
+    const member = await resolveLineMemberContext(lineUserId).catch(() => null);
+    if (!member) return replyLineMessage(replyToken, memberReadRetry('profile'));
+    return replyMenuHub(replyToken, lineUserId, {
+      body: LINE_HELP_TEXT, registered: Boolean(member.customer), alwaysReplyBody: true,
+    });
+  }
   if (msgEvent.source.type !== 'user' && (parsed.kind === 'status' || parsed.kind === 'jar_code' ||
       PERSONAL_MENU_ACTIONS.has(parsed.kind === 'menu_action' ? parsed.action.split('&')[0] : parsed.kind))) {
     await replyLineText(replyToken, PRIVATE_MENU_HINT);
@@ -214,7 +229,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       return;
     }
   } catch (err) {
-    console.error('[line/shop] checkout flow failed', err);
+    console.error('[line/shop] checkout flow failed');
     await replyLineText(replyToken, '結帳剛剛卡住，資料沒有遺失。請再回覆一次。');
     return;
   }
@@ -226,7 +241,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     try {
       products = await listCheckoutReadyLineShopProducts(category);
     } catch (err) {
-      console.error('[line] Shopify catalog unavailable', err);
+      console.error('[line] Shopify catalog unavailable');
       await replyLineMessage(replyToken, buildShopFallbackMessages(category), {
         lineUserId,
       });
@@ -259,7 +274,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
         });
       }
     } catch (err) {
-      console.error('[line] canonical hub reply failed', parsed.kind, err);
+      console.error('[line] canonical hub reply failed', parsed.kind);
       const safeText =
         canonicalHubIntent === 'refill_plan'
           ? '暫時無法查詢換罐資料，請稍後再點「換罐計畫」。'
@@ -267,7 +282,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       try {
         await replyLineText(replyToken, safeText);
       } catch (err2) {
-        console.error('[line] rich-menu text fallback failed', err2);
+        console.error('[line] rich-menu text fallback failed');
         throw err;
       }
     }
@@ -279,11 +294,11 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   if (!bypassSession && parsed.kind !== 'jar_code') {
     // 開戶進行中優先於開箱：暱稱／手機不可被 CONFIRM_STORE 吃掉
     try {
-      if (await handleRegisterFlowMessage(replyToken, lineUserId, msgEvent.message.text)) {
+      if (msgEvent.source.type === 'user' && await handleRegisterFlowMessage(replyToken, lineUserId, msgEvent.message.text)) {
         return;
       }
-    } catch (err) {
-      console.error('[line] register flow gate failed', err);
+    } catch {
+      return replyLineText(replyToken, '暫時無法確認註冊進度，請稍後輸入「說明」再繼續。');
     }
 
     // 開箱對話以 DB session 為準；campaign 表未就緒時不得讓整段 webhook 掛掉
@@ -301,7 +316,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
         }
       }
     } catch (err) {
-      console.error('[line] jiba session gate failed', err);
+      console.error('[line] jiba session gate failed');
     }
   }
 
@@ -367,7 +382,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       );
       return;
     } catch (err) {
-      console.error('[line] jar explain fast path failed', parsed.kind, err);
+      console.error('[line] jar explain fast path failed', parsed.kind);
       throw err;
     }
   }
@@ -381,18 +396,6 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   const intent = parsed.kind === 'jar_code' ? 'enter_code' : parsed.kind === 'rewards_list' ? 'savings' : 'profile';
   if (!member) return replyLineMessage(replyToken, memberReadRetry(intent));
   const customer = member.customer;
-  const registered = Boolean(customer);
-  if (parsed.kind === 'help') {
-    await replyTriggerOnce(lineUserId, 'help', async () => {
-      await replyMenuHub(replyToken, lineUserId, {
-        body: LINE_HELP_TEXT,
-        registered,
-        alwaysReplyBody: true,
-      });
-    });
-    return;
-  }
-
   if (parsed.kind === 'rewards_list') {
     const gate = registrationGate(member, 'savings');
     if (gate || !customer) return replyLineMessage(replyToken, gate ?? memberReadRetry('savings'));
@@ -407,13 +410,11 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     if (gate || !customer) return replyLineMessage(replyToken, gate ?? memberReadRetry('enter_code'));
 
     const lineMessageId = 'message' in event ? event.message.id : undefined;
+    const trace = (id?: string) => id ? createHash('sha256').update('line-jar:' + id).digest('hex').slice(0, 20) : undefined;
     const result = await redeemJarCode(customer.id, parsed.code);
     if (!result.ok) {
       console.info('[line/jar-redeem]', {
-        messageId: lineMessageId,
-        lineUserId,
-        customerId: customer.id,
-        codeSuffix: parsed.code.slice(-4),
+        messageRef: trace(lineMessageId),
         status: result.status,
         outcome: result.alreadyCredited ? 'already_credited' : 'rejected',
       });
@@ -426,13 +427,8 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       return;
     }
     console.info('[line/jar-redeem]', {
-      messageId: lineMessageId,
-      lineUserId,
-      customerId: customer.id,
-      codeSuffix: result.code.slice(-4),
-      ledgerId: result.ledgerId,
-      pointsEarned: result.pointsEarned,
-      balanceAfter: result.balanceAfter,
+      messageRef: trace(lineMessageId),
+      ledgerRef: trace(result.ledgerId),
       outcome: 'success',
     });
     // The transaction already returned the new balance. Do not query another

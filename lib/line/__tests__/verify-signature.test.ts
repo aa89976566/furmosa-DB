@@ -37,7 +37,7 @@ describe('verifyLineSignature', () => {
     assert.match(src, /function processLineWebhookEvent/);
     assert.match(
       src,
-      /runAfterReply\(processLineWebhookEvent\(event, eventId\)\);[\s\S]*return NextResponse\.json\(\{ ok: true \}\)/,
+      /runAfterReply\(processLineWebhookEvent\(event, eventId, started\)\);[\s\S]*return NextResponse\.json\(\{ ok: true \}\)/,
     );
   });
 
@@ -52,6 +52,10 @@ describe('verifyLineSignature', () => {
     const src = readFileSync(new URL('../handle-event.ts', import.meta.url), 'utf8');
     assert.match(src, /\[line\/jar-redeem\]/);
     assert.match(src, /const lineMessageId = 'message' in event \? event\.message\.id : undefined/);
-    assert.match(src, /ledgerId: result\.ledgerId/);
+    assert.match(src, /messageRef: trace\(lineMessageId\)/);
+    assert.match(src, /ledgerRef: trace\(result\.ledgerId\)/);
+    for (const log of src.matchAll(/console\.info\('\[line\/jar-redeem\]', \{([^}]*)\}/g)) {
+      assert.doesNotMatch(log[1], /codeSuffix|lineUserId|customerId|ledgerId:|messageId:|balanceAfter/);
+    }
   });
 });

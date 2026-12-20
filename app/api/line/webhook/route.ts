@@ -9,7 +9,8 @@ import { handleLineWebhookEvent, type LineWebhookEvent } from '@/lib/line/handle
 import { showLineLoadingAnimation } from '@/lib/line/loading';
 import { replyLineFallback } from '@/lib/line/reply';
 import { verifyLineSignature } from '@/lib/line/verify-signature';
-import { claimLineWebhookEvent, releaseLineWebhookEvent } from '@/lib/line/webhook-dedupe';
+import { acceptSharedLineEvent, claimLineWebhookEvent, releaseLineWebhookEvent } from '@/lib/line/webhook-dedupe';
+import { timeLineEvent } from '@/lib/line/webhook-timing';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,19 +39,37 @@ function shouldShowLoading(event: LineWebhookEvent): boolean {
   return !FAST_SHOP_ACTION_RE.test(event.message.text?.trim() ?? '');
 }
 
-function processLineWebhookEvent(event: LineWebhookEvent, eventId: string | undefined): Promise<void> {
-  return (async () => {
+function processLineWebhookEvent(event: LineWebhookEvent, eventId: string | undefined, started: number): Promise<void> {
+  return timeLineEvent(started, event.type, async () => {
+    if (!eventId) {
+      await replyLineFallback(eventReplyToken(event), '這次操作資料不完整，請重新點一次。');
+      return 'claim_failed';
+    }
+    try {
+      if (!await acceptSharedLineEvent(eventId)) return 'duplicate';
+    } catch {
+      // No handler ran. A new attempt can check the same receipt safely.
+      releaseLineWebhookEvent(eventId);
+      await replyLineFallback(eventReplyToken(event), '目前無法處理，請稍後再試。');
+      return 'claim_failed';
+    }
+    if (shouldShowLoading(event)) {
+      const uid = eventUserId(event);
+      if (uid) runAfterReply(showLineLoadingAnimation(uid, 20));
+    }
     try {
       await handleLineWebhookEvent(event);
-    } catch (e) {
-      releaseLineWebhookEvent(eventId);
-      console.error('[line/webhook] event error', e);
-      await replyLineFallback(eventReplyToken(event));
+      return 'handled';
+    } catch {
+      // A committed write may precede a failed reply. Never run it twice.
+      await replyLineFallback(eventReplyToken(event), '目前無法確認操作結果，請先查看會員中心或我的訂單，勿重複付款或兌換。');
+      return 'handler_failed';
     }
-  })();
+  });
 }
 
 export async function POST(req: Request) {
+  const started = performance.now();
   if (!isLineWebhookConfigured()) {
     return NextResponse.json({ error: 'LINE webhook 未設定' }, { status: 503 });
   }
@@ -79,24 +98,21 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'JSON 格式錯誤' }, { status: 400 });
   }
 
-  const events = payload.events ?? [];
-
-  // 感知速度：先顯示 Loading，再做業務（不 await）
-  for (const event of events) {
-    if (!shouldShowLoading(event)) continue;
-    const uid = eventUserId(event);
-    if (uid) void showLineLoadingAnimation(uid, 20);
-  }
+  const events = payload?.events ?? [];
+  if (!Array.isArray(events)) return NextResponse.json({ error: '事件格式錯誤' }, { status: 400 });
 
   // LINE 只給 webhook 很短的回應時間。先確認簽章與事件格式、領取去重鎖，
   // 再立即回 200；回覆訊息與資料庫工作在同一個程序的背景 task 內完成。
   for (const event of events) {
-    const eventId = 'webhookEventId' in event ? event.webhookEventId : undefined;
+    if (!event || !['message', 'postback', 'follow'].includes(event.type)) continue;
+    const eventId = 'webhookEventId' in event && typeof event.webhookEventId === 'string' && event.webhookEventId.trim()
+      ? 'event:' + event.webhookEventId.trim()
+      : 'message' in event && event.message?.id ? 'message:' + event.message.id : undefined;
     if (!claimLineWebhookEvent(eventId)) {
-      console.info('[line/webhook] duplicate event skipped', eventId);
+      console.info('[line/webhook] duplicate event skipped');
       continue;
     }
-    runAfterReply(processLineWebhookEvent(event, eventId));
+    runAfterReply(processLineWebhookEvent(event, eventId, started));
   }
 
   return NextResponse.json({ ok: true });
@@ -110,7 +126,7 @@ export async function GET() {
         const { prisma } = await import('@/lib/prisma');
         await prisma.$queryRaw`SELECT 1`;
       } catch (err) {
-        console.error('[line/webhook] warm db failed', err);
+        console.error('[line/webhook] warm db failed');
       }
     })(),
   );

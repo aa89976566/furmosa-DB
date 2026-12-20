@@ -1,3 +1,4 @@
+import { timeLineRead } from '@/lib/line/webhook-timing';
 import { randomUUID } from 'node:crypto';
 import { completeMissingStoreForLineUser } from '@/lib/line/liff-customer';
 import { memberEntryMessages, memberReadRetry, registerDestination } from '@/lib/line/member-entry';
@@ -145,7 +146,7 @@ async function acceptSignupStore(replyToken: string, lineUserId: string, draft: 
 }
 
 async function getActiveRegisterSession(lineUserId: string) {
-  const session = await getLineChatSession(lineUserId);
+  const session = await timeLineRead(() => getLineChatSession(lineUserId));
   if (session?.flow !== 'register') return null;
   if (isRegisterSessionExpired(session)) {
     await clearLineChatSession(lineUserId);
@@ -154,7 +155,7 @@ async function getActiveRegisterSession(lineUserId: string) {
   return session;
 }
 
-/** 同一步驟 24 小時內只提示一次；冷卻中則靜默不回复 */
+/** 冷卻期只限制重寫提示時間，每次主動操作都要回覆。 */
 async function replyRegisterStepPromptOnce(
   replyToken: string,
   lineUserId: string,
@@ -162,7 +163,10 @@ async function replyRegisterStepPromptOnce(
   draft: RegisterDraft,
   message: string,
 ): Promise<void> {
-  if (isRegisterStepPromptOnCooldown(draft, step)) return;
+  if (isRegisterStepPromptOnCooldown(draft, step)) {
+    await replyLineText(replyToken, message + ' 也可以輸入「取消」退出。');
+    return;
+  }
   const updated = markRegisterStepPrompt(draft, step);
   await upsertLineChatSession(lineUserId, 'register', step, updated);
   await replyLineText(replyToken, message);
@@ -217,12 +221,30 @@ export async function handleRegisterFlowMessage(
   replyToken: string,
   lineUserId: string,
   text: string,
+  helpOnly = false,
 ): Promise<boolean> {
   const session = await getActiveRegisterSession(lineUserId);
   if (!session) return false;
 
   const draft = parseRegisterDraft(session.payload);
   const trimmed = text.trim();
+
+  if (helpOnly) {
+    if (session.step === 'store') {
+      await replyLineMessage(replyToken, await buildStorePickerMessages(draft.pickerKey));
+    } else if (session.step === 'species') {
+      await replyLineMessage(replyToken, buildSpeciesPickerMessages());
+    } else if (session.step === 'confirm') {
+      await replyLineMessage(replyToken, buildRegisterConfirmMessages(formatRegisterSummary(draft)));
+    } else {
+      const prompts: Record<string, string> = {
+        phone: LINE_REGISTER_PHONE_PROMPT, name: '請輸入你的暱稱。',
+        pet_name: LINE_PET_NAME_PROMPT, pet_other: '請輸入毛孩的種類。',
+      };
+      await replyLineText(replyToken, (prompts[session.step] ?? '請輸入「繼續」確認資料。') + ' 也可以輸入「取消」退出。');
+    }
+    return true;
+  }
 
   if (CANCEL_RE.test(trimmed)) {
     await clearLineChatSession(lineUserId);
@@ -324,6 +346,11 @@ export async function handleRegisterFlowMessage(
     return true;
   }
 
+  if (session.step === 'species' || session.step === 'confirm') {
+    await replyLineMessage(replyToken, session.step === 'species'
+      ? buildSpeciesPickerMessages() : buildRegisterConfirmMessages(formatRegisterSummary(draft)));
+    return true;
+  }
   return false;
 }
 

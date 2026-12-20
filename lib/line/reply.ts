@@ -1,3 +1,4 @@
+import { recordLineReply } from '@/lib/line/webhook-timing';
 import { expandLineMessages } from '@/lib/line/expand-messages';
 import { getLineChannelAccessToken } from '@/lib/line/config';
 import { runAfterReply } from '@/lib/line/defer';
@@ -41,12 +42,14 @@ export type ReplyLineOptions = {
 
 async function postReply(replyToken: string, messages: LineReplyMessage[]) {
   if (!isLineExternalEffectsAllowed()) {
+    recordLineReply('disabled');
     console.error('[line/reply] external effects disabled; reply skipped', {
       appEnvPresent: Boolean(process.env.APP_ENV),
       externalEffectsModePresent: Boolean(process.env.EXTERNAL_EFFECTS_MODE),
     });
     return;
   }
+  recordLineReply('start');
   const token = getLineChannelAccessToken();
   const res = await fetch('https://api.line.me/v2/bot/message/reply', {
     method: 'POST',
@@ -57,9 +60,9 @@ async function postReply(replyToken: string, messages: LineReplyMessage[]) {
     body: JSON.stringify({ replyToken, messages: messages.slice(0, 5) }),
   });
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`LINE Reply API 失敗 (${res.status}): ${body.slice(0, 300)}`);
+    throw new Error(`LINE Reply API 失敗 (${res.status})`);
   }
+  recordLineReply('accepted');
   console.info('[line/reply] delivered', {
     status: res.status,
     messageCount: Math.min(messages.length, 5),
@@ -95,7 +98,7 @@ async function postReplyLastResort(
       { type: 'text', text: '這邊剛卡一下，再點一次選單喔。' },
     ]);
   } catch (err2) {
-    console.error('[line/reply] last-resort text also failed', err2);
+    console.error('[line/reply] last-resort text also failed');
     throw originalErr;
   }
 }
@@ -105,7 +108,7 @@ async function pushOverflow(lineUserId: string, messages: LineReplyMessage[]) {
     const chunk = messages.slice(i, i + 5);
     const result = await pushLineMessages(lineUserId, chunk, { expand: false });
     if (!result.ok && !result.skipped) {
-      console.error('[line/reply] overflow push failed', result.error);
+      console.error('[line/reply] overflow push failed');
     }
   }
 }
@@ -168,7 +171,7 @@ export async function replyLineMessage(
   } catch (err) {
     const hasImage = batch.some((m) => m.type === 'image');
     if (hasImage) {
-      console.error('[line/reply] image reply failed, falling back to text', err);
+      console.error('[line/reply] image reply failed, falling back to text');
       const fallback = stripImages(batch);
       if (fallback.length === 0) {
         await postReply(replyToken, [
@@ -178,23 +181,23 @@ export async function replyLineMessage(
         try {
           await postReply(replyToken, fallback);
         } catch (err2) {
-          console.error('[line/reply] text-after-image also failed', err2);
+          console.error('[line/reply] text-after-image also failed');
           throw err;
         }
       }
     } else if (isTransientLineReplyError(err)) {
       // LINE 短暫 429／5xx：重試一次，再不行改送純文字
-      console.warn('[line/reply] transient failure, retry once', err);
+      console.warn('[line/reply] transient failure, retry once');
       await sleep(350);
       try {
         await postReply(replyToken, batch);
       } catch (err2) {
-        console.error('[line/reply] retry failed, text-only fallback', err2);
+        console.error('[line/reply] retry failed, text-only fallback');
         await postReplyLastResort(replyToken, batch, err2);
       }
     } else {
       // Flex／其他錯誤：盡量保住文字，避免整段掉進「沒回成功」
-      console.error('[line/reply] reply failed, text-only fallback', err);
+      console.error('[line/reply] reply failed, text-only fallback');
       await postReplyLastResort(replyToken, batch, err);
     }
   }
@@ -235,6 +238,6 @@ export async function replyLineFallback(replyToken: string | undefined, text?: s
       text ?? '剛剛好像沒回成功，不好意思。再點一次選單試試看喔。',
     );
   } catch (err) {
-    console.error('[line/reply] fallback also failed', err);
+    console.error('[line/reply] fallback also failed');
   }
 }

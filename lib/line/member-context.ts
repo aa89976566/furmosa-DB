@@ -1,3 +1,4 @@
+import { timeLineRead } from '@/lib/line/webhook-timing';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
 import { prisma } from '@/lib/prisma';
 
@@ -40,6 +41,10 @@ const inFlightLookups = new Map<string, Promise<LineMemberContext>>();
  * REFILL_PAID_OPEN_STATUSES. The independent counts avoid multiplying rows.
  * The LINE user comes from the signed event, never from button parameters. */
 export async function readLinePointsCard(lineUserId: string) {
+  return timeLineRead(() => readLinePointsCardRaw(lineUserId));
+}
+
+async function readLinePointsCardRaw(lineUserId: string) {
   const key = lineUserId.trim();
   if (!key) throw new Error('Missing LINE identity');
   const rows = await prisma.$queryRaw<(LineMemberCustomer & {
@@ -110,7 +115,7 @@ export async function resolveLineMemberContext(
   if (existing) return existing;
 
   const findCustomer = options?.findCustomer ?? findCustomerByLineUserId;
-  const lookup = findCustomer(key).then(customer => classifyMember(customer, key));
+  const lookup = timeLineRead(() => findCustomer(key)).then(customer => classifyMember(customer, key));
   inFlightLookups.set(key, lookup);
   try {
     return await lookup;

@@ -126,6 +126,27 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
     assert.doesNotMatch(replies[0], /87654321|BAD/);
     return replies[0];
   };
+  await t.test('註冊途中主動要求協助、重試或暫時無法查詢，不吞文字或重寫進度', async () => {
+    current = 'help-only';
+    const session = { lineUserId: current, flow: 'register', step: 'phone', payload: '{}', updatedAt: new Date() };
+    sessions.set(current, session);
+    for (const prompt of ['說明', '說明', '幫助', '怎麼填']) {
+      assert.match(await send(prompt), /手機|電話/);
+      assert.equal(sessions.get(current), session);
+    }
+    assert.match(await send('abc'), /手機格式/);
+    const first = sessions.get(current);
+    assert.match(await send('abc'), /手機格式.*取消/);
+    assert.equal(sessions.get(current), first);
+    const original = db.lineChatSession.findUnique;
+    try {
+      db.lineChatSession.findUnique = async () => { throw Error('unavailable'); };
+      assert.match(await send('說明'), /稍後.*說明/);
+      assert.match(await send('abc'), /稍後.*說明/);
+      assert.equal(sessions.get(current), first);
+    } finally { db.lineChatSession.findUnique = original; }
+    sessions.delete(current);
+  });
   const destinations = [
     ['profile', '會員中心', 'jd=fm_card', '會員', 'return=%2Fliff%2Frefill%3Fview%3Dprofile', /我的會員.*合成會員/],
     ['refill', '我要換罐', 'jd=jar_start', '預購', 'return=%2Fliff%2Frefill', /開始換罐.*線上預購換罐/],

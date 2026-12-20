@@ -33,10 +33,9 @@ export async function showLineLoadingAnimation(
       signal: AbortSignal.timeout(1200),
     });
     if (!res.ok && res.status !== 202) {
-      const body = await res.text().catch(() => '');
-      console.warn('[line/loading] start failed', res.status, body.slice(0, 120));
+      console.warn('[line/loading] start failed', res.status);
     }
   } catch (err) {
-    console.warn('[line/loading] start error', err);
+    console.warn('[line/loading] start error');
   }
 }
