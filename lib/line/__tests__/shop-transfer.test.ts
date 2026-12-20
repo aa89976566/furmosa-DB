@@ -54,7 +54,8 @@ test('starting another basket preserves the previous reference without its conte
   for (const filled of [false, true]) {
     if (filled) draft.items.push({ ...submitted.items[0], variantId: '2', title: '新商品' });
     const text = JSON.stringify(buildLineShopCartMessages(cartForNewItem(draft)));
-    assert.match(text, /查看付款資訊 LINE-05/);
+    assert.match(text, /查看上筆訂單.*jd=fm_line_orders&number=LINE-05/);
+    assert.doesNotMatch(text, /查看付款資訊 LINE-05/);
     assert.doesNotMatch(text, /舊商品|測試收件人|synthetic-key/);
     if (filled) assert.match(text, /shop_cart_qty/);
   }
