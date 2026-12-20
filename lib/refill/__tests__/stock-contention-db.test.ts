@@ -243,5 +243,14 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
       previous = next;
     }
   });
+  const { loadRefillHistoryAudit } = await import('@/lib/refill/history-audit');
+  const report = await loadRefillHistoryAudit(prisma);
+  const completedIds = (await prisma.refillOrder.findMany({
+    where: { merchantId: merchant.id, status: 'completed' }, select: { id: true },
+  })).map(o => o.id);
+  assert.equal(completedIds.length, 3);
+  assert.ok(report.anomalies.every(row => row.type !== 'DELIVERED_WITHOUT_STOCK_TXN' ||
+    !row.orderIds.some(id => completedIds.includes(id))));
+  assert.ok(report.anomalies.every(row => row.key !== 'appointment:null'));
   assert.deepEqual(await shoppingRows(), before, '換罐預購與領取不建立一般購物訂單、付款或出貨單');
 });

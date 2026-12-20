@@ -49,6 +49,8 @@ export type RefillHistoryPayment = {
 
 export type RefillHistoryStockTxn = {
   id: string;
+  flavourId: string;
+  changeQty: number;
   reason: string;
   note: string | null;
 };
@@ -131,7 +133,9 @@ export function analyzeRefillHistory(
   const byAppointment = new Map<string, RefillHistoryOrder[]>();
   const byOldSerial = new Map<string, RefillHistoryOrder[]>();
   for (const order of activeOrders) {
-    addGrouped(byAppointment, order.appointmentId, order);
+    // LINE preorders have no appointment. Missing identifiers are not a shared reservation.
+    const appointmentId = order.appointmentId?.trim();
+    if (appointmentId) addGrouped(byAppointment, appointmentId, order);
     const serial = order.oldContainerSerial?.trim();
     if (serial) addGrouped(byOldSerial, serial, order);
   }
@@ -196,28 +200,31 @@ export function analyzeRefillHistory(
     });
   }
 
-  const deliveredStockOrderIds = new Set<string>();
+  const deliveries = new Map<string, RefillHistoryStockTxn[]>();
   for (const txn of snapshot.stockTxns) {
     if (txn.reason !== 'refill_delivery') continue;
     const match = txn.note?.match(/^換罐交付\s+(.+)$/);
-    if (match?.[1]) deliveredStockOrderIds.add(match[1]);
+    if (match?.[1]) addGrouped(deliveries, match[1], txn);
   }
   for (const order of snapshot.orders) {
     if (
       order.status !== 'completed' ||
       !order.deliveredFlavourId ||
       !order.deliveredQuantity ||
-      order.deliveredQuantity <= 0 ||
-      deliveredStockOrderIds.has(order.id)
+      order.deliveredQuantity <= 0
     ) {
       continue;
     }
+    const deductions = deliveries.get(order.id) ?? [];
+    if (deductions.length && deductions.every(txn =>
+      txn.flavourId === order.deliveredFlavourId && txn.changeQty < 0
+    ) && deductions.reduce((total, txn) => total - txn.changeQty, 0) === order.deliveredQuantity) continue;
     anomalies.push({
       type: 'DELIVERED_WITHOUT_STOCK_TXN',
       key: order.id,
       orderIds: [order.id],
-      evidenceIds: [],
-      summary: '訂單已交付，但找不到對應的店家換罐庫存扣除紀錄',
+      evidenceIds: deductions.map(txn => txn.id).sort(),
+      summary: deductions.length ? '庫存扣除的品項或數量與實際交付不符' : '訂單已交付，但找不到對應的店家換罐庫存扣除紀錄',
     });
   }
 
@@ -318,7 +325,7 @@ export async function loadRefillHistoryAudit(
     }),
     db.refillStockTxn.findMany({
       where: { reason: 'refill_delivery' },
-      select: { id: true, reason: true, note: true },
+      select: { id: true, reason: true, note: true, flavourId: true, changeQty: true },
     }),
     db.memberPointsLedger.findMany({
       where: { sourceType: 'refill_completed' },

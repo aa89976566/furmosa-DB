@@ -15,7 +15,7 @@ const TYPE_LABELS: Record<RefillHistoryAnomalyType, string> = {
   DUPLICATE_ELIGIBILITY: '重複空罐資格',
   PRICE_MISMATCH: '價格不符合規則',
   PAID_NOT_DELIVERED: '付款後尚未交付',
-  DELIVERED_WITHOUT_STOCK_TXN: '已交付但沒有扣庫存',
+  DELIVERED_WITHOUT_STOCK_TXN: '交付與扣庫存紀錄待核對',
   DUPLICATE_POINTS: '重複加點',
   MISSING_RECONCILIATION: '缺少對帳來源',
 };
