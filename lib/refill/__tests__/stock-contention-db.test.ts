@@ -27,7 +27,7 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
     prisma.order.count(), prisma.lineShopPayment.count(), prisma.shipment.count(),
   ]);
   const before = await shoppingRows();
-  const { createRefillOrder, cancelUnpaidRefillOrder, getRefillEligibility } = await import('@/lib/refill/service');
+  const { createRefillOrder, cancelUnpaidRefillOrder, getRefillEligibility, getRefillOrderForCustomer } = await import('@/lib/refill/service');
   const { assertRefillStockAvailable, countRefillStockHolds, REFILL_DRAFT_WINDOW_MS } =
     await import('@/lib/refill/stock-holds');
   const { completeRefillDelivery } = await import('@/lib/refill/merchant');
@@ -192,6 +192,7 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
   await prisma.merchantRefillStock.updateMany({ where: { storeId: store.id }, data: { quantity: 3 } });
   assert.equal((await readOwner()).hasAvailableJar, true);
   const held = (await another(chicken.id)).order;
+  assert.equal((await getRefillOrderForCustomer(held.id, owner.id)).canSelectAnotherFlavour, true);
   const heldMenu = await readOwner();
   assert.equal(heldMenu.hasIssuedJar, true);
   assert.equal(heldMenu.hasAvailableJar, false);

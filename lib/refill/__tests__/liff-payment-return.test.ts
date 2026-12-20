@@ -104,7 +104,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
     pickupPoints: pickupPoints === 'duplicate' || pickupPoints === 'timeout' ? 'available' : pickupPoints,
     id: 'A', status, paymentPending: status === 'payment_pending', orderType: 'exchange', deliveryMode: 'exchange',
     canPay: status === 'payment_failed' || status === 'awaiting_extra_payment', canCancel: status === 'payment_failed',
-    totalAmount: 99, extraDueAmount: 30, merchantName: '測試店', requestedFlavour: { id: 'x', name: '測試口味' },
+    totalAmount: 99, extraDueAmount: 30, merchantName: '測試店', merchantId: 'store',
+    canSelectAnotherFlavour: status === 'payment_failed' && !cardTrial, requestedFlavour: { id: 'x', name: '測試口味' },
   };
   if (cardTrial?.priorOrderId) Object.assign(order, {
     merchantName: '好好寵物美容', orderType: 'first', deliveryMode: 'first', totalAmount: 129,
@@ -197,10 +198,12 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
         ],
       });
     }
+    if (url === '/api/refill/eligibility' && checkout.block === 'expired') return new Response(null, { status: 401 });
+    if (url === '/api/refill/eligibility' && checkout.block === 'offline') throw Error('offline');
     if (url === '/api/refill/eligibility') return Response.json({
       recoveredOrderId: recover && createFailure !== 'unrelated' ? 'B' : null,
       hasIssuedJar: true, hasAvailableJar: checkout.block !== 'NO_RETURNABLE_JAR',
-      cardTrial, store: { name: cardTrial ? '好好寵物美容' : '測試店', merchantId: 'store' }, openOrders: cardTrial?.priorOrderId ? [
+      cardTrial, store: { name: cardTrial ? '好好寵物美容' : '測試店', merchantId: checkout.block === 'changed-store' ? 'other' : 'store' }, openOrders: cardTrial?.priorOrderId ? [
         { ...records[0], id: 'A', merchantId: 'store', status, requestedFlavourId: 'y', totalAmount: 129 },
         ...(listing === 'prior-with-draft' ? [
           { ...records[1], id: 'PAST', merchantId: 'store', status: 'draft', statusLabel: '尚未付款', requestedFlavourId: 'x', totalAmount: 129 },
@@ -212,7 +215,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
           { id: 'B', merchantId: 'store', requestedFlavourId: 'y', totalAmount: 129, status: 'draft' },
         ] : []),
       ],
-      flavours: [{ id: 'x', name: '測試口味', available: false }, { id: 'y', name: '菜菜雞', available: true }],
+      flavours: [{ id: 'x', name: '測試口味', available: false }, { id: 'y', name: '菜菜雞', available: checkout.block !== 'none-left' }],
     });
     if (url === '/api/refill/orders/A/payment') {
       if (checkout.block) return Response.json({
@@ -511,6 +514,37 @@ test('select a different flavour without charging or cancelling the old pre-orde
   assert.equal(document.querySelector('a[href*="orderId="]')?.getAttribute('href'), '/liff/refill?orderId=A');
   assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A']);
   assert.deepEqual(view.submissions, []);
+});
+
+for (const mode of ['available', 'changed-store', 'expired', 'offline', 'none-left']) {
+  test('會員清單直開 A，按下另選口味才查本人原店庫存 ' + mode, async t => {
+    const view = await fixture(t, 'payment_failed', { orderId: 'A' });
+    assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+    view.checkout.block = mode;
+    await view.click(/保留這筆，另選口味/, true);
+    if (mode === 'available') {
+      assert.match(view.visible(), /查看保留的預購.*菜菜雞/);
+      assert.doesNotMatch(view.visible(), /測試口味|本次計算價格/);
+      assert.equal(document.querySelector('a')?.getAttribute('href'), '/liff/refill?orderId=A');
+    } else {
+      assert.doesNotMatch(view.visible(), /菜菜雞|確認這一罐/);
+      if (mode === 'changed-store') assert.match(view.visible(), /店家.*不同.*回會員中心/);
+      if (mode === 'expired') {
+        assert.match(view.visible(), /重新連線 LINE/);
+        assert.equal(document.querySelector('a')?.getAttribute('href'), '/liff/refill?orderId=A');
+      }
+      if (mode === 'none-left') assert.match(view.visible(), /目前沒有其他可預購的口味/);
+      if (mode === 'offline') assert.match(view.visible(), /無法載入.*保留這筆，另選口味/);
+    }
+    assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/eligibility']);
+    assert.deepEqual(view.submissions, []);
+  });
+}
+
+test('限制首罐的試行單直開不顯示另選口味', async t => {
+  const view = await fixture(t, 'payment_failed', { orderId: 'A' }, { member: 'offline', allowed: true });
+  assert.doesNotMatch(view.visible(), /另選口味/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A']);
 });
 
 for (const conflict of ['NO_RETURNABLE_JAR', 'stock-offline']) {

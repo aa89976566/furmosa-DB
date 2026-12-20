@@ -657,7 +657,7 @@ export async function getRefillOrderForCustomer(orderId: string, customerId: str
   const state = refillPaymentState(order);
   if ((order.status === 'draft' || order.status === 'payment_failed') &&
       !hasPaymentReview(order) && await failedPreorderUnderReview(prisma, order)) {
-    return { ...serializeOrder(order), canPay: false, canCancel: false, paymentReview: true };
+    return { ...serializeOrder(order), canPay: false, canCancel: false, canSelectAnotherFlavour: false, paymentReview: true };
   }
   if (hasPaymentReview(order) || !state.paymentPending || !isEcpayCheckoutAllowed() || !isEcpayConfigured()) {
     return serializeOrder(order);
@@ -727,6 +727,7 @@ export function serializeOrder(order: OrderReviewEvidence & {
     canPay: canPay && !paymentReview && (!isPreviewCardRun() ||
       (order.status === 'draft' && order.orderType === 'first' && payments.length === 0)),
     canCancel: canCancel && !paymentReview,
+    canSelectAnotherFlavour: canCancel && !paymentReview && !paymentPending && !isPreviewCardRun() && !!order.requestedFlavour?.id,
     extraPaymentRestricted: order.status === 'awaiting_extra_payment' && isPreviewCardRun(),
     extraDueAmount,
     orderType: order.orderType,

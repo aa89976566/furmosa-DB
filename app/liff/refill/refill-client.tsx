@@ -28,6 +28,8 @@ type Eligibility = {
 };
 type OrderView = {
   extraPaymentRestricted?: boolean;
+  merchantId: string;
+  canSelectAnotherFlavour: boolean;
   pickupPoints?: 'available' | 'credited' | 'review';
   pickupBalance?: number;
   canCheckPickup?: boolean;
@@ -99,6 +101,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     if (res.status === 404 && data.code === 'NOT_REGISTERED') { setStep('register'); return null; }
     if (res.status === 409 && data.code === 'STORE_NOT_BOUND') { setStep('store'); return null; }
     if (res.status === 409 && data.code === 'STORE_NOT_READY') {
+      setLookup(null);
       setError(data.error ?? REFILL_COPY.genericError);
       setStep('error');
       return null;
@@ -344,6 +347,38 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     }
   }
 
+  async function chooseAnotherFlavour() {
+    if (!order?.canCancel || !order.canSelectAnotherFlavour || orderStep(order) !== 'resume' ||
+        !order.requestedFlavour?.id || checking || lookup?.blocked || paymentInFlight.current) return;
+    paymentInFlight.current = true;
+    try {
+      // Direct links load the order first. Fetch stock only on explicit request.
+      if (!elig) setStep('load');
+      const current = elig ?? await loadEligibility();
+      if (!current) return;
+      if (!order.merchantId || current.store?.merchantId !== order.merchantId || current.cardTrial) {
+        setLookup(null);
+        setStep('error');
+        setError(current.cardTrial ? '目前無法另選口味，請回會員中心查看原預購。' : '原預購與目前綁定的店家不同，請回會員中心查看。');
+        return;
+      }
+      const flavours = current.flavours.filter(f => f.id !== order.requestedFlavour?.id);
+      if (!flavours.some(f => f.available)) {
+        setStep('resume');
+        setError('目前沒有其他可預購的口味。已保留原預購。');
+        return;
+      }
+      setElig({ ...current, flavours });
+      setKeptOrder({ id: order.id, flavourId: order.requestedFlavour.id });
+      setLookup(null); setOrder(null); setError(null);
+      setSelectedFlavourId(null); setSelectedOrderType(null); setExpandedFlavourId(null);
+      setIdempotencyKey(newCheckoutKey()); setStep('pick');
+    } catch {
+      setError('暫時無法載入其他口味，請稍後再試。');
+      setStep('resume');
+    } finally { paymentInFlight.current = false; }
+  }
+
   async function onCancelExistingOrder() {
     if (!order?.canCancel || orderStep(order) !== 'resume' || paymentInFlight.current || checking) return;
     paymentInFlight.current = true;
@@ -451,15 +486,10 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         {order.status === 'payment_failed' && <p className="text-sm">若已收到扣款通知，請先聯絡匠寵確認。</p>}
         <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable} onClick={() => goToPayment(order)}>{busy ? '正在開啟綠界…' : `繼續前往綠界付款 NT$${order.totalAmount}`}</Button>
       </>}
-      {!pending && !blocked && order.canCancel && elig?.flavours.some(f => f.available && f.id !== order.requestedFlavour?.id) && (
+      {!pending && !blocked && order.canCancel && order.canSelectAnotherFlavour && !elig?.cardTrial &&
+          (!elig || (elig.store.merchantId === order.merchantId && elig.flavours.some(f => f.available && f.id !== order.requestedFlavour?.id))) && (
         <Button type="button" className="min-h-12 w-full rounded-2xl" variant="outline"
-          disabled={busy || checking} onClick={() => {
-            setElig({ ...elig, flavours: elig.flavours.filter(f => f.id !== order.requestedFlavour?.id) });
-            setKeptOrder({ id: order.id, flavourId: order.requestedFlavour?.id });
-            setLookup(null); setOrder(null); setError(null);
-            setSelectedFlavourId(null); setSelectedOrderType(null); setExpandedFlavourId(null);
-            setIdempotencyKey(newCheckoutKey()); setStep('pick');
-          }}>保留這筆，另選口味</Button>
+          disabled={busy || checking} onClick={chooseAnotherFlavour}>保留這筆，另選口味</Button>
       )}
       {!pending && blocked !== 'store' && order.canCancel && <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy || checking} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button>}
     </div>;
