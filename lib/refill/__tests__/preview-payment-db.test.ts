@@ -278,7 +278,7 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
   });
 
   await t.test('重複主款與 POS 補款交錯，不再向會員收費，也不將原領取資格轉為待補款', async () => {
-    const { markMissingContainer } = await import('@/lib/refill/merchant');
+    const { markMissingContainer, listMerchantRefillOrders } = await import('@/lib/refill/merchant');
     for (const before of [true, false]) {
       const x = await fixture(15);
       await prisma.refillOrder.update({
@@ -306,6 +306,10 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
       assert.equal(view.paymentReview, true);
       assert.equal(view.canPay, false);
       assert.equal(view.totalAmount, 99);
+      const pos = (await listMerchantRefillOrders(merchant.id, 'paid_open')).find(o => o.id === x.order.id);
+      assert.equal(pos?.collectionNotice, 'review');
+      assert.doesNotMatch(JSON.stringify(pos), /auditLogs|payments|callbackPayload|TradeNo/);
+      assert.deepEqual(await listMerchantRefillOrders('other-store', 'paid_open'), []);
       assert.equal(await prisma.paymentOrder.count({
         where: { refillOrderId: x.order.id, purpose: 'extra_topup' },
       }), 0);
@@ -313,7 +317,7 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
   });
 
   await t.test('補差額釋放自己的原罐一次，保留下次領取、失敗、其他訂單占用均不解除', async () => {
-    const { markMissingContainer } = await import('@/lib/refill/merchant');
+    const { markMissingContainer, listMerchantRefillOrders } = await import('@/lib/refill/merchant');
     const { refillJarReservationWhere } = await import('@/lib/refill/service');
     for (const kind of ['used', 'issued', 'other order', 'other member', 'returned'] as const) {
       const x = await fixture(15);
@@ -355,7 +359,10 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
         }
         return () => handleEcpayCallback(notice);
       };
+      const notice = async () => (await listMerchantRefillOrders(merchant.id, 'paid_open')).find(o => o.id === row.id)?.collectionNotice;
+      assert.equal(await notice(), 'restricted', 'pilot only allows a new first jar');
       const failed = await extra('10100251');
+      assert.equal(await notice(), 'confirming');
       assert.equal((await failed()).reason, 'failed');
       assert.deepEqual(await readJar(), original);
       const success = await extra('1');
@@ -373,6 +380,7 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
       ]);
       assert.deepEqual(await readJar(), eligible ? { ...original, lockedByRefillOrderId: null } : original);
       assert.equal(paid.oldContainerSerial, eligible ? null : serial);
+      assert.equal(await notice(), null, 'paid top-up must not show a collection instruction');
       const action = eligible ? 'topup_released_old_jar' : 'topup_reservation_requires_review';
       assert.equal(await x.audits(action), 1);
       assert.equal(await prisma.jarCode.count({ where: { code: serial, ...refillJarReservationWhere(row.customerId) } }), eligible ? 1 : 0);

@@ -161,7 +161,7 @@ test('單筆待領訂單的缺貨提示、補款限制與已入點交易明細',
   const first = order('only-order', '菜菜雞', 'chicken');
   const exchange = { ...first, orderType: 'exchange', deliveryMode: 'exchange', totalAmount: 99 };
   const transaction = { id: 'log', customerName: '同名會員', codeMasked: '****1234', points: 1 };
-  const render = (row: typeof first, quantity = 0, productName = '換罐序號') => act(async () => {
+  const render = (row: typeof first & { collectionNotice?: string }, quantity = 0, productName = '換罐序號') => act(async () => {
     const dashboard = { storeReady: true, summary: {}, plan: {}, pendingOrders: [row],
       transactions: [{ ...transaction, productName, refillOrderId: productName === '菜菜雞' ? 'full-order-number' : undefined }],
       inventory: [stock('菜菜雞', 'chicken', quantity)] };
@@ -182,6 +182,19 @@ test('單筆待領訂單的缺貨提示、補款限制與已入點交易明細',
   await render({ ...exchange, status: 'awaiting_extra_payment' }, 1);
   assert.match(page.textContent!, /回官方 LINE 補付 NT\$30/);
   assert.equal(page.querySelector('select, input'), null);
+  for (const [collectionNotice, title] of [
+    ['review', '付款待核對'], ['confirming', '補款確認中'], ['restricted', '未開放補款'],
+  ]) {
+    await render({ ...exchange, status: 'awaiting_extra_payment', collectionNotice }, 1);
+    assert.ok(page.textContent!.includes(title));
+    assert.doesNotMatch(page.textContent!, /補付 NT|尚待補款|等待補差額|確認交付並扣除庫存/);
+    assert.equal(page.querySelector('select, input'), null);
+  }
+  await render({ ...exchange, collectionNotice: 'review' }, 1);
+  assert.match(page.textContent!, /付款待核對.*請勿再收款/);
+  assert.doesNotMatch(page.textContent!, /補付 NT|或補 NT/);
+  assert.ok(page.querySelector('input[type=checkbox]'), '原本有效的帶罐領取仍保留');
+  assert.match(page.textContent!, /保留下次領取/);
   await render(exchange, 1, '菜菜雞');
   assert.match(page.textContent!, /客人沒有帶空罐/);
   assert.match(page.querySelector('dl')!.textContent!, /商品菜菜雞/);

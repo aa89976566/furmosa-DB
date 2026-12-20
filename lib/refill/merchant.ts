@@ -1,3 +1,5 @@
+import { isPreviewCardRun } from '@/lib/payments/ecpay/config';
+import { refillPaymentState } from '@/lib/refill/payment-state';
 import { hasPaymentReview, orderReviewSelection } from '@/lib/refill/payment-review';
 import { Prisma } from '@prisma/client';
 import { deductLinkedRefillProductStock } from '@/lib/refill/counted-product-stock';
@@ -96,6 +98,20 @@ export async function listMerchantJarExchangeMembers(
   }));
 }
 
+// Only this short instruction is sent to the POS. A disputed second receipt
+// does not invalidate the original paid pickup with a physical empty jar.
+function collectionNotice(order: Parameters<typeof refillPaymentState>[0] & Parameters<typeof hasPaymentReview>[0]) {
+  if (hasPaymentReview(order)) return 'review' as const;
+  if (order.status === 'awaiting_extra_payment') {
+    const payment = refillPaymentState(order);
+    if (payment.paymentPending) return 'confirming' as const;
+    if (!payment.canPay) return 'review' as const;
+  }
+  if (isPreviewCardRun() && order.orderType === 'exchange' && order.deliveryMode === 'exchange' &&
+      ['paid_waiting_return', 'awaiting_extra_payment'].includes(order.status)) return 'restricted' as const;
+  return null;
+}
+
 export async function listMerchantRefillOrders(
   merchantId: string,
   scope: 'all' | 'paid_open' = 'all',
@@ -114,9 +130,9 @@ export async function listMerchantRefillOrders(
       requestedFlavour: { select: { name: true } },
       deliveredFlavour: { select: { name: true } },
       customer: { select: { name: true } },
+      ...orderReviewSelection,
       payments: {
-        where: { status: 'paid' },
-        select: { amount: true, purpose: true, paidAt: true },
+        select: { amount: true, purpose: true, status: true, paidAt: true, callbackPayload: true },
       },
     },
   });
@@ -143,7 +159,8 @@ export async function listMerchantRefillOrders(
     time: o.appointment ? formatLocalTime(o.appointment.startsAt) : '待通知',
     startsAt: o.appointment?.startsAt.toISOString() ?? o.createdAt.toISOString(),
     createdAt: o.createdAt.toISOString(),
-    paid: Boolean(o.paidAt || verifiedPaymentDate(o, o.payments)),
+    paid: Boolean(o.paidAt || verifiedPaymentDate(o, o.payments.filter(p => p.status === 'paid'))),
+    collectionNotice: collectionNotice(o),
     oldContainerSerial: o.oldContainerSerial,
     newContainerSerial: o.newContainerSerial,
     missingContainerNote: o.missingContainerNote,

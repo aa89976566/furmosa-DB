@@ -14,7 +14,7 @@ function order(id: string, status: string, time: number, merchantId = 'm1') {
     paidAt: status === 'payment_pending' ? null : new Date(time),
     customer: { name: '測試會員' }, appointment: null, requestedFlavour: { name: '菜菜雞' },
     orderType: 'first', deliveryMode: 'first', baseAmount: 129, totalAmount: 129, extraAmount: 0,
-    payments: [] as { status: string; amount: number; purpose: string; paidAt?: Date | null }[],
+    payments: [] as { status: string; amount: number; purpose: string; paidAt?: Date | null; callbackPayload?: unknown }[],
   };
 }
 type Order = ReturnType<typeof order>;
@@ -23,7 +23,7 @@ type Query = {
   where: { merchantId?: string; status: { in: string[] } };
   orderBy: Sort[];
   take: number;
-  include: { payments: { where: { status: string } } };
+  include: { payments: { where?: { status: string } } };
 };
 
 const rows: Order[] = [];
@@ -49,7 +49,7 @@ fake.exports = { prisma: {
       .slice(0, take)
       .map((row) => ({
         ...row,
-        payments: row.payments.filter((p) => p.status === include.payments.where.status),
+        payments: row.payments.filter((p) => !include.payments.where || p.status === include.payments.where.status),
       })),
   },
 } };
@@ -156,7 +156,9 @@ test('POS 顯示首罐、續罐、待補款及已補款的正確金額與空罐�
   }
 
   const first = order('o1', 'paid_waiting_return', 10);
-  const exchange = { ...first, orderType: 'exchange', deliveryMode: 'exchange', totalAmount: 99 };
+  const exchange = { ...first, orderType: 'exchange', deliveryMode: 'exchange', baseAmount: 99, totalAmount: 99,
+    payments: [{ status: 'paid', purpose: 'refill', amount: 99, paidAt: new Date(1) }],
+  };
   const topup = await render({ ...exchange, deliveryMode: 'first', extraAmount: 30, totalAmount: 129 });
   assert.match(topup.text, /已補差額.*NT\$129/);
   assert.doesNotMatch(topup.text, /NT\$99|需確認收到實體空罐/);
@@ -165,6 +167,18 @@ test('POS 顯示首罐、續罐、待補款及已補款的正確金額與空罐�
   assert.match(waiting.text, /NT\$99.*補付 NT\$30/);
   assert.doesNotMatch(waiting.text, /需確認收到實體空罐/);
   assert.equal(waiting.checkbox, false);
+  for (const status of ['pending', 'failed']) {
+    const pending = await render({ ...exchange, status: 'awaiting_extra_payment',
+      payments: [...exchange.payments, { purpose: 'extra_topup', amount: 30, status, callbackPayload: { RtnCode: '10300066' } }],
+    });
+    assert.match(pending.text, /補款確認中/);
+    assert.doesNotMatch(pending.text, /等待補差額|補付 NT|尚待補款|通知會員補款/);
+    const [dto] = await listMerchantRefillOrders('m1');
+    assert.doesNotMatch(JSON.stringify(dto), /10300066|callbackPayload|auditLogs|payments/);
+  }
+  const inconsistent = await render({ ...exchange, status: 'awaiting_extra_payment', payments: [] });
+  assert.match(inconsistent.text, /付款待核對/);
+  assert.doesNotMatch(inconsistent.text, /補付 NT|等待補差額/);
   const regular = await render(exchange);
   assert.match(regular.text, /續罐 NT\$99/);
   assert.equal(regular.checkbox, true);
