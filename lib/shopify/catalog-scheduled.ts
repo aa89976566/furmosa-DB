@@ -46,6 +46,7 @@ export async function runScheduledCatalog(db: ScheduleDb, run: Runner, env: Cata
     mode, stagedCount: result.stagedCount, examined: result.examined,
     createdDraft: result.rows.filter(row => row.outcome === 'created_draft').length,
     createdActive: result.rows.filter(row => row.outcome === 'created_active').length,
+    reusedActive: result.rows.filter(row => row.outcome === 'reused_active').length,
     failedRows: result.rows.filter(row => row.outcome === 'needs_attention').length,
     needsAttention: result.needsAttention.length, reasonCounts, hasMore: result.hasMore,
   };

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PrismaClient } from '@prisma/client';
-import { runCatalogAutoCreate } from '../catalog-auto-create.ts';
+import { runCatalogAutoCreate, reconcileRegisteredCandidate } from '../catalog-auto-create.ts';
 import { planShopifyHqCatalogSync } from '../catalog-sync.ts';
 import type { ShopifyCatalogProduct } from '../catalog-sync.ts';
 
@@ -13,7 +13,7 @@ const product: ShopifyCatalogProduct = { id: '1', title: '雞霸吊飾', status:
 } };
 
 function harness(existing: Array<{ id: string; name: string }> = [], bound = false, source: ShopifyCatalogProduct = product, createdProduct = true) {
-  const audit = { shopifyProducts: [source], hqProducts: [], plan: planShopifyHqCatalogSync([source], []), listingChecks: [], fingerprint: 'f' };
+  const audit = { shopifyProducts: [source], hqProducts: [], plan: planShopifyHqCatalogSync([source], []), listingChecks: [], registrations: [], fingerprint: 'f' };
   const writes: Array<{ kind: string; input: unknown }> = [];
   const candidate = { id: 'c', shopifyProductId: '1', shopifyVariantId: source.variants[0]!.id, productTitle: source.title,
     variantTitle: '1件', sku: 'AC-01', price: 399, shopifyStatus: 'ACTIVE', resolution: 'pending', lastSeenAt: new Date('2026-11-10') };
@@ -110,4 +110,22 @@ test('a multi-variant product remains a draft even with activation opt-in', asyn
   const result = await runCatalogAutoCreate(h.db, 'create', 2, h.deps);
   assert.equal(result.rows[0]?.outcome, 'created_draft');
   assert.equal(h.writes.some(row => row.kind === 'activate'), false);
+});
+
+test('an already bound pending candidate is closed with an audit only; no product/tier writes', async () => {
+  const reg = { productId:'p',variantId:'gid://shopify/ProductVariant/11',hqProductId:'hq',tierId:'tier',sku:'SKU',state:'active' as const };
+  const candidate = { id:'c',resolution:'pending',shopifyProductId:'p',shopifyVariantId:reg.variantId,shopifyStatus:'ACTIVE',sku:'SKU' };
+  const claim = { id:'tier',productId:'hq',status:'active',shopifySku:'SKU',shopifyVariantId:'11',product:{status:'active'} };
+  const writes: unknown[] = [];
+  let claims = [claim];
+  const tx = { shopifyCatalogCandidate:{findUnique:async()=>candidate,updateMany:async (input:unknown)=>{writes.push(input);return {count:1};}},
+    productPriceTier:{findMany:async()=>claims},statusAuditLog:{create:async(input:unknown)=>{writes.push(input);}} };
+  assert.equal(await reconcileRegisteredCandidate(tx as any,'c',reg),true);
+  assert.equal(writes.length,2);
+  writes.length=0;claims=[claim,{...claim,id:'duplicate'}];
+  assert.equal(await reconcileRegisteredCandidate(tx as any,'c',reg),false);
+  assert.equal(writes.length,0);
+  claims=[claim];candidate.resolution='blocked';
+  assert.equal(await reconcileRegisteredCandidate(tx as any,'c',reg),false);
+  assert.equal(writes.length,0);
 });
