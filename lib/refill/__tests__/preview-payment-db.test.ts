@@ -36,7 +36,7 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
   assert.deepEqual(await prisma.$queryRaw`SELECT current_database() AS name, current_user::text AS role`,
     [{ name: 'ci', role: 'ci' }]);
   const { POST } = await import('@/app/api/cron/automation-jobs/refill-payments/route');
-  const { processPreviewRefillPayments, listPreviewRefillPaymentReviews } =
+  const { processPreviewRefillPayments, listPreviewRefillPaymentReviews, listPreviewRefillPaymentConflicts } =
     await import('@/lib/refill/preview-payment-reconciliation');
   const { trialKey } = await import('@/lib/refill/preview-card');
   const { handleEcpayCallback } = await import('@/lib/refill/callback');
@@ -48,8 +48,13 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
   const host = 'isolated-ci.vercel.app';
   const liff = '2011004252-lFGArUGj';
   const merchant = await prisma.merchant.create({ data: { merchantId: randomUUID(), name: '好好寵物美容' } });
+  const { merchantToStoreSlug } = await import('@/lib/stores/sync-merchant-stores');
+  const store = await prisma.store.create({
+    data: { name: merchant.name, slug: merchantToStoreSlug(merchant.merchantId), secretToken: randomUUID() },
+  });
   const chicken = await prisma.refillFlavour.create({
-    data: { code: randomUUID(), name: '菜菜雞', weightGrams: 25 },
+    data: { code: randomUUID(), name: '菜菜雞', weightGrams: 25,
+      stocks: { create: { storeId: store.id, quantity: 30 } } },
   });
   process.env = {
     ...saved, APP_ENV: 'preview', VERCEL_ENV: 'preview', VERCEL_BRANCH_URL: host,
@@ -68,6 +73,7 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
   }));
   assert.equal((await request('invalid')).status, 401);
   assert.equal((await request()).status, 404, 'a loopback deployment cannot activate the pilot');
+  assert.equal(await listPreviewRefillPaymentConflicts(), null);
   // In-memory metadata only. No connection is opened using this dummy host or port.
   process.env.DATABASE_URL = 'postgresql://postgres.' + targets.preview.database.projectRef +
     '@isolated-ci.pooler.supabase.com:0/postgres';
@@ -111,6 +117,7 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
     });
     const audits = (action: string) => prisma.refillAuditLog.count({ where: { ...where, action } });
     const reviews = async () => (await listPreviewRefillPaymentReviews())?.filter(v => v.refillOrderId === order.id);
+    const conflicts = async () => (await listPreviewRefillPaymentConflicts())?.filter(v => v.refillOrderId === order.id);
     const queries = () => calls.filter(no => no === trade).length;
     const check = async (paid: boolean) => {
       const row = await prisma.refillOrder.findUniqueOrThrow({
@@ -127,7 +134,7 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
       assert.equal(await audits('ecpay_payment_paid'), Number(paid));
       assert.deepEqual(await jobs('line.refill_paid'), paid ? [{ status: 'pending', attempts: 0 }] : []);
     };
-    return { order, trade, read, notify, response, jobs, audits, reviews, queries, check };
+    return { order, trade, read, notify, response, jobs, audits, reviews, queries, check, sign, conflicts };
   }
 
   await t.test('會員離開後兩次觸發，無需開頁就查到付款，通知重送仍只入帳一次', async () => {
@@ -186,8 +193,11 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
     assert.equal(await x.audits('ecpay_query_timeout_requires_review'), 1);
     assert.deepEqual(await x.jobs('refill.payment_review'), [{ status: 'manual_required', attempts: 0 }]);
     assert.equal((await x.reviews())?.length, 1);
+    assert.deepEqual(await x.conflicts(), []);
+    assert.equal((await x.read()).paymentReview, true);
     await x.check(false);
     await x.notify();
+    assert.equal((await x.read()).paymentReview, false);
     await x.check(true);
     assert.deepEqual(await x.reviews(), []);
     assert.equal(x.queries(), 1);
@@ -212,6 +222,119 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
         process.env.ECPAY_PREVIEW_RECONCILE_ENABLED = 'true';
       }
     }
+  });
+
+  await t.test('原單先關閉後收到遲到成功，並行重送不重複列異常，會員不可再付', async () => {
+    const x = await fixture(15);
+    respond = async () => x.response('10200095');
+    assert.equal((await tick()).updated, 1);
+    const failed = await x.read();
+    assert.equal(failed.status, 'payment_failed');
+    assert.equal(failed.canCancel, true);
+    assert.equal(failed.canPay, false, 'pilot cannot launch an existing attempt');
+    await Promise.all([x.notify(), x.notify()]);
+    assert.equal(await x.audits('ecpay_closed_payment_requires_review'), 1);
+    const view = await x.read();
+    assert.deepEqual([view.canPay, view.canCancel, view.paymentReview], [false, false, true]);
+    assert.ok(!JSON.stringify(view).includes(x.trade));
+    const { initiateRefillPayment } = await import('@/lib/refill/payment');
+    await assert.rejects(initiateRefillPayment({ orderId: x.order.id, customerId: x.order.customerId }),
+      { code: 'PAYMENT_PENDING' });
+    assert.deepEqual((await x.conflicts())?.map(row => [row.merchantTradeNo, row.amount, row.reason]),
+      [[x.trade, 129, '訂單與成功付款不符']]);
+    assert.deepEqual(await x.reviews(), []);
+    const { cancelUnpaidRefillOrder } = await import('@/lib/refill/service');
+    await assert.rejects(cancelUnpaidRefillOrder({ orderId: x.order.id, customerId: x.order.customerId }),
+      { code: 'ORDER_CANNOT_BE_CANCELLED' });
+    const row = await prisma.refillOrder.findUniqueOrThrow({
+      where: { id: x.order.id }, include: { payments: true, financialEvents: true },
+    });
+    assert.equal(row.status, 'payment_failed');
+    assert.deepEqual(row.payments.map(p => p.status), ['failed']);
+    assert.deepEqual(row.financialEvents, []);
+    assert.deepEqual(await x.jobs('line.refill_paid'), []);
+    assert.equal(x.queries(), 1);
+    const { createRefillOrder } = await import('@/lib/refill/service');
+    delete process.env.ECPAY_PREVIEW_PRIOR_ORDER_ID;
+    try {
+      const secondPage = await createRefillOrder({
+        customerId: x.order.customerId, requestedFlavourId: chicken.id,
+        requestedOrderType: 'first', idempotencyKey: randomUUID(),
+      });
+      assert.equal(secondPage.reused, true);
+      assert.equal(secondPage.order.id, x.order.id);
+      assert.equal(await prisma.refillOrder.count({ where: { customerId: x.order.customerId } }), 1);
+      const oldDraft = await prisma.refillOrder.create({ data: {
+        customerId: x.order.customerId, merchantId: merchant.id, requestedFlavourId: chicken.id,
+        status: 'draft', orderType: 'first', deliveryMode: 'first', totalAmount: 129, baseAmount: 129,
+      } });
+      const stale = await getRefillOrderForCustomer(oldDraft.id, x.order.customerId);
+      assert.equal(stale.canPay, false);
+      assert.equal(stale.paymentReview, true);
+      await assert.rejects(initiateRefillPayment({ orderId: oldDraft.id, customerId: x.order.customerId }),
+        { code: 'PAYMENT_PENDING' });
+      assert.equal(await prisma.paymentOrder.count({ where: { refillOrderId: oldDraft.id } }), 0);
+    } finally { process.env.ECPAY_PREVIEW_PRIOR_ORDER_ID = prior; }
+  });
+
+  await t.test('重複主款與 POS 補款交錯，不再向會員收費，也不將原領取資格轉為待補款', async () => {
+    const { markMissingContainer } = await import('@/lib/refill/merchant');
+    for (const before of [true, false]) {
+      const x = await fixture(15);
+      await prisma.refillOrder.update({
+        where: { id: x.order.id },
+        data: {
+          orderType: 'exchange', deliveryMode: 'exchange', baseAmount: 99, totalAmount: 99,
+          payments: { update: { where: { merchantTradeNo: x.trade }, data: { amount: 99 } } },
+        },
+      });
+      const second = 'RF' + randomBytes(8).toString('hex').toUpperCase();
+      await prisma.paymentOrder.create({ data: {
+        refillOrderId: x.order.id, purpose: 'refill', amount: 99, merchantTradeNo: second,
+      } });
+      await handleEcpayCallback(x.sign({ TradeAmt: '99', RtnCode: '1' }));
+      const extra = () => markMissingContainer({
+        merchantId: merchant.id, orderId: x.order.id, actorId: 'ci', choice: 'topup',
+      });
+      if (!before) await extra();
+      await handleEcpayCallback(x.sign({
+        TradeAmt: '99', RtnCode: '1', MerchantTradeNo: second, TradeNo: randomUUID(),
+      }));
+      if (before) await assert.rejects(extra(), { code: 'PAYMENT_PENDING' });
+      const view = await x.read();
+      assert.equal(view.status, before ? 'paid_waiting_return' : 'awaiting_extra_payment');
+      assert.equal(view.paymentReview, true);
+      assert.equal(view.canPay, false);
+      assert.equal(view.totalAmount, 99);
+      assert.equal(await prisma.paymentOrder.count({
+        where: { refillOrderId: x.order.id, purpose: 'extra_topup' },
+      }), 0);
+    }
+  });
+
+  await t.test('同單兩次成功只有一筆入帳，第二筆獨立列示，重送仍保留原領取資格', async () => {
+    const x = await fixture(15);
+    const otherTrade = 'RF' + randomBytes(8).toString('hex').toUpperCase();
+    await prisma.paymentOrder.create({ data: {
+      refillOrderId: x.order.id, purpose: 'refill', amount: 129, merchantTradeNo: otherTrade,
+    } });
+    await x.notify();
+    const second = x.sign({ MerchantTradeNo: otherTrade, TradeNo: randomUUID(), RtnCode: '1' });
+    await Promise.all([handleEcpayCallback(second), handleEcpayCallback(second), x.notify()]);
+    assert.equal(await x.audits('ecpay_payment_paid'), 1);
+    assert.equal(await x.audits('ecpay_duplicate_payment_requires_refund'), 1);
+    assert.deepEqual((await x.conflicts())?.map(row => [row.merchantTradeNo, row.amount, row.reason]),
+      [[otherTrade, 129, '同筆預購有第二筆成功款']]);
+    assert.deepEqual(await x.reviews(), []);
+    const view = await x.read();
+    assert.deepEqual([view.status, view.paymentReview, view.canPay], ['paid_waiting_return', true, false]);
+    assert.ok(!JSON.stringify(view).includes(otherTrade));
+    const where = { refillOrderId: x.order.id };
+    assert.deepEqual((await prisma.financialEvent.findMany({ where })).map(e => e.amountTwd), [129]);
+    assert.equal(await prisma.paymentOrder.count({ where: { ...where, status: 'paid' } }), 1);
+    assert.equal(await prisma.paymentOrder.count({ where: { ...where, status: 'duplicate_paid' } }), 1);
+    assert.deepEqual(await x.jobs('line.refill_paid'), [{ status: 'pending', attempts: 0 }]);
+    assert.equal(x.queries(), 0);
   });
 
   await t.test('滿 30 分鐘由會員先查詢，後續排程受冷卻限制仍須列入覆核', async () => {

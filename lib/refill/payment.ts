@@ -1,3 +1,4 @@
+import { failedPreorderUnderReview, hasPaymentReview, orderReviewSelection } from '@/lib/refill/payment-review';
 import { assertRefillStockAvailable, REFILL_DRAFT_WINDOW_MS } from '@/lib/refill/stock-holds';
 import { Prisma } from '@prisma/client';
 import { refillPaymentState } from '@/lib/refill/payment-state';
@@ -94,10 +95,13 @@ export async function initiateRefillPayment(input: {
     );
     const order = await tx.refillOrder.findUnique({
       where: { id: input.orderId },
-      include: { payments: { select: { purpose: true, status: true, amount: true, callbackPayload: true } } },
+      include: { ...orderReviewSelection, payments: { select: { purpose: true, status: true, amount: true, callbackPayload: true } } },
     });
     if (!order || order.customerId !== input.customerId) {
       throw new RefillError('找不到這筆換罐訂單。', 'ORDER_NOT_FOUND', 404);
+    }
+    if (hasPaymentReview(order)) {
+      throw new RefillError('付款待核對，請勿重複付款。', 'PAYMENT_PENDING', 409);
     }
     if (process.env.VERCEL_ENV === 'preview' && process.env.ECPAY_PREVIEW_LIFF_ID) {
       const prior = priorCardTrialId();
@@ -133,6 +137,9 @@ export async function initiateRefillPayment(input: {
         throw new RefillError('這筆訂單目前不能付款。', 'INVALID_STATUS', 409);
       }
 
+      if (await failedPreorderUnderReview(tx, order)) {
+        throw new RefillError('這次預購有款項待核對，請先查看原單。', 'PAYMENT_PENDING', 409);
+      }
       let hasValidReservation = order.orderType !== 'exchange';
       if (order.orderType === 'exchange') {
         if (order.oldContainerSerial) {

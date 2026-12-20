@@ -228,6 +228,38 @@ test('reconnect preserves A, waits for late confirmation and stops after payment
   assert.equal(view.timers.size, 0);
 });
 
+test('試行付款結束後可取消，沒有重付或反覆查詢的按鈕', async t => {
+  const view = await fixture(t, 'payment_pending');
+  Object.assign(view.order, { status: 'payment_failed', paymentPending: false, canCancel: true, canPay: false });
+  await view.next();
+  assert.match(view.visible(), /這次付款已結束/);
+  assert.match(view.visible(), /取消這筆/);
+  assert.doesNotMatch(view.visible(), /更新付款狀態|綠界付款/);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('付款移交覆核時停止輪詢，只顯示原單和回會員中心，不再催付或取消', async t => {
+  const view = await fixture(t, 'payment_pending');
+  Object.assign(view.order, { status: 'payment_failed', paymentPending: false, paymentReview: true });
+  await view.next();
+  assert.match(view.visible(), /付款待核對/);
+  assert.match(view.visible(), /請勿重複付款/);
+  assert.doesNotMatch(view.visible(), /更新付款狀態|綠界付款|付款未完成|取消這筆|確認補款|另開/);
+  assert.ok(document.querySelector('a[href="/liff/refill?view=profile"]'));
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('原單已收款但另有待核對款時，保留取貨提示，不另開付款', async t => {
+  const view = await fixture(t, 'payment_pending');
+  Object.assign(view.order, { status: 'paid_waiting_return', paymentPending: false, paymentReview: true });
+  await view.next();
+  assert.match(view.visible(), /另有款項待核對/);
+  assert.match(view.visible(), /待領取/);
+  assert.doesNotMatch(view.visible(), /綠界付款|另開一次|取消這筆/);
+  assert.deepEqual(view.submissions, []);
+});
+
 test('automatic checks are bounded and manual refresh still checks only the same order', async (t) => {
   const view = await fixture(t, 'payment_pending', { orderId: 'A' });
   assert.ok(view.timers.size);

@@ -7,7 +7,7 @@ import {
   type RefillHistoryAnomalyType,
 } from '@/lib/refill/history-audit';
 import { prisma } from '@/lib/prisma';
-import { listPreviewRefillPaymentReviews } from '@/lib/refill/preview-payment-reconciliation';
+import { listPreviewRefillPaymentConflicts, listPreviewRefillPaymentReviews } from '@/lib/refill/preview-payment-reconciliation';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +36,9 @@ export default async function RefillAuditPage() {
   if (!AUDIT_ROLES.has(session.role)) notFound();
 
   const report = await loadRefillHistoryAudit(prisma);
-  const paymentReviews = await listPreviewRefillPaymentReviews();
+  const [paymentReviews, conflicts] = await Promise.all([
+    listPreviewRefillPaymentReviews(), listPreviewRefillPaymentConflicts(),
+  ]);
   const total = report.anomalies.length;
   const visible = report.anomalies.slice(0, 200);
 
@@ -49,6 +51,26 @@ export default async function RefillAuditPage() {
           : '只讀取正式資料並產生檢查結果，不會修改訂單、付款、庫存、點數或對帳'}
       />
       <div className="space-y-5 p-4 sm:p-6">
+        {conflicts?.length ? (
+          <section className="overflow-hidden rounded-2xl border border-border bg-card">
+            <div className="border-b border-border p-4 sm:p-5">
+              <h2 className="font-semibold">成功款待核對</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                請勿再收款。依特店交易編號核對原單，這裡只列出異常紀錄，不會自動退款。最多顯示 50 筆。
+              </p>
+            </div>
+            <div className="divide-y divide-border">
+              {conflicts.map(payment => (
+                <article key={payment.merchantTradeNo} className="grid gap-1 p-4 text-sm sm:p-5">
+                  <p className="font-medium">{payment.reason} · {payment.purpose === 'extra_topup' ? '補差額' : '預購款'} NT${payment.amount}</p>
+                  <p className="break-all">綠界特店交易編號 {payment.merchantTradeNo}</p>
+                  <p className="break-all text-muted-foreground">換罐訂單 {payment.refillOrderId}</p>
+                  <p className="text-muted-foreground">首次紀錄 {taipeiTime(payment.occurredAt.toISOString())}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null}
         {paymentReviews?.length ? (
           <section className="overflow-hidden rounded-2xl border border-border bg-card">
             <div className="border-b border-border p-4 sm:p-5">

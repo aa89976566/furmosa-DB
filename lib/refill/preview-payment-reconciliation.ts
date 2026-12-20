@@ -4,6 +4,7 @@ import {
   isEcpayCheckoutAllowed, isEcpayConfigured, isPreviewCardRun, previewCardMemberAllowed,
 } from '@/lib/payments/ecpay/config';
 import { prisma } from '@/lib/prisma';
+import { gatewayReviewWhere, TIMEOUT_REVIEW as REVIEW_ACTION } from '@/lib/refill/payment-review';
 import { writeRefillAudit } from '@/lib/refill/audit';
 import {
   claimAndReconcileRefillPayment, REFILL_QUERY_INTERVAL_MS,
@@ -13,7 +14,6 @@ import { priorCardTrialId, trialKey, trialPrefix } from '@/lib/refill/preview-ca
 // Preview trial only. After 30 minutes a final inconclusive query requests
 // human review. Neither the timeout nor a gateway error proves non-payment.
 const REVIEW_AFTER_MS = 3 * REFILL_QUERY_INTERVAL_MS;
-const REVIEW_ACTION = 'ecpay_query_timeout_requires_review';
 const BATCH_SIZE = 2;
 
 function usesPreviewDatabase() {
@@ -56,6 +56,7 @@ export async function listPreviewRefillPaymentReviews() {
     where: {
       provider: 'ecpay', purpose: 'refill', status: 'pending', paidAt: null,
       auditLogs: { some: { action: REVIEW_ACTION, actorType: 'system', success: false } },
+      NOT: { auditLogs: { some: gatewayReviewWhere } },
       refillOrder: {
         status: 'payment_pending', paidAt: null,
         payments: { none: { status: { in: ['paid', 'duplicate_paid'] } } },
@@ -64,6 +65,40 @@ export async function listPreviewRefillPaymentReviews() {
     select: { refillOrderId: true, merchantTradeNo: true, amount: true, createdAt: true },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     take: 50,
+  });
+}
+
+// Payment attempts, not notification rows, are the unit of review. Keep the
+// accepted receipt and all raw callback details out of the exception list.
+export async function listPreviewRefillPaymentConflicts() {
+  if (!isIsolatedPreview()) return null;
+  const rows = await prisma.paymentOrder.findMany({
+    where: {
+      provider: 'ecpay', purpose: { in: ['refill', 'extra_topup'] }, status: { not: 'paid' },
+      OR: [{ status: 'duplicate_paid' }, { auditLogs: { some: gatewayReviewWhere } }],
+    },
+    select: {
+      refillOrderId: true, merchantTradeNo: true, amount: true, purpose: true, status: true,
+      createdAt: true, paidAt: true,
+      refillOrder: { select: { merchantId: true } },
+      auditLogs: {
+        where: gatewayReviewWhere, orderBy: { createdAt: 'asc' },
+        select: { action: true, merchantId: true, refillOrderId: true, createdAt: true },
+      },
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 50,
+  });
+  return rows.flatMap(row => {
+    const evidence = row.auditLogs.find(item => item.refillOrderId === row.refillOrderId &&
+      item.merchantId === row.refillOrder.merchantId);
+    const duplicate = row.status === 'duplicate_paid';
+    if (!duplicate && !evidence) return [];
+    return [{
+      refillOrderId: row.refillOrderId, merchantTradeNo: row.merchantTradeNo,
+      amount: row.amount, purpose: row.purpose, occurredAt: row.paidAt ?? evidence?.createdAt ?? row.createdAt,
+      reason: duplicate || evidence?.action === 'ecpay_duplicate_payment_requires_refund'
+        ? '同筆預購有第二筆成功款' : '訂單與成功付款不符',
+    }];
   });
 }
 

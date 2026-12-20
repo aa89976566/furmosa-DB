@@ -1,3 +1,4 @@
+import { hasPaymentReview, orderReviewSelection } from '@/lib/refill/payment-review';
 import { prisma } from '@/lib/prisma';
 import { createLineCustomerRecord } from '@/lib/customers/create-customer';
 import { validatePetFieldsConsistency, type ParsedPetFields } from '@/lib/customers/pet-fields';
@@ -209,7 +210,9 @@ export async function getLineMemberDashboard(idToken: string) {
       orderBy: { createdAt: 'desc' },
       take: 5,
       select: {
+        ...orderReviewSelection,
         id: true,
+        merchantId: true,
         orderType: true,
         totalAmount: true,
         status: true,
@@ -257,7 +260,7 @@ export async function getLineMemberDashboard(idToken: string) {
       orderType: order.orderType,
       totalAmount: order.totalAmount,
       status: order.status,
-      statusLabel: formatRefillOrderStatus(order.status),
+      statusLabel: formatRefillOrderStatus(order.status, hasPaymentReview(order)),
       createdAt: order.createdAt.toISOString(),
       flavourName: order.requestedFlavour?.name ?? null,
       storeName: order.merchant.name,

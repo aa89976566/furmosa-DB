@@ -70,7 +70,11 @@ function fixture(t: TestContext) {
       return { count: rows.length };
     },
   };
-  const refillAuditLog = { create: async ({ data }: { data: { action: string } }) => log.audit.push(data.action) };
+  const refillAuditLog = {
+    create: async ({ data }: { data: { action: string } }) => log.audit.push(data.action),
+    findFirst: async ({ where }: { where: { action: string } }) =>
+      log.audit.includes(where.action) ? { id: 'existing' } : null,
+  };
   const tx = {
     paymentOrder, refillAuditLog,
     refillOrder: { update: async ({ where, data }: Update) => {
@@ -267,6 +271,8 @@ test('a cancelled order cannot receive a paid event or a pickup notification', a
   const { order, log } = fixture(t);
   order.status = 'cancelled';
   await handleEcpayCallback(notice());
+  await handleEcpayCallback(notice());
+  assert.deepEqual(log.audit, ['ecpay_order_requires_review']);
   assert.equal(order.status, 'cancelled');
   assert.deepEqual(log.events, []);
   assert.deepEqual(log.jobs, []);

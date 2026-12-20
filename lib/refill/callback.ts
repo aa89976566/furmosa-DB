@@ -165,6 +165,21 @@ async function applySettlement(
     providerTradeNo: data.providerTradeNo,
     ...(source === 'query' ? { tradeStatus: params.TradeStatus } : { rtnCode: params.RtnCode }),
   };
+  // This order is already locked. Keep the first evidence for a late success,
+  // but do not convert the same provider notice into a new case on redelivery.
+  async function recordException(action: string, context: Record<string, string> = {}) {
+    if (!data.providerTradeNo) throw new Error('Missing verified trade reference');
+    const previous = await tx.refillAuditLog.findFirst({
+      where: {
+        ...audit, action, success: false,
+        detail: { path: ['providerTradeNo'], equals: data.providerTradeNo },
+      },
+      select: { id: true },
+    });
+    if (!previous) await writeRefillAudit(tx, {
+      ...audit, action, success: false, detail: { ...detail, ...context },
+    });
+  }
   const otherAttempts = {
     refillOrderId: orderId,
     purpose: payment.purpose,
@@ -197,9 +212,7 @@ async function applySettlement(
 
   if (!isUnresolvedRefillPayment(payment)) {
     if (status === 'paid') {
-      await writeRefillAudit(tx, {
-        ...audit, action: 'ecpay_closed_payment_requires_review', success: false, detail,
-      });
+      await recordException('ecpay_closed_payment_requires_review');
     }
     return ignored('not_pending');
   }
@@ -242,10 +255,7 @@ async function applySettlement(
     : !refill.paidAt && refill.totalAmount === refill.baseAmount && refill.extraAmount === 0 &&
       ['payment_pending', 'draft', 'payment_failed'].includes(refill.status);
   if (!canSettle) {
-    await writeRefillAudit(tx, {
-      ...audit, action: 'ecpay_order_requires_review', success: false,
-      detail: { ...detail, orderStatus: refill.status },
-    });
+    await recordException('ecpay_order_requires_review', { orderStatus: refill.status });
     return ignored('order_status');
   }
 

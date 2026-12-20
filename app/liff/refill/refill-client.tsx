@@ -28,12 +28,12 @@ type OrderView = {
   pickupBalance?: number;
   canCheckPickup?: boolean;
   id: string; status: string; orderType: string; deliveryMode: string; totalAmount: number; petName: string | null;
-  canPay: boolean; canCancel: boolean; paymentPending: boolean; extraDueAmount: number;
+  canPay: boolean; canCancel: boolean; paymentPending: boolean; paymentReview?: boolean; extraDueAmount: number;
   deliveredFlavour?: { id: string; name: string; weightGrams: number } | null;
   deliveredQuantity?: number | null;
   merchantName: string; requestedFlavour: { id: string; name: string; weightGrams: number } | null;
 };
-type Step = 'load' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'confirming' | 'view' | 'closed' | 'error';
+type Step = 'load' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'confirming' | 'review' | 'view' | 'closed' | 'error';
 type Lookup = { id: string; attempt: number; notice?: string; manual?: boolean; blocked?: 'stock' | 'store' };
 
 // Only query our authenticated order detail endpoint. A browser return never
@@ -42,6 +42,9 @@ const refreshDelays = [3_000, 5_000, 10_000, 15_000, 30_000];
 const orderRequestTimeout = 45_000;
 
 function orderStep(order: OrderView): Step {
+  if (order.paymentReview && !['paid_waiting_return', 'old_container_verified', 'completed'].includes(order.status)) {
+    return 'review';
+  }
   if (['cancelled', 'expired'].includes(order.status)) return 'closed';
   if (order.status === 'awaiting_extra_payment') return order.extraDueAmount === 30 ? 'view' : 'error';
   if (['paid_waiting_return', 'old_container_verified', 'completed'].includes(order.status)) return 'view';
@@ -129,7 +132,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         setOrder(current);
         setStep(nextStep);
         const pending = nextStep === 'confirming' ||
-          (current.status === 'awaiting_extra_payment' && current.paymentPending);
+          (nextStep === 'view' && current.status === 'awaiting_extra_payment' && current.paymentPending);
         if (lookup.manual) {
           if (pending) setCheckResult('已查詢，仍在確認付款，請勿重複付款。');
           else if (current.status === 'paid_waiting_return') setCheckResult('已確認，仍待領取。');
@@ -367,6 +370,16 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   }
   if (step === 'load') return <p className="text-sm text-muted-foreground">幫你準備中…</p>;
   if (step === 'error') return <div className="space-y-4"><LiffStatus message={error ?? REFILL_COPY.genericError} variant="error" />{refresh ?? <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>}</div>;
+  if (step === 'review' && order) return <div className="space-y-5 text-[#173f78]">
+    <h2 className="text-2xl font-black">付款待核對</h2>
+    <p>請勿重複付款。需要協助時，請把預購編號傳給匠寵。</p>
+    <Row label="預購編號" value={order.id} />
+    <Row label="取貨店家" value={order.merchantName} />
+    <Row label="預購品項" value={order.requestedFlavour?.name ?? '—'} />
+    <Button asChild className="min-h-12 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white">
+      <a href="/liff/refill?view=profile">回會員中心</a>
+    </Button>
+  </div>;
   if (step === 'closed' && order) return <div className="space-y-4 text-[#173f78]">
     <h2 className="text-xl font-bold">{order.status === 'cancelled' ? '這筆預購已取消' : '這筆預購已過期'}</h2>
     <Row label="訂單編號" value={order.id} />
@@ -382,6 +395,8 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       {error && <LiffStatus message={error} variant="error" />}
       {blocked ? (
         <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>
+      ) : !pending && !order.canPay && order.canCancel ? (
+        <LiffStatus message="這次付款已結束，請勿重複付款。若已收到扣款通知，請聯絡匠寵確認。" />
       ) : pending || !order.canPay ? <>
         <LiffStatus message="請勿重複付款。若已扣款但狀態尚未更新，請聯絡匠寵確認。" />
         {refresh}
@@ -403,7 +418,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   }
   if (step === 'view' && order) {
     const trial = elig?.cardTrial;
-    const showTest = !orderId && paymentAvailable && trial?.allowed && trial.priorOrderId === order.id &&
+    const showTest = !orderId && !order.paymentReview && paymentAvailable && trial?.allowed && trial.priorOrderId === order.id &&
       order.status === 'paid_waiting_return' && !order.paymentPending && order.orderType === 'first' &&
       order.totalAmount === 129 && order.merchantName === '好好寵物美容' && order.requestedFlavour?.name === '菜菜雞';
     const topup = order.status === 'awaiting_extra_payment';
@@ -412,6 +427,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     const pickup = order.status === 'old_container_verified' ? '空罐已確認，請向店員領取新罐。'
       : first ? '首罐不用帶空罐，到店出示這一頁即可。' : '請帶完整空罐，到店出示這一頁。';
     return <div className="space-y-5 text-[#173f78]">
+      {order.paymentReview && <LiffStatus message="另有款項待核對，請勿重複付款。取貨狀態以這筆預購為準。" />}
       {showTest && <div className="space-y-3 rounded-2xl bg-[#eef5ff] p-4 text-[#173f78]">
         <p className="text-sm font-bold">綠界測試站｜{trial.member}</p>
         <p className="text-sm">下方是已付款的舊單。另開測試會產生新的訂單編號，原單保持待領取。</p>

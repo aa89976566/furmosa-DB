@@ -1,3 +1,4 @@
+import { hasPaymentReview, orderReviewSelection } from '@/lib/refill/payment-review';
 import { Prisma } from '@prisma/client';
 import { deductLinkedRefillProductStock } from '@/lib/refill/counted-product-stock';
 import { countRefillStockHolds } from '@/lib/refill/stock-holds';
@@ -903,6 +904,19 @@ export async function markMissingContainer(input: {
   const topup = input.choice === 'topup';
   if (topup) assertTransition('paid_waiting_return', 'awaiting_extra_payment');
   await prisma.$transaction(async (tx) => {
+    if (topup) {
+      // A second receipt may have arrived after the POS loaded the order.
+      // Keep the paid pickup intact rather than sending it into a blocked top-up.
+      await lockRefillOrderForCompletion(tx, order.id, input.merchantId);
+      const current = await tx.refillOrder.findUnique({
+        where: { id: order.id, merchantId: input.merchantId },
+        select: { id: true, merchantId: true, ...orderReviewSelection },
+      });
+      if (!current) throw new RefillError('找不到訂單。', 'ORDER_NOT_FOUND', 404);
+      if (hasPaymentReview(current)) {
+        throw new RefillError('付款待核對，請勿再收款。可保留原預購，帶空罐領取。', 'PAYMENT_PENDING', 409);
+      }
+    }
     const changed = await tx.refillOrder.updateMany({
       where: {
         id: order.id,

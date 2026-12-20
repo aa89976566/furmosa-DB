@@ -1,3 +1,4 @@
+import { gatewayReviewWhere } from '@/lib/refill/payment-review';
 import type { Prisma } from '@prisma/client';
 import { formatRefillOrderNo } from './refill-view';
 import { classifyPaymentOrder, type LedgerEntry } from './store-ledger';
@@ -11,11 +12,7 @@ export async function refillReviewDisplay(
 ) {
   const { merchantId, periodStart: gte, periodEnd: lte } = scope;
   if (!merchantId) return entries;
-  const evidence = {
-    merchantId, actorType: 'ecpay', success: false,
-    action: { in: ['ecpay_order_requires_review', 'ecpay_closed_payment_requires_review',
-      'ecpay_duplicate_payment_requires_refund'] },
-  };
+  const evidence = { ...gatewayReviewWhere, merchantId };
   const attempts = await db.paymentOrder.findMany({
     where: {
       refillOrder: { merchantId }, provider: 'ecpay', purpose: { in: ['refill', 'extra_topup'] },

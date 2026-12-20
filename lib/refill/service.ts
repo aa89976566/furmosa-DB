@@ -1,3 +1,4 @@
+import { failedPreorderUnderReview, hasPaymentReview, orderReviewSelection, type OrderReviewEvidence } from '@/lib/refill/payment-review';
 import { assertRefillStockAvailable, refillHoldCounts, requireRefillPreorderStore, unavailableRefillStore } from '@/lib/refill/stock-holds';
 import { REFILL_QUERY_INTERVAL_MS, claimAndReconcileRefillPayment } from '@/lib/refill/payment-reconciliation';
 import { isEcpayCheckoutAllowed, isEcpayConfigured, isPreviewCardRun, previewCardMemberAllowed } from '@/lib/payments/ecpay/config';
@@ -115,6 +116,7 @@ export async function cancelUnpaidRefillOrder(input: {
     const order = await tx.refillOrder.findUnique({
       where: { id: input.orderId },
       include: {
+        ...orderReviewSelection,
         payments: {
           select: { status: true, callbackPayload: true },
         },
@@ -135,7 +137,7 @@ export async function cancelUnpaidRefillOrder(input: {
     if (
       !canCustomerCancelRefillOrder({
         status: order.status,
-        blockingPaymentCount: blockingRefillPayments(order),
+        blockingPaymentCount: hasPaymentReview(order) ? 1 : blockingRefillPayments(order),
       })
     ) {
       throw new RefillError(
@@ -189,6 +191,7 @@ async function refreshUnpaidOrderQualification(
     const order = await tx.refillOrder.findUnique({
       where: { id: orderId },
       include: {
+        ...orderReviewSelection,
         payments: {
           select: { status: true, callbackPayload: true },
         },
@@ -201,7 +204,7 @@ async function refreshUnpaidOrderQualification(
     if (
       !canRefreshRefillQualification({
         status: order.status,
-        blockingPaymentCount: blockingRefillPayments(order),
+        blockingPaymentCount: hasPaymentReview(order) ? 1 : blockingRefillPayments(order),
       })
     ) {
       return order;
@@ -517,7 +520,14 @@ export async function createRefillOrder(input: {
       // their active-order check before reserving a jar or creating a draft.
       await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${input.customerId} FOR NO KEY UPDATE`;
       const existing = await tx.refillOrder.findUnique({ where: { idempotencyKey: idem } });
-      if (existing) return reuse(existing);
+      const existingMatch = existing ? reuse(existing) : null;
+      if (existingMatch && existingMatch.order.status !== 'draft') return existingMatch;
+      const review = await failedPreorderUnderReview(tx, identity);
+      if (review) {
+        if (prior) throw trialConflict();
+        return reuse(review);
+      }
+      if (existingMatch) return existingMatch;
       if (separate) {
         const source = await tx.refillOrder.findUnique({
           where: { id: prior },
@@ -618,6 +628,7 @@ async function loadCustomerOrder(orderId: string, customerId: string) {
   const order = await prisma.refillOrder.findUnique({
     where: { id: orderId },
     include: {
+      ...orderReviewSelection,
       merchant: { select: { id: true, name: true, merchantId: true } },
       appointment: {
         select: { id: true, startsAt: true, petName: true, status: true, serviceName: true },
@@ -642,7 +653,10 @@ async function loadCustomerOrder(orderId: string, customerId: string) {
 export async function getRefillOrderForCustomer(orderId: string, customerId: string) {
   const order = await loadCustomerOrder(orderId, customerId);
   const state = refillPaymentState(order);
-  if (!state.paymentPending || !isEcpayCheckoutAllowed() || !isEcpayConfigured()) {
+  if (order.status === 'draft' && await failedPreorderUnderReview(prisma, order)) {
+    return { ...serializeOrder(order), canPay: false, canCancel: false, paymentReview: true };
+  }
+  if (hasPaymentReview(order) || !state.paymentPending || !isEcpayCheckoutAllowed() || !isEcpayConfigured()) {
     return serializeOrder(order);
   }
 
@@ -668,7 +682,7 @@ export async function getRefillOrderForCustomer(orderId: string, customerId: str
   return serializeOrder(await loadCustomerOrder(orderId, customerId));
 }
 
-export function serializeOrder(order: {
+export function serializeOrder(order: OrderReviewEvidence & {
   id: string;
   status: string;
   orderType: string;
@@ -696,6 +710,7 @@ export function serializeOrder(order: {
   payments?: RefillPaymentSnapshot[];
 }) {
   const payments = order.payments ?? [];
+  const paymentReview = hasPaymentReview({ id: order.id, merchantId: order.merchant.id, auditLogs: order.auditLogs });
   const { canPay, paymentPending, extraDueAmount } = refillPaymentState(order);
   const canCancel = canCustomerCancelRefillOrder({
     status: order.status,
@@ -704,9 +719,11 @@ export function serializeOrder(order: {
   return {
     id: order.id,
     status: paymentPending && order.status !== 'awaiting_extra_payment' ? 'payment_pending' : order.status,
+    paymentReview,
     paymentPending,
-    canPay,
-    canCancel,
+    canPay: canPay && !paymentReview && (!isPreviewCardRun() ||
+      (order.status === 'draft' && order.orderType === 'first' && payments.length === 0)),
+    canCancel: canCancel && !paymentReview,
     extraDueAmount,
     orderType: order.orderType,
     deliveryMode: order.deliveryMode,
