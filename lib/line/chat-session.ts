@@ -78,55 +78,101 @@ export async function getLineChatSession(lineUserId: string) {
   return prisma.lineChatSession.findUnique({ where: { lineUserId } });
 }
 
+// A registration or unboxing interlude shares the existing session row. Keep
+// only one cart, with its own clock. Never put registration fields in the cart.
+const LINE_SHOP_CART_TTL_MS = 24 * 60 * 60 * 1000;
+type ChatSession = NonNullable<Awaited<ReturnType<typeof getLineChatSession>>>;
+type SavedCart = { step: string; updatedMs: number; payload: string };
+
+function pausedCartStep(step: string) {
+  return step === 'CART' || step.startsWith('PAUSED_') ? step : `PAUSED_${step}`;
+}
+
+export function isShopCartExpired(updatedMs: number) {
+  const age = Date.now() - updatedMs;
+  return age < 0 || age > LINE_SHOP_CART_TTL_MS;
+}
+
+function savedCart(session: ChatSession): SavedCart | undefined {
+  let cart: SavedCart | undefined;
+  if (session.flow === 'shop') {
+    cart = { step: pausedCartStep(session.step), updatedMs: session.updatedAt.getTime(), payload: session.payload };
+  } else {
+    try {
+      cart = JSON.parse(session.payload)?.savedCart;
+    } catch {
+      return;
+    }
+  }
+  if (!cart || typeof cart.step !== 'string' || typeof cart.payload !== 'string' || !Number.isFinite(cart.updatedMs)) return;
+  if (isShopCartExpired(cart.updatedMs)) {
+    return { step: 'CART', updatedMs: cart.updatedMs, payload: '{"items":[]}' };
+  }
+  return cart;
+}
+
+function sessionVersion(session: ChatSession) {
+  const { lineUserId, flow, step, updatedAt, payload } = session;
+  return { lineUserId, flow, step, updatedAt, payload };
+}
+
 export async function upsertLineChatSession(
   lineUserId: string,
   flow: LineChatFlow,
   step: string,
   payload: LineChatPayload,
 ) {
+  if (flow !== 'shop') {
+    const current = await getLineChatSession(lineUserId);
+    if (flow === 'jiba_unbox') {
+      if (current?.flow === 'register') return null;
+      if (current?.flow === 'shop' && current.step !== 'CART' && !current.step.startsWith('PAUSED_')) return null;
+    }
+    const data = { flow, step, payload: JSON.stringify({ ...payload, savedCart: current ? savedCart(current) : undefined }) };
+    // A delayed campaign reply must not replace a more recent cart or registration.
+    if (!current) return prisma.lineChatSession.create({ data: { lineUserId, ...data } });
+    const updated = await prisma.lineChatSession.updateMany({ where: sessionVersion(current), data });
+    if (updated.count !== 1 && flow === 'register') throw new Error('對話已更新，請重新開啟會員中心。');
+    return updated;
+  }
+  const data = { flow, step, payload: JSON.stringify(payload) };
   return prisma.lineChatSession.upsert({
-    where: { lineUserId },
-    create: {
-      lineUserId,
-      flow,
-      step,
-      payload: JSON.stringify(payload),
-    },
-    update: {
-      flow,
-      step,
-      payload: JSON.stringify(payload),
-    },
+    where: { lineUserId }, create: { lineUserId, ...data }, update: data,
   });
 }
 
-/**
- * 開箱背景寫入用：若使用者已在開戶流程，禁止覆寫 lineChatSession。
- * （避免 runAfterReply 的延遲 upsert 把 register 洗成 jiba_unbox）
- */
+/** 避免開箱背景寫入蓋掉正在輸入的註冊或購物對話。 */
 export async function upsertJibaLineChatSessionIfIdle(
   lineUserId: string,
   step: string,
   payload: JibaUnboxDraft,
 ) {
-  const current = await prisma.lineChatSession.findUnique({
-    where: { lineUserId },
-    select: { flow: true },
-  });
-  if (current?.flow === 'register') {
-    console.warn('[line] skip jiba session upsert; register in progress', lineUserId);
-    return null;
-  }
   return upsertLineChatSession(lineUserId, 'jiba_unbox', step, payload);
 }
 
+export async function restoreSavedCart(session: ChatSession) {
+  const saved = savedCart(session);
+  if (!saved) return null;
+  if (session.flow === 'shop' && session.step === saved.step && session.payload === saved.payload) return session;
+  const data = { flow: 'shop', step: saved.step, payload: saved.payload, updatedAt: new Date(saved.updatedMs) };
+  const changed = await prisma.lineChatSession.updateMany({ where: sessionVersion(session), data });
+  if (changed.count !== 1) throw new Error('對話已更新，請重新開啟購物車。');
+  return { ...session, ...data };
+}
+
 export async function clearLineChatSession(lineUserId: string) {
-  await prisma.lineChatSession.deleteMany({ where: { lineUserId } });
+  const current = await getLineChatSession(lineUserId);
+  if (!current) return;
+  if (!await restoreSavedCart(current)) {
+    await prisma.lineChatSession.deleteMany({ where: sessionVersion(current) });
+  }
 }
 
 export function parseRegisterDraft(payload: string): RegisterDraft {
   try {
-    return JSON.parse(payload) as RegisterDraft;
+    const parsed = JSON.parse(payload) as RegisterDraft & { savedCart?: SavedCart };
+    delete parsed.savedCart;
+    return parsed;
   } catch {
     return {};
   }

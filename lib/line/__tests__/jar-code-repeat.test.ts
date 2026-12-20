@@ -24,6 +24,10 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   let pointCards = 0;
   let transactions = 0;
   const db = {
+    $executeRaw: async (sql: TemplateStringsArray) => {
+      assert.match(sql.join(''), /UPDATE "LineChatSession" SET "step" = 'PAUSED_'/);
+      return 0;
+    },
     lineChatSession: { findUnique: async () => { reads.sessions++; return null; } },
     campaignApplication: { findFirst: async () => null },
     customer: { findFirst: async () => member, findUnique: async () => member },

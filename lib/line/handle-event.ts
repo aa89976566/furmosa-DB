@@ -3,7 +3,7 @@ import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { bindLineUserToCustomer } from '@/lib/line/bind-customer';
 import { JAR_ENTER_BLOCKED_GUEST } from '@/lib/line/brand-worlds';
-import { clearLineChatSession, getLineChatSession } from '@/lib/line/chat-session';
+import { checkoutConversationIntent } from '@/lib/line/shop-checkout-input';
 import { buildJarLiffCtaMessages } from '@/lib/line/comic-menu';
 import {
   formatJarDepositSuccessMessage,
@@ -102,7 +102,10 @@ export type LineWebhookEvent =
 type BoundCustomer = LineMemberCustomer;
 
 async function replyPoints(replyToken: string, lineUserId: string) {
-  const snapshot = await readLinePointsCard(lineUserId).catch(() => null);
+  const [snapshot] = await Promise.all([
+    readLinePointsCard(lineUserId),
+    pauseLineShopForNavigation(lineUserId, true),
+  ]).catch(() => [null] as const);
   if (!snapshot) {
     await replyLineText(replyToken, '目前無法查詢點數，請稍後再試，不用重新註冊。');
     return;
@@ -223,6 +226,16 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return handleLinePostback(replyToken, lineUserId, `jd=rd&i=${encodeURIComponent(parsed.target)}`);
   }
 
+  if (checkoutConversationIntent(msgEvent.message.text) === 'support') {
+    return handleLinePostback(replyToken, lineUserId, 'jd=shop_support');
+  }
+
+  const canonicalHubIntent = canonicalizeParsedKind(parsed.kind);
+  const bypassSession = SESSION_BYPASS_KINDS.has(parsed.kind);
+  // Serial/store shortcuts delegate to the same postback handler as the menu.
+  if ((bypassSession || canonicalHubIntent) && parsed.kind !== 'jar_enter' && parsed.kind !== 'jar_stores') {
+    await pauseLineShopForNavigation(lineUserId);
+  }
   if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
     const messages = await getLineShopCartMessages(lineUserId, parsed.kind === 'shop_home');
     await replyLineMessage(replyToken, [...messages, ...(parsed.kind === 'shop_home' ? await currentShopHomeMessages() : [])], { lineUserId });
@@ -262,15 +275,8 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   // 舊世界捷徑只保留為入口轉接，不再輸出舊 comic/world 卡片。
-  const canonicalHubIntent = canonicalizeParsedKind(parsed.kind);
   if (canonicalHubIntent === 'refill_plan' || canonicalHubIntent === 'main_menu') {
     try {
-      const session = await getLineChatSession(lineUserId);
-      if (session?.flow === 'shop') {
-        await pauseLineShopForNavigation(lineUserId);
-      } else {
-        await clearLineChatSession(lineUserId);
-      }
       if (canonicalHubIntent === 'refill_plan') {
         const messages = buildJarLiffCtaMessages();
         if (messages.length) {
@@ -311,15 +317,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
   // 換罐選單捷徑（介紹／Q&A／開戶…）：略過開箱／開戶 session
   // 否則開箱「選門市」會把「介紹」當成店名候選
-  const bypassSession = SESSION_BYPASS_KINDS.has(parsed.kind);
-  if (bypassSession) {
-    // bind_help（立即開戶）會建立 register session，不可先 clear 掉
-    if (parsed.kind !== 'bind_help') {
-      await clearLineChatSession(lineUserId).catch((err) => {
-        console.error('[line] clear session on jar shortcut failed', err);
-      });
-    }
-  } else {
+  if (!bypassSession) {
     // 開戶進行中優先於開箱：暱稱／手機不可被 CONFIRM_STORE 吃掉
     try {
       if (await handleRegisterFlowMessage(replyToken, lineUserId, msgEvent.message.text)) {

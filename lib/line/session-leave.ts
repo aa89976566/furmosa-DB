@@ -51,12 +51,21 @@ export const SESSION_BYPASS_KINDS = new Set([
   'redeem_coupon',
   'refill_flavours',
   'refill_price',
-  'bind_help', // 立即開戶：略過開箱選門市；勿在外層 clear（由 startRegisterFlow 寫入）
+  'bind_help', // 立即開戶：暫停購物，交給 startRegisterFlow
   'rewards_list',
   'balance',
   'status',
   'help',
   'partner_apply',
+  'shop_cart',
   'shop_home',
   'shop_category',
 ]);
+
+/** Only a step in the active conversation may continue collecting input. */
+export function postbackNavigation(action: string | null): 'leave' | 'points' | null {
+  if (!action || ['store', 'sp', 'reg_ok', 'reg_no', 'jiba_xfer', 'shop_checkout', 'shop_pay_transfer'].includes(action)) return null;
+  if (action.startsWith('cp_') || ['rd', 'jar_rewards', 'redeem'].includes(action)) return 'points';
+  return /^(?:fm|shop|jar|wild|hub|chaos|partner)_/.test(action) ||
+    ['activity', 'unbox', 'contact', 'vault', 'reg'].includes(action) ? 'leave' : null;
+}

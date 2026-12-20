@@ -16,6 +16,10 @@ test('my coupons reads once per tap, respects ownership and shows live expiry an
   ];
   const calls: string[] = [];
   const prisma = {
+    $executeRaw: async (sql: TemplateStringsArray) => {
+      assert.match(sql.join(''), /UPDATE "LineChatSession" SET "step" = 'PAUSED_'/);
+      return 0;
+    },
     customer: {
       findFirst: async ({ where }: { where: { lineUserId: string } }) =>
         where.lineUserId === 'owner' ? member : null,

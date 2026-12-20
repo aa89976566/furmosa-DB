@@ -42,7 +42,7 @@ import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { resolveLineMemberContext } from '@/lib/line/member-context';
 import { handleRegisterPostback } from '@/lib/line/register-from-chat';
-import { clearLineChatSession } from '@/lib/line/chat-session';
+import { postbackNavigation } from '@/lib/line/session-leave';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyMenuHub } from '@/lib/line/reply-menu';
 import { getPointsSnapshot } from '@/lib/jar-exchange/points';
@@ -153,6 +153,8 @@ export async function handleLinePostback(
 ): Promise<void> {
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
+  const navigation = postbackNavigation(action);
+  if (navigation) await pauseLineShopForNavigation(lineUserId, navigation === 'points');
   if (action === 'fm_club' || action === 'fm_card') {
     const context = await resolveLineMemberContext(lineUserId).catch(() => null);
     if (!context) {
@@ -185,9 +187,6 @@ export async function handleLinePostback(
 
   const legacyEntry = adaptLegacyLineEntry({ type: 'postback', value: data });
   if (legacyEntry) {
-    await clearLineChatSession(lineUserId).catch((err) => {
-      console.error('[line] clear session on legacy entry failed', err);
-    });
     const member = await resolveLineMemberContext(lineUserId).catch((err) => {
       console.error('[line] find member on legacy entry failed', err);
       return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
@@ -209,7 +208,6 @@ export async function handleLinePostback(
   }
 
   if (action === 'shop_browse' || action === 'shop_support') {
-    await pauseLineShopForNavigation(lineUserId);
     if (action === 'shop_browse') {
       await replyLineMessage(replyToken, await currentShopHomeMessages());
     } else {
@@ -297,7 +295,8 @@ export async function handleLinePostback(
         }]);
         return;
       }
-      await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));
+      const cart = buildLineShopCartMessages(result.draft, result.step);
+      await replyLineMessage(replyToken, result.notice ? [{ type: 'text', text: result.notice }, ...cart] : cart);
     } catch (err) {
       console.error('[line/shop] add item failed', err);
       await replyLineMessage(replyToken, buildShopFallbackMessages('all'));

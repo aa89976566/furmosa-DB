@@ -16,7 +16,10 @@ import {
 } from '@/lib/line/shop-checkout-input';
 import { requireJibaTransferAccount, type JibaTransferAccount } from '@/lib/campaigns/jiba-two-piece/transfer-env';
 import {
+  clearLineChatSession,
   getLineChatSession,
+  isShopCartExpired,
+  restoreSavedCart,
   isLineSessionRecent,
   parseLineShopDraft,
   type LineShopCartItem,
@@ -42,7 +45,7 @@ export const LINE_SHOP_711_FEE = 60;
 
 type CheckoutStep = 'ASK_NAME' | 'ASK_PHONE' | 'ASK_DESTINATION' | 'CONFIRM_ORDER' | 'ASK_LAST5';
 type ShopStep = 'CART' | CheckoutStep | `PAUSED_${CheckoutStep}`;
-const EXPLICIT_CART_RECOVERY_MS = 24 * 60 * 60 * 1000;
+const expiredCartText = '上次的購物車已超過 24 小時，請重新選購。已成立的訂單不受影響。';
 
 const checkoutStepLabel: Record<CheckoutStep, string> = {
   ASK_NAME: '填收件人姓名',
@@ -301,21 +304,28 @@ async function save(lineUserId: string, step: ShopStep, draft: LineShopDraft) {
 }
 
 async function currentShop(lineUserId: string, explicitRecovery = false) {
-  const session = await getLineChatSession(lineUserId);
+  let session = await getLineChatSession(lineUserId);
+  if (session && session.flow !== 'shop' && explicitRecovery) session = await restoreSavedCart(session);
   if (!session || session.flow !== 'shop') return null;
-  if (!isLineSessionRecent(session)) {
-    const age = Date.now() - session.updatedAt.getTime();
-    if (!explicitRecovery || age < 0 || age > EXPLICIT_CART_RECOVERY_MS) return null;
-  }
-  const draft: LineShopDraft = parseLineShopDraft(session.payload);
-  return { session, draft };
+  if (!explicitRecovery && !isLineSessionRecent(session)) return null;
+  const expired = isShopCartExpired(session.updatedAt.getTime());
+  if (expired) await restoreSavedCart(session); // Forget recipient data; keep only the original expiry clock.
+  const draft: LineShopDraft = expired ? { items: [] } : parseLineShopDraft(session.payload);
+  return { session, draft, expired };
 }
 
-export async function pauseLineShopForNavigation(lineUserId: string) {
-  const current = await currentShop(lineUserId);
-  if (current && isCheckoutStep(current.session.step)) {
-    await save(lineUserId, `PAUSED_${current.session.step}`, current.draft);
-  }
+export async function pauseLineShopForNavigation(lineUserId: string, pointsOnly = false) {
+  if (!pointsOnly) return clearLineChatSession(lineUserId);
+  // Point lookups never load the checkout or change its 24-hour recovery clock.
+  await prisma.$executeRaw`
+    UPDATE "LineChatSession" SET "step" = 'PAUSED_' || "step"
+    WHERE "lineUserId" = ${lineUserId} AND "flow" = 'shop'
+      AND "step" IN ('ASK_NAME', 'ASK_PHONE', 'ASK_DESTINATION', 'CONFIRM_ORDER', 'ASK_LAST5')
+  `;
+}
+
+function expiredCartMessages(onlyNotice = false): LineReplyMessage[] {
+  return [{ type: 'text', text: expiredCartText }, ...(onlyNotice ? [] : buildLineShopCartMessages({ items: [] }))];
 }
 
 export async function getLineShopCartMessages(lineUserId: string, onlyResumable = false, page = 1) {
@@ -325,13 +335,14 @@ export async function getLineShopCartMessages(lineUserId: string, onlyResumable 
     if (card) return [card];
   }
   const current = await currentShop(lineUserId, true);
+  if (current?.expired) return expiredCartMessages(onlyResumable);
   const step = current ? resumableStep(current.session.step) : undefined;
   if (current?.draft.orderId && step === 'ASK_LAST5') {
     return shopPaymentMessages(lineUserId, current.draft.orderNumber ?? '', {
       ref: submittedRef(current.draft), resumed: true, overview: current.draft,
     });
   }
-  if (onlyResumable && (!step || !current?.draft.items.length)) return [];
+  if (onlyResumable && !current?.draft.items.length) return [];
   return buildLineShopCartMessages(current?.draft ?? { items: [] }, step, page);
 }
 
@@ -419,18 +430,25 @@ export async function addLineShopItem(
     imageUrl: product.imageUrl,
     category,
   });
+  const previous = current && !current.expired && !current.draft.orderId
+    ? resumableStep(current.session.step) : undefined;
+  const step = pausedAfterCartChange(draft, previous);
+  await save(lineUserId, step, draft);
+  return { ok: true as const, draft, step: resumableStep(step), notice: current?.expired ? expiredCartText : undefined };
+}
+
+function pausedAfterCartChange(draft: LineShopDraft, previous?: CheckoutStep): ShopStep {
   delete draft.checkoutHintStep;
-  delete draft.editingCheckoutField;
-  delete draft.shippingMode;
-  delete draft.recipientName;
-  delete draft.phone;
-  delete draft.addressOrStore;
-  delete draft.storeId;
-  delete draft.orderId;
-  delete draft.orderNumber;
-  delete draft.checkoutKey;
-  await save(lineUserId, 'CART', draft);
-  return { ok: true as const, draft };
+  if (!previous || previous === 'ASK_LAST5') return 'CART';
+  const { shippingMode } = computeLineShopCartSummary(draft.items);
+  if (shippingMode !== draft.shippingMode) {
+    draft.shippingMode = shippingMode;
+    delete draft.addressOrStore;
+    delete draft.storeId;
+    delete draft.editingCheckoutField;
+    if (previous === 'CONFIRM_ORDER' || previous === 'ASK_DESTINATION') return 'PAUSED_ASK_DESTINATION';
+  }
+  return `PAUSED_${previous}`;
 }
 
 export async function changeLineShopCartQuantity(
@@ -442,6 +460,7 @@ export async function changeLineShopCartQuantity(
   }
   const current = await currentShop(lineUserId, true);
   if (!current) return '原本的購物車已過期，可以重新逛商品。';
+  if (current.expired) return; // the refreshed cart already includes the expiry notice
   const { session, draft } = current;
   if (draft.orderId || resumableStep(session.step) === 'ASK_LAST5') return '訂單已送出，需要修改請聯繫客服。';
   const item = draft.items.find(entry => entry.variantId === variantId);
@@ -456,19 +475,7 @@ export async function changeLineShopCartQuantity(
   item.quantity = to;
   if (to === 0) draft.items = draft.items.filter(entry => entry.variantId !== variantId);
 
-  const previous = resumableStep(session.step);
-  let step = previous ? `PAUSED_${previous}` : session.step;
-  if (draft.shippingMode) {
-    const { shippingMode } = computeLineShopCartSummary(draft.items);
-    if (shippingMode !== draft.shippingMode) {
-      draft.shippingMode = shippingMode;
-      delete draft.addressOrStore;
-      delete draft.storeId;
-      delete draft.editingCheckoutField;
-      if (previous === 'CONFIRM_ORDER' || previous === 'ASK_DESTINATION') step = 'PAUSED_ASK_DESTINATION';
-    }
-  }
-
+  const step = pausedAfterCartChange(draft, resumableStep(session.step));
   const updated = await prisma.lineChatSession.updateMany({
     where: { lineUserId, flow: 'shop', step: session.step, payload: session.payload, updatedAt: session.updatedAt },
     data: draft.items.length
@@ -488,6 +495,10 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
     }
   }
   const current = await currentShop(lineUserId, true);
+  if (current?.expired) {
+    await replyLineMessage(replyToken, expiredCartMessages(), { lineUserId });
+    return;
+  }
   if (current?.draft.orderId && resumableStep(current.session.step) === 'ASK_LAST5') {
     const { session } = current;
     const resumed = await prisma.lineChatSession.updateMany({
@@ -691,6 +702,7 @@ async function promptCheckout(replyToken: string, lineUserId: string, step: Chec
   }
   switch (step) {
     case 'ASK_NAME':
+      if (draft.phone) return replyCheckout(replyToken, `${intro}已有收件人手機，請提供收件人姓名。`);
       if (draft.shippingMode === '711') {
         return replyCheckout(replyToken,
           `${intro}請一次填好取貨資料。\n\n收件人：\n手機：\n7-ELEVEN 門市名稱：\n7-ELEVEN 門市店號：`, [
