@@ -129,6 +129,17 @@ export function couponRevision(storeId: string, ledgerId: string) {
   return createHash('sha256').update(JSON.stringify([storeId, ledgerId])).digest('hex').slice(0, 24);
 }
 
+/** 舊按鈕、改名、店家編號重對應、面額或餘額變更時，一律先重新顯示條件。 */
+export function couponOfferRevision(
+  binding: { revisionKey: string; slug: string; name: string }, ledgerId: string,
+) {
+  const { revisionKey, slug, name } = binding;
+  return couponRevision(JSON.stringify([
+    revisionKey, slug, name, GROOMING_COUPON_POINTS, getRefillStoreCouponDiscount(slug, name),
+    GROOMING_COUPON_VALIDITY_DAYS,
+  ]), ledgerId);
+}
+
 export async function redeemGroomingCouponForCustomer(
   customerId: string,
   expectedRevision?: string,
@@ -153,7 +164,7 @@ export async function redeemGroomingCouponForCustomer(
         pointsChange: -GROOMING_COUPON_POINTS,
       }, async latest => {
         if (expectedRevision !== undefined &&
-            (!latest || expectedRevision !== couponRevision(binding.revisionKey, latest.id))) {
+            (!latest || expectedRevision !== couponOfferRevision(binding, latest.id))) {
           throw new CouponServiceError('這次確認已失效，請回到「查看我的點數」確認最新點數與折價券。', 409);
         }
         await ensureJarExchangeService(tx, customerId);

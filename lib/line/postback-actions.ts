@@ -1,5 +1,7 @@
 import { GROOMING_COUPON_POINTS, getRefillStoreCouponDiscount } from '@/lib/coupons/constants';
+import { resolveCouponIssuingStore } from '@/lib/coupons/merchant-store-access';
 import {
+  couponOfferRevision,
   couponRevision,
   listCouponsForCustomer,
   redeemGroomingCouponForCustomer,
@@ -132,14 +134,6 @@ async function replyPartnerStores(replyToken: string) {
     return;
   }
   await replyLineMessage(replyToken, buildPartnerStoresMessages(stores));
-}
-
-function resolveCustomerStore(
-  customer: NonNullable<Awaited<ReturnType<typeof findCustomerByLineUserId>>>,
-) {
-  const storeId = customer.storeId ?? customer.signupStore;
-  const storeName = customer.storeName;
-  return { storeId, storeName };
 }
 
 export async function handleLinePostback(
@@ -414,7 +408,6 @@ export async function handleLinePostback(
   let couponConfirmation = action === 'cp_groom_ok' ? revision : null;
   if (catalogueEntry || action === 'cp_groom' || (action === 'cp_groom_ok' && !revision)) {
     if (!customer) return replyLineMessage(replyToken, memberReadRetry('savings'));
-    const { storeId, storeName } = resolveCustomerStore(customer);
     const [snapshot, rewards] = await Promise.all([
       getPointsSnapshot(prisma, customer.id),
       catalogueEntry ? listActiveRewardsForLine() : null,
@@ -432,8 +425,7 @@ export async function handleLinePostback(
     // never select whatever happens to occupy its old position.
     const rewardVersion = reward && snapshot ? rewardRevision(reward, customer, snapshot.id) : null;
     const offerRevision = reward && rewardVersion ? couponRevision(String(reward.index), rewardVersion) : null;
-    const approved = confirming && !!offerRevision && revision === offerRevision;
-    const refreshed = (confirming && !approved) || params.get('refresh') === '1';
+    const refresh = params.get('refresh') === '1';
     if (reward && !isGroomingCouponReward(reward)) {
       if (!offerRevision || !rewardVersion || pointsBalance < reward.pointsRequired) {
         const shortfall = Math.max(0, reward.pointsRequired - pointsBalance);
@@ -441,9 +433,9 @@ export async function handleLinePostback(
           `目前有 ${pointsBalance} 點，再集 ${shortfall} 點可兌換「${reward.rewardName}」。`);
         return;
       }
-      if (!approved) {
+      if (!confirming || revision !== offerRevision) {
         await replyLineMessage(replyToken,
-          buildCatalogueRedeemConfirmMessages(reward, storeName, pointsBalance, offerRevision, refreshed));
+          buildCatalogueRedeemConfirmMessages(reward, customer.storeName, pointsBalance, offerRevision, confirming || refresh));
         return;
       }
       const result = await redeemRewardForCustomer(customer.id, reward.id, null, rewardVersion);
@@ -456,7 +448,10 @@ export async function handleLinePostback(
         : result.error);
       return;
     }
-    if (!storeId || !storeName) return replyLineMessage(replyToken, storeReferenceHelp());
+    const binding = await resolveCouponIssuingStore(customer).catch(() => undefined);
+    if (binding === undefined) return replyLineMessage(replyToken, memberReadRetry('savings'));
+    if (!binding) return replyLineMessage(replyToken, storeReferenceHelp());
+    const { slug: storeId, name: storeName } = binding;
     if (!snapshot || pointsBalance < GROOMING_COUPON_POINTS) {
       const { progressLine } = rewardProgress(pointsBalance);
       await replyLineText(
@@ -465,10 +460,12 @@ export async function handleLinePostback(
       );
       return;
     }
-    const ledgerRevision = couponRevision(storeId, snapshot.id);
-    if (!approved) {
+    const ledgerRevision = couponOfferRevision(binding, snapshot.id);
+    const couponOffer = offerRevision ? couponRevision(offerRevision, ledgerRevision) : ledgerRevision;
+    if (!confirming || !offerRevision || revision !== couponOffer) {
+      const refreshed = confirming || refresh;
       const messages = buildGroomingRedeemConfirmMessages({
-        revision: offerRevision ?? ledgerRevision,
+        revision: couponOffer,
         rewardId: reward?.id,
         refreshed: refreshed && catalogueEntry,
         storeId,

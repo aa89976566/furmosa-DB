@@ -14,7 +14,7 @@ test('同一份 LINE 確認只能兌換一次，原店 POS 只核銷一次且不
     url.username === 'ci' && url.pathname === '/ci' && !url.search && !url.hash);
   t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'));
   const { prisma } = await import('@/lib/prisma');
-  const { couponRevision, redeemGroomingCouponForCustomer, confirmCouponRedemptionAtStore,
+  const { couponOfferRevision, redeemGroomingCouponForCustomer, confirmCouponRedemptionAtStore,
     getStoreRedemptionReport, listStoreRedemptionDetails, verifyCouponAtStore } =
     await import('@/lib/coupons/service');
   t.after(() => prisma.$disconnect());
@@ -31,7 +31,7 @@ test('同一份 LINE 確認只能兌換一次，原店 POS 只核銷一次且不
       customerId: member.id, sourceType: 'manual_adjustment', pointsChange: balance, balanceAfter: balance,
       createdAt: new Date(Date.now() - 60_000),
     } });
-    const revision = couponRevision(home.slug, opening.id);
+    const revision = couponOfferRevision({ ...home, revisionKey: home.slug }, opening.id);
     const issue = () => redeemGroomingCouponForCustomer(member.id, revision);
     const results = await Promise.all([issue(), issue()]);
     assert.equal(results.filter(r => r.ok).length, 1);

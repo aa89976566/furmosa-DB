@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import Module, { createRequire } from 'node:module';
 import test from 'node:test';
 
 const enabled = process.env.CI === 'true' && process.env.NODE_ENV === 'test' &&
@@ -14,8 +15,8 @@ test('新券的原店識別與扣點保護', {
     url.username === 'ci' && url.pathname === '/ci' && !url.search && !url.hash);
   t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'));
   const { prisma } = await import('@/lib/prisma');
-  const { couponRevision, redeemGroomingCouponForCustomer, confirmCouponRedemptionAtStore,
-    verifyCouponAtStore } =
+  const { couponOfferRevision, redeemGroomingCouponForCustomer, confirmCouponRedemptionAtStore,
+    listStoreRedemptionDetails, verifyCouponAtStore } =
     await import('@/lib/coupons/service');
   t.after(() => prisma.$disconnect());
   const key = randomUUID();
@@ -51,8 +52,9 @@ test('新券的原店識別與扣點保護', {
         customerId: member.id, sourceType: 'manual_adjustment', balanceAfter: 10, pointsChange: 10,
         createdAt: new Date(Date.now() - 60000),
       } });
-      const revision = couponRevision(raw, opening.id);
-      const result = await redeemGroomingCouponForCustomer(member.id, revision);
+      const revision = couponOfferRevision({ ...a.store, revisionKey: raw }, opening.id);
+      // 不明編號即使由不帶 LINE 確認碼的其他服務發起也須拒絕。
+      const result = await redeemGroomingCouponForCustomer(member.id, blocked ? undefined : revision);
       const debit = await prisma.memberPointsLedger.count({ where: { customerId: member.id, pointsChange: -10 } });
       const tickets = await prisma.groomingCoupon.findMany({ where: { customerId: member.id } });
       if (blocked) {
@@ -84,10 +86,73 @@ test('新券的原店識別與扣點保護', {
     const opening = await prisma.memberPointsLedger.create({ data: {
       customerId: member.id, sourceType: 'manual_adjustment', balanceAfter: 10, pointsChange: 10,
     } });
-    const old = couponRevision(a.store.slug, opening.id);
+    const old = couponOfferRevision({ ...a.store, revisionKey: a.store.slug }, opening.id);
     await prisma.customer.update({ where: { id: member.id }, data: { signupStore: b.store.slug } });
     assert.equal((await redeemGroomingCouponForCustomer(member.id, old)).ok, false);
     assert.equal(await prisma.groomingCoupon.count({ where: { customerId: member.id } }), 0);
     assert.equal(await prisma.memberPointsLedger.count({ where: { customerId: member.id } }), 1);
+  });
+  await t.test('LINE 實際按鈕、收據與兩店核銷報表共用原店及同一張券', async () => {
+    const lineUserId = 'offline-' + key;
+    const member = await prisma.customer.create({ data: {
+      customerId: lineUserId, lineUserId, name: 'CI 會員', signupStore: a.m.id, storeName: '過期店名',
+    } });
+    await prisma.memberPointsLedger.create({ data: {
+      customerId: member.id, sourceType: 'manual_adjustment', balanceAfter: 20, pointsChange: 20,
+      createdAt: new Date(Date.now() - 60000),
+    } });
+    // 只攔截 LINE 送出訊息，查會員、點數、發券和核銷都使用獨立的合成資料。
+    type Reply = { text?: string; contents?: { footer?: { contents: { action: { data: string } }[] } } };
+    const replies: Reply[] = [];
+    const loader = Module as typeof Module & { _load: (...args: unknown[]) => unknown };
+    const original = loader._load.bind(Module);
+    const mock = t.mock.method(loader, '_load', (request: unknown, ...args: unknown[]) => {
+      if (request === '@/lib/line/reply') return {
+        replyLineText: async (_: string, text: string) => replies.push({ text }),
+        replyLineMessage: async (_: string, messages: Reply[]) => replies.push(...messages),
+      };
+      return original(request, ...args);
+    });
+    const { handleLinePostback } = createRequire(import.meta.url)('../../line/postback-actions') as
+      typeof import('../../line/postback-actions');
+    mock.mock.restore();
+    const send = async (data: string) => {
+      replies.length = 0;
+      await handleLinePostback('offline', lineUserId, data);
+      return JSON.stringify(replies);
+    };
+    const button = () => {
+      const action = replies.at(-1)?.contents?.footer?.contents[0].action.data;
+      assert.ok(action?.startsWith('jd=cp_groom_ok&rev='));
+      return action!;
+    };
+    const preview = await send('jd=cp_groom');
+    assert.match(preview, /僅限 CI 同名核銷店/);
+    assert.doesNotMatch(preview, /過期店名/);
+    const old = button();
+    await prisma.store.update({ where: { id: a.store.id }, data: { name: 'CI 更名原店' } });
+    assert.match(await send(old), /失效.*僅限 CI 更名原店/);
+    assert.equal(await prisma.groomingCoupon.count({ where: { customerId: member.id } }), 0);
+    const fresh = button();
+    assert.notEqual(fresh, old);
+    const receipt = await send(fresh);
+    assert.match(receipt, /兌換成功.*200 元.*適用店家：CI 更名原店.*剩餘點數：10 點/);
+    assert.match(await send(fresh), /失效/);
+    const rows = await prisma.groomingCoupon.findMany({ where: { customerId: member.id } });
+    assert.equal(rows.length, 1);
+    const [ticket] = rows;
+    assert.ok(receipt.includes(ticket.couponCode));
+    const stamp = new Date(Date.now() + 10 * 60000);
+    const redeem = (slug: string) => confirmCouponRedemptionAtStore(ticket.couponCode, slug, 'POS', stamp);
+    assert.equal((await redeem(b.store.slug)).ok, false);
+    assert.equal((await redeem(a.store.slug)).ok, true);
+    const report = async (storeId: string) => (await listStoreRedemptionDetails({
+      storeId, redeemedFrom: stamp, redeemedTo: stamp,
+    })).map(row => [row.couponCode, row.discountAmount]);
+    assert.deepEqual(await report(a.store.slug), [[ticket.couponCode, 200]]);
+    assert.deepEqual(await report(b.store.slug), []);
+    await prisma.customer.update({ where: { id: member.id }, data: { storeId: b.store.slug } });
+    assert.match(await send('jd=cp_groom'), /原店資料需要核對/);
+    assert.equal(await prisma.memberPointsLedger.count({ where: { customerId: member.id, pointsChange: -10 } }), 1);
   });
 });
