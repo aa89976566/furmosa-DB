@@ -41,17 +41,13 @@ async function main() {
 
   const cutoverAt = parseFinancialLedgerCutover(process.env.FINANCIAL_LEDGER_CUTOVER_AT);
 
-  const sourceRows = await prisma.$queryRaw<Array<{
-    sourceKind: string;
-    sourceId: string;
-    amountTwd: number;
-    merchantId: string | null;
-  }>>`
+  const sourceRows = await prisma.$queryRaw<FinancialSourceFact[]>`
     SELECT
       'line_shop'::text AS "sourceKind",
       "id"::text AS "sourceId",
       "total"::double precision AS "amountTwd",
-      "merchantId"::text AS "merchantId"
+      "merchantId"::text AS "merchantId",
+      NULL::jsonb AS "refillPayments"
     FROM "Order"
     WHERE "source" = 'line'
       AND "paymentStatus" = 'paid'
@@ -63,7 +59,11 @@ async function main() {
       'refill'::text AS "sourceKind",
       r."id"::text AS "sourceId",
       SUM(p."amount")::integer AS "amountTwd",
-      r."merchant_id"::text AS "merchantId"
+      r."merchant_id"::text AS "merchantId",
+      jsonb_agg(jsonb_build_object(
+        'paymentOrderId', p."id", 'purpose', p."purpose", 'amountTwd', p."amount",
+        'month', to_char(p."paid_at" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Taipei', 'YYYY-MM')
+      ) ORDER BY p."paid_at", p."id") AS "refillPayments"
     FROM "refill_orders" r
     INNER JOIN "payment_orders" p
       ON p."refill_order_id" = r."id"
@@ -73,30 +73,23 @@ async function main() {
     GROUP BY r."id", r."merchant_id"
   `;
 
-  const eventRows = await prisma.$queryRaw<Array<{
-    sourceKind: string;
-    sourceId: string;
-    eventType: string;
-    amountTwd: number;
-    merchantId: string | null;
-    idempotencyKey: string;
-  }>>`
+  const eventRows = await prisma.$queryRaw<FinancialEventFact[]>`
     SELECT
       "source_kind"::text AS "sourceKind",
       COALESCE("order_id", "refill_order_id")::text AS "sourceId",
       "event_type"::text AS "eventType",
       "amount_twd"::integer AS "amountTwd",
       "merchant_id"::text AS "merchantId",
-      "idempotency_key"::text AS "idempotencyKey"
+      "idempotency_key"::text AS "idempotencyKey",
+      "metadata"->>'paymentOrderId' AS "paymentOrderId",
+      "metadata"->>'purpose' AS "purpose",
+      to_char("occurred_at" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Taipei', 'YYYY-MM') AS "month"
     FROM "financial_events"
     WHERE "event_type" = 'payment_confirmed'
       AND "occurred_at" >= ${cutoverAt}
   `;
 
-  const report = reconcileFinancialEvents({
-    sources: sourceRows satisfies FinancialSourceFact[],
-    events: eventRows satisfies FinancialEventFact[],
-  });
+  const report = reconcileFinancialEvents({ sources: sourceRows, events: eventRows });
   const clean = report.summary.missingCount === 0
     && report.summary.mismatchCount === 0
     && report.summary.unexpectedCount === 0;

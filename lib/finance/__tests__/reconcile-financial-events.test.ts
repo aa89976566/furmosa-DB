@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reconcileFinancialEvents } from '@/lib/finance/reconcile-financial-events';
 
+const parts = [
+  { paymentOrderId: 'base', purpose: 'refill', amountTwd: 99, month: '2032-01' },
+  { paymentOrderId: 'top', purpose: 'extra_topup', amountTwd: 30, month: '2032-02' },
+];
 const sources = [
   { sourceKind: 'line_shop', sourceId: 'order-1', amountTwd: 520, merchantId: null },
-  { sourceKind: 'refill', sourceId: 'refill-1', amountTwd: 129, merchantId: 'merchant-1' },
+  { sourceKind: 'refill', sourceId: 'refill-1', amountTwd: 129, merchantId: 'merchant-1', refillPayments: parts },
   { sourceKind: 'refill', sourceId: 'refill-2', amountTwd: 99, merchantId: 'merchant-1' },
 ] as const;
 
@@ -18,11 +22,11 @@ test('read-only reconciliation separates matches, missing, mismatches and unexpe
       },
       {
         sourceKind: 'refill', sourceId: 'refill-1', eventType: 'payment_confirmed',
-        amountTwd: 100, merchantId: 'merchant-1', idempotencyKey: 'refill:refill-1:paid-1',
+        ...parts[0], merchantId: 'merchant-1', idempotencyKey: 'refill:refill-1:paid-1',
       },
       {
         sourceKind: 'refill', sourceId: 'refill-1', eventType: 'payment_confirmed',
-        amountTwd: 29, merchantId: 'merchant-1', idempotencyKey: 'refill:refill-1:paid-2',
+        ...parts[1], merchantId: 'merchant-1', idempotencyKey: 'refill:refill-1:paid-2',
       },
       {
         sourceKind: 'line_shop', sourceId: 'order-orphan', eventType: 'payment_confirmed',
@@ -102,4 +106,72 @@ test('fractional legacy totals can never be rounded into a false match', () => {
 
   assert.equal(report.mismatched[0]?.reason, 'invalid_source_amount');
   assert.equal(report.summary.matchedCount, 0);
+});
+
+test('同一預購 99 加 30 必須對到原收款、用途與台北月份，總額相同仍可能錯帳', () => {
+  const check = (entries: typeof parts) => reconcileFinancialEvents({
+    sources: [sources[1]],
+    events: entries.map((p, index) => ({ ...sources[1], ...p, eventType: 'payment_confirmed', idempotencyKey: String(index) })),
+  });
+  const [base, top] = parts;
+  assert.equal(check([top, base]).summary.matchedCount, 1);
+  for (const pieces of [
+    [{ ...base, amountTwd: 100 }, { ...top, amountTwd: 29 }],
+    [base, { ...top, purpose: 'refill' }],
+    [base, { ...top, paymentOrderId: '' }],
+    [base, { ...top, paymentOrderId: 'base' }],
+    [base, { ...top, month: '2032-01' }],
+    [{ ...base, amountTwd: 129 }],
+  ]) {
+    assert.equal(check(pieces).mismatched[0]?.reason, 'payment_detail_mismatch');
+  }
+  assert.equal(check([base]).mismatched[0]?.reason, 'amount_mismatch');
+});
+
+test('唯讀查核按台北月界分開主款與補款，報表不寫入資料', {
+  skip: process.env.RF_ISOLATED_PAYMENT_TEST === '1' && process.env.CI === 'true' &&
+    process.env.NODE_ENV === 'test' && process.env.APP_ENV === 'test' &&
+    process.env.EXTERNAL_EFFECTS_MODE === 'disabled' ? false : 'requires the opt-in disposable CI database',
+}, async t => {
+  const url = new URL(process.env.DATABASE_URL!);
+  assert.ok(url.protocol === 'postgresql:' && url.hostname === '127.0.0.1' && url.username === 'ci' &&
+    url.pathname === '/ci' && !url.search && !url.hash);
+  const { randomUUID } = await import('node:crypto');
+  const { execFileSync } = await import('node:child_process');
+  const { prisma } = await import('@/lib/prisma');
+  t.after(() => prisma.$disconnect());
+  const merchant = await prisma.merchant.create({ data: { name: '合成門市', merchantId: randomUUID() } });
+  const buyer = await prisma.customer.create({ data: { customerId: randomUUID(), name: '合成會員' } });
+  const order = await prisma.refillOrder.create({ data: {
+    customerId: buyer.id, merchantId: merchant.id, orderType: 'exchange', deliveryMode: 'first',
+    status: 'paid_waiting_return', baseAmount: 99, extraAmount: 30, totalAmount: 129,
+  } });
+  for (const [amount, purpose, date] of [
+    [99, 'refill', '2032-01-31T15:59:59Z'], [30, 'extra_topup', '2032-01-31T16:00:00Z'],
+  ] as const) {
+    const paidAt = new Date(date);
+    const payment = await prisma.paymentOrder.create({ data: {
+      refillOrderId: order.id, merchantTradeNo: randomUUID(), status: 'paid', purpose, amount, paidAt,
+    } });
+    await prisma.financialEvent.create({ data: {
+      merchantId: merchant.id, refillOrderId: order.id, idempotencyKey: randomUUID(), actorType: 'ecpay',
+      sourceKind: 'refill', eventType: 'payment_confirmed', occurredAt: paidAt, amountTwd: amount,
+      metadata: { paymentOrderId: payment.id, purpose },
+    } });
+  }
+  function report(cutover: string) {
+    const result = execFileSync(process.execPath, ['--import', 'tsx', 'scripts/reconcile-financial-events.ts'], {
+      env: { ...process.env, FINANCIAL_LEDGER_CUTOVER_AT: cutover }, encoding: 'utf8',
+    });
+    const data = JSON.parse(result);
+    assert.ok(data.readOnly);
+    return data.matched.find((r: { sourceId: string }) => r.sourceId === order.id);
+  }
+  const both = report('2032-01-01T00:00:00+08:00');
+  assert.equal(both.actualAmountTwd, 129);
+  assert.deepEqual(both.refillPayments.map((p: { month: string }) => p.month), ['2032-01', '2032-02']);
+  const onlyTopup = report('2032-02-01T00:00:00+08:00');
+  assert.equal(onlyTopup.actualAmountTwd, 30);
+  assert.equal(onlyTopup.refillPayments[0].purpose, 'extra_topup');
+  assert.equal(await prisma.financialEvent.count({ where: { refillOrderId: order.id } }), 2);
 });

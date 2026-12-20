@@ -1,4 +1,12 @@
+type RefillReceipt = {
+  paymentOrderId: string;
+  amountTwd: number;
+  purpose: string;
+  month: string;
+};
+
 export type FinancialSourceFact = {
+  refillPayments?: readonly RefillReceipt[] | null;
   sourceKind: string;
   sourceId: string;
   amountTwd: number;
@@ -6,6 +14,9 @@ export type FinancialSourceFact = {
 };
 
 export type FinancialEventFact = FinancialSourceFact & {
+  paymentOrderId?: string | null;
+  purpose?: string | null;
+  month?: string | null;
   eventType: string;
   idempotencyKey: string;
 };
@@ -14,7 +25,8 @@ type ReconciliationMismatchReason =
   | 'invalid_source_amount'
   | 'duplicate_events'
   | 'merchant_mismatch'
-  | 'amount_mismatch';
+  | 'amount_mismatch'
+  | 'payment_detail_mismatch';
 
 type ReconciliationRow = FinancialSourceFact & {
   actualAmountTwd: number;
@@ -23,6 +35,25 @@ type ReconciliationRow = FinancialSourceFact & {
 
 function sourceKey(sourceKind: string, sourceId: string): string {
   return `${sourceKind}:${sourceId}`;
+}
+
+// A single order can have a base receipt and a later surcharge. Equal net
+// totals do not prove the right receipts were posted to the right month.
+function receiptMatch(source: FinancialSourceFact, events: FinancialEventFact[]) {
+  const receipts = source.refillPayments;
+  if (!receipts?.length || receipts.length !== events.length) return false;
+  const remaining = new Map(receipts.map(row => [row.paymentOrderId, row]));
+  if (remaining.size !== receipts.length) return false;
+  for (const event of events) {
+    if (!event.paymentOrderId) return false;
+    const receipt = remaining.get(event.paymentOrderId);
+    if (!receipt || !['refill', 'extra_topup'].includes(receipt.purpose) ||
+        !Number.isSafeInteger(receipt.amountTwd) || receipt.amountTwd <= 0 ||
+        receipt.purpose !== event.purpose || receipt.amountTwd !== event.amountTwd ||
+        !receipt.month || receipt.month !== event.month) return false;
+    remaining.delete(event.paymentOrderId);
+  }
+  return remaining.size === 0;
 }
 
 export function reconcileFinancialEvents(input: {
@@ -64,6 +95,8 @@ export function reconcileFinancialEvents(input: {
       mismatched.push({ ...row, reason: 'merchant_mismatch' });
     } else if (actualAmountTwd !== source.amountTwd) {
       mismatched.push({ ...row, reason: 'amount_mismatch' });
+    } else if (source.sourceKind === 'refill' && !receiptMatch(source, events)) {
+      mismatched.push({ ...row, reason: 'payment_detail_mismatch' });
     } else {
       matched.push(row);
     }
