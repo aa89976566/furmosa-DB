@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { reconcileFinancialEvents } from '@/lib/finance/reconcile-financial-events';
+import { reconcileFinancialEvents, type FinancialEventFact } from '@/lib/finance/reconcile-financial-events';
 
 const parts = [
   { paymentOrderId: 'base', purpose: 'refill', amountTwd: 99, month: '2032-01' },
@@ -174,4 +174,87 @@ test('唯讀查核按台北月界分開主款與補款，報表不寫入資料',
   assert.equal(onlyTopup.actualAmountTwd, 30);
   assert.equal(onlyTopup.refillPayments[0].purpose, 'extra_topup');
   assert.equal(await prisma.financialEvent.count({ where: { refillOrderId: order.id } }), 2);
+});
+
+test('LINE 跨月退貨逐筆驗原款，不能以沖抵後為零取代核對', () => {
+  const details = { refunded: true, paidMonth: '2034-01', inPeriod: true, merchandiseTwd: 304, shippingTwd: 60 };
+  const sale = { ...sources[0], amountTwd: 364, shop: details };
+  const saleEvent = {
+    ...sources[0], amountTwd: 364, eventType: 'payment_confirmed', eventId: 'original',
+    idempotencyKey: 'sale', month: '2034-01', occurredAt: new Date('2034-01-31T15:59:59Z'),
+  };
+  const reversal = {
+    ...saleEvent, eventType: 'reversal', eventId: 'refund', idempotencyKey: 'refund',
+    reversesEventId: 'original', amountTwd: -364, month: '2034-02', occurredAt: new Date('2034-01-31T16:00:00Z'),
+  };
+  const check = (entries: FinancialEventFact[], shop = details) =>
+    reconcileFinancialEvents({ sources: [{ ...sale, shop }], events: entries });
+  assert.equal(check([reversal, saleEvent]).matched[0].actualAmountTwd, 0);
+  for (const events of [
+    [saleEvent], [reversal], [saleEvent, { ...reversal, reversesEventId: 'other' }],
+    [saleEvent, { ...reversal, amountTwd: -304 }],
+    [saleEvent, { ...reversal, merchantId: 'other' }],
+    [saleEvent, { ...reversal, occurredAt: new Date('2034-01-30T00:00:00Z') }],
+    [saleEvent, { ...reversal, month: '2033-12' }],
+    [saleEvent, { ...saleEvent, idempotencyKey: 'again' }, reversal],
+    [saleEvent, reversal, { ...reversal, idempotencyKey: 'again' }],
+    [{ ...saleEvent, amountTwd: 424 }, { ...reversal, amountTwd: -424 }],
+    [{ ...saleEvent, month: '2033-12' }, reversal],
+  ]) assert.equal(check(events).summary.matchedCount, 0);
+  assert.equal(check([saleEvent, reversal], { ...details, refunded: false }).summary.matchedCount, 0);
+  assert.equal(check([saleEvent, reversal], { ...details, shippingTwd: 120 }).summary.matchedCount, 0);
+  assert.equal(check([saleEvent, reversal], { ...details, shippingTwd: 60.5, merchandiseTwd: 303.5 }).summary.matchedCount, 0);
+  assert.equal(check([saleEvent], { ...details, refunded: false }).summary.matchedCount, 1);
+  assert.equal(reconcileFinancialEvents({ sources: [], events: [reversal] }).summary.unexpectedCount, 1);
+});
+
+test('月底 LINE 購物跨月全額沖銷，次月只列負數，原運費不重算', {
+  skip: process.env.RF_ISOLATED_PAYMENT_TEST === '1' && process.env.CI === 'true' &&
+    process.env.NODE_ENV === 'test' && process.env.APP_ENV === 'test' &&
+    process.env.EXTERNAL_EFFECTS_MODE === 'disabled' ? false : 'requires the opt-in disposable CI database',
+}, async t => {
+  const url = new URL(process.env.DATABASE_URL!);
+  assert.ok(url.protocol === 'postgresql:' && url.hostname === '127.0.0.1' && url.username === 'ci' &&
+    url.pathname === '/ci' && !url.search && !url.hash);
+  const { randomUUID } = await import('node:crypto');
+  const { execFileSync } = await import('node:child_process');
+  const { prisma } = await import('@/lib/prisma');
+  t.after(() => prisma.$disconnect());
+  const paidAt = new Date('2034-01-31T15:59:59Z');
+  const order = await prisma.order.create({ data: {
+    orderNumber: randomUUID(), source: 'line', externalStore: 'line-chat', paymentStatus: 'refunded', paidAt,
+    subtotal: 310, discount: 6, shippingFee: 60, total: 364,
+  } });
+  const fact = { orderId: order.id, actorType: 'hq', sourceKind: 'line_shop', metadata: {} };
+  const original = await prisma.financialEvent.create({ data: {
+    ...fact, idempotencyKey: randomUUID(), amountTwd: 364, eventType: 'payment_confirmed', occurredAt: paidAt,
+  } });
+  function report(month: string) {
+    const raw = execFileSync(process.execPath, ['--import', 'tsx', 'scripts/reconcile-financial-events.ts'], {
+      env: { ...process.env, FINANCIAL_LEDGER_CUTOVER_AT: month + '-01T00:00:00+08:00' }, encoding: 'utf8',
+    });
+    const data = JSON.parse(raw);
+    assert.ok(data.readOnly);
+    return data;
+  }
+  assert.ok(report('2034-01').mismatched.some((r: { sourceId: string }) => r.sourceId === order.id));
+  const refund = await prisma.financialEvent.create({ data: {
+    ...fact, idempotencyKey: randomUUID(), amountTwd: -364, eventType: 'reversal', reversesEventId: original.id,
+    occurredAt: new Date('2034-01-31T16:00:00Z'),
+  } });
+  const find = (month: string) => report(month).matched.find((r: { sourceId: string }) => r.sourceId === order.id);
+  const both = find('2034-01');
+  assert.equal(both.actualAmountTwd, 0);
+  assert.equal(both.eventCount, 2);
+  assert.deepEqual(both.shopMovements, [
+    { eventId: original.id, month: '2034-01', amountTwd: 364, merchandiseTwd: 304, shippingTwd: 60 },
+    { eventId: refund.id, month: '2034-02', amountTwd: -364, merchandiseTwd: -304, shippingTwd: -60 },
+  ]);
+  const feb = find('2034-02');
+  assert.equal(feb.eventCount, 1);
+  assert.equal(feb.actualAmountTwd, -364);
+  assert.deepEqual(feb.shopMovements, both.shopMovements.slice(1));
+  assert.equal(feb.originalEventId, original.id);
+  assert.equal(find('2034-03'), undefined);
+  assert.equal(await prisma.financialEvent.count({ where: { orderId: order.id } }), 2);
 });

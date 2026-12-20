@@ -6,6 +6,13 @@ type RefillReceipt = {
 };
 
 export type FinancialSourceFact = {
+  shop?: {
+    refunded: boolean;
+    paidMonth: string;
+    inPeriod: boolean;
+    merchandiseTwd: number | null;
+    shippingTwd: number | null;
+  } | null;
   refillPayments?: readonly RefillReceipt[] | null;
   sourceKind: string;
   sourceId: string;
@@ -14,6 +21,10 @@ export type FinancialSourceFact = {
 };
 
 export type FinancialEventFact = FinancialSourceFact & {
+  eventId?: string;
+  occurredAt?: Date;
+  contextOnly?: boolean;
+  reversesEventId?: string | null;
   paymentOrderId?: string | null;
   purpose?: string | null;
   month?: string | null;
@@ -31,6 +42,12 @@ type ReconciliationMismatchReason =
 type ReconciliationRow = FinancialSourceFact & {
   actualAmountTwd: number;
   eventCount: number;
+  originalEventId?: string;
+  originalAmountTwd?: number;
+  shopMovements?: Array<{
+    eventId: string; month: string; amountTwd: number;
+    merchandiseTwd: number | null; shippingTwd: number | null;
+  }>;
 };
 
 function sourceKey(sourceKind: string, sourceId: string): string {
@@ -56,18 +73,55 @@ function receiptMatch(source: FinancialSourceFact, events: FinancialEventFact[])
   return remaining.size === 0;
 }
 
+// A refund is a signed movement in its own month. A receipt before the
+// reporting boundary may prove the link but cannot add revenue again.
+function shopMovements(source: FinancialSourceFact, entries: FinancialEventFact[]) {
+  const shop = source.shop;
+  if (!shop || !Number.isSafeInteger(source.amountTwd) || source.amountTwd <= 0) return null;
+  const { merchandiseTwd, shippingTwd } = shop;
+  if (merchandiseTwd !== null || shippingTwd !== null) {
+    if (merchandiseTwd === null || shippingTwd === null ||
+        !Number.isSafeInteger(merchandiseTwd) || !Number.isSafeInteger(shippingTwd) ||
+        merchandiseTwd < 0 || shippingTwd < 0 || merchandiseTwd + shippingTwd !== source.amountTwd) return null;
+  }
+  const receipt = entries.find(e => e.eventType === 'payment_confirmed');
+  const refund = entries.find(e => e.eventType === 'reversal');
+  if (entries.length !== (shop.refunded ? 2 : 1) || !receipt?.eventId || receipt.reversesEventId ||
+      !receipt.month || receipt.month !== shop.paidMonth || receipt.amountTwd !== source.amountTwd ||
+      Boolean(receipt.contextOnly) !== !shop.inPeriod || Boolean(refund) !== shop.refunded) return null;
+  if (refund && (!refund.eventId || refund.eventId === receipt.eventId || refund.contextOnly ||
+      refund.reversesEventId !== receipt.eventId || refund.amountTwd !== -source.amountTwd ||
+      !refund.month || refund.month < receipt.month || !refund.occurredAt || !receipt.occurredAt ||
+      refund.occurredAt < receipt.occurredAt)) return null;
+  const movements: NonNullable<ReconciliationRow['shopMovements']> = [];
+  for (const event of [receipt, refund]) {
+    if (!event?.eventId || !event.month || event.contextOnly) continue;
+    const sign = event === receipt ? 1 : -1;
+    movements.push({
+      eventId: event.eventId, month: event.month, amountTwd: event.amountTwd,
+      merchandiseTwd: merchandiseTwd === null ? null : sign * merchandiseTwd,
+      shippingTwd: shippingTwd === null ? null : sign * shippingTwd,
+    });
+  }
+  const expected = (shop.inPeriod ? source.amountTwd : 0) - (shop.refunded ? source.amountTwd : 0);
+  return { originalEventId: receipt.eventId, originalAmountTwd: source.amountTwd,
+    amountTwd: expected, shopMovements: movements };
+}
+
 export function reconcileFinancialEvents(input: {
   sources: readonly FinancialSourceFact[];
   events: readonly FinancialEventFact[];
 }) {
-  const paidEvents = input.events.filter((event) => event.eventType === 'payment_confirmed');
+  const receipts = input.events.filter(event => event.eventType === 'payment_confirmed' ||
+    (event.sourceKind === 'line_shop' && event.eventType === 'reversal'));
+  const paidEvents = receipts.filter(event => !event.contextOnly);
   const sourcesByKey = new Map(
     [...input.sources]
       .sort((a, b) => sourceKey(a.sourceKind, a.sourceId).localeCompare(sourceKey(b.sourceKind, b.sourceId)))
       .map((source) => [sourceKey(source.sourceKind, source.sourceId), source]),
   );
   const eventsByKey = new Map<string, FinancialEventFact[]>();
-  for (const event of paidEvents) {
+  for (const event of receipts) {
     const key = sourceKey(event.sourceKind, event.sourceId);
     eventsByKey.set(key, [...(eventsByKey.get(key) ?? []), event]);
   }
@@ -83,8 +137,9 @@ export function reconcileFinancialEvents(input: {
       continue;
     }
 
-    const actualAmountTwd = events.reduce((sum, event) => sum + event.amountTwd, 0);
-    const row = { ...source, actualAmountTwd, eventCount: events.length };
+    const current = events.filter(event => !event.contextOnly);
+    const actualAmountTwd = current.reduce((sum, event) => sum + event.amountTwd, 0);
+    const row = { ...source, actualAmountTwd, eventCount: current.length };
     const idempotencyKeys = new Set(events.map((event) => event.idempotencyKey));
     const merchantsMatch = events.every((event) => event.merchantId === source.merchantId);
     if (!Number.isSafeInteger(source.amountTwd)) {
@@ -93,6 +148,13 @@ export function reconcileFinancialEvents(input: {
       mismatched.push({ ...row, reason: 'duplicate_events' });
     } else if (!merchantsMatch) {
       mismatched.push({ ...row, reason: 'merchant_mismatch' });
+    } else if (source.sourceKind === 'line_shop' && source.shop) {
+      const verified = shopMovements(source, events);
+      if (!verified) mismatched.push({ ...row, reason: 'payment_detail_mismatch' });
+      else if (verified.amountTwd !== actualAmountTwd) mismatched.push({ ...row, reason: 'amount_mismatch' });
+      else matched.push({ ...row, ...verified });
+    } else if (events.some(event => event.eventType !== 'payment_confirmed')) {
+      mismatched.push({ ...row, reason: 'payment_detail_mismatch' });
     } else if (actualAmountTwd !== source.amountTwd) {
       mismatched.push({ ...row, reason: 'amount_mismatch' });
     } else if (source.sourceKind === 'refill' && !receiptMatch(source, events)) {

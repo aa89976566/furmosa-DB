@@ -41,17 +41,28 @@ async function main() {
 
   const cutoverAt = parseFinancialLedgerCutover(process.env.FINANCIAL_LEDGER_CUTOVER_AT);
 
-  const sourceRows = await prisma.$queryRaw<FinancialSourceFact[]>`
+  const sources = prisma.$queryRaw<FinancialSourceFact[]>`
     SELECT
       'line_shop'::text AS "sourceKind",
       "id"::text AS "sourceId",
       "total"::double precision AS "amountTwd",
       "merchantId"::text AS "merchantId",
-      NULL::jsonb AS "refillPayments"
-    FROM "Order"
+      NULL::jsonb AS "refillPayments",
+      jsonb_build_object(
+        'refunded', "paymentStatus" = 'refunded',
+        'paidMonth', to_char("paid_at" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Taipei', 'YYYY-MM'),
+        'inPeriod', "paid_at" >= ${cutoverAt},
+        'merchandiseTwd', CASE WHEN "external_store" = 'line-chat' THEN "subtotal" - "discount" END,
+        'shippingTwd', CASE WHEN "external_store" = 'line-chat' THEN "shippingFee" END
+      ) AS shop
+    FROM "Order" o
     WHERE "source" = 'line'
-      AND "paymentStatus" = 'paid'
-      AND "paid_at" >= ${cutoverAt}
+      AND "paymentStatus" IN ('paid', 'refunded')
+      AND ("paid_at" >= ${cutoverAt} OR EXISTS (
+        SELECT 1 FROM "financial_events" r
+        WHERE r."order_id" = o."id" AND r."source_kind" = 'line_shop'
+          AND r."event_type" = 'reversal' AND r."occurred_at" >= ${cutoverAt}
+      ))
 
     UNION ALL
 
@@ -63,7 +74,8 @@ async function main() {
       jsonb_agg(jsonb_build_object(
         'paymentOrderId', p."id", 'purpose', p."purpose", 'amountTwd', p."amount",
         'month', to_char(p."paid_at" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Taipei', 'YYYY-MM')
-      ) ORDER BY p."paid_at", p."id") AS "refillPayments"
+      ) ORDER BY p."paid_at", p."id") AS "refillPayments",
+      NULL::jsonb AS shop
     FROM "refill_orders" r
     INNER JOIN "payment_orders" p
       ON p."refill_order_id" = r."id"
@@ -73,8 +85,10 @@ async function main() {
     GROUP BY r."id", r."merchant_id"
   `;
 
-  const eventRows = await prisma.$queryRaw<FinancialEventFact[]>`
+  const events = prisma.$queryRaw<FinancialEventFact[]>`
     SELECT
+      "id" AS "eventId", "reverses_event_id" AS "reversesEventId",
+      "occurred_at" AS "occurredAt", "occurred_at" < ${cutoverAt} AS "contextOnly",
       "source_kind"::text AS "sourceKind",
       COALESCE("order_id", "refill_order_id")::text AS "sourceId",
       "event_type"::text AS "eventType",
@@ -84,11 +98,18 @@ async function main() {
       "metadata"->>'paymentOrderId' AS "paymentOrderId",
       "metadata"->>'purpose' AS "purpose",
       to_char("occurred_at" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Taipei', 'YYYY-MM') AS "month"
-    FROM "financial_events"
-    WHERE "event_type" = 'payment_confirmed'
-      AND "occurred_at" >= ${cutoverAt}
+    FROM "financial_events" e
+    WHERE (("event_type" = 'payment_confirmed' OR ("source_kind" = 'line_shop' AND "event_type" = 'reversal'))
+      AND "occurred_at" >= ${cutoverAt})
+      OR ("source_kind" = 'line_shop' AND "event_type" = 'payment_confirmed' AND "order_id" IN (
+        SELECT r."order_id" FROM "financial_events" r
+        WHERE r."source_kind" = 'line_shop' AND r."event_type" = 'reversal'
+          AND r."occurred_at" >= ${cutoverAt}
+      ))
   `;
 
+  // Source state and its append-only entries must come from the same snapshot.
+  const [sourceRows, eventRows] = await prisma.$transaction([sources, events], { isolationLevel: 'RepeatableRead' });
   const report = reconcileFinancialEvents({ sources: sourceRows, events: eventRows });
   const clean = report.summary.missingCount === 0
     && report.summary.mismatchCount === 0
