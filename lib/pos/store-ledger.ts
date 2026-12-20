@@ -701,6 +701,7 @@ export function fundDirectionLabel(entry: LedgerEntry): string {
   if (entry.paymentDisplay === 'review') return '請勿再收款';
   if (entry.paymentDisplay === 'unpaid') return entry.remark ?? '尚未付款';
   if (entry.fundDirection === 'NO_SETTLEMENT') return '匠寵已收';
+  if (entry.settlementStatus !== 'UNSETTLED') return settlementStatusLabel(entry);
   if (entry.fundDirection === 'STORE_TO_FURMOSA') {
     return entry.transactionType === 'RESTOCK_COST' ? '店家應付匠寵' : '待匯回匠寵';
   }

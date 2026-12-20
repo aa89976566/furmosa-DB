@@ -127,6 +127,8 @@ export type StoreLedgerPageData = {
   refillRows: ReturnType<typeof groupRefillReconciliations>;
   /** 伺服器端寫入開關與鎖定狀態都就緒才為 true。false 時 UI 必須顯示可讀提示。 */
   persistAvailable: boolean;
+  /** 來源鎖無法讀取時，零筆不是相抵，也不代表已結清。 */
+  lockStateAvailable: boolean;
   /** 不能送出的原因。null 表示可以送出。 */
   persistBlockedReason: string | null;
   amountNotes: string[];
@@ -264,6 +266,7 @@ export async function loadStoreLedgerPageData(
     entries: sortLedgerEntries(visible).map(toLedgerEntryView),
     refillRows: groupRefillReconciliations(visible),
     persistAvailable: readiness.ok,
+    lockStateAvailable,
     persistBlockedReason: readiness.ok ? null : readiness.error,
     amountNotes,
     preview: previewFromDrafts(drafts, lockedSourceCount),
@@ -693,8 +696,10 @@ export async function loadStoreLedger(
     merchant.id,
     deduped.sources.map((source) => source.sourceKey),
   );
-  const sources = deduped.sources.filter((source) => !lock.lockedKeys.has(source.sourceKey));
-  const lockedSourceCount = deduped.sources.length - sources.length;
+  const sources = lock.available
+    ? deduped.sources.filter((source) => !lock.lockedKeys.has(source.sourceKey))
+    : [];
+  const lockedSourceCount = lock.available ? deduped.sources.length - sources.length : 0;
 
   // A locked cash payment is history, not another remittance request.
   const active = new Set(sources.map(source => source.sourceKey));

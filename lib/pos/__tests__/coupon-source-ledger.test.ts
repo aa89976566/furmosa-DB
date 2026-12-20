@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { prisma } from '@/lib/prisma';
 import { loadStoreLedger } from '@/lib/pos/load-store-ledger';
+import { toLedgerEntryView } from '@/lib/pos/store-ledger';
 
 const at = new Date('2032-01-31T15:59:59Z');
 const next = new Date('2032-01-31T16:00:00Z');
@@ -66,8 +67,12 @@ test('已列入結算或無法確認鎖定時，POS 不再顯示店家應繳回�
   assert.equal(locked.sources.length, 0);
   assert.equal(locked.summary.storeCollections, 0);
   assert.match(locked.entries[0].remark!, /已列入結算/);
+  assert.equal(toLedgerEntryView(locked.entries[0]).fundDirectionLabel, '暫不列入結算');
   rows.unavailable = true;
   const missing = await read();
+  assert.deepEqual(missing.sources, []);
+  assert.equal(missing.lockedSourceCount, 0);
+  assert.equal(toLedgerEntryView(missing.entries[0]).fundDirectionLabel, '暫不列入結算');
   assert.equal(missing.summary.storeCollections, 0);
   assert.match(missing.entries[0].remark!, /待核對/);
 });
@@ -93,6 +98,7 @@ test('月底已列入結算，隔月同券異寫不重列，撤銷解鎖後才�
   assert.equal(second.summary.couponSubsidy, 0);
   assert.equal(second.entries[0].settlementStatus, 'EXCLUDED');
   assert.match(second.entries[0].remark!, /已列入結算/);
+  assert.equal(toLedgerEntryView(second.entries[0]).fundDirectionLabel, '暫不列入結算');
   rows.locked = false;
   const reopened = await read(next);
   assert.equal(reopened.summary.couponSubsidy, 250);
@@ -100,6 +106,9 @@ test('月底已列入結算，隔月同券異寫不重列，撤銷解鎖後才�
   rows.unavailable = true;
   const uncertain = await read(next);
   assert.equal(uncertain.lockStateAvailable, false);
+  assert.deepEqual(uncertain.sources, []);
+  assert.equal(uncertain.lockedSourceCount, 0);
+  assert.equal(toLedgerEntryView(uncertain.entries[0]).fundDirectionLabel, '暫不列入結算');
   assert.equal(uncertain.summary.couponSubsidy, 0);
   assert.match(uncertain.entries[0].remark!, /待核對/);
 });

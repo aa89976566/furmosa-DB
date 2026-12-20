@@ -201,7 +201,7 @@ function SettleWorkspaceInner({
     </form>
   );
 
-  const overviewRight = (
+  const overviewRight = !ledger.lockStateAvailable ? null : (
     <div className="space-y-4">
       <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-neutral-100">
         <h2 className="text-base font-semibold">本次結帳</h2>
@@ -412,7 +412,14 @@ function SettleWorkspaceInner({
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 pb-28 md:px-6 md:pb-8">
-          {tab === 'overview' ? (
+          {!ledger.lockStateAvailable && tab !== 'history' && (
+            <section role="status" className="mb-4 rounded-2xl bg-amber-50 p-5 text-amber-950">
+              <h2 className="font-semibold">本期結算狀態待核對</h2>
+              <p className="mt-2 text-sm">目前無法確認哪些交易已列入結算，暫不顯示應收應付金額。可先查看交易流水或結帳紀錄。</p>
+              <button type="button" className="mt-2 min-h-11 text-sm font-medium underline" onClick={() => router.refresh()}>重新查詢</button>
+            </section>
+          )}
+          {tab === 'overview' && ledger.lockStateAvailable ? (
             <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
               <div className="min-w-0 space-y-4">
               <SettlementFormulaPanel ledger={ledger} />
@@ -604,7 +611,7 @@ function SettleWorkspaceInner({
         </aside>
       ) : null}
 
-      {tab === 'overview' ? (
+      {tab === 'overview' && ledger.lockStateAvailable ? (
       <div className="fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-30 px-4 xl:hidden">
         {/* 手機版看不到右側卡片，停用原因必須在按鈕旁講清楚，不能只是變灰。 */}
         {ledger.persistBlockedReason ? (
