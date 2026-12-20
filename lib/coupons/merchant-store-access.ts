@@ -10,6 +10,33 @@ export type MerchantCouponStore = {
   storeName: string;
 };
 
+/** 舊會員的兩個綁定欄位可能各用不同編號。發新券前，所有非空編號必須指向同一店。 */
+export async function resolveCouponIssuingStore(
+  customer: { storeId?: string | null; signupStore?: string | null },
+  db: Pick<Prisma.TransactionClient, 'merchant' | 'store'> = prisma,
+) {
+  const keys = [...new Set([customer.storeId, customer.signupStore]
+    .map(value => value?.trim() || '').filter(Boolean))];
+  if (!keys.length) return null;
+  const merchants = await db.merchant.findMany({
+    where: { OR: [{ id: { in: keys } }, { merchantId: { in: keys } }] },
+    select: { id: true, merchantId: true },
+  });
+  if (merchants.length > 1) return null;
+  const slugs = [...keys, ...merchants.map(m => merchantToStoreSlug(m.merchantId))];
+  const stores = await db.store.findMany({
+    where: { OR: [{ id: { in: keys } }, { slug: { in: slugs } }] },
+    select: { id: true, slug: true, name: true },
+    take: 2,
+  });
+  const [store] = stores;
+  if (stores.length !== 1 || !store.slug.trim() || !store.name.trim()) return null;
+  if (merchants.some(m => merchantToStoreSlug(m.merchantId) !== store.slug)) return null;
+  if (keys.some(key => key !== store.id && key !== store.slug &&
+    !merchants.some(m => m.id === key || m.merchantId === key))) return null;
+  return { slug: store.slug, name: store.name, revisionKey: keys[0] };
+}
+
 /**
  * POS 核銷店家只能由登入 session 的 Merchant.id 解析，不能接受瀏覽器傳入店家。
  */

@@ -12,7 +12,8 @@ import {
 } from '@/lib/coupons/constants';
 import { appendLinkedPointsLedger, InsufficientPointsError } from '@/lib/jar-exchange/points';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
-import { resolvePartnerStoreBySlug, resolvePartnerStoreLabel } from '@/lib/stores/partner-stores';
+import { resolvePartnerStoreBySlug } from '@/lib/stores/partner-stores';
+import { resolveCouponIssuingStore } from '@/lib/coupons/merchant-store-access';
 
 export type CouponView = {
   id: string;
@@ -132,29 +133,27 @@ export async function redeemGroomingCouponForCustomer(
   customerId: string,
   expectedRevision?: string,
 ): Promise<RedeemGroomingCouponResult> {
-  const customer = await prisma.customer.findUnique({
-    where: { id: customerId },
-    select: { id: true, name: true, storeId: true, storeName: true, signupStore: true },
-  });
-  if (!customer) return { ok: false, error: '找不到會員' };
-
-  const storeId = customer.storeId ?? customer.signupStore;
-  const storeName =
-    customer.storeName ?? (storeId ? await resolvePartnerStoreLabel(storeId) : null);
-
-  if (!storeId || !storeName) {
-    return { ok: false, error: '尚未綁定合作店家，請聯絡匠寵協助設定' };
-  }
-
   try {
     const result = await prisma.$transaction(async (tx) => {
+      // 和序號入點一致，先鎖會員，再鎖點數，避免確認期間換店。
+      await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${customerId} FOR NO KEY UPDATE`;
+      const customer = await tx.customer.findUnique({
+        where: { id: customerId }, select: { storeId: true, signupStore: true },
+      });
+      if (!customer) throw new CouponServiceError('找不到會員', 404);
+      if (!customer.storeId?.trim() && !customer.signupStore?.trim()) {
+        throw new CouponServiceError('尚未綁定合作店家，請聯絡匠寵協助設定', 422);
+      }
+      const binding = await resolveCouponIssuingStore(customer, tx);
+      if (!binding) throw new CouponServiceError('原店資料需要核對，這次沒有扣點。請聯絡匠寵協助確認。', 422);
+      const { slug: storeId, name: storeName } = binding;
       const { ledger, source } = await appendLinkedPointsLedger(tx, {
         customerId,
         sourceType: 'grooming_coupon_redemption',
         pointsChange: -GROOMING_COUPON_POINTS,
       }, async latest => {
         if (expectedRevision !== undefined &&
-            (!latest || expectedRevision !== couponRevision(storeId, latest.id))) {
+            (!latest || expectedRevision !== couponRevision(binding.revisionKey, latest.id))) {
           throw new CouponServiceError('這次確認已失效，請回到「查看我的點數」確認最新點數與折價券。', 409);
         }
         await ensureJarExchangeService(tx, customerId);
@@ -192,7 +191,7 @@ export async function redeemGroomingCouponForCustomer(
       return { ok: false, error: '兌換逾時，請先查看「我的折價券」與點數，再決定是否重新兌換。' };
     }
     if (e instanceof CouponServiceError) {
-      return { ok: false, error: e.message, refreshPreview: true };
+      return { ok: false, error: e.message, ...(e.status === 409 && { refreshPreview: true as const }) };
     }
     throw e;
   }

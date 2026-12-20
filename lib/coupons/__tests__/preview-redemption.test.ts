@@ -32,6 +32,9 @@ test('10 points issue one NT$200 coupon in the transaction, redeemable once at t
   };
   const tx = {
     $queryRaw: async () => [],
+    customer: { findUnique: async () => bound ? customer : { ...customer, storeId: null, storeName: null } },
+    merchant: { findMany: async () => [] },
+    store: { findMany: async () => [{ id: 'home', ...home }] },
     customerService: { findUnique: async () => ({ serviceStatus: 'active' }) },
     memberPointsLedger: {
       findFirst,

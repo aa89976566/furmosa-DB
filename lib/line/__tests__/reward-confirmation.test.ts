@@ -26,6 +26,8 @@ test('legacy LINE selection only previews, and a fresh confirmation spends once 
       return 0;
     },
     customer: { findFirst: async () => member, findUnique: async () => member },
+    merchant: { findMany: async () => [] },
+    store: { findMany: async () => [{ id: 'store-' + member.storeId, slug: member.storeId, name: member.storeName }] },
     customerService: { findUnique: async () => ({ serviceStatus: 'active' }) },
     rewardCatalog: {
       findMany: async () => catalogue,
@@ -54,6 +56,10 @@ test('legacy LINE selection only previews, and a fresh confirmation spends once 
     },
     marketingCostRecord: { findFirst: async () => null, create: async () => ({}) },
     $queryRaw: async (query: TemplateStringsArray) => {
+      if (query.join('').includes('FROM "Customer"')) {
+        assert.match(query.join(''), /FOR NO KEY UPDATE/);
+        return [{ id: member.id }];
+      }
       assert.match(query.join(''), /pg_advisory_xact_lock/);
       beforeLock?.();
       beforeLock = null;

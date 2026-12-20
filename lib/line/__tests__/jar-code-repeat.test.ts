@@ -32,7 +32,8 @@ test('two distinct LINE messages for the same delivered jar credit the member on
     campaignApplication: { findFirst: async () => null },
     customer: { findFirst: async () => member, findUnique: async () => member },
     customerService: { findUnique: async () => ({ serviceStatus: 'active' }) },
-    merchant: { findMany: async () => [{ id: member.storeId }] },
+    merchant: { findMany: async () => [{ id: member.storeId, merchantId: member.storeId }] },
+    store: { findMany: async () => [{ id: 's', slug: member.storeId, name: member.storeName }] },
     rewardRedemption: { count: async () => 0 },
     groomingCoupon: {
       count: async () => 0,
