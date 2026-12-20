@@ -4,7 +4,7 @@ import {
   listCouponsForCustomer,
   redeemGroomingCouponForCustomer,
 } from '@/lib/coupons/service';
-import { redeemRewardForCustomer } from '@/lib/jar-exchange/redeem-reward';
+import { isGroomingCouponReward, redeemRewardForCustomer, rewardRevision, STALE_REWARD } from '@/lib/jar-exchange/redeem-reward';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
 import {
@@ -15,6 +15,7 @@ import {
   handleJibaUnboxPostback,
 } from '@/lib/line/campaigns/jiba-unbox/flow';
 import {
+  buildCatalogueRedeemConfirmMessages,
   buildCouponListMessages,
   buildGroomingRedeemConfirmMessages,
   formatGroomingRedeemSuccessMessage,
@@ -454,12 +455,55 @@ export async function handleLinePostback(
 
   // Old confirmation buttons must show a fresh offer before they can spend points.
   const revision = params.get('rev');
-  if (action === 'cp_groom' || (action === 'cp_groom_ok' && !revision)) {
+  const catalogueEntry = action === 'rd' || action === 'cp_reward_ok';
+  let couponConfirmation = action === 'cp_groom_ok' ? revision : null;
+  if (catalogueEntry || action === 'cp_groom' || (action === 'cp_groom_ok' && !revision)) {
     if (!customer) {
       await replyLineMessage(replyToken, buildRegisterGateMessages());
       return;
     }
     const { storeId, storeName } = resolveCustomerStore(customer);
+    const [snapshot, rewards] = await Promise.all([
+      getPointsSnapshot(prisma, customer.id),
+      catalogueEntry ? listActiveRewardsForLine() : null,
+    ]);
+    const pointsBalance = snapshot?.balanceAfter ?? 0;
+    const confirming = action === 'cp_reward_ok';
+    const reward = !rewards ? null : confirming || params.has('id')
+      ? rewards.find(item => item.id === params.get('id'))
+      : await resolveRewardFromLineInput(params.get('i') ?? '', rewards);
+    if (catalogueEntry && !reward) {
+      await replyLineText(replyToken, confirming ? STALE_REWARD : `找不到這個，再點「${LINE_BTN.redeem}」試試。`);
+      return;
+    }
+    // Index changes invalidate the old preview. Always reopen by the original ID,
+    // never select whatever happens to occupy its old position.
+    const rewardVersion = reward && snapshot ? rewardRevision(reward, customer, snapshot.id) : null;
+    const offerRevision = reward && rewardVersion ? couponRevision(String(reward.index), rewardVersion) : null;
+    const approved = confirming && !!offerRevision && revision === offerRevision;
+    const refreshed = (confirming && !approved) || params.get('refresh') === '1';
+    if (reward && !isGroomingCouponReward(reward)) {
+      if (!offerRevision || !rewardVersion || pointsBalance < reward.pointsRequired) {
+        const shortfall = Math.max(0, reward.pointsRequired - pointsBalance);
+        await replyLineText(replyToken,
+          `目前有 ${pointsBalance} 點，再集 ${shortfall} 點可兌換「${reward.rewardName}」。`);
+        return;
+      }
+      if (!approved) {
+        await replyLineMessage(replyToken,
+          buildCatalogueRedeemConfirmMessages(reward, storeName, pointsBalance, offerRevision, refreshed));
+        return;
+      }
+      const result = await redeemRewardForCustomer(customer.id, reward.id, null, rewardVersion);
+      if (!result.ok && result.status === 409) {
+        // The balance can still change while waiting for the member's ledger lock.
+        return handleLinePostback(replyToken, lineUserId, `jd=rd&id=${encodeURIComponent(reward.id)}&refresh=1`);
+      }
+      await replyLineText(replyToken, result.ok
+        ? `換到了：${reward.rewardName}\n花 ${result.pointsSpent} 點，剩 ${result.balanceAfter} 點\n券碼：${result.couponCode}`
+        : result.error);
+      return;
+    }
     if (!storeId || !storeName) {
       await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
         mode: 'complete_store',
@@ -468,8 +512,6 @@ export async function handleLinePostback(
       }));
       return;
     }
-    const snapshot = await getPointsSnapshot(prisma, customer.id);
-    const pointsBalance = snapshot?.balanceAfter ?? 0;
     if (!snapshot || pointsBalance < GROOMING_COUPON_POINTS) {
       const { progressLine } = rewardProgress(pointsBalance);
       await replyLineText(
@@ -478,26 +520,41 @@ export async function handleLinePostback(
       );
       return;
     }
-    await replyLineMessage(
-      replyToken,
-      buildGroomingRedeemConfirmMessages({
-        revision: couponRevision(storeId, snapshot.id),
+    const ledgerRevision = couponRevision(storeId, snapshot.id);
+    if (!approved) {
+      const messages = buildGroomingRedeemConfirmMessages({
+        revision: offerRevision ?? ledgerRevision,
+        rewardId: reward?.id,
+        refreshed: refreshed && catalogueEntry,
         storeId,
         storeName,
         pointsBalance,
         discountAmount: getRefillStoreCouponDiscount(storeId, storeName),
-      }),
-    );
-    return;
+      });
+      if (refreshed && !catalogueEntry) {
+        messages.unshift({ type: 'text', text: '上次確認已失效，這次沒有扣點。若已兌換，請先查看「我的折價券」。' });
+      }
+      await replyLineMessage(replyToken, messages);
+      return;
+    }
+    couponConfirmation = ledgerRevision;
   }
 
-  if (action === 'cp_groom_ok' && revision) {
+  if (couponConfirmation) {
     if (!customer) {
       await replyLineText(replyToken, JAR_ENTER_BLOCKED_GUEST);
       return;
     }
-    const result = await redeemGroomingCouponForCustomer(customer.id, revision);
+    const result = await redeemGroomingCouponForCustomer(customer.id, couponConfirmation);
     if (!result.ok) {
+      // Only a definitive stale/insufficient balance can reopen an offer. Never
+      // automatically retry a debit or treat an uncertain timeout as a rejection.
+      if (result.refreshPreview) {
+        const refresh = catalogueEntry
+          ? `jd=rd&id=${encodeURIComponent(params.get('id') ?? '')}&refresh=1`
+          : 'jd=cp_groom&refresh=1';
+        return handleLinePostback(replyToken, lineUserId, refresh);
+      }
       await replyLineText(replyToken, result.error);
       return;
     }
@@ -523,25 +580,6 @@ export async function handleLinePostback(
     const rewards = await listActiveRewardsForLine();
     const stats = await getJarExchangeStatsForCustomer(customer.id);
     await replyLineMessage(replyToken, buildRedeemPickerMessages(rewards, stats.pointsBalance));
-    return;
-  }
-
-  if (action === 'rd' && customer) {
-    const rewards = await listActiveRewardsForLine();
-    const reward = await resolveRewardFromLineInput(params.get('i') ?? '', rewards);
-    if (!reward) {
-      await replyLineText(replyToken, `找不到這個，再點「${LINE_BTN.redeem}」試試。`);
-      return;
-    }
-    const result = await redeemRewardForCustomer(customer.id, reward.id);
-    if (!result.ok) {
-      await replyLineText(replyToken, result.error);
-      return;
-    }
-    await replyLineText(
-      replyToken,
-      `換到了：${reward.rewardName}\n花 ${result.pointsSpent} 點，剩 ${result.balanceAfter}\n券碼：${result.couponCode}`,
-    );
     return;
   }
 

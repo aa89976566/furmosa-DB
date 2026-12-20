@@ -1,11 +1,11 @@
 import { prisma } from '@/lib/prisma';
 import { generateCouponCode } from '@/lib/jar-exchange/codes';
-import { appendPointsLedger, getPointsBalance } from '@/lib/jar-exchange/points';
+import { appendLinkedPointsLedger, getPointsBalance, InsufficientPointsError } from '@/lib/jar-exchange/points';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
-import { redeemGroomingCouponForCustomer } from '@/lib/coupons/service';
+import { couponRevision, redeemGroomingCouponForCustomer } from '@/lib/coupons/service';
 import { isGroomingCouponReward } from '@/lib/coupons/store-discount';
 
-import type { Prisma } from '@prisma/client';
+import type { Prisma, RewardCatalog } from '@prisma/client';
 
 const pad = (n: number, w = 3) => String(n).padStart(w, '0');
 
@@ -40,10 +40,25 @@ export type RedeemRewardResult =
 
 export { isGroomingCouponReward };
 
+export const STALE_REWARD = '這次確認已失效，請重新選擇獎勵並確認最新點數。';
+
+// The index is for display only. Bind the actual offer and store to the ledger revision.
+export function rewardRevision(
+  reward: Pick<RewardCatalog, 'id' | 'updatedAt' | 'rewardName' | 'rewardType' | 'pointsRequired' | 'couponFaceValue' | 'partnerMerchantId'>,
+  customer: { storeId: string | null; signupStore: string | null; storeName: string | null },
+  ledgerId: string,
+) {
+  return couponRevision(JSON.stringify([
+    customer.storeId ?? customer.signupStore, customer.storeName, reward.id, reward.updatedAt,
+    reward.rewardName, reward.rewardType, reward.pointsRequired, reward.couponFaceValue, reward.partnerMerchantId,
+  ]), ledgerId);
+}
+
 export async function redeemRewardForCustomer(
   customerId: string,
   rewardId: string,
   createdByUserId?: string | null,
+  expectedRewardRevision?: string,
 ): Promise<RedeemRewardResult> {
   const reward = await prisma.rewardCatalog.findUnique({ where: { id: rewardId } });
   if (!reward || reward.activeStatus !== 'active') {
@@ -62,6 +77,9 @@ export async function redeemRewardForCustomer(
   // GroomingCoupon。店家折價券一律走同一服務，才能正確套用會員綁定店家、
   // NT$200／特約店面額、30 天效期與 POS 防重複核銷。
   if (isGroomingCouponReward(reward)) {
+    // A generic LINE award may have changed type since confirmation. Store coupons
+    // use the separate, version-checked coupon path in the postback handler.
+    if (expectedRewardRevision !== undefined) return { ok: false, error: STALE_REWARD, status: 409 };
     const result = await redeemGroomingCouponForCustomer(customerId);
     if (!result.ok) {
       return { ok: false, error: result.error, status: 409 };
@@ -88,38 +106,44 @@ export async function redeemRewardForCustomer(
         throw new JarExchangeError('點數不足', 409);
       }
 
-      await ensureJarExchangeService(tx, customerId);
-
-      const redemptionCode = await nextRedemptionCode(tx);
-      const couponCode = generateCouponCode();
-
-      const redemption = await tx.rewardRedemption.create({
-        data: {
-          redemptionCode,
-          customerId,
-          rewardId: reward.id,
-          pointsSpent: reward.pointsRequired,
-          couponCode,
-          couponStatus: 'issued',
-          partnerMerchantId: reward.partnerMerchantId,
-          costBookedStatus: 'booked',
-        },
-      });
-
-      const ledger = await appendPointsLedger(tx, {
+      const { ledger, source } = await appendLinkedPointsLedger(tx, {
         customerId,
         sourceType: 'reward_redemption',
-        sourceRefId: redemption.id,
         pointsChange: -reward.pointsRequired,
-        note: `兌換：${reward.rewardName}`,
         createdByUserId,
+      }, async latest => {
+        if (expectedRewardRevision !== undefined) {
+          const member = await tx.customer.findUnique({
+            where: { id: customerId },
+            select: { storeId: true, signupStore: true, storeName: true },
+          });
+          if (!member || !latest || rewardRevision(reward, member, latest.id) !== expectedRewardRevision) {
+            throw new JarExchangeError(STALE_REWARD, 409);
+          }
+        }
+        await ensureJarExchangeService(tx, customerId);
+        const redemptionCode = await nextRedemptionCode(tx);
+        const couponCode = generateCouponCode();
+        const redemption = await tx.rewardRedemption.create({
+          data: {
+            redemptionCode,
+            customerId,
+            rewardId: reward.id,
+            pointsSpent: reward.pointsRequired,
+            couponCode,
+            couponStatus: 'issued',
+            partnerMerchantId: reward.partnerMerchantId,
+            costBookedStatus: 'booked',
+          },
+        });
+        return { sourceRefId: redemption.id, note: `兌換：${reward.rewardName}`, redemptionCode, couponCode };
       });
 
       const costCode = await nextCostCode(tx);
       await tx.marketingCostRecord.create({
         data: {
           costCode,
-          redemptionId: redemption.id,
+          redemptionId: source.sourceRefId,
           customerId,
           amount: reward.internalCost,
           costCategory: 'jar_return_program',
@@ -129,8 +153,8 @@ export async function redeemRewardForCustomer(
       });
 
       return {
-        redemptionCode,
-        couponCode,
+        redemptionCode: source.redemptionCode,
+        couponCode: source.couponCode,
         pointsSpent: reward.pointsRequired,
         balanceAfter: ledger.balanceAfter,
         internalCost: reward.internalCost,
@@ -139,6 +163,7 @@ export async function redeemRewardForCustomer(
 
     return { ok: true, ...result };
   } catch (e) {
+    if (e instanceof InsufficientPointsError) return { ok: false, error: '點數不足', status: 409 };
     if (e instanceof JarExchangeError) {
       return { ok: false, error: e.message, status: e.status };
     }

@@ -184,7 +184,7 @@ export function buildRedeemPickerMessages(
 
   const pick = rewards.slice(0, 4).map((r) => {
     const label = formatRedeemButtonLabel(r);
-    return pbBtn(label, `jd=rd&i=${r.index}`, 'secondary');
+    return pbBtn(label, `jd=rd&id=${encodeURIComponent(r.id)}`, 'secondary');
   });
 
   return [

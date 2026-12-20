@@ -6,6 +6,7 @@ import { GROOMING_COUPON_POINTS } from '@/lib/coupons/constants';
 import { buildButtonMenuFlex } from '@/lib/line/flex-hubs';
 import { WORLD_THEME } from '@/lib/line/card-theme';
 import { LINE_BTN, LINE_COUPON_VERIFY_HINT } from '@/lib/line/line-copy';
+import type { LineRewardOption } from '@/lib/line/reward-menu';
 import type { LineReplyMessage } from '@/lib/line/reply';
 
 function fmtDate(d: Date) {
@@ -143,27 +144,74 @@ export function buildCouponListMessages(groups: {
   ];
 }
 
+function buildRewardConfirmation(opts: {
+  title: string;
+  terms: string;
+  pointsBalance: number;
+  pointsRequired: number;
+  data: string;
+  refreshed?: boolean;
+}): LineReplyMessage[] {
+  return [buildButtonMenuFlex({
+    altText: opts.title,
+    theme: WORLD_THEME.jar,
+    title: opts.title,
+    subtitle: [
+      opts.refreshed && '上次確認已失效，請重新核對。',
+      `目前有 ${opts.pointsBalance} 點，確認後扣 ${opts.pointsRequired} 點，剩 ${opts.pointsBalance - opts.pointsRequired} 點。`,
+      opts.terms,
+    ].filter(Boolean).join('\n'),
+    items: [{
+      label: LINE_BTN.confirmGroomingRedeem, style: 'primary', height: 'md',
+      action: { type: 'postback', data: opts.data },
+    }],
+  })];
+}
+
 export function buildGroomingRedeemConfirmMessages(opts: {
   revision: string;
   storeId: string;
   storeName: string;
   pointsBalance: number;
   discountAmount: number;
+  rewardId?: string;
+  refreshed?: boolean;
 }): LineReplyMessage[] {
-  const title = `兌換 NT$${opts.discountAmount} 店家折價券`;
-  return [buildButtonMenuFlex({
-    altText: title,
-    theme: WORLD_THEME.jar,
-    title,
-    subtitle: [
-      `目前有 ${opts.pointsBalance} 點，確認後扣 ${GROOMING_COUPON_POINTS} 點，剩 ${opts.pointsBalance - GROOMING_COUPON_POINTS} 點。`,
-      `僅限 ${opts.storeName} 使用，兌換後 30 天內有效。`,
-    ].join('\n'),
-    items: [{
-      label: LINE_BTN.confirmGroomingRedeem, style: 'primary', height: 'md',
-      action: { type: 'postback', data: `jd=cp_groom_ok&rev=${encodeURIComponent(opts.revision)}` },
-    }],
-  })];
+  return buildRewardConfirmation({
+    refreshed: opts.refreshed,
+    title: `兌換 NT$${opts.discountAmount} 店家折價券`,
+    terms: `僅限 ${opts.storeName} 使用，兌換後 30 天內有效。`,
+    pointsBalance: opts.pointsBalance,
+    pointsRequired: GROOMING_COUPON_POINTS,
+    data: opts.rewardId
+      ? rewardConfirmationData(opts.rewardId, opts.revision)
+      : `jd=cp_groom_ok&rev=${encodeURIComponent(opts.revision)}`,
+  });
+}
+
+function rewardConfirmationData(id: string, revision: string) {
+  return new URLSearchParams({ jd: 'cp_reward_ok', id, rev: revision }).toString();
+}
+
+export function buildCatalogueRedeemConfirmMessages(
+  reward: LineRewardOption,
+  storeName: string | null,
+  pointsBalance: number,
+  revision: string,
+  refreshed: boolean,
+): LineReplyMessage[] {
+  return buildRewardConfirmation({
+    refreshed,
+    title: `兌換 ${reward.rewardName}`,
+    terms: [
+      reward.couponFaceValue > 0 && `面額 NT$${reward.couponFaceValue}`,
+      storeName && `綁定店家：${storeName}`,
+      reward.partnerMerchant && `合作店家：${reward.partnerMerchant.name}`,
+    ].filter(Boolean).join('\n'),
+    pointsBalance,
+    pointsRequired: reward.pointsRequired,
+    data: rewardConfirmationData(reward.id, revision),
+  });
 }
 
 export function formatGroomingRedeemSuccessMessage(opts: {

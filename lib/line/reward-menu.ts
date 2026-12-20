@@ -7,6 +7,11 @@ export type LineRewardOption = {
   rewardCode: string;
   rewardName: string;
   pointsRequired: number;
+  rewardType: string;
+  couponFaceValue: number;
+  updatedAt: Date;
+  partnerMerchantId: string | null;
+  partnerMerchant: { name: string } | null;
 };
 
 /** 文字版兌換說明（無 Flex 時） */
@@ -37,16 +42,17 @@ export async function listActiveRewardsForLine(): Promise<LineRewardOption[]> {
       rewardCode: true,
       rewardName: true,
       rewardType: true,
+      couponFaceValue: true,
+      updatedAt: true,
+      partnerMerchantId: true,
+      partnerMerchant: { select: { name: true } },
       pointsRequired: true,
     },
   });
 
   return rows.map((row, i) => ({
     index: i + 1,
-    id: row.id,
-    rewardCode: row.rewardCode,
-    rewardName: refillRewardOption(row).rewardName,
-    pointsRequired: row.pointsRequired,
+    ...refillRewardOption(row),
   }));
 }
 
@@ -67,8 +73,8 @@ export function formatRewardMenuText(
 
   const redeemHint =
     rewards.length === 1
-      ? '兌換請傳：兌換 1'
-      : `兌換請傳：對照上方編號，例如「兌換 1」「兌換 2」（共 ${rewards.length} 項）`;
+      ? '傳「兌換 1」查看內容，確認後才扣點。'
+      : `依編號傳「兌換 1」或「兌換 2」查看內容，確認後才扣點。`;
 
   return `${header}${lines.join('\n')}\n\n${redeemHint}`;
 }

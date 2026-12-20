@@ -1,6 +1,5 @@
 import { getPointsBalance } from '@/lib/jar-exchange/points';
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
-import { redeemRewardForCustomer } from '@/lib/jar-exchange/redeem-reward';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { bindLineUserToCustomer } from '@/lib/line/bind-customer';
 import { JAR_ENTER_BLOCKED_GUEST } from '@/lib/line/brand-worlds';
@@ -62,7 +61,6 @@ import {
 import {
   formatRewardMenuText,
   listActiveRewardsForLine,
-  resolveRewardFromLineInput,
 } from '@/lib/line/reward-menu';
 import { prisma } from '@/lib/prisma';
 import { SESSION_BYPASS_KINDS } from '@/lib/line/session-leave';
@@ -187,7 +185,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     }
 
     const action = parseLinePostbackData(pb.postback.data).get('jd');
-    if (action?.startsWith('cp_') && pb.source.type !== 'user') {
+    if ((action?.startsWith('cp_') || action === 'rd' || action === 'jar_rewards' || action === 'redeem') && pb.source.type !== 'user') {
       await replyLineText(pb.replyToken, '請在匠寵的一對一聊天室查看點數與折價券。');
       return;
     }
@@ -211,13 +209,18 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   const parsed = parseLineUserText(msgEvent.message.text);
-  if ((parsed.kind === 'savings' || parsed.kind === 'redeem_coupon') && msgEvent.source.type !== 'user') {
+  if (['savings', 'redeem_coupon', 'redeem_reward', 'rewards_list'].includes(parsed.kind) && msgEvent.source.type !== 'user') {
     await replyLineText(replyToken, '請在匠寵的一對一聊天室查看點數。');
     return;
   }
   if (parsed.kind === 'savings') return replyPoints(replyToken, lineUserId);
   if (parsed.kind === 'redeem_coupon') {
     return handleLinePostback(replyToken, lineUserId, 'jd=cp_groom');
+  }
+
+  if (parsed.kind === 'redeem_reward') {
+    // A legacy number or code is a selection, never an instruction to spend points.
+    return handleLinePostback(replyToken, lineUserId, `jd=rd&i=${encodeURIComponent(parsed.target)}`);
   }
 
   if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {
@@ -540,35 +543,6 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     }
     const stats = await getJarExchangeStatsForCustomer(customer.id);
     await replyLineMessage(replyToken, buildRedeemPickerMessages(rewards, stats.pointsBalance));
-    return;
-  }
-
-  if (parsed.kind === 'redeem_reward') {
-    if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(lineBindRequiredText()));
-      return;
-    }
-    const rewards = await listActiveRewardsForLine();
-    const reward = await resolveRewardFromLineInput(parsed.target, rewards);
-    if (!reward) {
-      const snapshot = await loadVaultSnapshot(customer);
-      await replyLineText(
-        replyToken,
-        `找不到「${parsed.target}」。\n\n${formatRewardMenuText(rewards, snapshot.pointsBalance)}`,
-      );
-      return;
-    }
-    const result = await redeemRewardForCustomer(customer.id, reward.id);
-    if (!result.ok) {
-      await replyLineText(replyToken, result.error);
-      return;
-    }
-    await replyLineTextWithMenu(
-      replyToken,
-      lineUserId,
-      `換到了：${reward.rewardName}\n花 ${result.pointsSpent} 點，剩 ${result.balanceAfter}\n券碼：${result.couponCode}`,
-      { registered: true },
-    );
     return;
   }
 

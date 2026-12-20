@@ -121,7 +121,7 @@ export type RedeemGroomingCouponResult =
       pointsSpent: number;
       balanceAfter: number;
     }
-  | { ok: false; error: string };
+  | { ok: false; error: string; refreshPreview?: true };
 
 /** One LINE confirmation is valid for one store and one revision of the member ledger. */
 export function couponRevision(storeId: string, ledgerId: string) {
@@ -182,13 +182,17 @@ export async function redeemGroomingCouponForCustomer(
     return { ok: true, ...result };
   } catch (e) {
     if (e instanceof InsufficientPointsError) {
-      return { ok: false, error: `點數不足，需 ${GROOMING_COUPON_POINTS} 點。請查看最新點數與折價券。` };
+      return {
+        ok: false,
+        error: `點數不足，需 ${GROOMING_COUPON_POINTS} 點。請查看最新點數與折價券。`,
+        ...(expectedRevision !== undefined && { refreshPreview: true as const }),
+      };
     }
     if (e && typeof e === 'object' && 'code' in e && e.code === 'P2028') {
       return { ok: false, error: '兌換逾時，請先查看「我的折價券」與點數，再決定是否重新兌換。' };
     }
     if (e instanceof CouponServiceError) {
-      return { ok: false, error: e.message };
+      return { ok: false, error: e.message, refreshPreview: true };
     }
     throw e;
   }
