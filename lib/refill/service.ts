@@ -648,7 +648,8 @@ async function loadCustomerOrder(orderId: string, customerId: string) {
 export async function getRefillOrderForCustomer(orderId: string, customerId: string) {
   const order = await loadCustomerOrder(orderId, customerId);
   const state = refillPaymentState(order);
-  if (order.status === 'draft' && await failedPreorderUnderReview(prisma, order)) {
+  if ((order.status === 'draft' || order.status === 'payment_failed') &&
+      !hasPaymentReview(order) && await failedPreorderUnderReview(prisma, order)) {
     return { ...serializeOrder(order), canPay: false, canCancel: false, paymentReview: true };
   }
   if (hasPaymentReview(order) || !state.paymentPending || !isEcpayCheckoutAllowed() || !isEcpayConfigured()) {

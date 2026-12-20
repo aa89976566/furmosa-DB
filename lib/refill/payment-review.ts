@@ -39,22 +39,37 @@ export function hasPaymentReview(order: OrderReviewEvidence & { id: string; merc
   }) ?? false;
 }
 
+// Closed orders do not hold stock. Only verified evidence of an unresolved
+// payment can bring them back into the list for review, never for checkout.
+export const CLOSED_PREORDER_STATUSES = ['cancelled', 'expired'];
+
 // A stale tab may have a different checkout key, or even a pre-existing draft.
 // Reuse the disputed original only for the same buyer, shop, flavour and offer.
-export async function failedPreorderUnderReview(
+type Offer = { customerId: string; merchantId: string; requestedFlavourId: string | null; orderType: string };
+
+export async function offersUnderReview(
   db: Pick<Prisma.TransactionClient, 'refillOrder'>,
-  order: { customerId: string; merchantId: string; requestedFlavourId: string | null; orderType: string },
+  offers: Offer[],
 ) {
-  if (!order.requestedFlavourId) return null;
+  const candidates = offers.filter(order => order.requestedFlavourId);
+  if (!candidates.length) return [];
   const rows = await db.refillOrder.findMany({
     where: {
-      customerId: order.customerId, merchantId: order.merchantId,
-      requestedFlavourId: order.requestedFlavourId, orderType: order.orderType, status: 'payment_failed',
-      auditLogs: { some: { ...gatewayReviewWhere, merchantId: order.merchantId } },
+      OR: candidates.map(({ customerId, merchantId, requestedFlavourId, orderType }) => ({
+        customerId, merchantId, requestedFlavourId, orderType,
+        auditLogs: { some: { ...gatewayReviewWhere, merchantId } },
+      })),
+      status: { in: ['payment_failed', ...CLOSED_PREORDER_STATUSES] },
     },
     include: orderReviewSelection, orderBy: { createdAt: 'desc' },
   });
-  const match = rows.find(hasPaymentReview);
+  return rows.filter(hasPaymentReview);
+}
+
+export async function failedPreorderUnderReview(
+  db: Pick<Prisma.TransactionClient, 'refillOrder'>, order: Offer,
+) {
+  const [match] = await offersUnderReview(db, [order]);
   if (!match) return null;
   const { auditLogs: _evidence, ...original } = match;
   return original;

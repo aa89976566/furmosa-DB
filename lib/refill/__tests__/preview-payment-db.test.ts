@@ -305,6 +305,48 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
     } finally { process.env.ECPAY_PREVIEW_PRIOR_ORDER_ID = prior; }
   });
 
+  for (const closed of ['cancelled', 'expired']) {
+    await t.test(closed + ' 後才收到遲到成功，開啟同款及舊分頁都不再次付款', async () => {
+      const { memberPreorders } = await import('@/lib/refill/member-preorders');
+      const { cancelUnpaidRefillOrder, createRefillOrder } = await import('@/lib/refill/service');
+      const { initiateRefillPayment } = await import('@/lib/refill/payment');
+      const x = await fixture(15);
+      const customerId = x.order.customerId;
+      respond = async () => x.response('10200095');
+      assert.equal((await tick()).updated, 1);
+      if (closed === 'cancelled') await cancelUnpaidRefillOrder({ orderId: x.order.id, customerId });
+      else await prisma.refillOrder.update({ where: { id: x.order.id }, data: { status: closed } });
+      assert.deepEqual((await memberPreorders(customerId, 'open')).orders, []);
+      // An ordinary closed order without an exception still permits a fresh draft.
+      delete process.env.ECPAY_PREVIEW_PRIOR_ORDER_ID;
+      const { order: draft, reused } = await createRefillOrder({
+        customerId, requestedFlavourId: chicken.id, requestedOrderType: 'first', idempotencyKey: randomUUID(),
+      }).finally(() => { process.env.ECPAY_PREVIEW_PRIOR_ORDER_ID = prior; });
+      assert.equal(reused, false);
+      await Promise.all([x.notify(), x.notify()]);
+      assert.equal(await x.audits('ecpay_closed_payment_requires_review'), 1);
+      const open = await memberPreorders(customerId, 'open');
+      assert.deepEqual(open.orders.filter(row => row.id === x.order.id).map(row => row.statusLabel), ['付款待核對，請勿再付']);
+      assert.equal(open.orders.find(row => row.id === draft.id)?.statusLabel, '付款待核對，請勿再付');
+      assert.ok(!JSON.stringify(open).includes(x.trade));
+      const view = await x.read();
+      assert.deepEqual([view.status, view.canPay, view.canCancel, view.paymentReview], [closed, false, false, true]);
+      delete process.env.ECPAY_PREVIEW_PRIOR_ORDER_ID;
+      try {
+        const same = await createRefillOrder({
+          customerId, requestedFlavourId: chicken.id, requestedOrderType: 'first', idempotencyKey: randomUUID(),
+        });
+        assert.deepEqual([same.reused, same.order.id], [true, x.order.id]);
+        assert.equal((await getRefillOrderForCustomer(draft.id, customerId)).canPay, false);
+        await assert.rejects(initiateRefillPayment({ orderId: draft.id, customerId }), { code: 'PAYMENT_PENDING' });
+        assert.equal(await prisma.paymentOrder.count({ where: { refillOrderId: draft.id } }), 0);
+      } finally { process.env.ECPAY_PREVIEW_PRIOR_ORDER_ID = prior; }
+      assert.equal(await prisma.financialEvent.count({ where: { refillOrderId: x.order.id } }), 0);
+      assert.deepEqual(await x.jobs('line.refill_paid'), []);
+      assert.equal(x.queries(), 1);
+    });
+  }
+
   await t.test('重複主款與 POS 補款交錯，不再向會員收費，也不將原領取資格轉為待補款', async () => {
     const { markMissingContainer, listMerchantRefillOrders } = await import('@/lib/refill/merchant');
     for (const before of [true, false]) {

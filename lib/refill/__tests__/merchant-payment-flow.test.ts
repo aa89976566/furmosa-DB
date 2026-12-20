@@ -45,6 +45,7 @@ type Payment = Pick<PaidPaymentSource, 'id' | 'provider' | 'purpose' | 'status' 
 function matches(row: Row, where: Row): boolean {
   return Object.entries(where).every(([key, value]) => {
     if (key === 'OR' && Array.isArray(value)) return value.some((sub) => matches(row, sub));
+    if (key === 'AND' && value && typeof value === 'object' && !Array.isArray(value)) return matches(row, value as Row);
     if (value && typeof value === 'object' && !(value instanceof Date)) {
       if (Array.isArray(row[key])) {
         if ('some' in value && !row[key].some((item) => matches(item, value.some as Row))) return false;
@@ -90,6 +91,7 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
     requestedFlavour: { id: 'flavour-1', name: '菜菜雞', weightGrams: 25 }, payments,
   };
   const audit: string[] = [];
+  const auditLogs: Row[] = [];
   const events: Row[] = [];
   const points: Row[] = [];
   const stockTxns: Row[] = [];
@@ -180,7 +182,7 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
           assert.equal(args.select?.deliveredQuantity, true);
           assert.equal(args.select?.newContainerSerial, undefined);
         }
-        return matches(order, args.where) ? [readOrder(args)] : [];
+        return matches({ ...order, auditLogs }, args.where) ? [readOrder(args)] : [];
       },
       updateMany: async (args: Write) => updateOrder(args),
       update: async (args: Write) => {
@@ -203,7 +205,10 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
       updateMany: async (args: Write) => updateMany(payments, args),
     },
     statusAuditLog: { findFirst: async () => null },
-    refillAuditLog: { findFirst: async () => null, create: async ({ data }: Write) => audit.push(String(data.action)) },
+    refillAuditLog: { findFirst: async () => null, create: async ({ data }: Write) => {
+      auditLogs.push(data);
+      return audit.push(String(data.action));
+    } },
   });
   return { order, payments, audit, beforeWrite, events, jobs, points, stock, product, stockTxns, productTxns, jar, oldJar, sales };
 }

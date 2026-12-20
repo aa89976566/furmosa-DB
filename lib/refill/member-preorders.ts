@@ -2,7 +2,7 @@ import { prisma } from '@/lib/prisma';
 import { formatRefillOrderStatus } from '@/lib/line/member-dashboard';
 import { REFILL_ACTIVE_STATUSES } from './constants';
 import { RefillError } from './errors';
-import { hasPaymentReview, orderReviewSelection } from './payment-review';
+import { CLOSED_PREORDER_STATUSES, gatewayReviewWhere, hasPaymentReview, offersUnderReview, orderReviewSelection } from './payment-review';
 import { refillPaymentState } from './payment-state';
 
 const pageSize = 5;
@@ -18,13 +18,16 @@ export async function memberPreorders(customerId: string, scope: 'open' | 'recen
     if (!before) throw new RefillError('請重新開啟預購紀錄。', 'ORDER_NOT_FOUND', 404);
   }
 
-  const rows = await prisma.refillOrder.findMany({
+  const loadPage = (cursor: { createdAt: Date; id: string } | null) => prisma.refillOrder.findMany({
     where: {
       customerId,
-      ...(scope === 'open' ? { status: { in: [...REFILL_ACTIVE_STATUSES, 'payment_failed'] } } : {}),
-      ...(before ? { OR: [
-        { createdAt: { lt: before.createdAt } },
-        { createdAt: before.createdAt, id: { lt: before.id } },
+      ...(scope === 'open' ? { AND: { OR: [
+        { status: { in: [...REFILL_ACTIVE_STATUSES, 'payment_failed'] } },
+        { status: { in: CLOSED_PREORDER_STATUSES }, auditLogs: { some: gatewayReviewWhere } },
+      ] } } : {}),
+      ...(cursor ? { OR: [
+        { createdAt: { lt: cursor.createdAt } },
+        { createdAt: cursor.createdAt, id: { lt: cursor.id } },
       ] } : {}),
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -39,9 +42,24 @@ export async function memberPreorders(customerId: string, scope: 'open' | 'recen
       payments: { select: { purpose: true, status: true, amount: true, callbackPayload: true } },
     },
   });
-  const orders = rows.slice(0, pageSize).map(order => ({
+  // Filter by the actual order and shop before counting rows for pagination.
+  const rows: Awaited<ReturnType<typeof loadPage>> = [];
+  while (rows.length <= pageSize) {
+    const page = await loadPage(before);
+    rows.push(...page.filter(row => scope === 'recent' ||
+      !CLOSED_PREORDER_STATUSES.includes(row.status) || hasPaymentReview(row)));
+    if (page.length <= pageSize) break;
+    before = page[page.length - 1];
+  }
+  const visible = rows.slice(0, pageSize);
+  const retryable = (row: typeof visible[number]) => row.status === 'draft' || row.status === 'payment_failed';
+  const disputes = await offersUnderReview(prisma, visible.filter(retryable).map(row => ({ ...row, customerId })));
+  const review = (row: typeof visible[number]) => hasPaymentReview(row) || (retryable(row) &&
+    disputes.some(other => other.merchantId === row.merchantId &&
+      other.requestedFlavourId === row.requestedFlavourId && other.orderType === row.orderType));
+  const orders = visible.map(order => ({
     id: order.id, status: order.status, orderType: order.orderType, totalAmount: order.totalAmount,
-    statusLabel: formatRefillOrderStatus(order.status, hasPaymentReview(order), refillPaymentState(order).paymentPending),
+    statusLabel: formatRefillOrderStatus(order.status, review(order), refillPaymentState(order).paymentPending),
     createdAt: order.createdAt.toISOString(),
     flavourName: order.requestedFlavour?.name ?? null,
     storeName: order.merchant.name,
