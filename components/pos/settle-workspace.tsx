@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, useTransition, type FormEvent } from 'react';
 import { formatTaipeiDate as taipeiDay, formatTaipeiDateTime as taipeiDateTime } from '@/lib/settlements/taipei-display';
 import { useRouter } from 'next/navigation';
 import { ArrowDown, ArrowUp, Check, Eye, Search, Wallet } from 'lucide-react';
@@ -79,6 +79,11 @@ function SettleWorkspaceInner({
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(ledger.entries[0]?.id ?? null);
   const [busy, setBusy] = useState(false);
+  const actionInFlight = useRef(false);
+  const [submitted, setSubmitted] = useState<StoreLedgerPageData['preview'] | null>(null);
+  const [refreshing, startRefresh] = useTransition();
+  const stale = submitted === ledger.preview;
+  const refresh = () => startRefresh(() => router.refresh());
   const [message, setMessage] = useState<string | null>(null);
   // 存穩定代碼而不是畫面文字。付款方式納入冪等 key，文字改了不該影響送出。
   const [paymentMethod, setPaymentMethod] = useState(
@@ -131,15 +136,36 @@ function SettleWorkspaceInner({
 
   const refillSummary = useMemo(() => summarizeRefillActivity(ledger.entries), [ledger.entries]);
 
+  async function runSettlementAction(
+    send: () => Promise<{ ok: true; message: string } | { ok: false; error: string }>,
+  ) {
+    if (actionInFlight.current || stale || refreshing) return;
+    actionInFlight.current = true;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await send();
+      setMessage(result.ok ? result.message : result.error);
+    } catch {
+      setMessage('暫時無法確認操作結果，請先查看結帳紀錄，請勿重複送出。');
+    } finally {
+      // Discard the submitted snapshot even if the response was lost. Only
+      // reload reads, never resend a confirmation or a withdrawal.
+      setSubmitted(ledger.preview);
+      setBusy(false);
+      actionInFlight.current = false;
+      refresh();
+    }
+  }
+
   async function onConfirm() {
+    if (!ledger.lockStateAvailable || !ledger.persistAvailable || !ledger.preview.sourceCount) return;
     // 選到的方式必須有對應的伺服器預覽，否則帶出去的 key 就不是這個方式的。
     if (!selectedMethod) {
       setMessage('這個結帳方式已經不適用本期，請重新整理後再選一次。');
       return;
     }
-    setBusy(true);
-    setMessage(null);
-    const result = await confirmStoreSettlementAction({
+    await runSettlementAction(() => confirmStoreSettlementAction({
       from,
       to,
       paymentMethod: selectedMethod.method,
@@ -149,19 +175,11 @@ function SettleWorkspaceInner({
         idempotencyKey: selectedMethod.idempotencyKey,
         payloadFingerprint: selectedMethod.payloadFingerprint,
       },
-    });
-    setBusy(false);
-    setMessage(result.ok ? result.message : result.error);
-    if (result.ok) router.refresh();
+    }));
   }
 
   async function onWithdraw(settlementId: string) {
-    setBusy(true);
-    setMessage(null);
-    const result = await withdrawStoreSettlementAction({ settlementId });
-    setBusy(false);
-    setMessage(result.ok ? result.message : result.error);
-    if (result.ok) router.refresh();
+    await runSettlementAction(() => withdrawStoreSettlementAction({ settlementId }));
   }
 
   function applyPeriod(event: FormEvent<HTMLFormElement>) {
@@ -201,7 +219,7 @@ function SettleWorkspaceInner({
     </form>
   );
 
-  const overviewRight = !ledger.lockStateAvailable ? null : (
+  const overviewRight = !ledger.lockStateAvailable || stale ? null : (
     <div className="space-y-4">
       <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-neutral-100">
         <h2 className="text-base font-semibold">本次結帳</h2>
@@ -269,7 +287,6 @@ function SettleWorkspaceInner({
             {ledger.persistBlockedReason}
           </p>
         ) : null}
-        {message ? <p className="mt-3 text-sm text-orange-700">{message}</p> : null}
         <button
           type="button"
           disabled={busy || !ledger.persistAvailable || ledger.preview.sourceCount === 0}
@@ -409,17 +426,26 @@ function SettleWorkspaceInner({
               匠寵補貼店家，不套用寄賣 20%／30%
             </span>
           </div>
+          {message && (
+            <div role="status" className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-950">
+              {message}
+              {stale && <span className="ml-1">請核對更新後的資料再操作。</span>}
+              {stale && <button type="button" className="ml-3 min-h-11 font-medium underline"
+                disabled={refreshing} onClick={refresh}>{refreshing ? '更新中…' : '重新查詢'}</button>}
+            </div>
+          )}
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 pb-28 md:px-6 md:pb-8">
-          {!ledger.lockStateAvailable && tab !== 'history' && (
+          {!ledger.lockStateAvailable && !stale && tab !== 'history' && (
             <section role="status" className="mb-4 rounded-2xl bg-amber-50 p-5 text-amber-950">
               <h2 className="font-semibold">本期結算狀態待核對</h2>
               <p className="mt-2 text-sm">目前無法確認哪些交易已列入結算，暫不顯示應收應付金額。可先查看交易流水或結帳紀錄。</p>
-              <button type="button" className="mt-2 min-h-11 text-sm font-medium underline" onClick={() => router.refresh()}>重新查詢</button>
+              <button type="button" className="mt-2 min-h-11 text-sm font-medium underline"
+                disabled={refreshing} onClick={refresh}>{refreshing ? '更新中…' : '重新查詢'}</button>
             </section>
           )}
-          {tab === 'overview' && ledger.lockStateAvailable ? (
+          {tab === 'overview' && ledger.lockStateAvailable && !stale ? (
             <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
               <div className="min-w-0 space-y-4">
               <SettlementFormulaPanel ledger={ledger} />
@@ -598,7 +624,7 @@ function SettleWorkspaceInner({
             <SettlementHistoryTable
               rows={ledger.history}
               available={ledger.historyAvailable}
-              busy={busy}
+              busy={busy || stale || refreshing}
               onWithdraw={onWithdraw}
             />
           ) : null}
@@ -611,7 +637,7 @@ function SettleWorkspaceInner({
         </aside>
       ) : null}
 
-      {tab === 'overview' && ledger.lockStateAvailable ? (
+      {tab === 'overview' && ledger.lockStateAvailable && !stale ? (
       <div className="fixed inset-x-0 bottom-[calc(56px+env(safe-area-inset-bottom))] z-30 px-4 xl:hidden">
         {/* 手機版看不到右側卡片，停用原因必須在按鈕旁講清楚，不能只是變灰。 */}
         {ledger.persistBlockedReason ? (

@@ -32,7 +32,8 @@ async function workspace(t: TestContext, available: boolean, enabled: boolean) {
   const at = '2030-01-03T00:00:00Z';
   const ledger = {
     periodStart: at, periodEnd: at, storeLabel: '合成店家', lockStateAvailable: available,
-    entries: [], pending: [], refillRows: [], history: [], historyAvailable: true,
+    entries: [], pending: [], refillRows: [], historyAvailable: true,
+    history: [{ id: 'sheet', settlementNo: 'CI', status: 'draft', isNewVersion: true, merchantOwesUs: 30, periodStart: at, periodEnd: at }],
     rewardPolicy: { points: 10, discountAmount: 200 }, amountNotes: [],
     persistAvailable: enabled, persistBlockedReason: enabled ? null : '暫停送出',
     preview: {
@@ -44,10 +45,11 @@ async function workspace(t: TestContext, available: boolean, enabled: boolean) {
   };
   const root = createRoot(document.getElementById('root'));
   t.after(async () => { await act(async () => root.unmount()); });
-  await act(async () => root.render(React.createElement(SettleWorkspace, {
-    ledger, account: {}, initialTab: 'overview', from: '2030-01-03', to: '2030-01-03',
+  const receive = async () => act(async () => root.render(React.createElement(SettleWorkspace, {
+    ledger: { ...ledger, preview: { ...ledger.preview } }, account: {}, initialTab: 'overview', from: '2030-01-03', to: '2030-01-03',
   })));
-  return () => document.body.textContent ?? '';
+  await receive();
+  return Object.assign(() => document.body.textContent ?? '', { receive });
 }
 
 test('結算狀態讀取失敗不能顯示相抵、已防重或可送出', async t => {
@@ -63,3 +65,41 @@ test('有完整金額但未開寫入功能，仍可看到金額和原因', async
   assert.match(visible(), /暫停送出/);
   assert.doesNotMatch(visible(), /本期結算狀態待核對/);
 });
+
+function button(name: string) {
+  const found = [...document.querySelectorAll('button')].find(el => el.textContent?.trim() === name);
+  assert.ok(found, name);
+  return found;
+}
+
+for (const mode of ['confirm', 'withdraw']) {
+  for (const result of ['changed', 'disconnect', 'done']) {
+    test('結算送出或撤回後只更新資料，不重送 ' + mode + ' ' + result, async t => {
+      const visible = await workspace(t, true, true);
+      let actionsSent = 0;
+      const refresh = t.mock.method(router, 'refresh');
+      const action = mode === 'confirm' ? 'confirmStoreSettlementAction' : 'withdrawStoreSettlementAction';
+      t.mock.method(actions, action, async () => {
+        actionsSent++;
+        if (result === 'disconnect') throw Error('internal connection error');
+        return result === 'done' ? { ok: true, message: '已確認結果' } : { ok: false, error: '交易內容已有變動' };
+      });
+      if (mode === 'withdraw') await act(async () => button('結帳紀錄').click());
+      const target = button(mode === 'confirm' ? '送出待核對' : '撤回');
+      await act(async () => { target.click(); target.click(); });
+      assert.equal(actionsSent, 1);
+      assert.equal(refresh.mock.callCount(), 1);
+      assert.doesNotMatch(visible(), /處理中|internal connection error/);
+      assert.match(document.querySelector('[role="status"]')?.textContent ?? '',
+        result === 'done' ? /已確認結果/ : result === 'changed' ? /交易內容已有變動/ : /無法確認.*結帳紀錄/);
+      assert.ok(target.disabled || !target.isConnected);
+      await act(async () => button('重新查詢').click());
+      assert.equal(refresh.mock.callCount(), 2);
+      assert.equal(actionsSent, 1);
+      await visible.receive();
+      assert.equal(button(mode === 'confirm' ? '送出待核對' : '撤回').disabled, false);
+      assert.doesNotMatch(visible(), /重新查詢/);
+      assert.equal(actionsSent, 1);
+    });
+  }
+}
