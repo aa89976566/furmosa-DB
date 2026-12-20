@@ -7,6 +7,7 @@ import {
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import type { RegisterResumeAfter } from '@/lib/line/chat-session';
 import { readLinePointsCard, type LineMemberContext } from '@/lib/line/member-context';
+import { memberLinkPrompt } from '@/lib/line/member-link';
 import type { LineReplyMessage } from '@/lib/line/reply';
 
 const RETRY_TEXT: Record<RegisterResumeAfter, string> = {
@@ -56,6 +57,38 @@ export function registrationGate(member: LineMemberContext, intent: RegisterResu
   return null;
 }
 
+/** 客服在原流程核對會員。本入口只重查當前 LINE，不能用聊天內容代為綁定。 */
+export async function membershipHelpMessages(
+  lineUserId: string,
+  action: 'fm_bind' | 'fm_bind_check' | 'fm_pickup',
+  intent: RegisterResumeAfter,
+): Promise<LineReplyMessage[]> {
+  const snapshot = await readLinePointsCard(lineUserId).catch(() => null);
+  if (!snapshot) {
+    if (action !== 'fm_pickup') return memberLinkPrompt(intent, action, true);
+    return [{
+      type: 'text', text: '暫時無法查詢取貨店家，請稍後再試。',
+      quickReply: { items: [{ type: 'action', action: {
+        type: 'postback', label: '重新查詢', data: 'jd=fm_pickup&next=' + intent,
+      } }] },
+    }];
+  }
+  const { member } = snapshot;
+  if (action === 'fm_pickup') {
+    if (member.state === 'member_store_reference') return storeReferenceHelp();
+    if (member.state === 'member_ready') {
+      return [{ type: 'text', text: '已有取貨店家' + (member.storeName ? '「' + member.storeName + '」' : '') +
+        '。如需更換，請聯絡原店或匠寵協助。可以直接在這裡留言。' }];
+    }
+    return memberEntryMessages(member, intent, { points: snapshot });
+  }
+  if (member.state === 'guest') return memberLinkPrompt(intent, action);
+  return [
+    { type: 'text', text: '這個 LINE 已連結既有會員。會員資料沒有變更。' },
+    ...await memberEntryMessages(member, intent, { points: snapshot }),
+  ];
+}
+
 /** 簽章驗證後的訊息、舊按鈕與聊天註冊成功後都回到同一份唯讀內容。 */
 export async function memberEntryMessages(
   member: LineMemberContext,
@@ -66,7 +99,6 @@ export async function memberEntryMessages(
   if (gate) {
     if (intent === 'profile' && !member.customer) {
       gate[gate.length - 1].quickReply = { items: [
-        { type: 'action', action: { type: 'postback', label: '官網會員申請綁定', data: 'jd=fm_bind', displayText: '申請綁定' } },
         { type: 'action', action: { type: 'message', label: '我的訂單', text: '我的訂單' } },
         { type: 'action', action: { type: 'message', label: '申請合作', text: '申請合作' } },
       ] };

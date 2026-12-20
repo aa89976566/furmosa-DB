@@ -25,7 +25,7 @@ import {
   parseLinePostbackData,
 } from '@/lib/line/flex-menu';
 import {
-  buildJarExplainTopicMessages,
+  buildJarExplainTopicMessages, buildPartnerApplyMessages,
 } from '@/lib/line/flex-hubs';
 import { LINE_BTN } from '@/lib/line/line-copy';
 import { showClubMenu } from './club-switch';
@@ -33,7 +33,7 @@ import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { readLinePointsCard, resolveLineMemberContext } from '@/lib/line/member-context';
 import {
-  memberEntryMessages, memberReadRetry, registerDestination, registrationGate, storeReferenceHelp,
+  memberEntryMessages, membershipHelpMessages, memberReadRetry, registerDestination, registrationGate, storeReferenceHelp,
 } from '@/lib/line/member-entry';
 import { handleRegisterPostback, startRegisterFlow } from '@/lib/line/register-from-chat';
 import { postbackNavigation } from '@/lib/line/session-leave';
@@ -151,10 +151,16 @@ export async function handleLinePostback(
     return;
   }
   const rawAction = params.get('jd');
-  const action = rawAction === 'fm_shop' ? 'shop_home' : rawAction;
+  const action = rawAction === 'bind' || rawAction === 'bind_help' ? 'fm_bind' :
+    rawAction === 'fm_shop' ? 'shop_home' : rawAction;
   const legacyEntry = adaptLegacyLineEntry({ type: 'postback', value: data });
   const navigation = postbackNavigation(action);
   if (navigation) await pauseLineShopForNavigation(lineUserId, navigation === 'points' || Boolean(legacyEntry));
+  if (action === 'fm_bind' || action === 'fm_bind_check' || action === 'fm_pickup') {
+    const intent = registerDestination(params.getAll('next').length === 1 ? params.get('next') : null);
+    await replyLineMessage(replyToken, await membershipHelpMessages(lineUserId, action, intent), { lineUserId });
+    return;
+  }
   const tabReply = menuTabReply(action);
   if (tabReply) {
     await replyLineMessage(replyToken, tabReply);
@@ -192,10 +198,14 @@ export async function handleLinePostback(
     }
     return;
   }
+  if (action === 'partner_apply') {
+    await replyLineMessage(replyToken, buildPartnerApplyMessages());
+    return;
+  }
   if (action === 'partner_support') {
     await replyLineText(
       replyToken,
-      '請直接在這裡留下店家名稱、所在區域、聯絡人、電話，以及想合作的方式。匠寵會由真人在這個對話接續確認。',
+      '請在這裡留下店家名稱、所在區域、聯絡人、電話和合作方式。請等客服回覆確認收件。如已留言但沒有收到回覆，請在這裡詢問進度。',
     );
     return;
   }

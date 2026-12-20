@@ -1,7 +1,6 @@
 import { getPointsBalance } from '@/lib/jar-exchange/points';
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
-import { bindLineUserToCustomer } from '@/lib/line/bind-customer';
 import { memberEntryMessages, memberReadRetry, registrationGate } from '@/lib/line/member-entry';
 import { checkoutConversationIntent } from '@/lib/line/shop-checkout-input';
 import { buildRedeemPickerMessages, parseLinePostbackData } from '@/lib/line/flex-menu';
@@ -38,7 +37,7 @@ import {
   isJibaUnboxSessionActive,
 } from '@/lib/line/campaigns/jiba-unbox/flow';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
-import { replyLineTextWithMenu, replyMenuHub } from '@/lib/line/reply-menu';
+import { replyMenuHub } from '@/lib/line/reply-menu';
 import { checkLineRateLimit } from '@/lib/line/rate-limit';
 import {
   isPassiveAutoReply,
@@ -86,6 +85,7 @@ export type LineWebhookEvent =
 
 // 這些入口會讀出個人會員、歷史序號或上次購物車，群組只提示私訊。
 const PERSONAL_MENU_ACTIONS = new Set([
+  'fm_bind', 'fm_bind_check', 'fm_pickup', 'partner_apply', 'partner_support',
   'fm_club', 'fm_card', 'jar_member', 'jar_vault', 'vault', 'jar_history',
   'fm_shop', 'shop_home', 'shop_cart', 'jar_start', 'jar_enter', 'jar_reg', 'reg',
   'store', 'sp', 'reg_ok', 'reg_no', 'bind_help', 'bind', 'balance',
@@ -176,6 +176,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return;
   }
   if (parsed.kind === 'savings' || parsed.kind === 'balance') return replyPoints(replyToken, lineUserId);
+  if (parsed.kind === 'bind') return handleLinePostback(replyToken, lineUserId, 'jd=fm_bind');
   if (parsed.kind === 'menu_action') return handleLinePostback(replyToken, lineUserId, 'jd=' + parsed.action);
   if (parsed.kind === 'status') return handleLinePostback(replyToken, lineUserId, 'jd=jar_member');
   if (parsed.kind === 'shop_home') return handleLinePostback(replyToken, lineUserId, 'jd=shop_home');
@@ -389,21 +390,6 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
         alwaysReplyBody: true,
       });
     });
-    return;
-  }
-
-  if (parsed.kind === 'bind') {
-    const result = await bindLineUserToCustomer(lineUserId, parsed.identifier);
-    if (!result.ok) {
-      await replyLineText(replyToken, result.error);
-      return;
-    }
-    await replyLineTextWithMenu(
-      replyToken,
-      lineUserId,
-      `開戶對上了！\n${result.customerName}\n\n罐底 8 碼直接傳上來。`,
-      { registered: true },
-    );
     return;
   }
 

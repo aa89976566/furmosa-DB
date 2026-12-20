@@ -6,6 +6,7 @@ import { LiffShell } from '@/components/liff/liff-shell';
 import { nextCouponProgress } from '@/lib/line/member-dashboard';
 import { LiffStatus } from '@/components/liff/liff-status';
 import { MemberRetry, useMemberDashboard } from '../register/member-query';
+import { MemberLinkHelp } from '../register/member-link-help';
 import { memberEntries, memberEntry, unavailableStoreMessage } from '../register/member-return';
 
 type Props = {
@@ -101,7 +102,7 @@ function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' |
     return (
       <div className="space-y-4">
         <LiffStatus
-          message={`請先完成匠寵會員註冊，接著就能${memberEntries[intent].action}。`}
+          message={`新會員請先完成註冊，已有會員可直接連結，接著就能${memberEntries[intent].action}。`}
           variant="info"
         />
         <a
@@ -110,6 +111,7 @@ function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' |
         >
           完成會員註冊
         </a>
+        <MemberLinkHelp intent={intent} retry={retry} />
       </div>
     );
   }
@@ -122,7 +124,7 @@ function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' |
       <p className="text-sm">只補上目前空白的店家，儲存後就能{memberEntries[intent].action}。</p>
       <a href={memberEntries[intent].registration}
         className="flex min-h-12 items-center justify-center rounded-full bg-[#2368b5] px-4 font-bold text-white">
-        補上合作店家
+        補上取貨店家
       </a>
     </div>
   );

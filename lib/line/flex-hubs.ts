@@ -622,7 +622,15 @@ export function buildWorldHubMessages(
   return messages;
 }
 
-/** 未開戶擋序號：垂直按鈕 */
+function memberLinkButton(intent: RegisterResumeAfter): MenuButtonItem {
+  return {
+    label: '連結既有會員',
+    action: { type: 'postback', data: 'jd=fm_bind&next=' + intent },
+    style: 'link',
+  };
+}
+
+/** 新會員可以註冊或核對既有帳號，缺店家會員只補店。 */
 export function buildRegisterGateMessages(
   text?: string,
   opts?: {
@@ -635,10 +643,10 @@ export function buildRegisterGateMessages(
   const theme = WORLD_THEME.jar;
   const mode = opts?.mode ?? 'register';
   const reason = opts?.reason ?? opts?.returnIntent ?? 'enter_code';
-  const title = mode === 'complete_store' ? '補上合作店家' : '先幫毛孩開戶';
+  const title = mode === 'complete_store' ? '補上取貨店家' : '先幫毛孩開戶';
   const subtitle = text ?? (
     mode === 'complete_store'
-      ? '選好平常換罐的店家，就能繼續' + ({
+      ? '補上合作店家後，就能繼續' + ({
           enter_code: '輸入序號', profile: '查看會員資料', refill: '換罐預購', savings: '查看點數與折價券',
         } as const)[reason] + '。不用重新註冊。'
       : reason === 'profile'
@@ -662,6 +670,11 @@ export function buildRegisterGateMessages(
     },
     style: returnUrl ? 'link' : 'primary',
   };
+  const items: MenuButtonItem[] = returnUrl ? [{
+    label: mode === 'complete_store' ? title : LINE_BTN.registerNow,
+    action: { type: 'uri', uri: returnUrl }, style: 'primary',
+  }, fallback] : [fallback];
+  if (mode === 'register') items.push(memberLinkButton(opts?.returnIntent ?? opts?.reason ?? 'profile'));
   return [
     buildButtonMenuFlex({
       altText: title,
@@ -669,10 +682,7 @@ export function buildRegisterGateMessages(
       title,
       subtitle: subtitle.replace(/\n/g, ' '),
       dogFrame: true,
-      items: returnUrl ? [{
-        label: mode === 'complete_store' ? '補上合作店家' : LINE_BTN.registerNow,
-        action: { type: 'uri', uri: returnUrl }, style: 'primary',
-      }, fallback] : [fallback],
+      items,
     }),
   ];
 }
@@ -801,6 +811,7 @@ export function buildJarStartMessages(opts: {
             action: { type: 'message', text: '什麼是換罐計劃？' },
             style: 'secondary',
           },
+          memberLinkButton('refill'),
           {
             label: '查看合作店',
             action: { type: 'message', text: '查看合作店' },
@@ -994,7 +1005,7 @@ export function buildPartnerApplyMessages(): LineReplyMessage[] {
     buildButtonMenuFlex({
       altText: '申請合作',
       theme: WORLD_THEME.jar,
-      title: '申請合作',
+      title: '申請成為合作店家',
       subtitle: [
         '直接在對話框留下資料，匠寵會由真人接續確認。',
         '',
@@ -1002,7 +1013,7 @@ export function buildPartnerApplyMessages(): LineReplyMessage[] {
         '2. 聯絡人與電話',
         '3. 想合作的方式（進貨／寄賣／換罐計畫）',
         '',
-        '送出資料不會自動建立店家，也不會更動既有會員綁定。',
+        '請等客服回覆確認收件。收到回覆後，依指示補資料或洽談。這裡不會更動會員的取貨店家。',
       ].join('\n'),
       dogFrame: true,
       items: [

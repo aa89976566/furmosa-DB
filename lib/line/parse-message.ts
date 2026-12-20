@@ -1,9 +1,11 @@
 import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes';
 import { isJibaUnboxEntryIntent } from '@/lib/line/campaigns/jiba-unbox/intent';
 import { LINE_ENTRIES, parseCanonicalLineIntent } from '@/lib/line/canonical-intents';
+import { MEMBER_LINK_PHRASES } from '@/lib/line/member-link';
 
 // 只接受已知按鈕標題，絕不將來訊或舊交易參數拼進 postback。
 const TAB_TEXT = new Map<string, string>([
+  ...Object.entries(MEMBER_LINK_PHRASES).map(([intent, text]): [string, string] => [text, 'fm_bind_check&next=' + intent]),
   ['聊天補登 會員', 'jar_reg&next=profile'], ['聊天補登 預購', 'jar_reg&next=refill'],
   ['聊天補登 序號', 'jar_reg&next=enter_code'], ['聊天補登 點數', 'jar_reg&next=savings'],
   ['我的活動', 'fm_events'], ['活動報名', 'fm_signup'], ['申請綁定', 'fm_bind'],
@@ -20,7 +22,7 @@ export type ParsedLineText =
   | { kind: 'main_menu' }
   | { kind: 'menu_action'; action: string }
   | { kind: 'jar_code'; code: string }
-  | { kind: 'bind'; identifier: string }
+  | { kind: 'bind' }
   | { kind: 'bind_help' }
   | { kind: 'balance' }
   | { kind: 'savings' }
@@ -53,17 +55,19 @@ export type ParsedLineText =
   | { kind: 'refill_price' }
   | { kind: 'unknown'; text: string };
 
-const BIND_RE = /^(?:綁定|绑定|bind)\s*[：:\s]?\s*(.+)$/i;
+const BIND_RE = /^(?:綁定|绑定|bind)/i;
+const MEMBER_LINK_RE = /^(?:連結既有會員|官網會員申請綁定|協助綁定官網會員|如何綁定|怎么绑定|怎麼綁定|如何绑定|怎麼綁|如何綁|我要綁定)$/;
+const PICKUP_RE = /^(?:(?:補上|補綁|綁定|更換|選擇)(?:取貨|合作|換罐)?店家|補店|換店)$/;
 const REDEEM_REWARD_RE = /^(?:兌換|兑换|換|redeem)\s*[：:\s]?\s*(.+)$/i;
 const BALANCE_RE = /^(?:點數|点数|餘額|余额|balance|查點數|查点数|會員點數)$/i;
 const SAVINGS_RE =
   /^(?:小金庫|金庫|罐罐存摺|我的存罐本|小銀行|罐罐|存罐記錄|我的罐罐|罐罐存款|會員資料與存罐紀錄|會員資料|存罐紀錄|毛孩罐庫|罐庫|點數折價券)$/i;
 const HELP_RE = /^(?:說明|帮助|help|\?|？|指令|使用方法|存罐攻略|攻略|問問匠寵)$/i;
-const PARTNER_APPLY_RE = /^(?:申請合作|合作申請)$/i;
+const PARTNER_APPLY_RE = /^(?:申請合作|合作申請|申請合作店家|申請成為合作店家)$/i;
 const SHOP_HOME_RE = /^(?:買零食|線上購物|逛商品|購物|商城|買東西)$/i;
 const SHOP_CART_RE = /^(?:購物車|查看購物車|我的購物車|結帳袋)$/i;
 const BIND_HELP_RE =
-  /^(?:如何綁定|怎么绑定|怎麼綁定|如何绑定|綁定方式|绑定方式|怎麼綁|如何綁|我要綁定|開戶存罐罐|開戶|先認個人|幫毛孩開戶|加入會員|立即開戶|立刻開戶)$/i;
+  /^(?:開戶存罐罐|開戶|先認個人|幫毛孩開戶|加入會員|立即開戶|立刻開戶)$/i;
 const GREETING_RE = /^(?:你好|您好|hi|hello|hey|哈囉|哈喽)$/i;
 const STATUS_RE = /^(?:會員|会员|我的會員|我的会员|會員中心|会员中心|綁定狀態|绑定状态|我是誰|我是谁)$/i;
 const REWARDS_RE = /^(?:獎勵|奖励|禮品|礼品|兌換獎勵|兑换奖励|兌換好康|兌換好禮|reward|rewards)$/i;
@@ -114,10 +118,10 @@ export function parseLineUserText(raw: string): ParsedLineText {
     return { kind: 'menu_action', action: 'fm_signup_note' };
   }
 
-  const bind = text.match(BIND_RE);
-  if (bind?.[1]) {
-    return { kind: 'bind', identifier: bind[1].trim() };
-  }
+  if (STATUS_RE.test(text)) return { kind: 'status' };
+  if (PICKUP_RE.test(text)) return { kind: 'menu_action', action: 'fm_pickup' };
+  if (MEMBER_LINK_RE.test(text)) return { kind: 'menu_action', action: 'fm_bind' };
+  if (BIND_RE.test(text)) return { kind: 'bind' };
 
   // 保留舊版標題的解析結果，回覆統一由目前選單接手。
   if (COMIC_ROAM_RE.test(text)) return { kind: 'comic_roam' };
@@ -164,7 +168,6 @@ export function parseLineUserText(raw: string): ParsedLineText {
   if (/^(?:逛全部|全部商品)$/.test(text)) return { kind: 'shop_category', category: 'all' };
   if (HELP_RE.test(text)) return { kind: 'help' };
   if (GREETING_RE.test(text)) return { kind: 'greeting' };
-  if (STATUS_RE.test(text)) return { kind: 'status' };
 
   const code = normalizeJarCode(text);
   if (code && isValidJarCodeFormat(code)) {

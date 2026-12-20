@@ -30,9 +30,11 @@ describe('parseLineUserText', () => {
     );
   });
 
-  it('recognizes bind commands', () => {
-    assert.equal(parseLineUserText(`綁定 ${CUSTOMER_ID_EXAMPLE}`).kind, 'bind');
-    assert.equal(parseLineUserText('綁定 0912345678').kind, 'bind');
+  it('discards any identifier from old binding commands and distinguishes pickup from status', () => {
+    assert.deepEqual(parseLineUserText(`綁定 ${CUSTOMER_ID_EXAMPLE}`), { kind: 'bind' });
+    assert.deepEqual(parseLineUserText('綁定 0912345678'), { kind: 'bind' });
+    assert.deepEqual(parseLineUserText('綁定狀態'), { kind: 'status' });
+    assert.deepEqual(parseLineUserText('綁定合作店家'), { kind: 'menu_action', action: 'fm_pickup' });
   });
 
   it('recognizes three world hubs', () => {

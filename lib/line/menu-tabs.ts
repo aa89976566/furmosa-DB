@@ -1,5 +1,6 @@
 import type { LineReplyMessage } from './reply';
 import { getMemberCenterLiffUrlIfConfigured } from './liff-config';
+import { memberLinkPrompt } from './member-link';
 
 const EVENT_START = Date.parse('2026-12-27T14:00:00+08:00');
 const FORM = 'https://docs.google.com/forms/d/e/1FAIpQLSfysvGvT4k7oZJONx93ukZBPM8kwiUtuzafdUIqakv_fNjo3A/viewform';
@@ -31,7 +32,7 @@ function orderReply(action: string): LineReplyMessage[] {
 
 export function menuTabReply(action: string | null, now = Date.now()): LineReplyMessage[] | null {
   if (action && ['fm_orders', 'fm_web_orders', 'fm_line_orders', 'fm_refill_orders'].includes(action)) return orderReply(action);
-  if (action === 'fm_bind') return [{ type: 'text', text: '請在這裡留言「協助綁定官網會員」，由客服協助確認。請勿傳送密碼或驗證碼。' }];
+  if (action === 'fm_bind') return memberLinkPrompt('profile');
   if (action === 'fm_events') {
     const messages = now < EVENT_START
       ? card('家有雙寶｜新手爸媽與毛孩見面會', POSTER, '4:5',

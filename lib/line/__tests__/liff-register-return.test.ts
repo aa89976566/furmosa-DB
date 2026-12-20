@@ -52,6 +52,7 @@ internal._load = (request, ...rest) => {
 };
 const { LiffRegisterClient } = require('../../../app/liff/register/register-client');
 const { LiffProfileClient } = require('../../../app/liff/profile/profile-client');
+const { LiffRefillClient } = require('../../../app/liff/refill/refill-client');
 const { POST } = require('../../../app/api/line/liff/register/route');
 const registerPage = require('../../../app/liff/register/page').default;
 internal._load = originalLoad;
@@ -106,6 +107,18 @@ async function fixture(t: TestContext, path: string, dashboard: unknown, options
 }
 
 for (const [intent, target] of Object.entries(memberEntries)) {
+  test('LIFF ' + intent + ' rechecks the verified link without a registration or store write', async t => {
+    const flow = await fixture(t, target.registration + '&serial=12345678', guest);
+    const help = document.querySelector('details')!;
+    assert.match(help.textContent!, /連結既有會員.*客服確認後重新查詢/);
+    assert.doesNotMatch(help.textContent!, /12345678/);
+    const recheck = help.querySelector('button')!;
+    assert.equal(recheck.type, 'button');
+    await act(async () => recheck.click());
+    assert.deepEqual(flow.calls, ['/api/line/liff/me', '/api/line/liff/me']);
+    assert.deepEqual(flow.writes, []);
+    assert.deepEqual(redirects, [target.path]);
+  });
   test('LIFF ' + intent + ' retains only its known intent through the initial LINE redirect', () => {
     const nested = new URLSearchParams({ 'liff.state': target.registration + '&serial=12345678' });
     assert.equal(memberEntry(nested), intent);
@@ -115,6 +128,8 @@ for (const [intent, target] of Object.entries(memberEntries)) {
     test('LIFF ' + intent + ' resumes ' + state + ' once without replaying personal fields or serials', async t => {
       const flow = await fixture(t, target.registration + '&serial=12345678', dashboard);
       assert.equal(reconnectPath, target.registration);
+      assert.equal(visible().includes('連結既有會員'), state === 'visitor');
+      assert.equal(visible().includes('補上取貨店家'), state === 'missing');
       if (state === 'bound') {
         assert.equal(document.querySelector('form'), null);
         assert.equal(flow.writes.length, 0);
@@ -152,6 +167,41 @@ test('a lookup failure cannot show the registration link on the points page', as
   assert.match(visible(), /重新讀取會員資料/);
   assert.equal(document.querySelector('a'), null);
 });
+test('a guest can link a member from the points page without starting registration', async t => {
+  const flow = await fixture(t, memberEntries.savings.path, guest);
+  assert.match(visible(), /連結既有會員 點數/);
+  await act(async () => document.querySelector<HTMLButtonElement>('details button')!.click());
+  assert.match(visible(), /7點.*還差 3 點.*example-coupon/);
+  assert.doesNotMatch(visible(), /連結既有會員|補上取貨店家|先去註冊/);
+  assert.deepEqual(flow.calls, ['/api/line/liff/me', '/api/line/liff/me']);
+  assert.deepEqual(flow.writes, []);
+});
+for (const code of ['NOT_REGISTERED', 'STORE_NOT_BOUND', 'STORE_NOT_READY']) {
+  test('refill offers only the relevant membership actions for ' + code, async t => {
+    redirects.length = 0;
+    const root = createRoot(document.querySelector('#root'));
+    t.after(async () => { await act(async () => root.unmount()); });
+    const calls: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      calls.push(url);
+      assert.equal(url, '/api/refill/eligibility');
+      return Response.json({ code, error: '請聯絡匠寵' }, { status: code === 'NOT_REGISTERED' ? 404 : 409 });
+    });
+    await act(async () => root.render(React.createElement(LiffRefillClient, {
+      liffId: 'offline', reconnectPath: '/liff/refill', missingOrder: false, orderId: null, paymentAvailable: false,
+    })));
+    assert.equal(visible().includes('連結既有會員 預購'), code === 'NOT_REGISTERED');
+    assert.equal(visible().includes('補上取貨店家'), code === 'STORE_NOT_BOUND');
+    assert.equal(!!document.querySelector(`a[href="${memberEntries.refill.registration}"]`), code !== 'STORE_NOT_READY');
+    if (code === 'NOT_REGISTERED') {
+      await act(async () => document.querySelector<HTMLButtonElement>('details button')!.click());
+      assert.deepEqual(redirects, [memberEntries.refill.path]);
+    } else if (code === 'STORE_NOT_READY') {
+      assert.match(visible(), /請聯絡匠寵/);
+    }
+    assert.deepEqual(calls, ['/api/refill/eligibility']);
+  });
+}
 test('an empty store list only allows reloading the canonical entry', async t => {
   await fixture(t, memberEntries.savings.registration, unbound, { noStores: true });
   assert.equal(document.querySelector('form'), null);
@@ -220,6 +270,7 @@ test('unavailable LIFF setup offers only the correct one-to-one chat command for
     const searchParams = Promise.resolve(Object.fromEntries(pathParams(target.registration)));
     const text = renderToStaticMarkup(await registerPage({ searchParams }));
     assert.ok(text.includes(target.fallback));
+    assert.match(text, /補上取貨店家.*連結既有會員.*客服核對/);
     assert.equal(text.match(/聊天補登/g)?.length, 1);
     assert.doesNotMatch(text, /Vercel|LINE_LIFF_ID/);
   }

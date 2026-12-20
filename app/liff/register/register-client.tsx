@@ -14,6 +14,7 @@ import { FURMOSA_OFFICIAL_LINE_CHAT_URL } from '@/lib/line/official-line';
 
 import { memberEntries, memberEntry, unavailableStoreMessage, type MemberEntry } from './member-return';
 import { isExpiredLogin, MemberRetry, useMemberDashboard, type MemberDashboard } from './member-query';
+import { MemberLinkHelp } from './member-link-help';
 
 type PartnerStoreOption = { slug: string; name: string };
 type Props = { liffId: string; stores: PartnerStoreOption[] };
@@ -52,6 +53,7 @@ function RegisterGate(props: GateProps) {
         <Button type="button" className="min-h-12 w-full rounded-full bg-[#2368b5] font-bold text-white" onClick={() => window.location.replace(reconnectPath)}>
           重新載入合作店家
         </Button>
+        {!dashboard.registered && <MemberLinkHelp intent={intent ?? 'profile'} retry={retry} />}
       </div>
     );
   }
@@ -100,8 +102,8 @@ function MissingStoreForm({ idToken, stores, reconnectPath, intent, retry }: For
     <form onSubmit={onSubmit} className="space-y-5 rounded-[28px] border-2 border-[#5b9bec] bg-white p-5 text-[#17345f] shadow-[6px_7px_0_#ffd84d]">
       <div>
         <p className="text-xs font-bold tracking-[0.12em] text-[#5a78a0]">會員資料補充</p>
-        <h2 className="mt-1 text-2xl font-bold">補上合作店家</h2>
-        <p className="mt-2 text-sm leading-6 text-[#52677e]">選擇平常領取與換罐的店家，儲存後就能{destination.action}。</p>
+        <h2 className="mt-1 text-2xl font-bold">補上取貨店家</h2>
+        <p className="mt-2 text-sm leading-6 text-[#52677e]">補上合作店家後就能{destination.action}，不用重新註冊。</p>
       </div>
       <Field label="換罐合作店家（必填）">
         <select name="signupStore" required defaultValue="" className="h-12 w-full rounded-2xl border-2 border-[#91bdf3] bg-[#f8fbff] px-4 text-base text-[#17345f] focus:outline-none focus:ring-2 focus:ring-[#2368b5]">
@@ -332,6 +334,7 @@ function RegisterForm({ idToken, stores, intent, reconnectPath, retry }: FormPro
         </span>
       </div>
 
+      <MemberLinkHelp intent={intent ?? 'profile'} retry={retry} disabled={status.type === 'loading'} />
       <section className="overflow-hidden rounded-[28px] border-2 border-[#5b9bec] bg-white shadow-[6px_7px_0_#ffd84d]">
         <div className="relative mx-auto h-44 w-full bg-[#fffaf0]">
           <Image

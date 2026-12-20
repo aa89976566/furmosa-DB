@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import { getLiffId, isLiffConfigured } from '@/lib/line/liff-config';
+import { MEMBER_LINK_PHRASES } from '@/lib/line/member-link';
 import { listSignupStores } from '@/lib/stores/signup-stores';
 import { LiffRegisterClient } from './register-client';
 import { memberEntries, memberEntry } from './member-return';
@@ -15,8 +16,11 @@ export default async function LiffRegisterPage(props: {
       const value = params?.[key];
       return typeof value === 'string' ? value : null;
     } });
-    return <div className="mx-auto max-w-md p-6 text-sm text-[#17345f]">
-      目前無法開啟會員頁，請回到匠寵 LINE 一對一聊天室，輸入「{memberEntries[intent ?? 'profile'].fallback}」繼續。
+    const purpose = intent ?? 'profile';
+    return <div className="mx-auto max-w-md space-y-3 p-6 text-sm text-[#17345f]">
+      <p>目前無法開啟會員頁，請回到匠寵 LINE 一對一聊天室。</p>
+      <p>辦理新註冊或補上取貨店家，請輸入「{memberEntries[purpose].fallback}」。</p>
+      <p>已有會員想連結 LINE，請輸入「{MEMBER_LINK_PHRASES[purpose]}」，等客服核對後繼續。</p>
     </div>;
   }
 

@@ -132,6 +132,82 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
     ['enter_code', '輸入序號', 'jd=jar_enter', '序號', 'next=enter_code', /罐底 8 碼/],
     ['savings', '點數折價券', 'jd=cp_points', '點數', 'next=savings', /目前點數：3.*再集 7 點/],
   ] as const;
+  for (const [intent, text, , keyword, query, expected] of destinations) {
+    await t.test(intent + ' 客服連結只重查當前 LINE，回到原功能，不自動開戶、重綁或送出序號', async () => {
+      current = 'link-' + intent;
+      member = null;
+      const before = [creates, writes, credits];
+      const entry = 'jd=fm_bind&next=' + intent;
+      const check = 'jd=fm_bind_check&next=' + intent;
+      const card = await send(text);
+      assert.match(card, /連結既有會員/);
+      assert.equal(card.split(entry).length, 2);
+      const prompt = await send(entry + '&customer=BAD&code=87654321');
+      const phrase = '連結既有會員 ' + (intent === 'profile' ? '會員中心' : keyword);
+      assert.ok(prompt.includes(phrase));
+      assert.match(prompt, /"type":"message","label":"請客服核對會員"/);
+      assert.doesNotMatch(prompt, /jd=jar_reg|jd=store|登錄序號/);
+      const waiting = await send(phrase);
+      assert.match(waiting, /尚未確認連結/);
+      assert.ok(waiting.includes(check));
+      assert.match(await send(check), /尚未確認連結/);
+      badRead = true;
+      assert.ok((await send(entry)).includes(entry));
+      const retry = await send(check);
+      assert.match(retry, /重新查詢/);
+      assert.ok(retry.includes(check));
+      assert.doesNotMatch(retry, /註冊|開戶|補上|暱稱|已連結/);
+      badRead = false;
+      member = missing;
+      const needsStore = await send(check);
+      assert.match(needsStore, /已連結既有會員.*補上取貨店家/);
+      assert.ok(needsStore.includes('test-register?' + query));
+      assert.doesNotMatch(needsStore, /jd=fm_bind|先幫毛孩開戶/);
+      member = registered;
+      const done = await send(check + '&storeId=BAD&code=87654321');
+      assert.match(done, /已連結既有會員/);
+      assert.match(done, expected);
+      assert.doesNotMatch(done, /補上取貨店家|jd=jar_reg|jd=fm_bind/);
+      assert.equal(await send(check), done);
+      assert.deepEqual([creates, writes, credits], before);
+      assert.equal(sessions.has(current), false);
+    });
+  }
+  await t.test('舊綁定指令不傳會員資訊，補店、原店更換及店家合作各自分流', async () => {
+    current = 'link-aliases';
+    const before = [creates, writes, credits];
+    member = null;
+    for (const input of ['申請綁定', '官網會員申請綁定', '綁定方式', '連結既有會員', '綁定 BAD', 'bind:87654321', 'jd=bind&phone=BAD', 'jd=bind_help', 'jd=fm_bind&next=BAD', 'jd=fm_bind&next=savings&next=refill']) {
+      const prompt = await send(input);
+      assert.match(prompt, /請客服核對會員.*連結既有會員 會員中心/);
+      assert.doesNotMatch(prompt, /jd=jar_reg|jd=store|暱稱|jd=partner/);
+    }
+    for (const input of ['jd=fm_bind_check&next=refill', '綁定 BAD', '補上取貨店家', '申請成為合作店家', 'jd=partner_support']) {
+      assert.match(await send(input, 'group'), /一對一/);
+    }
+    member = missing;
+    for (const input of ['補上合作店家', '補上取貨店家', '綁定店家', 'jd=fm_pickup&c=BAD']) {
+      const prompt = await send(input);
+      assert.match(prompt, /補上取貨店家.*jd=jar_reg&next=profile/);
+      assert.doesNotMatch(prompt, /jd=fm_bind|jd=partner|先幫毛孩開戶/);
+    }
+    member = registered;
+    assert.match(await send('綁定狀態'), /我的會員.*合成會員/);
+    assert.match(await send('更換店家'), /合成甲店.*聯絡原店或匠寵/);
+    member = { ...missing, storeName: '保留原店' };
+    assert.match(await send('補店'), /原店資料需要核對/);
+    badRead = true;
+    assert.match(await send('補店'), /重新查詢.*jd=fm_pickup/);
+    for (const input of ['申請合作', '申請成為合作店家', 'jd=partner_apply&store=BAD']) {
+      const card = await send(input);
+      assert.match(card, /申請成為合作店家.*聯絡人.*客服回覆確認.*jd=partner_support/);
+      assert.doesNotMatch(card, /已收到|已收件|已申請|jd=fm_bind|jd=jar_reg|jd=store/);
+    }
+    assert.match(await send('jd=partner_support'), /等客服回覆.*詢問進度/);
+    badRead = false;
+    assert.deepEqual([creates, writes, credits], before);
+    assert.equal(sessions.has(current), false);
+  });
   for (const [intent, text, action, keyword, query, expected] of destinations) {
     await t.test(intent + ' 初次註冊、補店、舊按鈕、讀取失敗', async () => {
       current = intent;
