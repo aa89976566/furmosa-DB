@@ -27,7 +27,8 @@ test('換罐預購區分原店已下架、未綁定與店家缺貨', async (t) =
   mock(prisma.refillFlavour, 'findMany', async () => []);
   mock(prisma.merchant, 'findMany', async () => active ? [merchant] : []);
   mock(prisma.merchant, 'findUnique', async () => merchant);
-  mock(prisma.merchantCommercialModule, 'findMany', async () => periods);
+  mock(prisma.merchantCommercialModule, 'findMany', async () =>
+    periods.map(period => ({ mode: 'jar_exchange', ...period })));
   mock(prisma.store, 'findMany', async () => []);
   mock(prisma.store, 'findUnique', async () => ({ slug: 'mer_old', name: '原合作店' }));
   const stock = mock(prisma.merchantRefillStock, 'findMany', async () => []);

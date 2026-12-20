@@ -82,6 +82,16 @@ function RegisterGate({
 
   if (error) return <LiffStatus message={error} variant="error" />;
   if (!dashboard) return <LiffStatus message="正在確認會員資料…" variant="info" />;
+  if (!stores.length && (!dashboard.registered || !dashboard.hasStoreBinding)) {
+    return (
+      <div className="space-y-4">
+        <LiffStatus message="目前沒有可選的合作店家，請稍後再試。" variant="info" />
+        <Button type="button" className="min-h-12 w-full rounded-full bg-[#2368b5] font-bold text-white" onClick={() => window.location.reload()}>
+          重新載入合作店家
+        </Button>
+      </div>
+    );
+  }
   if (dashboard.registered && !dashboard.hasStoreBinding) {
     return <MissingStoreForm idToken={idToken} stores={stores} returnPath={returnPath} reconnectPath={reconnectPath} />;
   }

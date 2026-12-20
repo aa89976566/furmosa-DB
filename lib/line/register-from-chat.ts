@@ -1,6 +1,6 @@
 import { showClubMenu } from './club-switch';
 import { runAfterReply } from './defer';
-import { createCustomerRecord } from '@/lib/customers/create-customer';
+import { createLineCustomerRecord } from '@/lib/customers/create-customer';
 import { resolvePetSpeciesLabel, type PetSpeciesCode } from '@/lib/customers/pet-fields';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
@@ -32,8 +32,8 @@ import {
   formatGroomingCouponDiscountForStore,
   GROOMING_COUPON_POINTS,
 } from '@/lib/coupons/constants';
-import { isSignupStoreId } from '@/lib/stores/signup-stores';
-import { listPartnerStoresFromDb, type PartnerStoreView } from '@/lib/stores/partner-stores';
+import { isSignupStoreId, listSignupStores, SignupStoreUnavailableError } from '@/lib/stores/signup-stores';
+import type { PartnerStoreView } from '@/lib/stores/partner-stores';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyMenuHub } from '@/lib/line/reply-menu';
 import {
@@ -92,8 +92,31 @@ export function resolveTypedSignupStoreFromStores(
   return candidates.length === 1 ? candidates[0]!.slug : null;
 }
 
-async function resolveTypedSignupStore(input: string): Promise<string | null> {
-  return resolveTypedSignupStoreFromStores(input, await listPartnerStoresFromDb());
+type ChatRegisterDraft = RegisterDraft & { signupStoreName?: string };
+
+async function resolveTypedSignupStore(input: string) {
+  const stores = await listSignupStores();
+  const slug = resolveTypedSignupStoreFromStores(input, stores);
+  return stores.find(store => store.slug === slug);
+}
+
+async function askForSignupStore(replyToken: string, lineUserId: string, draft: ChatRegisterDraft) {
+  delete draft.signupStore;
+  delete draft.signupStoreName;
+  await upsertLineChatSession(lineUserId, 'register', 'store', draft);
+  await replyLineMessage(replyToken, await buildStorePickerMessages());
+}
+
+async function acceptSignupStore(replyToken: string, lineUserId: string, draft: ChatRegisterDraft, store: PartnerStoreView) {
+  draft.signupStore = store.slug;
+  draft.signupStoreName = store.name;
+  if (draft.petName && draft.petSpecies) {
+    await upsertLineChatSession(lineUserId, 'register', 'confirm', draft);
+    await replyLineMessage(replyToken, buildRegisterConfirmMessages(formatRegisterSummary(draft)));
+    return;
+  }
+  await upsertLineChatSession(lineUserId, 'register', 'pet_name', draft);
+  await replyLineText(replyToken, LINE_PET_NAME_PROMPT);
 }
 
 async function getActiveRegisterSession(lineUserId: string) {
@@ -217,10 +240,8 @@ export async function handleRegisterFlowMessage(
 
     // 按鈕之外也接受直接輸入店名，避免 LINE 顯示文字或使用者手打時陷入重複選店。
     const typedStore = await resolveTypedSignupStore(trimmed);
-    if (typedStore && (await isSignupStoreId(typedStore))) {
-      draft.signupStore = typedStore;
-      await upsertLineChatSession(lineUserId, 'register', 'pet_name', draft);
-      await replyLineText(replyToken, LINE_PET_NAME_PROMPT);
+    if (typedStore) {
+      await acceptSignupStore(replyToken, lineUserId, draft, typedStore);
       return true;
     }
 
@@ -259,8 +280,7 @@ export async function handleRegisterFlowMessage(
       return true;
     }
     draft.phone = phone;
-    await upsertLineChatSession(lineUserId, 'register', 'store', draft);
-    await replyLineMessage(replyToken, await buildStorePickerMessages());
+    await askForSignupStore(replyToken, lineUserId, draft);
     return true;
   }
 
@@ -328,13 +348,12 @@ export async function handleRegisterPostback(
 
   if (action === 'store') {
     const code = params.get('c');
-    if (!code || !(await isSignupStoreId(code))) {
+    const store = code && (await listSignupStores()).find(row => row.slug === code);
+    if (!store) {
       await replyLineMessage(replyToken, await buildStorePickerMessages());
       return true;
     }
-    draft.signupStore = code;
-    await upsertLineChatSession(lineUserId, 'register', 'pet_name', draft);
-    await replyLineText(replyToken, LINE_PET_NAME_PROMPT);
+    await acceptSignupStore(replyToken, lineUserId, draft, store);
     return true;
   }
 
@@ -366,18 +385,27 @@ export async function handleRegisterPostback(
   }
 
   if (action === 'reg_ok') {
+    if (session.step === 'store') {
+      await replyLineMessage(replyToken, await buildStorePickerMessages());
+      return true;
+    }
     if (session.step !== 'confirm' || !draft.name || !draft.phone || !draft.petName || !draft.petSpecies) {
       await replyLineText(replyToken, `資料不完整，請重新點「${LINE_BTN.register}」。`);
       await clearLineChatSession(lineUserId);
       return true;
     }
 
+    if (!draft.signupStore || !(await isSignupStoreId(draft.signupStore))) {
+      await askForSignupStore(replyToken, lineUserId, draft);
+      return true;
+    }
+
     try {
-      const created = await createCustomerRecord({
+      const created = await createLineCustomerRecord({
         name: draft.name,
         phone: draft.phone,
         lineUserId,
-        signupStore: draft.signupStore ?? null,
+        signupStore: draft.signupStore,
         petSpecies: draft.petSpecies,
         petSpeciesOther: draft.petSpeciesOther ?? null,
         petName: draft.petName,
@@ -394,7 +422,7 @@ export async function handleRegisterPostback(
         draft.petSpecies ?? null,
         draft.petSpeciesOther ?? null,
       );
-      const storeLabel = resolveSignupStoreLabel(draft.signupStore ?? null);
+      const storeLabel = created.storeName;
       const storeLine = storeLabel ? `\n合作店：${storeLabel}` : '';
       const doneText = `開戶完成囉，謝謝你～${draft.name}${storeLine}\n毛孩：${petLabel ?? ''} · ${draft.petName}`;
       const storeId = draft.signupStore ?? '';
@@ -422,6 +450,10 @@ export async function handleRegisterPostback(
         ]);
       }
     } catch (e) {
+      if (e instanceof SignupStoreUnavailableError) {
+        await askForSignupStore(replyToken, lineUserId, draft);
+        return true;
+      }
       await replyLineText(
         replyToken,
         e instanceof Error ? e.message : '開戶好像沒成功，晚點再試一次，或直接跟我們說喔。',
@@ -433,11 +465,11 @@ export async function handleRegisterPostback(
   return false;
 }
 
-export function formatRegisterSummary(draft: RegisterDraft): string {
+export function formatRegisterSummary(draft: ChatRegisterDraft): string {
   const lines: string[] = [];
   lines.push(`稱呼：${draft.name ?? '—'}`);
   lines.push(`手機：${draft.phone ?? '—'}`);
-  const storeLabel = resolveSignupStoreLabel(draft.signupStore ?? null);
+  const storeLabel = draft.signupStoreName ?? resolveSignupStoreLabel(draft.signupStore ?? null);
   if (storeLabel) {
     const storeId = draft.signupStore ?? '';
     lines.push(`合作店：${storeLabel}`);

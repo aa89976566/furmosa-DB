@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { getLiffId, isLiffConfigured } from '@/lib/line/liff-config';
-import { listPartnerStoresFromDb } from '@/lib/stores/partner-stores';
+import { listSignupStores } from '@/lib/stores/signup-stores';
 import { LiffRegisterClient } from './register-client';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +11,7 @@ export default async function LiffRegisterPage() {
   }
 
   const liffId = getLiffId('register');
-  const stores = await listPartnerStoresFromDb();
+  const stores = await listSignupStores();
   return (
     <Suspense fallback={<p className="p-6 text-sm text-muted-foreground">載入中…</p>}>
       <LiffRegisterClient

@@ -42,7 +42,7 @@ export async function POST(req: Request) {
         : null;
     const signupStore = (body.signupStore ?? '').trim();
     if (!signupStore || !(await isSignupStoreId(signupStore))) {
-      return NextResponse.json({ error: '請選擇有效的合作店家' }, { status: 400 });
+      return NextResponse.json({ error: '請重新載入後再選擇有效的合作店家。' }, { status: 400 });
     }
 
     const result = await registerOrUpdateLineCustomer({

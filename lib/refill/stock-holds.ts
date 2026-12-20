@@ -1,4 +1,4 @@
-import { merchantCommercialPeriodStatus } from '@/lib/merchants/commercial-module-input';
+import { refillPeriodIsOpen } from '@/lib/stores/refill-availability';
 import { resolveCouponStoreForMerchant } from '@/lib/coupons/merchant-store-access';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -16,6 +16,7 @@ export function unavailableRefillStore() {
     '原綁定店家目前無法提供換罐預購，請聯絡匠寵協助更換合作店家。',
     'STORE_NOT_READY',
     409,
+    '這間店暫停換罐，請聯絡匠寵協助換店。',
   );
 }
 
@@ -27,12 +28,10 @@ export async function requireRefillPreorderStore(
   if (!store) throw unavailableRefillStore();
 
   const periods = await db.merchantCommercialModule.findMany({
-    where: { merchantId, mode: 'jar_exchange' },
-    select: { effectiveFrom: true, effectiveUntil: true },
+    where: { merchantId },
+    select: { mode: true, effectiveFrom: true, effectiveUntil: true },
   });
-  const now = new Date();
-  // Existing stores without an explicit refill period still use their legacy configuration.
-  if (periods.length && !periods.some((period) => merchantCommercialPeriodStatus(period, now) === 'active')) {
+  if (!refillPeriodIsOpen(periods)) {
     throw unavailableRefillStore();
   }
   return store;

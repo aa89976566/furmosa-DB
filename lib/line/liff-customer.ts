@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import { createCustomerRecord } from '@/lib/customers/create-customer';
+import { createLineCustomerRecord } from '@/lib/customers/create-customer';
 import { validatePetFieldsConsistency, type ParsedPetFields } from '@/lib/customers/pet-fields';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
@@ -8,10 +8,8 @@ import { verifyLineIdToken } from '@/lib/line/verify-id-token';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
 import { listCouponsForCustomer } from '@/lib/coupons/service';
 import { formatRefillOrderStatus, memberRewardProgress } from '@/lib/line/member-dashboard';
-import {
-  listPartnerStoresFromDb,
-  resolvePartnerStoreLabel,
-} from '@/lib/stores/partner-stores';
+import { resolvePartnerStoreLabel } from '@/lib/stores/partner-stores';
+import { requireSignupStore, SignupStoreUnavailableError } from '@/lib/stores/signup-stores';
 
 export type LineRegisterInput = {
   idToken: string;
@@ -47,7 +45,7 @@ export async function completeMissingLineCustomerStore(input: {
   const customer = await findCustomerByLineUserId(lineUserId);
   if (!customer) throw new LineCustomerInputError('找不到會員資料，請先完成會員註冊');
 
-  if (customer.storeId || customer.signupStore) {
+  if (customer.storeId || customer.signupStore || customer.storeName?.trim()) {
     const currentStoreId = customer.storeId ?? customer.signupStore;
     return {
       updated: false as const,
@@ -55,26 +53,28 @@ export async function completeMissingLineCustomerStore(input: {
     };
   }
 
-  const requested = input.signupStore.trim();
-  const store = (await listPartnerStoresFromDb()).find((item) => item.slug === requested);
-  if (!store) throw new LineCustomerInputError('請選擇有效的換罐合作店家');
-
-  const result = await prisma.customer.updateMany({
-    where: {
-      id: customer.id,
-      storeId: null,
-      signupStore: null,
-    },
-    data: {
-      signupStore: store.slug,
-      storeId: store.slug,
-      storeName: store.name,
-    },
-  });
-  if (result.count !== 1) {
-    throw new LineCustomerInputError('合作店家資料已被更新，請重新載入會員資料');
+  try {
+    return await prisma.$transaction(async tx => {
+      const store = await requireSignupStore(input.signupStore, tx);
+      const result = await tx.customer.updateMany({
+        where: {
+          id: customer.id, lineUserId,
+          storeId: null, signupStore: null, storeName: customer.storeName,
+        },
+        data: { signupStore: store.slug, storeId: store.slug, storeName: store.name },
+      });
+      if (result.count !== 1) {
+        throw new LineCustomerInputError('合作店家資料已被更新，請重新載入會員資料');
+      }
+      return { updated: true as const, storeName: store.name };
+    }, { isolationLevel: 'Serializable' });
+  } catch (error) {
+    if (error instanceof SignupStoreUnavailableError) throw new LineCustomerInputError(error.message);
+    if (error instanceof Error && 'code' in error && error.code === 'P2034') {
+      throw new LineCustomerInputError('合作店家資料已被更新，請重新載入會員資料');
+    }
+    throw error;
   }
-  return { updated: true as const, storeName: store.name };
 }
 
 export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
@@ -126,7 +126,7 @@ export async function registerOrUpdateLineCustomer(input: LineRegisterInput) {
     };
   }
 
-  const created = await createCustomerRecord({
+  const created = await createLineCustomerRecord({
     name,
     phone,
     signupStore: input.signupStore ?? null,
@@ -194,7 +194,7 @@ export async function getLineMemberDashboard(idToken: string) {
         merchant: { select: { name: true } },
       },
     }),
-    listCouponsForCustomer(customer.id),
+    listCouponsForCustomer(customer.id, { readOnly: true }),
   ]);
 
   if (!full) return { registered: false as const };
@@ -214,7 +214,7 @@ export async function getLineMemberDashboard(idToken: string) {
     petBirthday: full.petBirthday?.toISOString().slice(0, 10) ?? null,
     phone: full.phone,
     storeName,
-    hasStoreBinding: Boolean(full.storeId ?? full.signupStore),
+    hasStoreBinding: Boolean(full.storeId || full.signupStore || full.storeName?.trim()),
     pointsBalance: stats.pointsBalance,
     jarsDeposited: stats.codesRedeemed,
     rewardsRedeemed: stats.rewardsRedeemed,

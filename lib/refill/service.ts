@@ -18,7 +18,8 @@ import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
 import { assertTransition } from '@/lib/refill/transitions';
 import { listActiveRefillFlavours } from '@/lib/jar-exchange/refill-flavours';
 import { REFILL_INTRO_PRODUCTS } from '@/lib/jar-exchange/refill-plan-content';
-import { resolveCustomerJarMerchantId } from '@/lib/jar-exchange/customer-store-attribution';
+import { resolveCustomerJarMerchantId, type CustomerStoreIdentity } from '@/lib/jar-exchange/customer-store-attribution';
+import { merchantToStoreSlug } from '@/lib/stores/sync-merchant-stores';
 import { priorCardTrialId, trialConflict, trialKey, trialPrefix } from '@/lib/refill/preview-card';
 
 /**
@@ -328,6 +329,30 @@ export async function listRefillBookings(input: {
   });
 }
 
+/** 會員、店家與 POS 的對應必須一致。舊店下架時，不可只憑同名改到新店。 */
+async function boundPreorderStore(customer: CustomerStoreIdentity) {
+  const key = customer.storeId?.trim() || customer.signupStore?.trim();
+  if (!key && !customer.storeName?.trim()) {
+    throw new RefillError('請先補上合作店家。', 'STORE_NOT_BOUND', 409);
+  }
+  const merchantId = await resolveCustomerJarMerchantId(customer);
+  if (!merchantId) throw unavailableRefillStore();
+  const store = await requireRefillPreorderStore(merchantId);
+  if (key === merchantId || key === store.merchantCode) return store;
+  if (key && key !== store.storeSlug) {
+    const row = await prisma.store.findUnique({ where: { slug: store.storeSlug }, select: { id: true } });
+    if (row?.id !== key) throw unavailableRefillStore();
+  }
+  if (!key || merchantToStoreSlug(store.merchantCode) !== store.storeSlug) {
+    const sameName = await prisma.merchant.findMany({
+      where: { name: { equals: store.merchantName, mode: 'insensitive' } },
+      select: { id: true }, take: 2,
+    });
+    if (sameName.length !== 1 || sameName[0].id !== merchantId) throw unavailableRefillStore();
+  }
+  return store;
+}
+
 export async function getRefillEligibility(input: {
   customerId: string;
   customerName: string;
@@ -366,18 +391,8 @@ export async function getRefillEligibility(input: {
   if (!customer) {
     throw new RefillError('請先完成會員註冊。', 'NOT_REGISTERED', 404);
   }
-  const merchantId = await resolveCustomerJarMerchantId(customer);
-  if (!merchantId) {
-    if (customer.storeId || customer.signupStore?.trim() || customer.storeName?.trim()) {
-      throw unavailableRefillStore();
-    }
-    throw new RefillError(
-      '會員尚未綁定合作店家，請聯絡匠寵協助設定。',
-      'STORE_NOT_BOUND',
-      409,
-    );
-  }
-  const storeAccess = await requireRefillPreorderStore(merchantId);
+  const storeAccess = await boundPreorderStore(customer);
+  const merchantId = storeAccess.merchantId;
   const hasIssuedJar = issuedCount > 0;
   const orderType: RefillOrderType = hasIssuedJar ? 'exchange' : 'first';
   const amounts = amountsForOrderType(orderType);
@@ -455,14 +470,8 @@ export async function createRefillOrder(input: {
   if (!['first', 'exchange'].includes(input.requestedOrderType)) {
     throw new RefillError('請選擇第一次買罐或換罐。', 'ORDER_TYPE_REQUIRED', 400);
   }
-  const merchantId = await resolveCustomerJarMerchantId(customer);
-  if (!merchantId) {
-    if (customer.storeId || customer.signupStore?.trim() || customer.storeName?.trim()) {
-      throw unavailableRefillStore();
-    }
-    throw new RefillError('會員尚未綁定合作店家。', 'STORE_NOT_BOUND', 409);
-  }
-  const preorderStore = await requireRefillPreorderStore(merchantId);
+  const preorderStore = await boundPreorderStore(customer);
+  const merchantId = preorderStore.merchantId;
   const flavour = await prisma.refillFlavour.findFirst({
     where: {
       id: input.requestedFlavourId,

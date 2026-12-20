@@ -52,7 +52,7 @@ import {
   resolveRewardFromLineInput,
 } from '@/lib/line/reward-menu';
 import { buildPartnerStoresMessages } from '@/lib/line/partner-stores-flex';
-import { listPartnerStoresFromDb } from '@/lib/stores/partner-stores';
+import { listSignupStores } from '@/lib/stores/signup-stores';
 import { prisma } from '@/lib/prisma';
 import {
   addLineShopItem,
@@ -130,7 +130,11 @@ async function loadVaultSnapshot(
 }
 
 async function replyPartnerStores(replyToken: string) {
-  const stores = await listPartnerStoresFromDb();
+  const stores = await listSignupStores();
+  if (!stores.length) {
+    await replyLineText(replyToken, '目前無法提供換罐合作店家，請稍後再點「查看合作店」重試。');
+    return;
+  }
   await replyLineMessage(replyToken, buildPartnerStoresMessages(stores));
 }
 

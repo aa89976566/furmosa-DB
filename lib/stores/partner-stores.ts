@@ -93,10 +93,6 @@ export async function resolvePartnerStoreBySlug(
     : null;
 }
 
-export async function isValidPartnerStoreSlug(slug: string): Promise<boolean> {
-  return (await resolvePartnerStoreBySlug(slug)) != null;
-}
-
 export function resolvePartnerStoreLabelSync(slug: string | null | undefined): string | null {
   if (!slug) return null;
   return FALLBACK_PARTNER_STORES.find((s) => s.slug === slug)?.name ?? null;

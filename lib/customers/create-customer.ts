@@ -1,4 +1,6 @@
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@prisma/client';
+import { requireSignupStore } from '@/lib/stores/signup-stores';
 import { nextCustomerId } from '@/lib/customers/customer-id';
 import { validatePetFieldsConsistency, type ParsedPetFields } from '@/lib/customers/pet-fields';
 import { storeBindingFromSlug, resolvePartnerStoreBySlug } from '@/lib/stores/partner-stores';
@@ -171,6 +173,32 @@ export async function createCustomerRecord(
   input: CustomerCreateInput,
 ): Promise<CreatedCustomerOption> {
   const f = await normalizeCustomerInput(input);
+  return insertCustomerRecord(prisma, f, await nextCustomerId());
+}
+
+/** LINE 表單與聊天確認都要在最後寫入時重讀資格，不得經由 HQ 的歷史店名備援新增綁定。 */
+export async function createLineCustomerRecord(input: CustomerCreateInput): Promise<CreatedCustomerOption & { storeName: string }> {
+  const fields = await normalizeCustomerInput({ ...input, signupStore: null });
+  const lineUserId = fields.lineUserId;
+  if (!lineUserId) throw new Error('請重新登入 LINE。');
+  const id = await nextCustomerId();
+  return prisma.$transaction(async tx => {
+    const store = await requireSignupStore(input.signupStore, tx);
+    if (await tx.customer.findFirst({ where: { lineUserId }, select: { id: true } })) {
+      throw new Error('已經是會員囉，請回會員中心查看。');
+    }
+    const created = await insertCustomerRecord(tx, {
+      ...fields, signupStore: store.slug, storeId: store.slug, storeName: store.name,
+    }, id);
+    return { ...created, storeName: store.name };
+  }, { isolationLevel: 'Serializable' });
+}
+
+async function insertCustomerRecord(
+  db: Pick<Prisma.TransactionClient, 'customer'>,
+  f: NormalizedCustomerFields,
+  customerId: string,
+): Promise<CreatedCustomerOption> {
   const {
     name,
     type,
@@ -186,8 +214,7 @@ export async function createCustomerRecord(
     pet,
   } = f;
 
-  const customerId = await nextCustomerId();
-  return prisma.customer.create({
+  return db.customer.create({
     data: {
       customerId,
       name,

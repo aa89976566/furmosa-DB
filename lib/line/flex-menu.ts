@@ -1,6 +1,6 @@
 import { formatRedeemButtonLabel, type LineRewardOption } from '@/lib/line/reward-menu';
 import { formatLineStorePickerLabel } from '@/lib/coupons/constants';
-import { listPartnerStoresFromDb } from '@/lib/stores/partner-stores';
+import { listSignupStores } from '@/lib/stores/signup-stores';
 import { buildThreeWorldsMenuMessages } from '@/lib/line/flex-hubs';
 import { buildJarDialogueBubble } from '@/lib/line/jar-dialogue-shell';
 import { LINE_BTN, LINE_STORE_PROMPT } from '@/lib/line/line-copy';
@@ -61,7 +61,7 @@ export function buildMainMenuMessages(opts?: {
 }
 
 export async function buildStorePickerMessages(): Promise<LineReplyMessage[]> {
-  const stores = await listPartnerStoresFromDb();
+  const stores = await listSignupStores();
   const storeButtons: FlexButton[] = stores.map((s) => ({
     type: 'button',
     style: 'secondary',
@@ -72,6 +72,12 @@ export async function buildStorePickerMessages(): Promise<LineReplyMessage[]> {
       data: `jd=store&c=${s.slug}`,
     },
   }));
+  if (!stores.length) {
+    storeButtons.push({
+      type: 'button', style: 'primary', height: 'sm',
+      action: { type: 'postback', label: '重新載入合作店家', data: 'jd=store&c=' },
+    });
+  }
 
   return [
     {
@@ -89,7 +95,7 @@ export async function buildStorePickerMessages(): Promise<LineReplyMessage[]> {
           },
           {
             type: 'text',
-            text: LINE_STORE_PROMPT,
+            text: stores.length ? LINE_STORE_PROMPT : '目前沒有可選的合作店家，請稍後再試。',
             size: 'xs',
             color: '#5C5346',
             wrap: true,
