@@ -4,6 +4,7 @@ import { RefillWorkspace } from '@/components/pos/refill-workspace';
 import { loadMerchantRefillDashboard } from '@/lib/refill/merchant-dashboard';
 import { resolveCouponStoreForMerchant } from '@/lib/coupons/merchant-store-access';
 import { merchantToStoreSlug } from '@/lib/stores/sync-merchant-stores';
+import { listSignupStores } from '@/lib/stores/signup-stores';
 import { buildPosMemberFilter } from '@/lib/refill/pos-member-scope';
 import { prisma } from '@/lib/prisma';
 
@@ -22,7 +23,14 @@ export default async function PosRefillPage({ searchParams }: {
     loadMerchantRefillDashboard(session.merchantId),
     resolveCouponStoreForMerchant(session.merchantId),
   ]);
-  const storeReady = store !== null && store.storeSlug === merchantToStoreSlug(store.merchantCode);
+  // A legacy store may have no code-based record. Require both the POS
+  // session mapping and the same bidirectional uniqueness and eligibility
+  // checks that admitted the signup. Never use a name to query members.
+  const storeReady = store !== null && (
+    store.storeSlug === merchantToStoreSlug(store.merchantCode) ||
+    (store.storeName.toLowerCase() === store.merchantName.toLowerCase() &&
+      (await listSignupStores()).some(entry => entry.slug === store.storeSlug && entry.name === store.storeName))
+  );
   const members = storeReady ? await prisma.customer.findMany({
     where: buildPosMemberFilter(store.storeSlug, query),
     select: { customerId: true, name: true },
