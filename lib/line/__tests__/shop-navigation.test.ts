@@ -95,7 +95,7 @@ test('LINE navigation preserves the existing cart, owner, checkout step and sepa
   const guest = { state: 'guest', customer: null, storeId: null, storeName: null };
   substitute('@/lib/line/member-context', {
     resolveLineMemberContext: async () => guest,
-    readLinePointsCard: async () => ({ member: guest, pointsBalance: 0, jarsDeposited: 0 }),
+    readLinePointsCard: async () => ({ member: guest, pointsBalance: 0, storePointsBalance: 0, jarsDeposited: 0 }),
   });
   substitute('@/lib/line/bind-customer', { findCustomerByLineUserId: async () => null });
   substitute('@/lib/line/campaigns/jiba-unbox/flow', {

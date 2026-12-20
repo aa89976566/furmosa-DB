@@ -106,7 +106,7 @@ function buildRewardConfirmation(opts: {
     title: opts.title,
     subtitle: [
       opts.refreshed && '上次確認已失效，請重新核對。',
-      `目前有 ${opts.pointsBalance} 點，確認後扣 ${opts.pointsRequired} 點，剩 ${opts.pointsBalance - opts.pointsRequired} 點。`,
+      `本店目前有 ${opts.pointsBalance} 點，確認後扣 ${opts.pointsRequired} 點，剩 ${opts.pointsBalance - opts.pointsRequired} 點。`,
       opts.terms,
     ].filter(Boolean).join('\n'),
     items: [{
@@ -176,7 +176,7 @@ export function formatGroomingRedeemSuccessMessage(opts: {
     `折抵金額：${opts.discountAmount} 元`,
     `適用店家：${opts.storeName}`,
     `有效期限：${formatTaipeiDate(opts.expiresAt)}`,
-    `剩餘點數：${opts.balanceAfter} 點`,
+    `本店剩餘點數：${opts.balanceAfter} 點`,
     '',
     LINE_COUPON_VERIFY_HINT,
   ].join('\n');

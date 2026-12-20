@@ -5,6 +5,7 @@ import { ArrowLeft, BookOpen } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
 import { getCurrentUser } from '@/lib/auth';
 import { canAdjustMemberPoints } from '@/lib/jar-exchange/manual-points';
+import { getStorePointsBalance, resolveMemberPointsStore } from '@/lib/jar-exchange/store-points';
 import { ledgerSourceLabel } from '@/lib/jar-exchange/labels';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import { PageHeader } from '@/components/shared/page-header';
@@ -42,22 +43,29 @@ export default async function AdjustCustomerPointsPage(
     }),
     prisma.memberPointsLedger.findMany({
       where: { customerId: params.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 20,
       include: { createdBy: { select: { name: true } } },
     }),
   ]);
 
   if (!customer) notFound();
-  const currentBalance = ledger[0]?.balanceAfter ?? 0;
   const authorized = Boolean(actor && canAdjustMemberPoints(actor.role));
+  const binding = authorized ? await resolveMemberPointsStore(prisma, customer.id) : null;
+  const [currentBalance, store, merchant] = binding ? await Promise.all([
+    getStorePointsBalance(prisma, customer.id, binding.storeKey),
+    prisma.store.findUnique({ where: { id: binding.storeKey }, select: { name: true, slug: true } }),
+    prisma.merchant.findUnique({ where: { id: binding.storeKey }, select: { name: true, merchantId: true } }),
+  ]) : [0, null, null] as const;
+  const storeLabel = store ? `${store.name}（${store.slug}）`
+    : merchant ? `${merchant.name}（${merchant.merchantId}）` : null;
 
   return (
     <>
       <PageHeader
         tone="supply"
         title="調整會員點數"
-        description="先確認會員，再預覽餘額；送出後會留下原因、操作者與完整流水。"
+        description="先確認會員與綁定店家。調整只適用於這間店，其他店的點數會保留。"
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" asChild>
@@ -77,8 +85,11 @@ export default async function AdjustCustomerPointsPage(
       />
 
       <main className="mx-auto max-w-3xl space-y-6 p-4 pb-10 sm:p-6">
-        {authorized ? (
+        {authorized && binding && storeLabel ? (
           <MemberPointsAdjustmentForm
+            key={binding.storeKey}
+            storeLabel={storeLabel}
+            expectedStoreKey={binding.storeKey}
             customerId={customer.id}
             customerName={customer.name}
             memberNumber={customer.customerId}
@@ -90,13 +101,13 @@ export default async function AdjustCustomerPointsPage(
         ) : (
           <SectionCard title="無法調整點數" tone="supply">
             <p className="text-sm text-muted-foreground">
-              此功能僅開放 HQ 管理員與客服人員。你仍可查看下方帳本紀錄。
+              {authorized ? '請先確認會員綁定的合作店家，再調整該店點數。' : '此功能僅開放 HQ 管理員與客服人員。你仍可查看下方帳本紀錄。'}
             </p>
           </SectionCard>
         )}
 
         <SectionCard
-          title="最近點數流水"
+          title="各店點數紀錄"
           description={`${customer.name} 的最近 ${ledger.length} 筆紀錄`}
           tone="supply"
         >
@@ -115,7 +126,7 @@ export default async function AdjustCustomerPointsPage(
                     <TableHead>時間／原因</TableHead>
                     <TableHead>操作者</TableHead>
                     <TableHead className="text-right">變動</TableHead>
-                    <TableHead className="text-right">餘額</TableHead>
+                    <TableHead className="text-right">總帳餘額</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>

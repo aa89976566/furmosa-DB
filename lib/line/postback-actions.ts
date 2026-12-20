@@ -43,6 +43,7 @@ import { handleRegisterFlowMessage, handleRegisterPostback, startRegisterFlow } 
 import { postbackNavigation } from '@/lib/line/session-leave';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyMenuHub } from '@/lib/line/reply-menu';
+import { getStorePointsBalance } from '@/lib/jar-exchange/store-points';
 import { getPointsSnapshot } from '@/lib/jar-exchange/points';
 import { replyTriggerOnce } from '@/lib/line/trigger-throttle';
 import {
@@ -103,7 +104,7 @@ async function loadVaultSnapshot(
   customer: NonNullable<Awaited<ReturnType<typeof findCustomerByLineUserId>>>,
 ) {
   const [stats, recent, coupons] = await Promise.all([
-    getJarExchangeStatsForCustomer(customer.id),
+    getJarExchangeStatsForCustomer(customer.id, customer),
     prisma.jarCode.findMany({
       where: { redeemedByCustomerId: customer.id, status: 'used' },
       orderBy: { redeemedAt: 'desc' },
@@ -112,15 +113,16 @@ async function loadVaultSnapshot(
     }),
     listCouponsForCustomer(customer.id, { readOnly: true }),
   ]);
-  const { needMore } = rewardProgress(stats.pointsBalance);
+  const { needMore } = rewardProgress(stats.storePointsBalance);
   return {
     customerName: customer.name,
     customerCode: customer.customerId,
-    pointsBalance: stats.pointsBalance,
+    pointsBalance: stats.storePointsBalance,
+    totalPointsBalance: stats.pointsBalance,
     jarsDeposited: stats.codesRedeemed,
     recentCodes: recent.map((r) => r.code),
     petName: customer.petName ?? null,
-    canRedeemGrooming: needMore === 0 && stats.pointsBalance > 0,
+    canRedeemGrooming: needMore === 0 && stats.storePointsBalance > 0,
     availableCouponCount: coupons.available.length,
     storeId: customer.storeId ?? customer.signupStore ?? null,
     storeName: customer.storeName ?? null,
@@ -408,11 +410,11 @@ export async function handleLinePostback(
   let couponConfirmation = action === 'cp_groom_ok' ? revision : null;
   if (catalogueEntry || action === 'cp_groom' || (action === 'cp_groom_ok' && !revision)) {
     if (!customer) return replyLineMessage(replyToken, memberReadRetry('savings'));
-    const [snapshot, rewards] = await Promise.all([
+    const [snapshot, rewards, pointsBalance] = await Promise.all([
       getPointsSnapshot(prisma, customer.id),
       catalogueEntry ? listActiveRewardsForLine() : null,
+      getStorePointsBalance(prisma, customer.id, customer.storeId, customer.signupStore),
     ]);
-    const pointsBalance = snapshot?.balanceAfter ?? 0;
     const confirming = action === 'cp_reward_ok';
     const reward = !rewards ? null : confirming || params.has('id')
       ? rewards.find(item => item.id === params.get('id'))
@@ -430,7 +432,7 @@ export async function handleLinePostback(
       if (!offerRevision || !rewardVersion || pointsBalance < reward.pointsRequired) {
         const shortfall = Math.max(0, reward.pointsRequired - pointsBalance);
         await replyLineText(replyToken,
-          `目前有 ${pointsBalance} 點，再集 ${shortfall} 點可兌換「${reward.rewardName}」。`);
+          `本店目前有 ${pointsBalance} 點，再集 ${shortfall} 點可兌換「${reward.rewardName}」。`);
         return;
       }
       if (!confirming || revision !== offerRevision) {
@@ -456,7 +458,7 @@ export async function handleLinePostback(
       const { progressLine } = rewardProgress(pointsBalance);
       await replyLineText(
         replyToken,
-        `目前有 ${pointsBalance} 點。${progressLine}`,
+        `本店目前有 ${pointsBalance} 點。${progressLine}`,
       );
       return;
     }
@@ -513,9 +515,11 @@ export async function handleLinePostback(
 
   if (action === 'redeem' || action === 'jar_rewards') {
     if (!customer) return replyLineMessage(replyToken, memberReadRetry('savings'));
-    const rewards = await listActiveRewardsForLine();
-    const stats = await getJarExchangeStatsForCustomer(customer.id);
-    await replyLineMessage(replyToken, buildRedeemPickerMessages(rewards, stats.pointsBalance));
+    const [rewards, balance] = await Promise.all([
+      listActiveRewardsForLine(),
+      getStorePointsBalance(prisma, customer.id, customer.storeId, customer.signupStore),
+    ]);
+    await replyLineMessage(replyToken, buildRedeemPickerMessages(rewards, balance));
     return;
   }
 

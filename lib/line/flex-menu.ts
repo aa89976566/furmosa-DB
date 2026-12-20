@@ -210,7 +210,7 @@ export function buildRedeemPickerMessages(
           },
           {
             type: 'text',
-            text: `目前罐庫點數：${balance}`,
+            text: `本店目前點數：${balance}`,
             size: 'sm',
             wrap: true,
           },

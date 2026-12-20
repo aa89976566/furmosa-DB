@@ -110,7 +110,25 @@ test('合成預購序號由聊天室、領取頁競爭登錄，只入帳一次�
   } });
   const unassigned = await prisma.jarCode.create({ data: { code: serial() } });
   await deny(nameOnly.id, unassigned.code);
+  const { readJarMember } = await import('../serial-credit');
+  const orphanStore = await prisma.store.create({ data: {
+    slug: 'orphan-' + key, name: partner.name, secretToken: randomUUID(),
+  } });
+  const bind = (storeId: string, signupStore: string | null) =>
+    prisma.customer.update({ where: { id: nameOnly.id }, data: { storeId, signupStore } });
+  // 舊門市只剩同名商家，不能把尚未使用的序號歸到那間店。
+  await bind(orphanStore.id, null);
+  await deny(nameOnly.id, unassigned.code);
+  await bind(store.id, other.id);
+  await deny(nameOnly.id, unassigned.code);
+  assert.equal((await prisma.jarCode.findUniqueOrThrow({ where: { code: unassigned.code } })).status, 'unused');
   assert.equal(await getPointsBalance(prisma, nameOnly.id), 0);
+  await prisma.merchant.create({ data: { merchantId: key + '-duplicate-name', name: partner.name } });
+  await bind(store.slug, partner.merchantId);
+  assert.deepEqual(await readJarMember(prisma, nameOnly.id), { merchantId: partner.id, hasBinding: true });
+  await prisma.merchant.update({ where: { id: other.id }, data: { status: 'inactive' } });
+  await bind(other.id, null);
+  assert.deepEqual(await readJarMember(prisma, nameOnly.id), { merchantId: null, hasBinding: true });
 
   const reserved = await prisma.jarCode.create({ data: { ...issued, code: serial() } });
   await prisma.refillOrder.create({ data: {

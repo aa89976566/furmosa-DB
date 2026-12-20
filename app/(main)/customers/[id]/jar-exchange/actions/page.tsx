@@ -23,11 +23,11 @@ export default async function CustomerJarExchangeActionsPage(props: { params: Pr
         actions={<Button variant="outline" size="sm" asChild><Link href={`/customers/${data.customer.id}`}><ArrowLeft className="mr-1 h-4 w-4" />返回會員</Link></Button>}
       />
       <main className="mx-auto max-w-4xl p-6 pb-12">
-        <SectionCard title="換罐會員" description="兌換獎勵、序號核銷與帳本入口" tone="supply" contentClassName="pt-6">
+        <SectionCard title="換罐會員" description="可用點數限綁定店家，歷史異動請查看點數帳本" tone="supply" contentClassName="pt-6">
           <CustomerJarExchangePanel
             customerId={data.customer.id}
             customerName={data.customer.name}
-            pointsBalance={data.jar.stats.pointsBalance}
+            pointsBalance={data.pointsBalance}
             codesRedeemed={data.jar.stats.codesRedeemed}
             rewardsRedeemed={data.jar.stats.rewardsRedeemed}
             jarServiceStatus={data.jar.stats.jarServiceStatus}

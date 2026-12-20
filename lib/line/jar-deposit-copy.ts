@@ -10,6 +10,7 @@ export type JarDepositSnapshot = {
   customerName: string;
   customerCode: string;
   pointsBalance: number;
+  totalPointsBalance?: number;
   jarsDeposited: number;
   pointsEarnedThisTime?: number;
   code?: string;
@@ -23,6 +24,13 @@ export type JarDepositSnapshot = {
   storeId?: string | null;
   storeName?: string | null;
 };
+
+export function storePointsSummary(s: Pick<JarDepositSnapshot, 'pointsBalance' | 'totalPointsBalance'>) {
+  const local = `本店目前點數：${s.pointsBalance}`;
+  return s.totalPointsBalance == null || s.totalPointsBalance === s.pointsBalance
+    ? local
+    : `${local}\n全部點數：${s.totalPointsBalance} 點（各店分開計算）`;
+}
 
 function storeDiscountLine(s: Pick<JarDepositSnapshot, 'storeId' | 'storeName'>): string | null {
   const storeId = s.storeId?.trim();
@@ -102,7 +110,7 @@ export function formatVaultStatusMessage(s: JarDepositSnapshot): string {
     '',
     s.customerName,
     '',
-    `目前點數：${s.pointsBalance}`,
+    storePointsSummary(s),
     `目前累積：${s.jarsDeposited} 罐`,
     redeemable,
     couponLine,
@@ -127,7 +135,7 @@ export function formatHistoryStatusMessage(s: JarDepositSnapshot): string {
     `🧾 ${who}`,
     '',
     `累積已換：${s.jarsDeposited} 罐`,
-    `目前點數：${s.pointsBalance}`,
+    storePointsSummary(s),
     '',
   ];
 
@@ -159,7 +167,7 @@ export function formatSavingsStatusMessage(
       '',
       s.customerName,
       '',
-      `目前點數：${s.pointsBalance}`,
+      storePointsSummary(s),
       `目前累積：${s.jarsDeposited} 罐`,
       progressLine,
     ].join('\n');

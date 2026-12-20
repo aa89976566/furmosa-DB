@@ -158,8 +158,9 @@ export async function redeemGroomingCouponForCustomer(
       const binding = await resolveCouponIssuingStore(customer, tx);
       if (!binding) throw new CouponServiceError('原店資料需要核對，這次沒有扣點。請聯絡匠寵協助確認。', 422);
       const { slug: storeId, name: storeName } = binding;
-      const { ledger, source } = await appendLinkedPointsLedger(tx, {
+      const { source, storeBalanceAfter } = await appendLinkedPointsLedger(tx, {
         customerId,
+        storeKey: storeId,
         sourceType: 'grooming_coupon_redemption',
         pointsChange: -GROOMING_COUPON_POINTS,
       }, async latest => {
@@ -185,7 +186,7 @@ export async function redeemGroomingCouponForCustomer(
       return {
         coupon: toCouponView(source.coupon),
         pointsSpent: GROOMING_COUPON_POINTS,
-        balanceAfter: ledger.balanceAfter,
+        balanceAfter: storeBalanceAfter,
       };
     }, { maxWait: 5_000, timeout: 15_000 });
 

@@ -124,7 +124,9 @@ test('隔離資料庫：LINE 並行補店只成功一次，停用後不改原店
   const dashboard = await getLineMemberDashboard(key);
   assert.ok(dashboard.registered && dashboard.hasStoreBinding);
   assert.equal(dashboard.storeName, owner.name);
-  assert.equal(dashboard.pointsBalance, 3);
+  assert.equal(dashboard.totalPointsBalance, 3);
+  assert.equal(dashboard.pointsBalance, 0, '來源店家不明的舊點數只保留總帳');
+  assert.equal(dashboard.rewardProgress.remaining, 10);
   assert.equal(dashboard.availableCoupons[0]?.couponCode, key);
   assert.equal(dashboard.recentPreorders[0]?.id, history.id);
   assert.deepEqual(await snapshot(), before);

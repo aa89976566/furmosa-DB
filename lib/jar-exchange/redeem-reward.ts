@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { generateCouponCode } from '@/lib/jar-exchange/codes';
-import { appendLinkedPointsLedger, getPointsBalance, InsufficientPointsError } from '@/lib/jar-exchange/points';
+import { appendLinkedPointsLedger, InsufficientPointsError } from '@/lib/jar-exchange/points';
+import { resolveMemberPointsStore } from '@/lib/jar-exchange/store-points';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { couponRevision, redeemGroomingCouponForCustomer } from '@/lib/coupons/service';
 import { isGroomingCouponReward } from '@/lib/coupons/store-discount';
@@ -64,6 +65,9 @@ export async function redeemRewardForCustomer(
   if (!reward || reward.activeStatus !== 'active') {
     return { ok: false, error: '獎勵不存在或已停用', status: 404 };
   }
+  if (!Number.isSafeInteger(reward.pointsRequired) || reward.pointsRequired < 1) {
+    return { ok: false, error: '獎勵點數設定有誤，這次沒有扣點。', status: 422 };
+  }
 
   const now = new Date();
   if (reward.startAt && reward.startAt > now) {
@@ -75,7 +79,7 @@ export async function redeemRewardForCustomer(
 
   // 舊獎勵目錄曾直接產生一組 RewardRedemption 券碼，但 POS 正式核銷只認
   // GroomingCoupon。店家折價券一律走同一服務，才能正確套用會員綁定店家、
-  // NT$200／特約店面額、30 天效期與 POS 防重複核銷。
+  // NT$200 新券面額、30 天效期與 POS 防重複核銷。
   if (isGroomingCouponReward(reward)) {
     // A generic LINE award may have changed type since confirmation. Store coupons
     // use the separate, version-checked coupon path in the postback handler.
@@ -94,30 +98,22 @@ export async function redeemRewardForCustomer(
     };
   }
 
-  const balance = await getPointsBalance(prisma, customerId);
-  if (balance < reward.pointsRequired) {
-    return { ok: false, error: '點數不足', status: 409 };
-  }
-
   try {
     const result = await prisma.$transaction(async (tx) => {
-      const bal = await getPointsBalance(tx, customerId);
-      if (bal < reward.pointsRequired) {
-        throw new JarExchangeError('點數不足', 409);
-      }
+      // 固定本次支出的店家，再進入與序號及店家券共用的點數鎖。
+      await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${customerId} FOR NO KEY UPDATE`;
+      const binding = await resolveMemberPointsStore(tx, customerId, reward.partnerMerchantId);
+      if (!binding) throw new JarExchangeError('請確認會員綁定店家與獎勵適用店家一致。這次沒有扣點。', 422);
 
-      const { ledger, source } = await appendLinkedPointsLedger(tx, {
+      const { source, storeBalanceAfter } = await appendLinkedPointsLedger(tx, {
         customerId,
+        storeKey: binding.storeKey,
         sourceType: 'reward_redemption',
         pointsChange: -reward.pointsRequired,
         createdByUserId,
       }, async latest => {
         if (expectedRewardRevision !== undefined) {
-          const member = await tx.customer.findUnique({
-            where: { id: customerId },
-            select: { storeId: true, signupStore: true, storeName: true },
-          });
-          if (!member || !latest || rewardRevision(reward, member, latest.id) !== expectedRewardRevision) {
+          if (!latest || rewardRevision(reward, binding.member, latest.id) !== expectedRewardRevision) {
             throw new JarExchangeError(STALE_REWARD, 409);
           }
         }
@@ -156,7 +152,7 @@ export async function redeemRewardForCustomer(
         redemptionCode: source.redemptionCode,
         couponCode: source.couponCode,
         pointsSpent: reward.pointsRequired,
-        balanceAfter: ledger.balanceAfter,
+        balanceAfter: storeBalanceAfter,
         internalCost: reward.internalCost,
       };
     });

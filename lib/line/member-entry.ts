@@ -128,7 +128,8 @@ export async function memberEntryMessages(
     const snapshot = {
       customerName: current.customer.name, customerCode: current.customer.customerId,
       storeId: current.storeId, storeName: current.storeName, petName: current.customer.petName,
-      pointsBalance: stats.pointsBalance, jarsDeposited: stats.jarsDeposited,
+      pointsBalance: stats.storePointsBalance, totalPointsBalance: stats.pointsBalance,
+      jarsDeposited: stats.jarsDeposited,
       availableCouponCount: stats.availableCouponCount, pendingPreorderCount: stats.pendingPreorderCount,
     };
     if (intent === 'savings') return buildPointsCouponsMessages(snapshot);

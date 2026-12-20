@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
 import { getLineChatSession } from '@/lib/line/chat-session';
 import { timeLineRead } from '@/lib/line/webhook-timing';
-import { getPointsBalance } from '@/lib/jar-exchange/points';
+import { getStorePointsBalance } from '@/lib/jar-exchange/store-points';
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
-import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { memberEntryMessages, memberReadRetry, registrationGate } from '@/lib/line/member-entry';
 import { checkoutConversationIntent } from '@/lib/line/shop-checkout-input';
 import { buildRedeemPickerMessages, parseLinePostbackData } from '@/lib/line/flex-menu';
@@ -423,9 +422,11 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   if (parsed.kind === 'rewards_list') {
     const gate = registrationGate(member, 'savings');
     if (gate || !customer) return replyLineMessage(replyToken, gate ?? memberReadRetry('savings'));
-    const rewards = await listActiveRewardsForLine();
-    const stats = await getJarExchangeStatsForCustomer(customer.id);
-    await replyLineMessage(replyToken, buildRedeemPickerMessages(rewards, stats.pointsBalance));
+    const [rewards, balance] = await Promise.all([
+      listActiveRewardsForLine(),
+      getStorePointsBalance(prisma, customer.id, customer.storeId, customer.signupStore),
+    ]);
+    await replyLineMessage(replyToken, buildRedeemPickerMessages(rewards, balance));
     return;
   }
 
@@ -443,7 +444,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
         outcome: result.alreadyCredited ? 'already_credited' : 'rejected',
       });
       if (result.alreadyCredited && msgEvent.source.type === 'user') {
-        const balance = await getPointsBalance(prisma, customer.id);
+        const balance = await getStorePointsBalance(prisma, customer.id, customer.storeId, customer.signupStore);
         await replyLineMessage(replyToken, [buildJarAlreadyCreditedFlex(balance)]);
         return;
       }

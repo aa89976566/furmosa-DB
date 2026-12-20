@@ -165,7 +165,7 @@ function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' |
       </section>}
 
       <section className="rounded-xl border-2 border-[#8cbaf2] bg-[#eef6ff] p-4 shadow-[4px_5px_0_#ffd84d]">
-        <h2 className="text-sm font-medium text-muted-foreground">罐罐點數</h2>
+        <h2 className="text-sm font-medium text-muted-foreground">本店罐罐點數</h2>
         <div className="mt-1 flex items-end justify-between gap-3">
           <p className="text-3xl font-bold tabular-nums text-primary">{dashboard.pointsBalance}<span className="ml-1 text-sm font-medium">點</span></p>
           <p className="text-right text-xs font-medium text-[#315d91]">{missingStore ? '補上合作店家後可集點' : dashboard.storeReferenceOnly ? '原店資料待確認' : dashboard.rewardProgress.label}</p>
@@ -173,6 +173,8 @@ function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' |
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-white">
           <div className="h-full rounded-full bg-[#ffd447]" style={{ width: `${Math.min(100, dashboard.pointsBalance * 100 / dashboard.rewardProgress.target)}%` }} />
         </div>
+        {dashboard.totalPointsBalance != null && dashboard.totalPointsBalance !== dashboard.pointsBalance &&
+          <p className="mt-2 text-sm text-[#315d91]">全部點數：{dashboard.totalPointsBalance} 點（各店分開計算）</p>}
         {dashboard.rewardProgress.canRedeem && !missingStore && !dashboard.storeReferenceOnly &&
           <p className="mt-2 text-sm text-[#315d91]">{nextCouponProgress(dashboard.pointsBalance)}</p>}
       </section>

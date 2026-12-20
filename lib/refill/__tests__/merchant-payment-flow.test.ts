@@ -135,6 +135,15 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
     $transaction: async (run: (tx: typeof db) => unknown) => run(db),
     $queryRaw: async (query: { strings?: readonly string[] } | TemplateStringsArray, ...values: unknown[]) => {
       const sql = ('strings' in query ? query.strings : query as TemplateStringsArray)?.join('?') ?? '';
+      if (sql.includes('AS "jarPointsMerchantId"')) {
+        return values.at(-1) === customer.id ? [{ jarPointsMerchantId: customer.storeId, hasBinding: true }] : [];
+      }
+      if (sql.includes('AS "pointsBalance"')) {
+        const keys = (values[0] as { values: unknown[] }).values;
+        assert.ok(keys.includes(customer.id) && keys.includes(merchant.id));
+        const local = points.filter(p => p.sourceType === 'jar_code_redeem' && p.sourceRefId === jar.id);
+        return [{ pointsBalance: local.reduce((sum, p) => sum + Number(p.pointsChange), 0) }];
+      }
       if (sql.includes('merchant_refill_stocks') && sql.includes('refill_flavours')) {
         assert.deepEqual(values, ['mer_1', stock.flavourId]);
         return [{ quantity: stock.quantity, name: stock.flavour.name }];
@@ -269,7 +278,8 @@ test('領取通知延遲時只依原單和入點帳本顯示，已輸碼不要�
   const before = structuredClone(points);
   await delayed();
   assert.equal(pushes.length, 2);
-  assert.match(pushes[1], /已集點.*4 點/);
+  assert.match(pushes[1], /已集點.*本店目前有 1 點/);
+  assert.doesNotMatch(pushes[1], /4 點/);
   assert.doesNotMatch(pushes[1], /8 位|再輸入|22222222/);
   Object.assign(jar, { returnedMerchantId: 'other' });
   await notifyRefillCompleted(order.id, true);

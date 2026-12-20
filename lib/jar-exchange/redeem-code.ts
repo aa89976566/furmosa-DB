@@ -101,6 +101,7 @@ export async function redeemJarCode(
 
         const ledger = await appendPointsLedger(tx, {
           customerId,
+          storeKey: resolvedMerchantId,
           sourceType: 'jar_code_redeem',
           sourceRefId: row.id,
           pointsChange: row.pointValue,
@@ -109,7 +110,7 @@ export async function redeemJarCode(
 
         return {
           pointsEarned: row.pointValue,
-          balanceAfter: ledger.balanceAfter,
+          balanceAfter: ledger.storeBalanceAfter,
           code,
           ledgerId: ledger.id,
           jarCodeId: row.id,

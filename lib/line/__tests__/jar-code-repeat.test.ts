@@ -85,15 +85,25 @@ test('two distinct LINE messages for the same delivered jar credit the member on
         assert.deepEqual(args, [member.id]);
         return [{ id: member.id }];
       }
+      if (query.join('').includes('AS "jarPointsMerchantId"')) {
+        assert.equal(args.at(-1), member.id);
+        return [{ jarPointsMerchantId: member.storeId, hasBinding: true }];
+      }
       if (query.join('').includes('pg_advisory_xact_lock')) return [];
-      assert.deepEqual(args, ['offline-line-user']);
+      if (query.join('').includes('AS "pointsBalance"') && !query.join('').includes('AS "storePointsBalance"')) {
+        const keys = (args[0] as { values: unknown[] }).values;
+        assert.ok(keys.includes(member.id) && keys.includes(member.storeId));
+        return [{ pointsBalance: ledger.at(-1)?.balanceAfter ?? 0 }];
+      }
+      assert.equal(args.length, 2);
+      assert.equal(args[1], 'offline-line-user');
       assert.match(query.join(''), /WHERE c\."lineUserId" = /);
       assert.match(query.join(''), /ORDER BY l\.created_at DESC, l\.id DESC/);
       assert.match(query.join(''), /j\.redeemed_by_customer_id = c\.id AND j\.status = 'used'/);
       pointCards++;
       reads.balance++;
       reads.count++;
-      return [{ ...member, pointsBalance: ledger.at(-1)?.balanceAfter ?? 0, jarsDeposited: Number(jar.status === 'used'), availableCouponCount: 2, pendingPreorderCount: 1 }];
+      return [{ ...member, pointsBalance: ledger.at(-1)?.balanceAfter ?? 0, storePointsBalance: ledger.at(-1)?.balanceAfter ?? 0, jarsDeposited: Number(jar.status === 'used'), availableCouponCount: 2, pendingPreorderCount: 1 }];
     },
     $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
       transactions++;
@@ -151,7 +161,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   assert.match(duplicate.altText, /這罐已經集過點囉！/);
   assert.deepEqual(duplicate.contents.body.contents.map(item => item.text), [
     '這罐已經集過點囉！',
-    '這組序號已成功累積 1 點。\n目前共有 1 點，再集 9 點即可兌換 NT$200 店家折價券。',
+    '這組序號已成功累積 1 點。\n本店目前共有 1 點，再集 9 點即可兌換 NT$200 店家折價券。',
   ]);
   const buttons = duplicate.contents.footer.contents;
   assert.equal(buttons.length, 1);

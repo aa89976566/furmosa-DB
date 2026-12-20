@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { storePointsSql } from '@/lib/jar-exchange/store-points';
 import { prisma } from '@/lib/prisma';
 import { refillRewardOption } from '@/lib/coupons/store-discount';
 import { JarShell } from '@/components/jar-exchange/jar-shell';
@@ -22,10 +24,6 @@ export default async function JarExchangeMembersPage() {
       where: { services: { some: { serviceType: 'jar_exchange' } } },
       include: {
         services: { where: { serviceType: 'jar_exchange' }, take: 1 },
-        pointsLedger: {
-          orderBy: { createdAt: 'desc' },
-          take: 1,
-        },
         _count: {
           select: {
             jarCodesRedeemed: { where: { status: 'used' } },
@@ -63,7 +61,7 @@ export default async function JarExchangeMembersPage() {
 
   const customerIds = customers.map((customer) => customer.id);
   const lineUserIds = customers.flatMap((customer) => customer.lineUserId ? [customer.lineUserId] : []);
-  const [reminderLogs, exchangeLogs] = await Promise.all([
+  const [reminderLogs, balances] = await Promise.all([
     prisma.statusAuditLog.findMany({
         where: {
           newStatus: 'sent',
@@ -75,14 +73,18 @@ export default async function JarExchangeMembersPage() {
         orderBy: { createdAt: 'desc' },
         select: { entityType: true, entityId: true, createdAt: true },
     }),
-    prisma.memberPointsLedger.findMany({
-      where: {
-        customerId: { in: customerIds },
-        sourceType: { in: ['jar_code_redeem', 'refill_completed'] },
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { customerId: true, createdAt: true },
-    }),
+    // One batch for the displayed members. Read the label and spendable balance
+    // from the same binding, even if a member changes stores during the request.
+    customerIds.length ? prisma.$queryRaw<{
+      id: string; storeId: string | null; signupStore: string | null; storeName: string | null;
+      pointsBalance: number; lastExchangeAt: Date | null;
+    }[]>`
+      SELECT c.id, c.store_id AS "storeId", c.signup_store AS "signupStore", c.store_name AS "storeName",
+             ${storePointsSql(Prisma.sql`c.id`, Prisma.sql`c.store_id`, Prisma.sql`c.signup_store`)} AS "pointsBalance",
+             (SELECT max(l.created_at) FROM member_points_ledger l
+              WHERE l.customer_id = c.id AND l.source_type IN ('jar_code_redeem', 'refill_completed')) AS "lastExchangeAt"
+      FROM "Customer" c WHERE c.id IN (${Prisma.join(customerIds)})
+    ` : [],
   ]);
 
   const customerIdByLineUserId = new Map(
@@ -97,28 +99,27 @@ export default async function JarExchangeMembersPage() {
       lastReminderByCustomerId.set(customerId, log.createdAt);
     }
   }
-  const lastExchangeByCustomerId = new Map<string, Date>();
-  for (const log of exchangeLogs) {
-    if (!lastExchangeByCustomerId.has(log.customerId)) {
-      lastExchangeByCustomerId.set(log.customerId, log.createdAt);
-    }
-  }
+  const balancesByCustomer = new Map(balances.map(row => [row.id, row]));
 
-  const rows: JarMemberWorkspaceRow[] = customers.map((customer) => ({
-    id: customer.id,
-    customerId: customer.customerId,
-    name: customer.name,
-    phone: customer.phone,
-    storeLabel: resolveSignupStoreLabel(customer.signupStore ?? customer.storeId) ?? customer.storeName ?? '—',
-    serviceStatus: customer.services[0]?.serviceStatus ?? 'closed',
-    lineLinked: Boolean(customer.lineUserId),
-    points: customer.pointsLedger[0]?.balanceAfter ?? 0,
-    redeemedCount: customer._count.jarCodesRedeemed,
-    rewardCount: customer._count.rewardRedemptions + customer._count.groomingCoupons,
-    lastExchangeAt: lastExchangeByCustomerId.get(customer.id)?.toISOString() ?? null,
-    lastReminderAt: lastReminderByCustomerId.get(customer.id)?.toISOString() ?? null,
-    isTest: isTestJarMember(customer),
-  }));
+  const rows: JarMemberWorkspaceRow[] = customers.flatMap((customer) => {
+    const balance = balancesByCustomer.get(customer.id);
+    if (!balance) return [];
+    return [{
+      id: customer.id,
+      customerId: customer.customerId,
+      name: customer.name,
+      phone: customer.phone,
+      storeLabel: resolveSignupStoreLabel(balance.signupStore ?? balance.storeId) ?? balance.storeName ?? '—',
+      serviceStatus: customer.services[0]?.serviceStatus ?? 'closed',
+      lineLinked: Boolean(customer.lineUserId),
+      points: balance.pointsBalance,
+      redeemedCount: customer._count.jarCodesRedeemed,
+      rewardCount: customer._count.rewardRedemptions + customer._count.groomingCoupons,
+      lastExchangeAt: balance.lastExchangeAt?.toISOString() ?? null,
+      lastReminderAt: lastReminderByCustomerId.get(customer.id)?.toISOString() ?? null,
+      isTest: isTestJarMember(customer),
+    }];
+  });
 
   const messageLogs = campaignLogs.flatMap((log): JarMessageLogRow[] => {
     try {
@@ -142,7 +143,7 @@ export default async function JarExchangeMembersPage() {
   });
 
   return (
-    <JarShell pathname="/jar-exchange/members" title="換罐會員" description="可同時擁有個人、訂閱、換罐等多種服務類型">
+    <JarShell pathname="/jar-exchange/members" title="換罐會員" description="點數限綁定店家使用，換罐與獎勵次數保留歷史紀錄">
       <JarExchangeAddMemberPanel />
       <JarMemberWorkspace rows={rows} rewards={rewards.map(refillRewardOption)} messageLogs={messageLogs} />
     </JarShell>

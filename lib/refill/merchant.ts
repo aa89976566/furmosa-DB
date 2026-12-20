@@ -7,7 +7,7 @@ import { countRefillStockHolds } from '@/lib/refill/stock-holds';
 import { prisma } from '@/lib/prisma';
 import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes';
 import { canIssueForPickup } from '@/lib/jar-exchange/serial-credit';
-import { getPointsBalance } from '@/lib/jar-exchange/points';
+import { getStorePointsBalance } from '@/lib/jar-exchange/store-points';
 import { assertTransition } from '@/lib/refill/transitions';
 import { RefillError } from '@/lib/refill/errors';
 import { writeRefillAudit } from '@/lib/refill/audit';
@@ -918,7 +918,7 @@ export async function assignNewAndComplete(input: {
     await safelyAttemptAutomationJob(result.notificationJobId!);
   }
 
-  const balance = await getPointsBalance(prisma, result.customerId);
+  const balance = await getStorePointsBalance(prisma, result.customerId, input.merchantId);
   return {
     ok: true as const,
     status: 'completed' as const,

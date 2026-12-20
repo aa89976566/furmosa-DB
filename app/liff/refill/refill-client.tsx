@@ -685,7 +685,7 @@ function PickupPoints({ orderId, idToken, status, initialBalance, reconnect }: {
   </Button>;
   if (result) return <>
     <p role="status" className="rounded-2xl bg-[#fff4c4] p-4 font-bold text-[#173f78]">
-      {result}{balance != null && <span className="mt-1 block">目前共有 {balance} 點。</span>}
+      {result}{balance != null && <span className="mt-1 block">本店目前共有 {balance} 點。</span>}
     </p>
     {profile}
   </>;

@@ -15,6 +15,7 @@ test('新券的原店識別與扣點保護', {
     url.username === 'ci' && url.pathname === '/ci' && !url.search && !url.hash);
   t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'));
   const { prisma } = await import('@/lib/prisma');
+  const { recordStorePointsAttribution } = await import('@/lib/jar-exchange/store-points');
   const { couponOfferRevision, redeemGroomingCouponForCustomer, confirmCouponRedemptionAtStore,
     listStoreRedemptionDetails, verifyCouponAtStore } =
     await import('@/lib/coupons/service');
@@ -78,6 +79,7 @@ test('新券的原店識別與扣點保護', {
         customerId: member.id, sourceType: 'manual_adjustment', balanceAfter: 10, pointsChange: 10,
         createdAt: new Date(Date.now() - 60000),
       } });
+      await recordStorePointsAttribution(prisma, opening.id, a.store.id);
       const revision = couponOfferRevision({ ...a.store, revisionKey: raw }, opening.id);
       // 不明編號即使由不帶 LINE 確認碼的其他服務發起也須拒絕。
       const result = await redeemGroomingCouponForCustomer(member.id, blocked ? undefined : revision);
@@ -115,21 +117,78 @@ test('新券的原店識別與扣點保護', {
     const opening = await prisma.memberPointsLedger.create({ data: {
       customerId: member.id, sourceType: 'manual_adjustment', balanceAfter: 10, pointsChange: 10,
     } });
+    await recordStorePointsAttribution(prisma, opening.id, a.store.id);
     const old = couponOfferRevision({ ...a.store, revisionKey: a.store.slug }, opening.id);
     await prisma.customer.update({ where: { id: member.id }, data: { signupStore: b.store.slug } });
     assert.equal((await redeemGroomingCouponForCustomer(member.id, old)).ok, false);
     assert.equal(await prisma.groomingCoupon.count({ where: { customerId: member.id } }), 0);
     assert.equal(await prisma.memberPointsLedger.count({ where: { customerId: member.id } }), 1);
   });
+  await t.test('轉店後只扣本店點數，併發發券不能借用另一店餘額或未歸屬舊點', async () => {
+    const { appendPointsLedger, getPointsBalance, InsufficientPointsError } = await import('@/lib/jar-exchange/points');
+    const { getStorePointsBalance, resolveMemberPointsStore } = await import('@/lib/jar-exchange/store-points');
+    const { redeemRewardForCustomer } = await import('@/lib/jar-exchange/redeem-reward');
+    const { id: customerId } = await prisma.customer.create({ data: {
+      customerId: 'transfer-' + key, name: 'CI 轉店會員', storeId: a.store.slug, signupStore: a.m.id,
+    } });
+    const old = await prisma.memberPointsLedger.create({ data: {
+      customerId, sourceType: 'manual_adjustment', pointsChange: 17, balanceAfter: 17,
+      note: '歷史無歸屬', createdAt: new Date(Date.now() - 60000),
+    } });
+    const adjust = (pointsChange: number) => prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${customerId} FOR UPDATE`;
+      const binding = await resolveMemberPointsStore(tx, customerId);
+      assert.ok(binding);
+      return appendPointsLedger(tx, {
+        customerId, storeKey: binding.storeKey, sourceType: 'manual_adjustment',
+        pointsChange, sourceRefId: randomUUID(), note: 'CI 人工調整',
+      });
+    });
+    const balances = () => Promise.all([
+      getStorePointsBalance(prisma, customerId, a.store.id),
+      getStorePointsBalance(prisma, customerId, b.store.id),
+      getPointsBalance(prisma, customerId),
+    ]);
+    const first = await adjust(12);
+    assert.deepEqual([first.storeBalanceBefore, first.storeBalanceAfter, first.balanceAfter], [0, 12, 29]);
+    await prisma.customer.update({ where: { id: customerId }, data: { storeId: b.store.id, signupStore: b.m.merchantId } });
+    const nine = await adjust(9);
+    assert.deepEqual([nine.storeBalanceBefore, nine.storeBalanceAfter, nine.balanceAfter], [0, 9, 38]);
+    await assert.rejects(adjust(-10), InsufficientPointsError);
+    const claim = () => redeemGroomingCouponForCustomer(customerId);
+    assert.equal((await claim()).ok, false);
+    const gift = await prisma.rewardCatalog.create({ data: {
+      rewardCode: 'CI-' + key, rewardName: 'CI 原店禮品', rewardType: 'gift', partnerMerchantId: a.m.id,
+      pointsRequired: 5, couponFaceValue: 80, internalCost: 30,
+    } });
+    const wrongStore = await redeemRewardForCustomer(customerId, gift.id);
+    assert.ok(!wrongStore.ok && wrongStore.status === 422);
+    assert.deepEqual(await balances(), [12, 9, 38]);
+    await adjust(1);
+    const attempts = await Promise.all([claim(), claim()]);
+    assert.equal(attempts.filter(x => x.ok).length, 1);
+    assert.ok(attempts.some(x => x.ok && x.coupon.storeId === b.store.slug && x.balanceAfter === 0));
+    assert.equal(await prisma.groomingCoupon.count({ where: { customerId } }), 1);
+    assert.deepEqual(await balances(), [12, 0, 29]);
+    await prisma.customer.update({ where: { id: customerId }, data: { storeId: a.m.id, signupStore: a.store.slug } });
+    const result = await redeemRewardForCustomer(customerId, gift.id);
+    assert.ok(result.ok && result.balanceAfter === 7);
+    await prisma.rewardCatalog.update({ where: { id: gift.id }, data: { pointsRequired: -1 } });
+    const invalid = await redeemRewardForCustomer(customerId, gift.id);
+    assert.ok(!invalid.ok && invalid.status === 422);
+    assert.deepEqual(await balances(), [7, 0, 24]);
+    assert.deepEqual(await prisma.memberPointsLedger.findUnique({ where: { id: old.id } }), old);
+  });
   await t.test('LINE 實際按鈕、收據與兩店核銷報表共用原店及同一張券', async () => {
     const lineUserId = 'offline-' + key;
     const member = await prisma.customer.create({ data: {
       customerId: lineUserId, lineUserId, name: 'CI 會員', signupStore: a.m.id, storeName: '過期店名',
     } });
-    await prisma.memberPointsLedger.create({ data: {
+    const opening = await prisma.memberPointsLedger.create({ data: {
       customerId: member.id, sourceType: 'manual_adjustment', balanceAfter: 20, pointsChange: 20,
       createdAt: new Date(Date.now() - 60000),
     } });
+    await recordStorePointsAttribution(prisma, opening.id, a.store.id);
     // 只攔截 LINE 送出訊息，查會員、點數、發券和核銷都使用獨立的合成資料。
     type Reply = { text?: string; contents?: { footer?: { contents: { action: { data: string } }[] } } };
     const replies: Reply[] = [];

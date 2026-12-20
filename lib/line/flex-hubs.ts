@@ -22,7 +22,7 @@ import {
 import { LINE_BTN } from '@/lib/line/line-copy';
 import type { RegisterResumeAfter } from '@/lib/line/chat-session';
 import { REFILL_STORE_COUPON_DISCOUNT } from '@/lib/coupons/store-discount';
-import type { JarDepositSnapshot } from '@/lib/line/jar-deposit-copy';
+import { storePointsSummary, type JarDepositSnapshot } from '@/lib/line/jar-deposit-copy';
 import { memberRewardProgress, nextCouponProgress } from '@/lib/line/member-dashboard';
 import type { LineReplyMessage } from '@/lib/line/reply';
 
@@ -886,7 +886,7 @@ export function buildMemberHubMessages(
   const subtitle = [
     identity,
     `綁定店家：${store}`,
-    `目前點數：${snapshot.pointsBalance}`,
+    storePointsSummary(snapshot),
     `累積換罐：${snapshot.jarsDeposited} 罐`,
     snapshot.pendingPreorderCount ? `待領取或補款：${snapshot.pendingPreorderCount} 筆` : null,
     coupon,
@@ -943,7 +943,7 @@ export function buildJarAlreadyCreditedFlex(balance: number): LineReplyMessage {
     altText: title,
     theme: WORLD_THEME.jar,
     title,
-    subtitle: `這組序號已成功累積 1 點。\n目前共有 ${progress.current} 點，${couponProgressText(progress)}`,
+    subtitle: `這組序號已成功累積 1 點。\n本店目前共有 ${progress.current} 點，${couponProgressText(progress)}`,
     items: [{ label, style: 'primary', height: 'md', action: { type: 'postback', data: 'jd=cp_points', displayText: label } }],
   });
 }
@@ -986,7 +986,7 @@ export function buildPointsCouponsMessages(
       theme: WORLD_THEME.jar,
       title: '點數折價券',
       subtitle: [
-        `目前點數：${snapshot.pointsBalance}`,
+        storePointsSummary(snapshot),
         `累積換罐：${snapshot.jarsDeposited} 罐`,
         ...(snapshot.availableCouponCount == null ? [] : [`可用折價券：${snapshot.availableCouponCount} 張`]),
         `綁定店家：${store}`,
@@ -1039,7 +1039,7 @@ export function buildJarSuccessFlex(opts: {
     altText: title,
     theme: WORLD_THEME.jar,
     title,
-    subtitle: `目前共有 ${progress.current} 點，${couponProgressText(progress)}`,
+    subtitle: `本店目前共有 ${progress.current} 點，${couponProgressText(progress)}`,
     items: [{ label, style: 'primary', height: 'md', action: { type: 'postback', data: 'jd=cp_points', displayText: label } }],
   });
 }

@@ -69,6 +69,11 @@ function fixture(requestedFlavourId: string | null = 'chicken', held = 0) {
     $transaction: async (run: (tx: object) => unknown) => run(db),
     $queryRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => {
       const sql = parts.join('?');
+      if (sql.includes('AS "pointsBalance"')) {
+        const keys = (values[0] as { values: unknown[] }).values;
+        assert.ok(keys.includes(order.customerId) && keys.includes(order.merchantId));
+        return [{ pointsBalance: 0 }];
+      }
       if (sql.includes('refill_flavours')) return []; // No linked product.
       assert.match(sql, /FOR UPDATE/);
       if (sql.includes('refill_orders')) assert.deepEqual(values, ['one', 'shop']);

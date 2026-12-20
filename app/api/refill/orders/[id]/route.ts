@@ -3,7 +3,7 @@ import { requireRefillCustomer } from '@/lib/refill/auth-customer';
 import { getRefillOrderForCustomer } from '@/lib/refill/service';
 import { toRefillHttp } from '@/lib/refill/errors';
 import { pickupEntryEnabled, pickupPointStatus } from '@/lib/refill/pickup-points';
-import { getPointsBalance } from '@/lib/jar-exchange/points';
+import { getStorePointsBalance } from '@/lib/jar-exchange/store-points';
 import { prisma } from '@/lib/prisma';
 
 export const dynamic = 'force-dynamic';
@@ -22,7 +22,7 @@ export async function POST(
     return NextResponse.json({ order: {
       ...order, oldContainerSerial: undefined, newContainerSerial: undefined, pickupPoints,
       canCheckPickup: pickupEntryEnabled() && order.status === 'paid_waiting_return',
-      pickupBalance: pickupPoints === 'credited' ? await getPointsBalance(prisma, customer.customerId) : undefined,
+      pickupBalance: pickupPoints === 'credited' ? await getStorePointsBalance(prisma, customer.customerId, order.merchantId) : undefined,
     } });
   } catch (e) {
     const { status, body } = toRefillHttp(e);

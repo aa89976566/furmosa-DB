@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { syncCustomerServices } from '@/lib/jar-exchange/services';
+import { getStorePointsBalance } from '@/lib/jar-exchange/store-points';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { refillRewardOption } from '@/lib/coupons/store-discount';
 import { CUSTOMER_OPEN_REFILL_STATUSES } from '@/lib/customers/customer-crm-labels';
@@ -221,7 +222,7 @@ export async function loadCustomerDetail(customerId: string) {
 
   const jarPromise = hasJar
     ? Promise.all([
-        getJarExchangeStatsForCustomer(customer.id),
+        getJarExchangeStatsForCustomer(customer.id, customer),
         prisma.rewardRedemption.findMany({
           where: { customerId: customer.id },
           include: {
@@ -267,10 +268,10 @@ export async function loadCustomerDetail(customerId: string) {
       }
     : null;
 
-  const pointsBalance =
-    jar?.stats.pointsBalance ??
-    recentPointsLedger[0]?.balanceAfter ??
-    0;
+  // Keep the all-store ledger intact for history, even if the service is inactive.
+  const pointsBalance = jar?.stats.storePointsBalance ?? (recentPointsLedger.length
+    ? await getStorePointsBalance(prisma, customer.id, customer.storeId, customer.signupStore)
+    : 0);
 
   const pointsTotals = summarizeMemberPoints({
     earnedPointsChange: earnedPointsAggregate._sum.pointsChange,

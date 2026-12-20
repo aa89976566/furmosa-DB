@@ -1,3 +1,4 @@
+import { getStorePointsBalance } from '@/lib/jar-exchange/store-points';
 import { prisma } from '@/lib/prisma';
 import {
   defaultTaipeiMonthRange,
@@ -5,8 +6,11 @@ import {
   taipeiWeekRangeSunday,
 } from '@/lib/taipei-date';
 
-export async function getJarExchangeStatsForCustomer(customerId: string) {
-  const [coupons, codesUsed, rewardsRedeemed, lastLedger, jarService] = await Promise.all([
+export async function getJarExchangeStatsForCustomer(
+  customerId: string,
+  binding?: { storeId: string | null; signupStore: string | null },
+) {
+  const [coupons, codesUsed, rewardsRedeemed, lastLedger, jarService, storePointsBalance] = await Promise.all([
     // Store coupons use a separate record from catalogue rewards. POS use does not issue another coupon.
     prisma.groomingCoupon.count({ where: { customerId, pointsUsed: { gt: 0 } } }),
     prisma.jarCode.count({
@@ -23,9 +27,12 @@ export async function getJarExchangeStatsForCustomer(customerId: string) {
     prisma.customerService.findUnique({
       where: { customerId_serviceType: { customerId, serviceType: 'jar_exchange' } },
     }),
+    binding ? getStorePointsBalance(prisma, customerId, binding.storeId, binding.signupStore) : 0,
   ]);
 
   return {
+    // The global ledger remains available for history, never for a store's redemption.
+    storePointsBalance,
     pointsBalance: lastLedger?.balanceAfter ?? 0,
     codesRedeemed: codesUsed,
     rewardsRedeemed: rewardsRedeemed + coupons,

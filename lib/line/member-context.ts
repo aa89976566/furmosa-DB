@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { storePointsSql } from '@/lib/jar-exchange/store-points';
 import { timeLineRead } from '@/lib/line/webhook-timing';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
 import { prisma } from '@/lib/prisma';
@@ -48,13 +50,14 @@ async function readLinePointsCardRaw(lineUserId: string) {
   const key = lineUserId.trim();
   if (!key) throw new Error('Missing LINE identity');
   const rows = await prisma.$queryRaw<(LineMemberCustomer & {
-    pointsBalance: number; jarsDeposited: number;
+    pointsBalance: number; storePointsBalance: number; jarsDeposited: number;
     availableCouponCount?: number; pendingPreorderCount?: number;
   })[]>`
     SELECT c.id, c."customerId", c.name, c."lineDisplay", c.pet_name AS "petName",
            c.store_id AS "storeId", c.signup_store AS "signupStore", c.store_name AS "storeName",
            COALESCE((SELECT l.balance_after FROM member_points_ledger l
                      WHERE l.customer_id = c.id ORDER BY l.created_at DESC, l.id DESC LIMIT 1), 0) AS "pointsBalance",
+           ${storePointsSql(Prisma.sql`c.id`, Prisma.sql`c.store_id`, Prisma.sql`c.signup_store`)} AS "storePointsBalance",
            (SELECT COUNT(*)::int FROM jar_codes j
             WHERE j.redeemed_by_customer_id = c.id AND j.status = 'used') AS "jarsDeposited",
            (SELECT COUNT(*)::int FROM coupons g
@@ -70,12 +73,13 @@ async function readLinePointsCardRaw(lineUserId: string) {
   `;
   if (rows.length > 1) throw new Error('Ambiguous LINE membership');
   const row = rows[0];
-  if (row && (!Number.isInteger(row.pointsBalance) || !Number.isInteger(row.jarsDeposited))) {
+  if (row && (!Number.isInteger(row.pointsBalance) || !Number.isInteger(row.storePointsBalance) || !Number.isInteger(row.jarsDeposited))) {
     throw new Error('Incomplete LINE membership summary');
   }
   return {
     member: classifyMember(row ?? null, key),
     pointsBalance: row?.pointsBalance ?? 0,
+    storePointsBalance: row?.storePointsBalance ?? 0,
     jarsDeposited: row?.jarsDeposited ?? 0,
     availableCouponCount: row?.availableCouponCount,
     pendingPreorderCount: row?.pendingPreorderCount,

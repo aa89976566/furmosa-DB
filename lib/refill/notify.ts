@@ -2,7 +2,7 @@ import { REFILL_PRICES, type PaymentPurpose } from '@/lib/refill/constants';
 import { prisma } from '@/lib/prisma';
 import { pushLineMessages } from '@/lib/line/push';
 import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
-import { getPointsBalance } from '@/lib/jar-exchange/points';
+import { getStorePointsBalance } from '@/lib/jar-exchange/store-points';
 import { readPickupCredit } from '@/lib/refill/pickup-points';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import type { LinePushMessage } from '@/lib/line/push';
@@ -95,8 +95,8 @@ export async function notifyRefillCompleted(refillOrderId: string, pointsAwarded
 
   const credit = await readPickupCredit(order, order.customer.id);
   if (credit === 'credited') {
-    const balance = await getPointsBalance(prisma, order.customer.id);
-    lines.push(`這罐已集點，目前有 ${balance} 點。`);
+    const balance = await getStorePointsBalance(prisma, order.customer.id, order.merchantId);
+    lines.push(`這罐已集點，本店目前有 ${balance} 點。`);
   } else if (credit === 'available' && !pointsAwarded) {
     lines.push('請在聊天室輸入罐底 8 位序號，驗證成功可累積 1 點。');
   } else {

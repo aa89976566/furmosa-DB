@@ -324,6 +324,12 @@ const tx = {
 };
 
 const prismaStub = {
+  $queryRaw: async (parts: TemplateStringsArray, subquery: { values: unknown[] }) => {
+    assert.match(parts.join(''), /AS "pointsBalance"/);
+    assert.ok(subquery.values.includes(MERCHANT) && subquery.values.includes(CUSTOMER));
+    const local = state.ledger.filter(row => row.customerId === CUSTOMER && row.sourceRefId === ORDER);
+    return [{ pointsBalance: local.reduce((sum, row) => sum + row.pointsChange, 0) }];
+  },
   refillOrder: tx.refillOrder,
   memberPointsLedger: tx.memberPointsLedger,
   automationJob: {
@@ -590,7 +596,7 @@ describe('assignNewAndComplete 完成交付併發防護（mock，非 PostgreSQL 
       ok: true,
       status: 'completed',
       pointsAwarded: true,
-      pointsBalance: 4,
+      pointsBalance: 1, // The global balance of 4 is not the POS balance.
     });
     assert.equal(writes.length, 0);
     assert.equal(state.audits.length, 0);

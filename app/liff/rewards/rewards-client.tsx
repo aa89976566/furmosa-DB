@@ -111,7 +111,7 @@ function RewardsBody({ idToken }: { idToken: string }) {
   return (
     <div className="space-y-5">
       <div className="rounded-xl border bg-primary/5 px-4 py-3">
-        <p className="text-xs text-muted-foreground">目前罐罐點數</p>
+        <p className="text-xs text-muted-foreground">本店罐罐點數</p>
         <p className="text-2xl font-bold tabular-nums text-primary">{balance} 點</p>
       </div>
 

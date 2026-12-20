@@ -67,7 +67,7 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
       deleteMany: async () => ({ count: Number(sessions.delete(current)) }),
     },
     $queryRaw: async () => (await read()) ? [{
-      ...member, pointsBalance: 3, jarsDeposited: 2, availableCouponCount: 0, pendingPreorderCount: 0,
+      ...member, pointsBalance: 3, storePointsBalance: member?.storeId ? 3 : 0, jarsDeposited: 2, availableCouponCount: 0, pendingPreorderCount: 0,
     }] : [],
     $transaction: async (run: (tx: unknown) => Promise<unknown>) => run(db),
   };
@@ -111,7 +111,7 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
   substitute('@/lib/jar-exchange/services', { ensureJarExchangeService: async () => undefined });
   substitute('@/lib/jar-exchange/redeem-code', { redeemJarCode: async () => { credits++; assert.fail('auto-credit'); } });
   substitute('@/lib/jar-exchange/stats', {
-    getJarExchangeStatsForCustomer: async () => ({ pointsBalance: 3, codesRedeemed: 2 }),
+    getJarExchangeStatsForCustomer: async () => ({ pointsBalance: 3, storePointsBalance: member?.storeId ? 3 : 0, codesRedeemed: 2 }),
   });
   substitute('@/lib/coupons/service', { listCouponsForCustomer: async () => ({ available: [] }) });
   const { handleLineWebhookEvent } = load('../handle-event') as typeof import('../handle-event');
@@ -325,7 +325,8 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
       assert.equal(card.hasStoreBinding, bound);
       assert.equal(card.storeReferenceOnly, referenceOnly);
       assert.equal(card.storeUnavailable, unavailable);
-      assert.equal(card.pointsBalance, 3);
+      assert.equal(card.totalPointsBalance, 3);
+      assert.equal(card.pointsBalance, customer.storeId ? 3 : 0);
       assert.equal(card.storeName, customer.storeName);
     }
     lostProfile = true;

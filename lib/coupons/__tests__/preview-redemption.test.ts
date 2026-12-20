@@ -23,6 +23,8 @@ test('10 points issue one NT$200 coupon in the transaction, redeemable once at t
   const coupons: GroomingCoupon[] = [];
   let bound = false;
   let startingPoints = 10;
+  let localPoints = 10;
+  let pointsLocked = false;
   let codeChecks = 0;
   let claims = 0;
   let inTransaction = false;
@@ -31,7 +33,17 @@ test('10 points issue one NT$200 coupon in the transaction, redeemable once at t
     return charges.at(-1) ?? { balanceAfter: startingPoints };
   };
   const tx = {
-    $queryRaw: async () => [],
+    $queryRaw: async (sql: TemplateStringsArray) => {
+      assert.ok(inTransaction);
+      if (sql.join('').includes('FROM "Customer"')) return [{ id: customer.id }];
+      if (sql.join('').includes('pg_advisory_xact_lock')) {
+        pointsLocked = true;
+        return [];
+      }
+      assert.match(sql.join(''), /AS "pointsBalance"/);
+      assert.ok(pointsLocked, '本店可用餘額須在點數鎖內核對');
+      return [{ pointsBalance: localPoints + charges.reduce((sum, item) => sum + item.pointsChange, 0) }];
+    },
     customer: { findUnique: async () => bound ? customer : { ...customer, storeId: null, storeName: null } },
     merchant: { findMany: async () => [] },
     store: { findMany: async () => [{ id: 'home', ...home }] },
@@ -70,7 +82,7 @@ test('10 points issue one NT$200 coupon in the transaction, redeemable once at t
     memberPointsLedger: { findFirst },
     $transaction: async (run: (client: typeof tx) => Promise<unknown>) => {
       inTransaction = true;
-      try { return await run(tx); } finally { inTransaction = false; }
+      try { return await run(tx); } finally { inTransaction = false; pointsLocked = false; }
     },
     groomingCoupon: {
       count: async ({ where }: { where: { customerId: string; pointsUsed: { gt: number } } }) =>
@@ -108,14 +120,19 @@ test('10 points issue one NT$200 coupon in the transaction, redeemable once at t
   assert.ok(!missing.ok);
   assert.match(missing.error, /未綁定/);
   bound = true;
-  startingPoints = 9;
+  startingPoints = localPoints = 9;
   const short = await issue();
   assert.ok(!short.ok);
   assert.match(short.error, /點數不足/);
   assert.equal(coupons.length, 0);
   assert.equal(charges.length, 0);
 
-  startingPoints = 10;
+  startingPoints = 19;
+  const mixed = await issue();
+  assert.ok(!mixed.ok && /點數不足/.test(mixed.error));
+  assert.deepEqual([charges.length, coupons.length, codeChecks], [0, 0, 0]);
+
+  startingPoints = localPoints = 10;
   const issued = await issue();
   assert.ok(issued.ok);
   assert.equal(codeChecks, 2);

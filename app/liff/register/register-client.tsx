@@ -141,7 +141,7 @@ function ExistingMember({
         <div className="flex items-center justify-between py-3"><dt>會員</dt><dd className="font-bold">{dashboard.name}</dd></div>
         {dashboard.petName ? <div className="flex items-center justify-between py-3"><dt>毛孩</dt><dd className="font-bold">{dashboard.petName}</dd></div> : null}
         <div className="flex items-center justify-between py-3"><dt>合作店家</dt><dd className="font-bold">{dashboard.storeName ?? '請聯絡匠寵確認'}</dd></div>
-        <div className="flex items-center justify-between py-3"><dt>換罐點數</dt><dd className="font-bold">{dashboard.pointsBalance} 點</dd></div>
+        <div className="flex items-center justify-between py-3"><dt>本店換罐點數</dt><dd className="font-bold">{dashboard.pointsBalance} 點</dd></div>
       </dl>
       {!dashboard.storeReferenceOnly && <p className="text-sm leading-6 text-[#52677e]">領取後輸入新罐罐底的 8 位序號，驗證成功可得 1 點。集滿 10 點可兌換 NT$200 店家折價券。</p>}
       {!dashboard.storeUnavailable && <a href="/liff/refill" className="flex min-h-12 w-full items-center justify-center rounded-full bg-[#2368b5] px-5 text-base font-bold text-white">線上預購換罐</a>}

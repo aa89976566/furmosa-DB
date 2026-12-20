@@ -53,11 +53,11 @@ test('six entries, tabs and retired buttons reach current LINE replies without s
   substitute('@/lib/line/member-context', {
     resolveLineMemberContext: resolve,
     readLinePointsCard: async (id: string) => ({
-      member: await resolve(id), pointsBalance: 3, jarsDeposited: 3, availableCouponCount: 2, pendingPreorderCount: 1,
+      member: await resolve(id), pointsBalance: 3, storePointsBalance: 3, jarsDeposited: 3, availableCouponCount: 2, pendingPreorderCount: 1,
     }),
   });
   substitute('@/lib/jar-exchange/stats', {
-    getJarExchangeStatsForCustomer: async () => ({ pointsBalance: 3, codesRedeemed: 3 }),
+    getJarExchangeStatsForCustomer: async () => ({ pointsBalance: 3, storePointsBalance: 3, codesRedeemed: 3 }),
   });
   substitute('@/lib/coupons/service', {
     listCouponsForCustomer: async (_: string, options: unknown) => {

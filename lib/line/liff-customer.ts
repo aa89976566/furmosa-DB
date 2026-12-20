@@ -208,7 +208,7 @@ export async function getLineMemberDashboard(idToken: string) {
         signupStore: true,
       },
     }),
-    getJarExchangeStatsForCustomer(customer.id),
+    getJarExchangeStatsForCustomer(customer.id, customer),
     prisma.jarCode.findMany({
       where: { redeemedByCustomerId: customer.id, status: 'used' },
       orderBy: { redeemedAt: 'desc' },
@@ -227,7 +227,11 @@ export async function getLineMemberDashboard(idToken: string) {
   const storeUnavailable = hasStoreBinding && (storeReferenceOnly || await unavailableBoundStore(full));
   const storeName =
     full.storeName ?? (storeId ? await resolvePartnerStoreLabel(storeId) : null);
-  const rewardProgress = memberRewardProgress(stats.pointsBalance);
+  // A concurrent rebind must not label the previous store's balance as this store's.
+  if (full.storeId !== customer.storeId || full.signupStore !== customer.signupStore) {
+    throw new Error('合作店家資料已更新，請重新查詢。');
+  }
+  const rewardProgress = memberRewardProgress(stats.storePointsBalance);
 
   return {
     registered: true as const,
@@ -242,7 +246,8 @@ export async function getLineMemberDashboard(idToken: string) {
     hasStoreBinding,
     storeReferenceOnly,
     storeUnavailable,
-    pointsBalance: stats.pointsBalance,
+    pointsBalance: stats.storePointsBalance,
+    totalPointsBalance: stats.pointsBalance,
     jarsDeposited: stats.codesRedeemed,
     rewardsRedeemed: stats.rewardsRedeemed,
     rewardProgress,

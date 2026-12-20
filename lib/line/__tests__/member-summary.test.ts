@@ -12,12 +12,14 @@ test('同一份會員卡與點數資料只查一次，無統計不顯示為零',
   t.after(() => assert.equal(fetch.mock.callCount(), 0));
   const row = {
     id: 'm', name: '合成會員', customerId: 'offline', storeId: 'a', storeName: '合成店',
-    pointsBalance: 13, jarsDeposited: 4, availableCouponCount: 2, pendingPreorderCount: 3,
+    pointsBalance: 13, storePointsBalance: 13, jarsDeposited: 4, availableCouponCount: 2, pendingPreorderCount: 3,
   };
   let rows: Partial<typeof row>[] = [row];
   const read = t.mock.method(prisma, '$queryRaw', async (parts: TemplateStringsArray, ...args: unknown[]) => {
     const sql = parts.join('');
-    assert.deepEqual(args, ['offline']);
+    assert.equal(args.length, 2);
+    assert.equal(args[1], 'offline');
+    assert.match((args[0] as { sql: string }).sql, /c\.store_id[\s\S]*c\.signup_store/);
     assert.match(sql, /g\.user_id = c\.id AND g\.status = 'available'/);
     assert.match(sql, /g\.expires_at >= date_trunc\('milliseconds'/);
     assert.match(sql, /r\.customer_id = c\.id/);
@@ -38,7 +40,7 @@ test('同一份會員卡與點數資料只查一次，無統計不顯示為零',
   }
   assert.equal(read.mock.callCount(), 1);
   for (const n of [0, 1, 9, 10, 13]) {
-    rows = [{ ...row, pointsBalance: n }];
+    rows = [{ ...row, pointsBalance: n, storePointsBalance: n }];
     const snapshot = await readLinePointsCard('offline');
     for (const intent of ['profile', 'savings'] as const) {
       const cards = await memberEntryMessages(snapshot.member, intent, { points: snapshot });
@@ -51,6 +53,17 @@ test('同一份會員卡與點數資料只查一次，無統計不顯示為零',
       assert.doesNotMatch(text, /後台|正在查詢|系統會自動確認|offline/);
     }
   }
+  rows = [{ ...row, storePointsBalance: 3 }];
+  const moved = await readLinePointsCard('offline');
+  for (const intent of ['profile', 'savings'] as const) {
+    const text = JSON.stringify(await memberEntryMessages(moved.member, intent, { points: moved }));
+    assert.match(text, /本店目前點數：3/);
+    assert.match(text, /全部點數：13 點/);
+    assert.match(text, /再集 7 點/);
+    assert.doesNotMatch(text, /jd=cp_groom|目前可兌/);
+  }
+  rows = [{ ...row, storePointsBalance: undefined }];
+  await assert.rejects(readLinePointsCard('offline'), /Incomplete/);
   rows = [{ ...row, availableCouponCount: undefined, pendingPreorderCount: undefined }];
   const unknown = await readLinePointsCard('offline');
   assert.equal(unknown.availableCouponCount, undefined);

@@ -1,25 +1,10 @@
 import type { JarCode, Prisma } from '@prisma/client';
 import { EXCLUDED_JAR_CODES } from '@/lib/jar-exchange/code-management';
-import { resolveCustomerJarMerchantId } from '@/lib/jar-exchange/customer-store-attribution';
 import { REFILL_PAID_OPEN_STATUSES } from '@/lib/refill/constants';
+export { resolveJarPointsMerchant as readJarMember } from '@/lib/jar-exchange/store-points';
 
 type Db = Prisma.TransactionClient;
 type Decision = 'preorder' | 'counter' | 'credited' | 'review' | 'mismatch';
-
-export async function readJarMember(db: Db, customerId: string) {
-  const member = await db.customer.findUnique({
-    where: { id: customerId },
-    select: { storeId: true, signupStore: true, storeName: true },
-  });
-  if (!member) return null;
-  // An old display name cannot substitute for a different or unresolved binding.
-  const keys = [...new Set([member.storeId?.trim(), member.signupStore?.trim()].filter(Boolean))];
-  const merchants = await Promise.all(keys.map(storeId => resolveCustomerJarMerchantId({ storeId }, db)));
-  return {
-    merchantId: merchants.length && merchants.every(id => id === merchants[0]) ? merchants[0] : null,
-    hasBinding: keys.length > 0 || !!member.storeName?.trim(),
-  };
-}
 
 async function hasHandlingHistory(db: Db, jar: JarCode) {
   const [history, delivery] = await Promise.all([

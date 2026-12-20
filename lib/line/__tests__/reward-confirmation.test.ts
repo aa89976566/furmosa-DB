@@ -18,6 +18,7 @@ test('legacy LINE selection only previews, and a fresh confirmation spends once 
   const ledger = [{ id: 'a', balanceAfter: 31, pointsChange: 31 }];
   const issued: string[] = [];
   let transactions = 0;
+  let otherStorePoints = 0;
   let beforeLock: (() => void) | null = null;
   const db = {
     lineChatSession: { findUnique: async () => null },
@@ -55,7 +56,12 @@ test('legacy LINE selection only previews, and a fresh confirmation spends once 
       },
     },
     marketingCostRecord: { findFirst: async () => null, create: async () => ({}) },
+    statusAuditLog: { create: async () => ({}) },
     $queryRaw: async (query: TemplateStringsArray) => {
+      if (query.join('').includes('AS "storeKey"')) return [{ ...member, storeKey: 'store-' + member.storeId }];
+      if (query.join('').includes('AS "pointsBalance"')) {
+        return [{ pointsBalance: ledger.at(-1)!.balanceAfter - otherStorePoints }];
+      }
       if (query.join('').includes('FROM "Customer"')) {
         assert.match(query.join(''), /FOR NO KEY UPDATE/);
         return [{ id: member.id }];
@@ -101,6 +107,12 @@ test('legacy LINE selection only previews, and a fresh confirmation spends once 
     return data;
   };
 
+  otherStorePoints = 28;
+  assert.match(await send('兌換 1'), /目前有 3 點/);
+  assert.match(await send('jd=cp_groom'), /目前有 3 點/);
+  assert.equal(transactions, 0);
+  assert.deepEqual(issued, []);
+  otherStorePoints = 0;
   assert.match(await send('兌換 1', 'group'), /一對一/);
   assert.match(await send('jd=rd&i=1', 'group'), /一對一/);
   await send('jd=cp_groom');

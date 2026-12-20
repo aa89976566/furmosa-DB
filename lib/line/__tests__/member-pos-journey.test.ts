@@ -151,7 +151,7 @@ test('隔離資料庫：LINE 註冊及補店後，未交易即列入本店 POS�
 
   const customerId = first.customerId;
   await prisma.memberPointsLedger.create({ data: {
-    customerId, sourceType: 'manual_adjustment', pointsChange: 3, balanceAfter: 3,
+    customerId, sourceType: 'manual_adjustment', pointsChange: 9, balanceAfter: 9, createdAt: new Date(0),
   } });
   await prisma.groomingCoupon.create({ data: {
     customerId, couponCode: key, storeId: slug, storeName: main.name, discountAmount: 200,
@@ -161,10 +161,16 @@ test('隔離資料庫：LINE 註冊及補店後，未交易即列入本店 POS�
     customerId, merchantId: main.id, orderType: 'first', deliveryMode: 'first',
     baseAmount: 129, totalAmount: 129, status: 'completed',
   } });
+  await prisma.memberPointsLedger.create({ data: {
+    customerId, sourceType: 'refill_completed', sourceRefId: order.id, pointsChange: 1, balanceAfter: 10,
+  } });
   const before = await getLineMemberDashboard(firstLine);
   assert.equal(before.registered, true);
   assert.equal(before.storeUnavailable, false);
-  assert.equal(before.pointsBalance, 3);
+  assert.equal(before.totalPointsBalance, 10);
+  assert.equal(before.pointsBalance, 1, '來源店家不明的舊點數只保留總帳');
+  assert.equal(before.rewardProgress.remaining, 9);
+  assert.equal(before.rewardProgress.canRedeem, false);
   assert.equal(before.availableCoupons[0]?.couponCode, key);
   assert.equal(before.recentPreorders[0]?.id, order.id);
   await prisma.merchant.update({ where: { id: main.id }, data: { status: 'inactive' } });
@@ -172,6 +178,11 @@ test('隔離資料庫：LINE 註冊及補店後，未交易即列入本店 POS�
   assert.equal((await completeMissingLineCustomerStore({ idToken: firstLine, signupStore: oldSlug })).updated, false);
   await assert.rejects(eligibility(customerId), { code: 'STORE_NOT_READY' });
   const card = await readLinePointsCard(firstLine);
+  assert.equal(card.storePointsBalance, before.pointsBalance);
+  assert.equal(card.pointsBalance, before.totalPointsBalance);
+  const savings = JSON.stringify(await memberEntryMessages(card.member, 'savings', { points: card }));
+  assert.match(savings, /本店目前點數：1.*全部點數：10 點.*再集 9 點/);
+  assert.doesNotMatch(savings, /jd=cp_groom/);
   const chat = JSON.stringify(await memberEntryMessages(card.member, 'refill', { points: card }));
   assert.match(chat, /聯絡匠寵/);
   assert.doesNotMatch(chat, /缺貨|無庫存|jd=jar_reg/);

@@ -51,6 +51,7 @@ it('points read is fresh, scoped to one LINE account and uses deterministic ledg
     const card = await readLinePointsCard(uid);
     assert.equal(card.member.storeId, 'legacy');
     assert.equal(card.pointsBalance, 1);
+    assert.equal(card.storePointsBalance, 0);
     assert.equal(card.jarsDeposited, 1);
     await prisma.customer.update({ where: { id: second.id }, data: { lineUserId: uid } });
     await assert.rejects(readLinePointsCard(uid), /Ambiguous/);

@@ -30,7 +30,7 @@ export function CustomerPointsSummary({
   return (
     <SectionCard
       title="點數摘要"
-      description="餘額取自帳本最後一筆 balanceAfter"
+      description="本店可用點數依原店紀錄計算，其他店的點數另計。"
       tone="supply"
       action={
         <div className="flex flex-wrap justify-end gap-1">

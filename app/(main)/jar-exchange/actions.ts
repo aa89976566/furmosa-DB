@@ -10,6 +10,7 @@ import {
   normalizeJarCode,
 } from '@/lib/jar-exchange/codes';
 import { appendPointsLedger } from '@/lib/jar-exchange/points';
+import { getMemberStorePointsBalance, resolveMemberPointsStore } from '@/lib/jar-exchange/store-points';
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { redeemRewardForCustomer } from '@/lib/jar-exchange/redeem-reward';
 import { ensureJarExchangeService, syncCustomerServices } from '@/lib/jar-exchange/services';
@@ -221,6 +222,7 @@ export async function manualPointsAdjustment(formData: FormData) {
   if (!parsed.ok) return parsed;
 
   const input = parsed.value;
+  const expectedStoreKey = formData.get('expectedStoreKey');
 
   try {
     const result = await prisma.$transaction(async (tx) => {
@@ -237,21 +239,28 @@ export async function manualPointsAdjustment(formData: FormData) {
           sourceType: 'manual_adjustment',
           sourceRefId: input.requestId,
         },
-        select: { id: true, pointsChange: true, balanceAfter: true },
+        select: { id: true, pointsChange: true },
       });
       if (existing) {
+        const currentBalance = await getMemberStorePointsBalance(tx, input.customerId);
         return {
           entryId: existing.id,
           pointsChange: existing.pointsChange,
-          balanceBefore: existing.balanceAfter - existing.pointsChange,
-          balanceAfter: existing.balanceAfter,
+          balanceBefore: currentBalance,
+          balanceAfter: currentBalance,
           duplicated: true,
         };
       }
 
+      const binding = await resolveMemberPointsStore(tx, input.customerId);
+      if (!binding) throw new Error('請先核對會員的合作店家，再調整點數。');
+      if (expectedStoreKey !== null && expectedStoreKey !== binding.storeKey) {
+        return { changedStore: true as const };
+      }
       await ensureJarExchangeService(tx, input.customerId);
       const entry = await appendPointsLedger(tx, {
         customerId: input.customerId,
+        storeKey: binding.storeKey,
         sourceType: 'manual_adjustment',
         sourceRefId: input.requestId,
         pointsChange: input.pointsChange,
@@ -261,11 +270,14 @@ export async function manualPointsAdjustment(formData: FormData) {
       return {
         entryId: entry.id,
         pointsChange: entry.pointsChange,
-        balanceBefore: entry.balanceAfter - entry.pointsChange,
-        balanceAfter: entry.balanceAfter,
+        balanceBefore: entry.storeBalanceBefore,
+        balanceAfter: entry.storeBalanceAfter,
         duplicated: false,
       };
     });
+    if ('changedStore' in result) {
+      return { ok: false as const, error: '會員綁定的店家已變更，請重新整理後再調整點數。' };
+    }
     revalidateJar();
     revalidatePath(`/customers/${input.customerId}`);
     revalidatePath(`/customers/${input.customerId}/jar-ledger`);

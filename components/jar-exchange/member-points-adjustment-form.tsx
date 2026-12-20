@@ -26,6 +26,8 @@ export function MemberPointsAdjustmentForm({
   lineDisplay,
   lineUserId,
   currentBalance,
+  storeLabel,
+  expectedStoreKey,
   initialRequestId,
 }: {
   customerId: string;
@@ -34,6 +36,8 @@ export function MemberPointsAdjustmentForm({
   lineDisplay: string | null;
   lineUserId: string | null;
   currentBalance: number;
+  storeLabel: string;
+  expectedStoreKey: string;
   initialRequestId: string;
 }) {
   const router = useRouter();
@@ -108,6 +112,7 @@ export function MemberPointsAdjustmentForm({
       }}
     >
       <input type="hidden" name="customerId" value={customerId} />
+      <input type="hidden" name="expectedStoreKey" value={expectedStoreKey} />
       <input type="hidden" name="requestId" value={requestId} />
       <input type="hidden" name="mode" value={mode} />
 
@@ -118,6 +123,7 @@ export function MemberPointsAdjustmentForm({
         <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="text-xl font-semibold text-navy">{customerName}</h2>
+            <p className="mt-1 font-semibold text-navy">{storeLabel}</p>
             <p className="mt-1 font-mono text-xs text-muted-foreground">{memberNumber}</p>
             <p className="mt-2 text-sm text-muted-foreground">
               LINE：{lineLabel}
@@ -125,7 +131,7 @@ export function MemberPointsAdjustmentForm({
             </p>
           </div>
           <div className="sm:text-right">
-            <p className="text-xs text-muted-foreground">目前餘額</p>
+            <p className="text-xs text-muted-foreground">本店可用點數</p>
             <p className="text-3xl font-semibold tabular-nums text-navy">
               {formatNumber(currentBalance)}
               <span className="ml-1 text-sm font-normal">點</span>
@@ -293,7 +299,7 @@ export function MemberPointsAdjustmentForm({
             <div className="flex items-start gap-2 rounded-xl border border-success/40 bg-success/5 p-3 text-sm text-success">
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
               <p>
-                {result.message} 最新餘額為 {formatNumber(result.balanceAfter)} 點。
+                {result.message} 本店可用 {formatNumber(result.balanceAfter)} 點。
               </p>
             </div>
           ) : null}
