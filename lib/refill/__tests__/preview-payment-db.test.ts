@@ -431,6 +431,9 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
       };
       const notice = async () => (await listMerchantRefillOrders(merchant.id, 'paid_open')).find(o => o.id === row.id)?.collectionNotice;
       assert.equal(await notice(), 'restricted', 'pilot only allows a new first jar');
+      const restricted = await x.read();
+      assert.equal(restricted.canPay, false);
+      assert.equal(restricted.extraPaymentRestricted, true);
       const failed = await extra('10100251');
       assert.equal(await notice(), 'confirming');
       assert.equal((await failed()).reason, 'failed');

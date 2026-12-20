@@ -380,6 +380,26 @@ for (const mismatch of ['amount', 'TotalAmount', 'CustomField1']) {
   });
 }
 
+test('首罐試行環境不催補差額，舊單引導核對', async t => {
+  const view = await fixture(t, 'awaiting_extra_payment');
+  Object.assign(view.order, { canPay: false, extraPaymentRestricted: true });
+  await view.click(/更新付款狀態/);
+  assert.match(view.visible(), /未開放補款.*已付款NT\$99.*聯絡匠寵/);
+  assert.doesNotMatch(view.visible(), /待補差額|補付|繼續前往|取消這筆/);
+  assert.equal(document.querySelector('a')?.getAttribute('href'), '/liff/refill?view=profile');
+  assert.deepEqual(view.calls, ['/api/refill/orders/A','/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('既有補款確認中優先於試行限制，不得再收款', async t => {
+  const view = await fixture(t, 'awaiting_extra_payment');
+  Object.assign(view.order, { canPay: false, extraPaymentRestricted: true, paymentPending: true });
+  await view.click(/更新付款狀態/);
+  assert.match(view.visible(), /補款確認中.*請勿重複付款/);
+  assert.doesNotMatch(view.visible(), /未開放補款|補付 NT/);
+  assert.deepEqual(view.submissions, []);
+});
+
 test('invalid top-up data never suggests a zero balance or gives permission to pay', async (t) => {
   const view = await fixture(t, 'awaiting_extra_payment');
   view.order.extraDueAmount = 0;

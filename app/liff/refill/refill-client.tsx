@@ -27,6 +27,7 @@ type Eligibility = {
   flavours: Flavour[]; openOrders: MemberPreorder[]; moreOpenOrders?: boolean;
 };
 type OrderView = {
+  extraPaymentRestricted?: boolean;
   pickupPoints?: 'available' | 'credited' | 'review';
   pickupBalance?: number;
   canCheckPickup?: boolean;
@@ -469,6 +470,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       order.status === 'paid_waiting_return' && !order.paymentPending && order.orderType === 'first' &&
       order.totalAmount === 129 && order.merchantName === '好好寵物美容' && order.requestedFlavour?.name === '菜菜雞';
     const topup = order.status === 'awaiting_extra_payment';
+    const restricted = topup && !order.paymentPending && !!order.extraPaymentRestricted;
     const completed = order.status === 'completed';
     const first = order.orderType === 'first' || order.deliveryMode === 'first';
     const pickup = order.status === 'old_container_verified' ? '空罐已確認，請向店員領取新罐。'
@@ -490,7 +492,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
           }}>另開一次綠界測試</Button>
       </div>}
       <section className="rounded-[24px] border-2 border-[#87b7f4] bg-white p-5 shadow-[6px_6px_0_#ffd447]">
-        <h2 className="text-2xl font-black">{topup ? (order.paymentPending ? '補款確認中' : '待補差額') : completed ? '已領取' : '已付款，待領取'}</h2>
+        <h2 className="text-2xl font-black">{restricted ? '測試環境未開放補款' : topup ? (order.paymentPending ? '補款確認中' : '待補差額') : completed ? '已領取' : '已付款，待領取'}</h2>
         <div className="my-4 rounded-2xl bg-[#fff4c4] p-4">
           <p className="text-sm">取貨店家</p>
           <p className="mt-1 text-lg font-bold">{order.merchantName}</p>
@@ -503,11 +505,14 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
               (order.deliveredQuantity ? ' × ' + order.deliveredQuantity + ' 罐' : '')} />}
           {order.petName?.trim() && <Row label="毛孩" value={order.petName} />}
           <Row label="已付款" value={`NT$${order.totalAmount}`} />
-          {topup && <Row label={order.paymentPending ? '確認中金額' : '待補差額'} value={`NT$${order.extraDueAmount}`} />}
+          {topup && !restricted && <Row label={order.paymentPending ? '確認中金額' : '待補差額'} value={`NT$${order.extraDueAmount}`} />}
           <Row label="預購編號" value={order.id} />
         </dl>
       </section>
-      {topup ? <>
+      {restricted ? <>
+        <LiffStatus message="請聯絡匠寵核對原預購，請勿重複付款。" />
+        <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>
+      </> : topup ? <>
         <p className="rounded-2xl bg-[#fff4c4] p-4 text-sm text-[#173f78]">
           {order.paymentPending ? '正在確認補款，請勿重複付款。' : '未帶空罐，補付差額後即可領取新罐。'}
           若已扣款，請先更新付款狀態或聯絡匠寵。

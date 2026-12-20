@@ -727,6 +727,7 @@ export function serializeOrder(order: OrderReviewEvidence & {
     canPay: canPay && !paymentReview && (!isPreviewCardRun() ||
       (order.status === 'draft' && order.orderType === 'first' && payments.length === 0)),
     canCancel: canCancel && !paymentReview,
+    extraPaymentRestricted: order.status === 'awaiting_extra_payment' && isPreviewCardRun(),
     extraDueAmount,
     orderType: order.orderType,
     deliveryMode: order.deliveryMode,

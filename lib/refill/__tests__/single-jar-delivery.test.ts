@@ -29,6 +29,8 @@ stub('@/lib/automation/line-jobs', {
 });
 const { POST } = load('@/app/api/merchant/refill-orders/[id]/complete/route') as
   typeof import('@/app/api/merchant/refill-orders/[id]/complete/route');
+const { POST: missing } = load('@/app/api/merchant/refill-orders/[id]/mark-missing-container/route') as
+  typeof import('@/app/api/merchant/refill-orders/[id]/mark-missing-container/route');
 const { listMerchantRefillOrders } = load('@/lib/refill/merchant') as typeof import('@/lib/refill/merchant');
 const { getRefillOrderForCustomer } = load('@/lib/refill/service') as typeof import('@/lib/refill/service');
 beforeEach(() => {
@@ -118,6 +120,27 @@ async function submit(changes: Row = {}) {
   }), { params: Promise.resolve({ id: 'one' }) });
   return { status: response.status, ...await response.json() };
 }
+
+test('試行僅開放首罐，POS 舊分頁不能改為無法付款的待補單，仍可保留下次領取', async t => {
+  const saved = process.env;
+  process.env = { ...saved, VERCEL_ENV: 'preview', ECPAY_PREVIEW_LIFF_ID: 'ci-offline' };
+  t.after(() => { process.env = saved; });
+  const { order, writes, audits } = fixture('beef');
+  const post = (choice: string) => missing(new Request('https://pos.example.test/missing', {
+    method: 'POST', body: JSON.stringify({ choice }),
+  }), { params: Promise.resolve({ id: 'one' }) });
+  signedIn = false;
+  assert.equal((await post('topup')).status, 401);
+  signedIn = true;
+  const denied = await post('topup');
+  assert.equal(denied.status, 409);
+  assert.match((await denied.json()).error, /未開放補款/);
+  assert.deepEqual([order.status, writes, audits, notifications], ['paid_waiting_return', [], [], []]);
+  assert.equal((await post('keep')).status, 200);
+  assert.equal(order.status, 'paid_waiting_return');
+  assert.deepEqual(writes, ['order']);
+  assert.deepEqual(audits.map(a => a.action), ['missing_container_keep']);
+});
 
 test('交付只接受數值 1 和一組 8 位序號，錯誤輸入不讀寫訂單、庫存或序號', async () => {
   const { reads, writes, audits } = fixture('beef');
