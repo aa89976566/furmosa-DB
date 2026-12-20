@@ -119,6 +119,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
   t.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     calls.push(url);
     assert.equal(opts.method, 'POST');
+    if (status === 'expired-at-entry') return new Response('login required', { status: 401 });
     if (url === '/api/refill/orders/A/serial') {
       assert.deepEqual(JSON.parse(String(opts.body)), { idToken:'offline', serial:'01234567' });
       if (pickupPoints === 'timeout') throw Error('timeout');
@@ -129,6 +130,10 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       const after = JSON.parse(String(opts.body)).ordersAfter;
       if (after) {
         assert.equal(after, 'E');
+        if (checkout.block === 'expired-on-page') {
+          return listing === 'many' ? new Response('login required', { status: 401 })
+            : Response.json({ error: 'IdToken expired.' }, { status: 400 });
+        }
         if (++pageReads === 1) return Response.json({ error: 'timeout' }, { status: 503 });
         return Response.json({ orders: records.slice(5), more: false });
       }
@@ -437,6 +442,16 @@ test('expired session offers LINE reconnect for the original order only', async 
   assert.equal(view.timers.size, 0);
 });
 
+test('原單登入過期即使沒有 JSON，重新連線仍只回原單，不啟動查款或付款', async t => {
+  const view = await fixture(t, 'expired-at-entry');
+  assert.match(view.visible(), /登入已過期.*重新連線 LINE/);
+  assert.equal(document.querySelector('a')?.getAttribute('href'), '/liff/refill?orderId=A');
+  assert.doesNotMatch(view.visible(), /更新付款狀態|綠界付款|取消這筆/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.submissions, []);
+});
+
 test('missing or foreign order cannot fall back to another order', async (t) => {
   const view = await fixture(t, 'denied');
   assert.match(view.visible(), /找不到這筆預購/);
@@ -533,6 +548,32 @@ test('a paid test order alongside an older draft never opens a new test or resum
   assert.deepEqual(view.calls, ['/api/refill/eligibility']);
   assert.deepEqual(view.submissions, []);
 });
+
+for (const mode of ['many', 'recent'] as const) {
+  const recent = mode === 'recent';
+  const path = recent ? '/liff/refill?view=profile' : '/liff/refill';
+  const endpoint = recent ? '/api/line/liff/me' : '/api/refill/eligibility';
+  test('預購入口登入到期只提供重新連線，不重試原憑證 ' + mode, async t => {
+    const view = await fixture(t, 'expired-at-entry', recent ? { view: 'profile' } : {});
+    assert.match(view.visible(), /登入已過期.*重新連線 LINE/);
+    assert.doesNotMatch(view.visible(), /儲存|讀取會員資料|綠界|註冊|Unexpected/);
+    assert.equal(reconnectPath, path);
+    assert.deepEqual(view.calls, [endpoint]);
+    assert.deepEqual(view.submissions, []);
+  });
+  test('預購清單翻頁時登入過期仍保留原單連結，停止重試 ' + mode, async t => {
+    const view = await fixture(t, 'payment_failed', recent ? { view: 'profile' } : {}, undefined, undefined, undefined, mode);
+    view.checkout.block = 'expired-on-page';
+    await view.click(/查看更多預購/, true);
+    assert.match(view.visible(), /登入已過期.*重新連線 LINE/);
+    assert.doesNotMatch(view.visible(), /重新載入|查看更多預購|儲存|綠界付款|IdToken/);
+    assert.equal(reconnectPath, path);
+    assert.deepEqual([...document.querySelectorAll('a[href*="orderId="]')].map(a => a.getAttribute('href')),
+      ['A','B','C','D','E'].map(id => '/liff/refill?orderId=' + id));
+    assert.deepEqual(view.calls, [endpoint, endpoint]);
+    assert.deepEqual(view.submissions, []);
+  });
+}
 
 for (const mode of ['many', 'remaining', 'recent'] as const) {
   test('多筆預購依編號選單，分頁失敗可重讀，不誤付、不自動打開最新一筆 ' + mode, async t => {

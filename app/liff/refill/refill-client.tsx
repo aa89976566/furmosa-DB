@@ -9,6 +9,7 @@ import { LiffStatus } from '@/components/liff/liff-status';
 import { Button } from '@/components/ui/button';
 import { REFILL_COPY } from '@/lib/refill/copy';
 import { MemberLinkHelp } from '../register/member-link-help';
+import { isExpiredLogin, MemberRetry } from '../register/member-query';
 import { memberEntries } from '../register/member-return';
 
 type Props = {
@@ -91,7 +92,9 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken, checkoutKey }),
       signal: AbortSignal.timeout(orderRequestTimeout),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
+    if (isExpiredLogin(res.status, data?.error)) { setStep('reconnect'); return null; }
+    if (!data) throw new Error(REFILL_COPY.genericError);
     if (res.status === 404 && data.code === 'NOT_REGISTERED') { setStep('register'); return null; }
     if (res.status === 409 && data.code === 'STORE_NOT_BOUND') { setStep('store'); return null; }
     if (res.status === 409 && data.code === 'STORE_NOT_READY') {
@@ -117,14 +120,14 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
           signal: AbortSignal.timeout(orderRequestTimeout),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
         if (cancelled) return;
-        if (res.status === 401) {
+        if (isExpiredLogin(res.status, data?.error)) {
           setOrder(null);
           setStep('reconnect');
           return;
         }
-        if (!res.ok || data.order?.id !== id) {
+        if (!res.ok || data?.order?.id !== id) {
           setOrder(null);
           setStep('error');
           setError(res.status === 404 ? '找不到這筆預購，請確認登入的 LINE 帳號。' : '無法確認原預購，請稍後再查詢。');
@@ -382,6 +385,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   );
 
   if (missingOrder) return <LiffStatus message="缺少有效的原訂單編號，請從 LINE 的原預購連結開啟或聯絡匠寵。" variant="error" />;
+  if (step === 'reconnect' && !lookup) return <MemberRetry readOnly expired reconnectPath={memberEntries.refill.path} />;
   if (step === 'reconnect' && lookup) return <div className="space-y-4">
     <LiffStatus message="登入已過期，重新連線後會回到這筆預購。" />
     <Button asChild className="min-h-12 w-full">

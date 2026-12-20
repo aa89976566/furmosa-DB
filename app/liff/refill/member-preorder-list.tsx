@@ -2,6 +2,8 @@
 
 import { useRef, useState } from 'react';
 import type { MemberPreorder } from '@/lib/refill/member-preorders';
+import { isExpiredLogin, MemberRetry } from '../register/member-query';
+import { memberEntries } from '../register/member-return';
 
 export function formatMemberDate(value: string) {
   return new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
@@ -16,10 +18,11 @@ export function MemberPreorderList({ idToken, scope, initial, more }: {
   const [hasMore, setHasMore] = useState(more);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [expired, setExpired] = useState(false);
   const inFlight = useRef(false);
 
   async function loadMore() {
-    if (inFlight.current || !hasMore) return;
+    if (inFlight.current || !hasMore || expired) return;
     inFlight.current = true;
     setLoading(true);
     setFailed(false);
@@ -29,9 +32,9 @@ export function MemberPreorderList({ idToken, scope, initial, more }: {
         body: JSON.stringify({ idToken, ordersAfter: orders[orders.length - 1].id }),
         signal: AbortSignal.timeout(15_000),
       });
-      if (!response.ok) throw new Error();
-      const page = await response.json();
-      if (!Array.isArray(page?.orders) || typeof page.more !== 'boolean') throw new Error();
+      const page = await response.json().catch(() => null);
+      if (isExpiredLogin(response.status, page?.error)) return setExpired(true);
+      if (!response.ok || !Array.isArray(page?.orders) || typeof page.more !== 'boolean') throw new Error();
       const seen = new Set(orders.map(order => order.id));
       const extra = page.orders.filter((row: MemberPreorder) => {
         if (!row?.id || !row.createdAt || !Number.isFinite(Date.parse(row.createdAt))) throw new Error();
@@ -70,7 +73,8 @@ export function MemberPreorderList({ idToken, scope, initial, more }: {
         </div>
       </a>
     ))}
-    {hasMore && <div>
+    {expired ? <MemberRetry readOnly expired
+      reconnectPath={scope === 'open' ? memberEntries.refill.path : memberEntries.profile.path} /> : hasMore && <div>
       {failed && <p role="status" className="pt-3 text-sm">無法載入較早的預購，請再試一次。</p>}
       <button type="button" disabled={loading} onClick={loadMore}
         className="min-h-12 w-full font-bold text-[#2368b5]">{loading ? '載入中…' : failed ? '重新載入' : '查看更多預購'}</button>

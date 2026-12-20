@@ -96,7 +96,7 @@ function MerchantBindBody({
 
 function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' | 'savings' | 'enter_code' }) {
   const { dashboard, error, retry } = useMemberDashboard(idToken);
-  if (error) return <MemberRetry reconnectPath={memberEntries[intent].path} expired={error === 'expired'} retry={retry} />;
+  if (error) return <MemberRetry readOnly reconnectPath={memberEntries[intent].path} expired={error === 'expired'} retry={retry} />;
   if (!dashboard) return <p className="text-sm text-muted-foreground">載入中…</p>;
 
   if (!dashboard.registered) {
