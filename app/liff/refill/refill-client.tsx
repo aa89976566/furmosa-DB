@@ -20,7 +20,7 @@ type Flavour = { id: string; available: boolean; code: string; name: string; ima
 type Eligibility = {
   hasAvailableJar?: boolean;
   recoveredOrderId?: string | null;
-  cardTrial?: { member: string; allowed: boolean; priorOrderId?: string; trialOrderId?: string; lookupOnly?: boolean; lookupBlocked?: string };
+  cardTrial?: { member: string; allowed: boolean; priorOrderId?: string; trialOrderId?: string };
   registered: boolean; customerName: string; petName: string | null; hasIssuedJar: boolean;
   orderType: 'first' | 'exchange'; amount: number; message: string | null;
   store: { merchantId: string; merchantCode: string; name: string };
@@ -499,21 +499,6 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>
   </div>;
   if (step === 'orders' && elig) return <section className="space-y-4 text-[#173f78]">
-    {elig.cardTrial?.lookupBlocked && <p role="status">{elig.cardTrial.lookupBlocked}</p>}
-    {paymentAvailable && !orderId && elig.cardTrial?.allowed && elig.cardTrial.lookupOnly &&
-      elig.cardTrial.priorOrderId && <div className="space-y-3 rounded-2xl bg-[#eef5ff] p-4">
-        <p>綠界測試站｜{elig.cardTrial.member} · 好好寵物美容</p>
-        <Button type="button" disabled={busy || checking} onClick={() => {
-          const prior = elig.cardTrial?.priorOrderId;
-          const previous = elig.openOrders.find(item => item.id === prior);
-          if (!prior || !previous?.requestedFlavourId || previous.orderType !== 'first' ||
-            previous.totalAmount !== 129 || previous.flavourName !== '菜菜雞') return;
-          setPreviewPriorOrderId(prior);
-          setSelectedOrderType('first');
-          setSelectedFlavourId(previous.requestedFlavourId);
-          setLookup(null); setOrder(null); setError(null); setStep('confirm');
-        }}>另開查款測試單 · 菜菜雞首罐 NT$129</Button>
-      </div>}
     <h2 className="text-2xl font-black">要查看哪一筆預購？</h2>
     <div className="rounded-3xl border-2 border-[#87b7f4] bg-white p-5">
       <MemberPreorderList idToken={idToken} scope="open" initial={elig.openOrders} more={elig.moreOpenOrders} />
@@ -668,7 +653,6 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     {!paymentAvailable && <LiffStatus message="此環境目前無法線上付款。" />}
     {trial && paymentAvailable && <LiffStatus message={trialBlocked
       ? `測試會員 ${trial.member}｜請確認測試帳號、好好寵物美容及菜菜雞首罐。`
-      : trial.lookupOnly ? `綠界測試站｜${trial.member}。僅驗收自動查款，開啟刷卡頁後請停下，不要填卡或付款。`
       : `綠界測試站｜${trial.member}。僅用測試 Visa，逐格輸入卡號，等畫面顯示發卡銀行再送出。請勿使用真卡。`} />}
     <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable || trialBlocked || !selectedFlavourId || !selectedOrderType} onClick={() => goToPayment()}>{busy ? '正在開啟綠界…' : '前往綠界付款'}</Button>
     <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={() => {
