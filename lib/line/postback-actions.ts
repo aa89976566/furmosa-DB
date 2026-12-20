@@ -31,7 +31,7 @@ import { LINE_BTN } from '@/lib/line/line-copy';
 import { showClubMenu } from './club-switch';
 import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
-import { resolveLineMemberContext } from '@/lib/line/member-context';
+import { readLinePointsCard, resolveLineMemberContext } from '@/lib/line/member-context';
 import {
   memberEntryMessages, memberReadRetry, registerDestination, registrationGate, storeReferenceHelp,
 } from '@/lib/line/member-entry';
@@ -306,6 +306,13 @@ export async function handleLinePostback(
       resumeAfter: registerDestination(params.get('next')), chatFallback: true,
     });
   }
+  if (action === 'fm_card' || action === 'fm_club' || action === 'jar_vault' ||
+      action === 'vault' || action === 'jar_member') {
+    const snapshot = await readLinePointsCard(lineUserId).catch(() => null);
+    if (!snapshot) return replyLineMessage(replyToken, memberReadRetry('profile'));
+    if (action === 'fm_club') await showClubMenu(lineUserId, Boolean(snapshot.member.customer));
+    return replyLineMessage(replyToken, await memberEntryMessages(snapshot.member, 'profile', { points: snapshot }));
+  }
   const couponEntry = action?.startsWith('cp_') || action === 'rd' || action === 'redeem' || action === 'jar_rewards';
   const intent = action === 'jar_start' ? 'refill' : action === 'jar_enter' ? 'enter_code' : couponEntry ? 'savings' : 'profile';
   const member = await resolveLineMemberContext(lineUserId).catch(() => null);
@@ -334,9 +341,7 @@ export async function handleLinePostback(
     return;
   }
 
-  if (action === 'jar_start' || action === 'jar_enter' || action === 'fm_card' || action === 'fm_club' ||
-      action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
-    if (action === 'fm_club') await showClubMenu(lineUserId, registered);
+  if (action === 'jar_start' || action === 'jar_enter') {
     return replyLineMessage(replyToken, await memberEntryMessages(member, intent));
   }
 
@@ -353,8 +358,16 @@ export async function handleLinePostback(
   }
   if (action === 'cp_list') {
     if (!customer) return replyLineMessage(replyToken, memberReadRetry('savings'));
-    const groups = await listCouponsForCustomer(customer.id, { readOnly: true });
-    await replyLineMessage(replyToken, buildCouponListMessages(groups));
+    const raw = params.getAll('page');
+    const page = raw.length === 1 && /^[1-9]\d{0,8}$/.test(raw[0]) ? Number(raw[0]) : 1;
+    const groups = await listCouponsForCustomer(customer.id, { readOnly: true }).catch(() => null);
+    if (!groups) return replyLineMessage(replyToken, [{
+      type: 'text', text: '暫時無法讀取折價券，請稍後再試。',
+      quickReply: { items: [{ type: 'action', action: {
+        type: 'postback', label: '重新查詢', data: `jd=cp_list&page=${page}`,
+      } }] },
+    }]);
+    await replyLineMessage(replyToken, buildCouponListMessages(groups, page));
     return;
   }
 

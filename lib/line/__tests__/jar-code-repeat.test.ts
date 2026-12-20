@@ -92,7 +92,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
       pointCards++;
       reads.balance++;
       reads.count++;
-      return [{ ...member, pointsBalance: ledger.at(-1)?.balanceAfter ?? 0, jarsDeposited: Number(jar.status === 'used') }];
+      return [{ ...member, pointsBalance: ledger.at(-1)?.balanceAfter ?? 0, jarsDeposited: Number(jar.status === 'used'), availableCouponCount: 2, pendingPreorderCount: 1 }];
     },
     $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
       transactions++;
@@ -126,7 +126,13 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   await send('1');
   assert.equal(jar.status, 'used');
   assert.equal(replies[0].token, 'reply-1');
-  assert.match(replies[0].text ?? '', /序號登錄成功[\s\S]*\+1/);
+  const first = replies[0].card;
+  assert.ok(first);
+  assert.match(first.altText, /序號登錄成功.*\+1/);
+  assert.match(JSON.stringify(first), /目前共有 1 點，再集 9 點/);
+  assert.doesNotMatch(JSON.stringify(first), /01234567|罐庫|後台/);
+  assert.equal(first.contents.footer.contents[0].action.data, 'jd=cp_points');
+  assert.equal(reads.history, 0);
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0].sourceType, 'jar_code_redeem');
   assert.equal(ledger[0].sourceRefId, jar.id);
@@ -170,6 +176,8 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   const points = replies[2].card;
   assert.ok(points);
   assert.equal(points.altText, '點數折價券');
+  assert.match(JSON.stringify(points), /可用折價券：2 張/);
+  assert.match(JSON.stringify(points), /目前可兌 1 張，兌換後下張進度 3\/10/);
   assert.match(JSON.stringify(points), /目前點數：13/);
   assert.match(JSON.stringify(points), /兌換 NT\$200 折價券/);
   await send('old', '查看我的點數');
@@ -199,7 +207,8 @@ test('two distinct LINE messages for the same delivered jar credit the member on
     await send(id, jar.code, source);
     assert.deepEqual(replies.at(-1), { token: 'reply-' + id, text: '序號已使用' });
   };
-  await expectGeneric('group', 'group');
+  await send('group', jar.code, 'group');
+  assert.match(replies.at(-1)?.text ?? '', /一對一/);
   await send('group-balance', button.action.displayText, 'group');
   assert.match(replies.at(-1)?.text ?? '', /一對一/);
   await tap('group-button', button.action.data, 'group');

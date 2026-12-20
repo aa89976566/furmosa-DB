@@ -4,10 +4,6 @@ import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { bindLineUserToCustomer } from '@/lib/line/bind-customer';
 import { memberEntryMessages, memberReadRetry, registrationGate } from '@/lib/line/member-entry';
 import { checkoutConversationIntent } from '@/lib/line/shop-checkout-input';
-import {
-  formatJarDepositSuccessMessage,
-  rewardProgress,
-} from '@/lib/line/jar-deposit-copy';
 import { buildRedeemPickerMessages, parseLinePostbackData } from '@/lib/line/flex-menu';
 import {
   buildJarAlreadyCreditedFlex,
@@ -27,7 +23,6 @@ import { canonicalizeParsedKind } from '@/lib/line/canonical-intents';
 import {
   readLinePointsCard,
   resolveLineMemberContext,
-  type LineMemberCustomer,
 } from '@/lib/line/member-context';
 import {
   buildGuestWelcomeText,
@@ -89,8 +84,6 @@ export type LineWebhookEvent =
   | LineFollowEvent
   | { type: string; replyToken?: string };
 
-type BoundCustomer = LineMemberCustomer;
-
 // 這些入口會讀出個人會員、歷史序號或上次購物車，群組只提示私訊。
 const PERSONAL_MENU_ACTIONS = new Set([
   'fm_club', 'fm_card', 'jar_member', 'jar_vault', 'vault', 'jar_history',
@@ -107,28 +100,6 @@ async function replyPoints(replyToken: string, lineUserId: string) {
   await replyLineMessage(replyToken, snapshot
     ? await memberEntryMessages(snapshot.member, 'savings', { points: snapshot })
     : memberReadRetry('savings'));
-}
-
-async function loadVaultSnapshot(customer: BoundCustomer) {
-  const [stats, recent] = await Promise.all([
-    getJarExchangeStatsForCustomer(customer.id),
-    prisma.jarCode.findMany({
-      where: { redeemedByCustomerId: customer.id, status: 'used' },
-      orderBy: { redeemedAt: 'desc' },
-      take: 5,
-      select: { code: true },
-    }),
-  ]);
-  return {
-    customerName: customer.name,
-    customerCode: customer.customerId,
-    pointsBalance: stats.pointsBalance,
-    jarsDeposited: stats.codesRedeemed,
-    recentCodes: recent.map((r) => r.code),
-    petName: customer.petName ?? null,
-    storeId: customer.storeId ?? customer.signupStore ?? null,
-    storeName: customer.storeName ?? null,
-  };
 }
 
 export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<void> {
@@ -194,7 +165,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   const parsed = parseLineUserText(msgEvent.message.text);
-  if (msgEvent.source.type !== 'user' && (parsed.kind === 'status' ||
+  if (msgEvent.source.type !== 'user' && (parsed.kind === 'status' || parsed.kind === 'jar_code' ||
       PERSONAL_MENU_ACTIONS.has(parsed.kind === 'menu_action' ? parsed.action.split('&')[0] : parsed.kind))) {
     await replyLineText(replyToken, PRIVATE_MENU_HINT);
     return;
@@ -478,25 +449,10 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       balanceAfter: result.balanceAfter,
       outcome: 'success',
     });
-    const snapshot = await loadVaultSnapshot(customer);
-    const { progressLine } = rewardProgress(result.balanceAfter);
+    // The transaction already returned the new balance. Do not query another
+    // snapshot or send a second receipt after the point has been recorded.
     await replyLineMessage(replyToken, [
-      {
-        type: 'text',
-        text: formatJarDepositSuccessMessage({
-          ...snapshot,
-          pointsBalance: result.balanceAfter,
-          pointsEarnedThisTime: result.pointsEarned,
-          code: result.code,
-        }),
-      },
-      buildJarSuccessFlex({
-        code: result.code,
-        pointsEarned: result.pointsEarned,
-        pointsBalance: result.balanceAfter,
-        jarsDeposited: snapshot.jarsDeposited,
-        progressLine,
-      }),
+      buildJarSuccessFlex({ pointsEarned: result.pointsEarned, pointsBalance: result.balanceAfter }),
     ]);
     return;
   }

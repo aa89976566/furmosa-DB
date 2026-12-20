@@ -16,6 +16,13 @@ export function formatRefillOrderStatus(status: string): string {
   return REFILL_ORDER_STATUS_LABELS[status] ?? '處理中';
 }
 
+/** Unspent points. This is eligibility, not the number of issued coupons. */
+export function nextCouponProgress(points: number) {
+  const count = Math.floor(points / REFILL_REWARD_POINTS);
+  const carried = points % REFILL_REWARD_POINTS;
+  return `目前可兌 ${count} 張，兌換後下張進度 ${carried}/${REFILL_REWARD_POINTS}。`;
+}
+
 export function memberRewardProgress(pointsBalance: number) {
   const target = REFILL_REWARD_POINTS;
   const current = Math.max(0, pointsBalance);

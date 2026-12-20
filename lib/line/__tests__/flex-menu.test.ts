@@ -485,7 +485,9 @@ describe('換罐說明', () => {
     assert.match(raw, /線上預購換罐/);
     assert.match(raw, /輸入序號/);
     assert.match(raw, /換罐紀錄/);
-    assert.equal((raw.match(/"color":"#2368B5"/g) ?? []).length, 3);
+    assert.match(raw, /點數折價券/);
+    assert.match(raw, /jd=cp_points/);
+    assert.equal((raw.match(/"color":"#2368B5"/g) ?? []).length, 4);
     assert.doesNotMatch(raw, /一起野放|回家|預約美容|美容預約|下面有四格|下面四格/);
     assert.doesNotMatch(raw, /"style":"secondary"|"style":"link"/);
   });

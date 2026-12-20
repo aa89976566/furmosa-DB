@@ -23,7 +23,7 @@ import { LINE_BTN } from '@/lib/line/line-copy';
 import type { RegisterResumeAfter } from '@/lib/line/chat-session';
 import { REFILL_STORE_COUPON_DISCOUNT } from '@/lib/coupons/store-discount';
 import type { JarDepositSnapshot } from '@/lib/line/jar-deposit-copy';
-import { memberRewardProgress } from '@/lib/line/member-dashboard';
+import { memberRewardProgress, nextCouponProgress } from '@/lib/line/member-dashboard';
 import type { LineReplyMessage } from '@/lib/line/reply';
 
 /**
@@ -863,7 +863,7 @@ export function buildMemberHubMessages(
   snapshot: JarDepositSnapshot,
   opts?: { refillLiffUrl?: string | null },
 ): LineReplyMessage[] {
-  const { label: progressLine } = memberRewardProgress(snapshot.pointsBalance);
+  const progressLine = couponProgressText(memberRewardProgress(snapshot.pointsBalance));
   const refillUrl = opts?.refillLiffUrl?.trim();
   const identity = snapshot.petName
     ? `${snapshot.customerName}・${snapshot.petName}`
@@ -877,6 +877,7 @@ export function buildMemberHubMessages(
     `綁定店家：${store}`,
     `目前點數：${snapshot.pointsBalance}`,
     `累積換罐：${snapshot.jarsDeposited} 罐`,
+    snapshot.pendingPreorderCount ? `待領取或補款：${snapshot.pendingPreorderCount} 筆` : null,
     coupon,
     progressLine,
   ].filter(Boolean).join('\n');
@@ -902,6 +903,11 @@ export function buildMemberHubMessages(
           style: 'primary',
         },
         {
+          label: '點數折價券',
+          action: { type: 'postback', data: 'jd=cp_points', displayText: '點數折價券' },
+          style: 'primary',
+        },
+        {
           label: '換罐紀錄',
           action: { type: 'postback', data: 'jd=jar_history', displayText: '換罐紀錄' },
           style: 'primary',
@@ -914,7 +920,7 @@ export function buildMemberHubMessages(
 function couponProgressText(progress: ReturnType<typeof memberRewardProgress>) {
   const offer = `NT$${REFILL_STORE_COUPON_DISCOUNT} 店家折價券`;
   return progress.canRedeem
-    ? `已滿 ${progress.target} 點，可兌換 ${offer}。`
+    ? `每 ${progress.target} 點可兌換 ${offer}。\n${nextCouponProgress(progress.current)}`
     : `再集 ${progress.remaining} 點即可兌換 ${offer}。`;
 }
 
@@ -1012,71 +1018,19 @@ export function buildPartnerApplyMessages(): LineReplyMessage[] {
 
 /** 存罐成功慶祝卡 */
 export function buildJarSuccessFlex(opts: {
-  code: string;
   pointsEarned: number;
   pointsBalance: number;
-  jarsDeposited: number;
-  progressLine: string;
 }): LineReplyMessage {
-  const theme = WORLD_THEME.jar;
-  return {
-    type: 'flex',
-    altText: `存罐成功 +${opts.pointsEarned}`,
-    contents: buildJarDialogueBubble({
-      paddingAll: '20px',
-      spacing: 'md',
-      bodyContents: [
-        {
-          type: 'text',
-          text: '罐進去了 ✨',
-          weight: 'bold',
-          size: 'xl',
-          color: theme.accent,
-        },
-        {
-          type: 'text',
-          text: `序號 ${opts.code}  →  +${opts.pointsEarned}`,
-          size: 'sm',
-          color: theme.ink,
-          wrap: true,
-        },
-        {
-          type: 'separator',
-          margin: 'md',
-          color: theme.rule,
-        },
-        {
-          type: 'text',
-          text: `罐庫 ${opts.pointsBalance} 點　累積 ${opts.jarsDeposited} 罐`,
-          size: 'sm',
-          color: theme.ink,
-          wrap: true,
-          margin: 'md',
-        },
-        {
-          type: 'text',
-          text: opts.progressLine,
-          size: 'xs',
-          color: theme.muted,
-          wrap: true,
-        },
-      ],
-      footerContents: [
-        {
-          type: 'button',
-          style: 'primary',
-          height: 'sm',
-          color: theme.accent,
-          action: {
-            type: 'postback',
-            label: '🪪 我的會員',
-            data: 'jd=jar_vault',
-            displayText: '我的會員',
-          },
-        },
-      ],
-    }),
-  };
+  const title = `序號登錄成功，+${opts.pointsEarned} 點`;
+  const label = '查看我的點數';
+  const progress = memberRewardProgress(opts.pointsBalance);
+  return buildButtonMenuFlex({
+    altText: title,
+    theme: WORLD_THEME.jar,
+    title,
+    subtitle: `目前共有 ${progress.current} 點，${couponProgressText(progress)}`,
+    items: [{ label, style: 'primary', height: 'md', action: { type: 'postback', data: 'jd=cp_points', displayText: label } }],
+  });
 }
 
 /** @deprecated 舊灰底泡泡；保留給少數相容路徑 */

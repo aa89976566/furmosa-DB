@@ -188,9 +188,21 @@ test('points continuation displays actual balance and coupon instead of opening 
   assert.doesNotMatch(visible(), /線上預購|輸入的序號/);
   assert.deepEqual(flow.calls, ['/api/line/liff/me']);
 });
+test('會員頁從同一份資料顯示點數、預購與原來的券，捷徑只導覽', async t => {
+  const flow = await fixture(t, memberEntries.profile.path, {
+    ...member, pointsBalance: 13, rewardProgress: { ...member.rewardProgress, canRedeem: true, label: '可兌換 NT$200 店家折價券' },
+  });
+  assert.match(visible(), /13點.*目前可兌 1 張，兌換後下張進度 3\/10.*預購尾碼 rder.*example-coupon/);
+  assert.doesNotMatch(visible(), /my-order/);
+  for (const href of [memberEntries.enter_code.path, memberEntries.savings.path, '/liff/refill', '#records', '/liff/refill?orderId=my-order']) {
+    assert.ok(document.querySelector(`a[href="${href}"]`));
+  }
+  assert.deepEqual(flow.calls, ['/api/line/liff/me']);
+});
 test('a retired partner with no label retains history and cannot be rebound from the profile', async t => {
   await fixture(t, memberEntries.profile.path, { ...member, storeName: null, storeUnavailable: true });
-  assert.match(visible(), /請聯絡匠寵.*7點.*my-order.*example-coupon/);
+  assert.match(visible(), /請聯絡匠寵.*7點.*預購尾碼 rder.*example-coupon/);
+  assert.ok(document.querySelector('a[href="/liff/refill?orderId=my-order"]'));
   assert.doesNotMatch(visible(), /補上合作店家|線上預購|尚未選擇/);
   assert.equal(document.querySelector('a[href^="/liff/register"]'), null);
 });

@@ -66,7 +66,9 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
       },
       deleteMany: async () => sessions.delete(current),
     },
-    $queryRaw: async () => (await read()) ? [{ ...member, pointsBalance: 3, jarsDeposited: 2 }] : [],
+    $queryRaw: async () => (await read()) ? [{
+      ...member, pointsBalance: 3, jarsDeposited: 2, availableCouponCount: 0, pendingPreorderCount: 0,
+    }] : [],
     $transaction: async (run: (tx: unknown) => Promise<unknown>) => run(db),
   };
   const reply = async (_: string, messages: unknown) => replies.push(JSON.stringify(messages));

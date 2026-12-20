@@ -18,6 +18,7 @@ export type JarDepositSnapshot = {
   /** 可兌換：點數是否夠換合作店家折價券 */
   canRedeemGrooming?: boolean;
   availableCouponCount?: number;
+  pendingPreorderCount?: number;
   /** 綁定門市（系統偵測折價面額用） */
   storeId?: string | null;
   storeName?: string | null;

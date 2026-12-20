@@ -1,5 +1,3 @@
-import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
-import { listCouponsForCustomer } from '@/lib/coupons/service';
 import { unavailableBoundStore } from '@/lib/line/bound-preorder';
 import { buildJarLiffCtaMessages } from '@/lib/line/comic-menu';
 import {
@@ -8,7 +6,7 @@ import {
 } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import type { RegisterResumeAfter } from '@/lib/line/chat-session';
-import type { LineMemberContext } from '@/lib/line/member-context';
+import { readLinePointsCard, type LineMemberContext } from '@/lib/line/member-context';
 import type { LineReplyMessage } from '@/lib/line/reply';
 
 const RETRY_TEXT: Record<RegisterResumeAfter, string> = {
@@ -62,7 +60,7 @@ export function registrationGate(member: LineMemberContext, intent: RegisterResu
 export async function memberEntryMessages(
   member: LineMemberContext,
   intent: RegisterResumeAfter,
-  options: { compactRefill?: boolean; points?: { pointsBalance: number; jarsDeposited: number } } = {},
+  options: { compactRefill?: boolean; points?: Awaited<ReturnType<typeof readLinePointsCard>> } = {},
 ): Promise<LineReplyMessage[]> {
   const gate = registrationGate(member, intent);
   if (gate) {
@@ -88,25 +86,25 @@ export async function memberEntryMessages(
         registered: true, customerName: customer.name, refillLiffUrl: getLiffUrlIfConfigured('refill'),
       });
     }
-    const [stats, coupons] = await Promise.all([
-      options.points ?? getJarExchangeStatsForCustomer(customer.id).then(row => ({
-        pointsBalance: row.pointsBalance, jarsDeposited: row.codesRedeemed,
-      })),
-      intent === 'profile' ? listCouponsForCustomer(customer.id, { readOnly: true }) : null,
-    ]);
+    const stats = options.points ?? await readLinePointsCard(member.lineUserId);
+    const current = stats.member;
+    if (!current.customer || current.customer.id !== customer.id || current.lineUserId !== member.lineUserId) {
+      return memberReadRetry(intent);
+    }
+    const refreshedGate = registrationGate(current, intent);
+    if (refreshedGate) return refreshedGate;
     const snapshot = {
-      customerName: customer.name, customerCode: customer.customerId,
-      storeId: member.storeId, storeName: member.storeName, petName: customer.petName,
+      customerName: current.customer.name, customerCode: current.customer.customerId,
+      storeId: current.storeId, storeName: current.storeName, petName: current.customer.petName,
       pointsBalance: stats.pointsBalance, jarsDeposited: stats.jarsDeposited,
-      availableCouponCount: coupons?.available.length,
+      availableCouponCount: stats.availableCouponCount, pendingPreorderCount: stats.pendingPreorderCount,
     };
     if (intent === 'savings') return buildPointsCouponsMessages(snapshot);
     const messages = buildMemberHubMessages(snapshot, {
-      refillLiffUrl: member.state === 'member_store_reference' ? null : getLiffUrlIfConfigured('refill'),
+      refillLiffUrl: current.state === 'member_store_reference' ? null : getLiffUrlIfConfigured('refill'),
     });
     messages[messages.length - 1].quickReply = { items: [
       { type: 'action', action: { type: 'message', label: '我的訂單', text: '我的訂單' } },
-      { type: 'action', action: { type: 'message', label: '點數折價券', text: '點數折價券' } },
       { type: 'action', action: { type: 'message', label: '申請合作', text: '申請合作' } },
     ] };
     return messages;

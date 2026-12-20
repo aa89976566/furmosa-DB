@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { LiffShell } from '@/components/liff/liff-shell';
+import { nextCouponProgress } from '@/lib/line/member-dashboard';
 import { LiffStatus } from '@/components/liff/liff-status';
 import { MemberRetry, useMemberDashboard } from '../register/member-query';
 import { memberEntries, memberEntry, unavailableStoreMessage } from '../register/member-return';
@@ -164,19 +165,27 @@ function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' |
         <h2 className="text-sm font-medium text-muted-foreground">罐罐點數</h2>
         <div className="mt-1 flex items-end justify-between gap-3">
           <p className="text-3xl font-bold tabular-nums text-primary">{dashboard.pointsBalance}<span className="ml-1 text-sm font-medium">點</span></p>
-          <p className="text-right text-xs font-medium text-[#315d91]">{dashboard.rewardProgress.label}</p>
+          <p className="text-right text-xs font-medium text-[#315d91]">{missingStore ? '補上合作店家後可集點' : dashboard.storeReferenceOnly ? '原店資料待確認' : dashboard.rewardProgress.label}</p>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-white">
           <div className="h-full rounded-full bg-[#ffd447]" style={{ width: `${Math.min(100, dashboard.pointsBalance * 100 / dashboard.rewardProgress.target)}%` }} />
         </div>
+        {dashboard.rewardProgress.canRedeem && !missingStore && !dashboard.storeReferenceOnly &&
+          <p className="mt-2 text-sm text-[#315d91]">{nextCouponProgress(dashboard.pointsBalance)}</p>}
       </section>
+
+      {intent === 'profile' && !missingStore && <nav aria-label="會員服務" className="flex flex-wrap gap-3">
+        {!dashboard.storeReferenceOnly && <a className="rounded-full bg-[#2368b5] px-4 py-3 font-bold text-white" href={memberEntries.enter_code.path}>輸入序號</a>}
+        <a className="rounded-full bg-[#2368b5] px-4 py-3 font-bold text-white" href={memberEntries.savings.path}>點數折價券</a>
+        <a className="rounded-full border-2 border-[#91bdf3] px-4 py-3 font-bold text-[#17345f]" href="#records">換罐紀錄</a>
+      </nav>}
 
       {intent === 'profile' && <section className="grid grid-cols-2 gap-3">
         <StatCard label="已登錄罐數" value={dashboard.jarsDeposited} suffix="罐" />
         <StatCard label="已兌換獎勵" value={dashboard.rewardsRedeemed} suffix="次" />
       </section>}
 
-      {intent === 'profile' && <section className="space-y-3 rounded-xl border bg-card p-4">
+      {intent === 'profile' && <section id="records" className="space-y-3 rounded-xl border bg-card p-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-semibold">換罐預購</h2>
           {!dashboard.storeUnavailable && !missingStore && <a href="/liff/refill" className="text-sm font-medium text-primary">線上預購</a>}
@@ -190,7 +199,7 @@ function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' |
                   <div className="min-w-0">
                     <p className="font-medium">{order.flavourName ?? (order.orderType === 'exchange' ? '換罐預購' : '第一罐')}</p>
                     <p className="mt-1 text-xs text-muted-foreground">{order.storeName} · {formatMemberDate(order.createdAt)}</p>
-                    <p className="mt-1 break-all font-mono text-xs text-muted-foreground">預購編號 {order.id}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">預購尾碼 {order.id.slice(-4)}</p>
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="font-medium">NT${order.totalAmount}</p>

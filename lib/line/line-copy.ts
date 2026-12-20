@@ -23,7 +23,7 @@ export const LINE_MENU_HINT_REGISTERED =
   '可以直接線上購物、查看換罐計畫、進會員中心、輸入序號或查看點數折價券。';
 
 export const LINE_MENU_HINT_GUEST =
-  '第一次使用換罐計畫時，系統會自動確認會員狀態；只有尚未註冊才會引導開戶。';
+  '第一次換罐嗎？先看換罐計畫，挑好口味再預購。';
 
 export {
   SIGNUP_STORES as LINE_SIGNUP_STORES,

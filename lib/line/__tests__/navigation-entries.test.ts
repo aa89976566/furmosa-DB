@@ -37,12 +37,14 @@ test('six entries, tabs and retired buttons reach current LINE replies without s
   const resolve = async (id: string) => {
     if (id === 'guest') return { state: 'guest', customer: null };
     if (id === 'missing') return { state: 'member_missing_store', customer: { ...customer, storeId: null, storeName: null } };
-    return { state: 'member_ready', customer, storeId: customer.storeId, storeName: customer.storeName };
+    return { state: 'member_ready', lineUserId: id, customer, storeId: customer.storeId, storeName: customer.storeName };
   };
   substitute('@/lib/refill/service', { boundPreorderStore: async () => ({}) });
   substitute('@/lib/line/member-context', {
     resolveLineMemberContext: resolve,
-    readLinePointsCard: async (id: string) => ({ member: await resolve(id), pointsBalance: 3, jarsDeposited: 3 }),
+    readLinePointsCard: async (id: string) => ({
+      member: await resolve(id), pointsBalance: 3, jarsDeposited: 3, availableCouponCount: 2, pendingPreorderCount: 1,
+    }),
   });
   substitute('@/lib/jar-exchange/stats', {
     getJarExchangeStatsForCustomer: async () => ({ pointsBalance: 3, codesRedeemed: 3 }),
@@ -130,6 +132,11 @@ test('six entries, tabs and retired buttons reach current LINE replies without s
       if (id === 'missing') assert.match(profile, /補上合作店家/);
       if (id === 'full') assert.doesNotMatch(profile, /補上合作店家|先幫毛孩開戶/);
       assert.equal(await send('我要換罐', id), await send('jd=jar_start', id));
+    }
+    for (const input of ['會員中心', 'jd=fm_card', '點數', '查看我的點數', 'jd=cp_points']) {
+      const card = await send(input, 'summary');
+      assert.match(card, /目前點數.{0,6}3/);
+      assert.match(card, /可用折價券.{0,6}2 張/);
     }
     for (const input of ['我的優惠券', '換罐紀錄', 'jd=jar_history', '我的會員卡', 'jd=fm_card', '逛匠寵', 'jd=fm_shop']) {
       assert.match(await send(input, 'group', 'group'), /一對一/);

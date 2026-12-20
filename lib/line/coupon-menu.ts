@@ -13,54 +13,34 @@ function fmtDate(d: Date) {
   return format(d, 'yyyy/MM/dd', { locale: zhTW });
 }
 
-function couponBubble(c: CouponView, title: string) {
-  const statusLine = formatCouponStatus(c.status);
-  const redeemedLine =
-    c.status === 'redeemed' && c.redeemedAt
-      ? `\n核銷時間：${format(c.redeemedAt, 'yyyy/MM/dd HH:mm')}${
-          c.redeemedStore ? `\n核銷店家：${c.redeemedStore}` : ''
-        }`
-      : '';
+const COUPONS_PER_PAGE = 8;
 
+// Bound unusually long display names, keeping the branch suffix and the full coupon code.
+function couponStoreLabel(value: string) {
+  const chars = Array.from(value);
+  return chars.length <= 48 ? value : chars.slice(0, 31).join('') + '…' + chars.slice(-16).join('');
+}
+
+function couponRow(c: CouponView) {
+  const used = c.status === 'redeemed';
   return {
-    type: 'bubble',
-    size: 'kilo',
-    body: {
-      type: 'box',
-      layout: 'vertical',
-      spacing: 'sm',
-      contents: [
-        { type: 'text', text: title, weight: 'bold', size: 'sm', color: '#1a1a1a' },
-        {
-          type: 'text',
-          text: [
-            `優惠券編號：${c.couponCode}`,
-            `折抵金額：${c.discountAmount} 元`,
-            `限用店家：${c.storeName}（不可跨店）`,
-            `有效期限：${fmtDate(c.expiresAt)}`,
-            `狀態：${statusLine}`,
-            redeemedLine,
-          ]
-            .filter(Boolean)
-            .join('\n'),
-          size: 'xs',
-          color: '#444444',
-          wrap: true,
-        },
-        ...(c.status === 'available'
-          ? [
-              {
-                type: 'text',
-                text: LINE_COUPON_VERIFY_HINT,
-                size: 'xxs',
-                color: '#b45309',
-                wrap: true,
-                margin: 'md',
-              },
-            ]
-          : []),
-      ],
-    },
+    type: 'text', size: 'sm', color: WORLD_THEME.jar.ink, wrap: true,
+    text: [
+      `優惠券編號：${c.couponCode}`,
+      `折抵金額：${c.discountAmount} 元`,
+      `限用店家：${couponStoreLabel(c.storeName)}（不可跨店）`,
+      `有效期限：${fmtDate(c.expiresAt)}`,
+      `狀態：${formatCouponStatus(c.status)}`,
+      used && c.redeemedAt && `使用時間：${format(c.redeemedAt, 'yyyy/MM/dd HH:mm')}`,
+      used && c.redeemedStore && `使用店家：${couponStoreLabel(c.redeemedStore)}`,
+    ].filter(Boolean).join('\n'),
+  };
+}
+
+function couponPageButton(label: string, page: number) {
+  return {
+    type: 'button', height: 'sm', style: 'link', color: WORLD_THEME.jar.accent,
+    action: { type: 'postback', label, data: `jd=cp_list&page=${page}` },
   };
 }
 
@@ -68,12 +48,8 @@ export function buildCouponListMessages(groups: {
   available: CouponView[];
   redeemed: CouponView[];
   expired: CouponView[];
-}): LineReplyMessage[] {
-  const all = [
-    ...groups.available.map((c) => ({ c, title: '未使用' })),
-    ...groups.redeemed.map((c) => ({ c, title: '已使用' })),
-    ...groups.expired.map((c) => ({ c, title: '已過期' })),
-  ];
+}, requestedPage = 1): LineReplyMessage[] {
+  const all = [...groups.available, ...groups.redeemed, ...groups.expired];
 
   if (all.length === 0) {
     return [buildButtonMenuFlex({
@@ -88,60 +64,37 @@ export function buildCouponListMessages(groups: {
     })];
   }
 
-  // 垂直堆疊（不用 carousel 左右滑）
-  const rows = all.slice(0, 8).flatMap(({ c, title }, idx) => {
-    const bubble = couponBubble(c, title);
-    const body = bubble.body as { contents: unknown[] };
-    const block = {
-      type: 'box',
-      layout: 'vertical',
-      spacing: 'sm',
-      margin: idx === 0 ? undefined : 'lg',
-      contents: body.contents,
-    };
-    if (idx === 0) return [block];
-    return [
-      { type: 'separator', margin: 'lg', color: '#E5E5E5' },
-      block,
-    ];
-  });
-  if (all.length > 8) {
-    rows.push(
-      { type: 'separator', margin: 'lg', color: '#E5E5E5' },
-      {
-        type: 'box',
-        layout: 'vertical',
-        spacing: 'sm',
-        margin: 'lg',
+  const pages = Math.ceil(all.length / COUPONS_PER_PAGE);
+  const page = Number.isSafeInteger(requestedPage) ? Math.min(pages, Math.max(1, requestedPage)) : 1;
+  const start = (page - 1) * COUPONS_PER_PAGE;
+  const visible = all.slice(start, start + COUPONS_PER_PAGE);
+  const title = pages > 1 ? `我的折價券｜第 ${page} / ${pages} 頁` : '我的折價券';
+  const navigation = [
+    ...(page > 1 ? [couponPageButton('上一頁', page - 1)] : []),
+    ...(page < pages ? [couponPageButton('下一頁', page + 1)] : []),
+  ];
+  return [{
+    type: 'flex',
+    altText: title,
+    contents: {
+      type: 'bubble',
+      body: {
+        type: 'box', layout: 'vertical', spacing: 'md',
         contents: [
-          {
-            type: 'text',
-            text: `另有 ${all.length - 8} 張優惠券未顯示，請至後台或聯絡客服查詢。`,
-            size: 'xs',
-            wrap: true,
-            color: '#666666',
-          },
+          { type: 'text', text: title, weight: 'bold', size: 'md', color: WORLD_THEME.jar.ink, wrap: true },
+          ...visible.flatMap((coupon, index) => [
+            ...(index ? [{ type: 'separator', color: WORLD_THEME.jar.rule }] : []),
+            couponRow(coupon),
+          ]),
+          ...(visible.some(c => c.status === 'available') ? [{
+            type: 'text', text: '結帳時請出示未使用的券，店員確認後即可折抵。每張券限用一次。',
+            size: 'xs', color: WORLD_THEME.jar.muted, wrap: true,
+          }] : []),
         ],
       },
-    );
-  }
-
-  return [
-    {
-      type: 'flex',
-      altText: '我的折價券',
-      contents: {
-        type: 'bubble',
-        body: {
-          type: 'box', layout: 'vertical', spacing: 'md',
-          contents: [
-            { type: 'text', text: '我的折價券', weight: 'bold', size: 'md', color: WORLD_THEME.jar.ink },
-            ...rows,
-          ],
-        },
-      },
+      ...(navigation.length ? { footer: { type: 'box', layout: 'horizontal', contents: navigation } } : {}),
     },
-  ];
+  }];
 }
 
 function buildRewardConfirmation(opts: {
