@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState, type FormEvent } from 'react';
+import { formatTaipeiDate as taipeiDay, formatTaipeiDateTime as taipeiDateTime } from '@/lib/settlements/taipei-display';
 import { useRouter } from 'next/navigation';
 import { ArrowDown, ArrowUp, Check, Eye, Search, Wallet } from 'lucide-react';
 import { PosPageTools } from '@/components/pos/page-tools';
@@ -33,27 +34,6 @@ const TYPE_FILTERS = ['全部類型', '換罐費', '補差額', '優惠券補貼
 const STATUS_FILTERS = ['全部狀態', '付款待核對', '待結算', '已入帳', '已結清', '暫不列入結算'] as const;
 const METHOD_FILTERS = ['全部收款方式', '客人線上付款', '店家代收現金', '匠寵補貼', '匠寵出貨'] as const;
 const PAGE_SIZE = 8;
-
-function taipeiDay(iso: string): string {
-  return new Date(iso).toLocaleDateString('zh-TW', {
-    timeZone: 'Asia/Taipei',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
-}
-
-function taipeiDateTime(iso: string): string {
-  return new Date(iso).toLocaleString('zh-TW', {
-    timeZone: 'Asia/Taipei',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-}
 
 function draftSettlementNo(periodEndIso: string): string {
   const parts = taipeiDay(periodEndIso).split('/');

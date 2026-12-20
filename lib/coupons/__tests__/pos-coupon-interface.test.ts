@@ -155,7 +155,7 @@ test('另一個店員先完成時，保留明確的錯誤提示並重新查詢�
   assert.match(page.textContent!, /此優惠券已使用/);
   assert.doesNotMatch(page.textContent!, /核銷完成|已完成核銷/);
   assert.equal(button('確認核銷'), undefined);
-  await read(1, Response.json({ ok: true, rows: [{ ...coupon, redeemedAt: '2026-12-19T13:00:00Z', redeemedBy: '另一位店員' }] }));
-  assert.match(history.textContent!, /另一位店員.*NT\$200/);
+  await read(1, Response.json({ ok: true, rows: [{ ...coupon, redeemedAt: '2026-12-31T16:00:00Z', redeemedBy: '另一位店員' }] }));
+  assert.match(history.textContent!, /2027\/01\/01 00:00.*另一位店員.*NT\$200/);
   assert.deepEqual(calls.map(c => c.action), ['verify', 'redeem']);
 });

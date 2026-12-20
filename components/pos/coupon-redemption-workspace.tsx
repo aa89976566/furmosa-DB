@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { format } from 'date-fns';
+import { formatTaipeiDate, formatTaipeiDateTime } from '@/lib/settlements/taipei-display';
 import { normalizeCouponCode } from '@/lib/coupons/codes';
 import { BadgeCheck, TicketCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -153,7 +153,7 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
               <div><dt className="text-muted-foreground">會員</dt><dd className="font-semibold">{result.customerName ?? result.coupon.customerName ?? '會員'}</dd></div>
               <div><dt className="text-muted-foreground">折抵金額</dt><dd className="font-semibold">NT${result.coupon.discountAmount}</dd></div>
               <div><dt className="text-muted-foreground">折價券序號</dt><dd className="font-mono">{result.coupon.couponCode}</dd></div>
-              <div><dt className="text-muted-foreground">有效期限</dt><dd>{format(new Date(result.coupon.expiresAt), 'yyyy/MM/dd')}</dd></div>
+              <div><dt className="text-muted-foreground">有效期限</dt><dd>{formatTaipeiDate(result.coupon.expiresAt)}</dd></div>
             </dl>
             {verified ? <Button type="button" className="mt-5 min-h-12 w-full" disabled={!!pending} onClick={() => void submit('redeem')}>{pending === 'redeem' ? '核銷中…' : `確認核銷 NT$${result.coupon.discountAmount}`}</Button> : null}
             {result.coupon.status === 'redeemed' ? <p className="mt-4 font-semibold text-primary">請在下方核銷紀錄核對券號與金額。</p> : null}
@@ -179,7 +179,7 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
           {(historyStatus === 'ready' || historyStatus === 'updating') && history.map((row) => (
             <div key={`${row.couponCode}-${row.redeemedAt}`} className="grid gap-1 py-4 text-sm sm:grid-cols-[1fr_1fr_auto] sm:items-center">
               <div><p className="font-semibold">{row.customerName}</p><p className="font-mono text-muted-foreground">{row.couponCode}</p></div>
-              <div className="text-muted-foreground">{row.redeemedAt ? format(new Date(row.redeemedAt), 'yyyy/MM/dd HH:mm') : '—'} · {row.redeemedBy ?? '店員'}</div>
+              <div className="text-muted-foreground">{formatTaipeiDateTime(row.redeemedAt)} · {row.redeemedBy ?? '店員'}</div>
               <p className="font-semibold text-primary">NT${row.discountAmount}</p>
             </div>
           ))}

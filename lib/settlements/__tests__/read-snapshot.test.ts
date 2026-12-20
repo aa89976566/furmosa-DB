@@ -532,28 +532,6 @@ const PERIOD_START_UTC = '2026-08-31T16:00:00.000Z';
 /** 台北期間迄日 2026-09-12 23:59:59.999，UTC 日曆上仍是 9/12。 */
 const PERIOD_END_UTC = '2026-09-12T15:59:59.999Z';
 
-/** POS `settle-workspace.tsx` 既有的台北顯示口徑，用來交叉比對 HQ 是否真的一致。 */
-function posTaipeiDay(iso: string): string {
-  return new Date(iso).toLocaleDateString('zh-TW', {
-    timeZone: 'Asia/Taipei',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
-}
-
-function posTaipeiDateTime(iso: string): string {
-  return new Date(iso).toLocaleString('zh-TW', {
-    timeZone: 'Asia/Taipei',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-}
-
 function readRepoFile(relativePath: string): string {
   return readFileSync(new URL(`../../../${relativePath}`, import.meta.url), 'utf8');
 }
@@ -581,11 +559,11 @@ describe('R8：HQ 新版頁面的日期必須與 POS 同為台北時區', () => 
     assert.equal(label, '2026/09/01 ~ 2026/09/12');
   });
 
-  it('與 POS 既有台北口徑逐字相同，不是各算一套', () => {
-    for (const iso of [PERIOD_START_UTC, PERIOD_END_UTC, '2026-09-05T04:07:00.000Z']) {
-      assert.equal(formatTaipeiDate(iso), posTaipeiDay(iso));
-      assert.equal(formatTaipeiDateTime(iso), posTaipeiDateTime(iso));
-    }
+  it('POS 與後台的台北日期固定使用相同分隔與時分格式', () => {
+    assert.equal(formatTaipeiDateTime('2026-09-05T04:07:00.000Z'), '2026/09/05 12:07');
+    const pos = readRepoFile('components/pos/settle-workspace.tsx');
+    assert.match(pos, /formatTaipeiDate as taipeiDay, formatTaipeiDateTime as taipeiDateTime .*settlements\/taipei-display/);
+    assert.match(readRepoFile('components/pos/coupon-redemption-workspace.tsx'), /formatTaipeiDateTime\(row\.redeemedAt\)/);
   });
 
   it('不受執行環境時區影響：UTC 與其他非台北時區都得到同一個字串', () => {
@@ -638,10 +616,12 @@ describe('R8：HQ 新版頁面的日期必須與 POS 同為台北時區', () => 
     assert.match(source, /formatDateTime\(settlement\.paidAt\)/);
   });
 
-  it('POS 歷史的期間與撥款時間仍明確指定台北，沒有被本輪改動', () => {
+  it('POS 歷史的期間與撥款時間使用共用台北格式', () => {
     const source = readRepoFile('components/pos/settle-workspace.tsx');
     assert.match(source, /taipeiDay\(row\.periodStart\)/);
     assert.match(source, /row\.paidAt && row\.status === 'paid' \? taipeiDateTime\(row\.paidAt\)/);
-    assert.equal(source.match(/timeZone: 'Asia\/Taipei'/g)?.length, 2);
+    const clock = readRepoFile('lib/settlements/taipei-display.ts');
+    assert.ok(clock.includes("timeZone: 'Asia/Taipei'"));
+    assert.match(clock, /taipeiDateInput\(date\)/);
   });
 });
