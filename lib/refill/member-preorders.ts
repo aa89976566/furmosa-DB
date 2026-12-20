@@ -39,6 +39,7 @@ export async function memberPreorders(customerId: string, scope: 'open' | 'recen
       merchantId: true, requestedFlavourId: true,
       merchant: { select: { name: true } },
       requestedFlavour: { select: { name: true } },
+      deliveredFlavour: { select: { id: true, name: true } },
       payments: { select: { purpose: true, status: true, amount: true, callbackPayload: true } },
     },
   });
@@ -62,6 +63,10 @@ export async function memberPreorders(customerId: string, scope: 'open' | 'recen
     statusLabel: formatRefillOrderStatus(order.status, review(order), refillPaymentState(order).paymentPending),
     createdAt: order.createdAt.toISOString(),
     flavourName: order.requestedFlavour?.name ?? null,
+    ...(order.status === 'completed' && order.requestedFlavourId && order.requestedFlavour?.name &&
+        order.deliveredFlavour && order.deliveredFlavour.id !== order.requestedFlavourId &&
+        order.deliveredFlavour.name !== order.requestedFlavour.name
+      ? { deliveredFlavourName: order.deliveredFlavour.name } : {}),
     storeName: order.merchant.name,
     ...(scope === 'open' ? { merchantId: order.merchantId, requestedFlavourId: order.requestedFlavourId } : {}),
   }));

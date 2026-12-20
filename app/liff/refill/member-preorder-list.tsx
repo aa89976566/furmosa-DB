@@ -59,7 +59,10 @@ export function MemberPreorderList({ idToken, scope, initial, more }: {
         className="block rounded-lg py-3 first:pt-0 last:pb-0 focus-visible:ring-2 focus-visible:ring-[#2368b5]">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="font-medium">{order.flavourName ?? (order.orderType === 'exchange' ? '換罐預購' : '第一罐')}</p>
+            {order.status === 'completed' && order.deliveredFlavourName ? <>
+              <p className="text-xs text-muted-foreground">原預購：{order.flavourName}</p>
+              <p className="font-medium">實際領取：{order.deliveredFlavourName}</p>
+            </> : <p className="font-medium">{order.flavourName ?? (order.orderType === 'exchange' ? '換罐預購' : '第一罐')}</p>}
             <p className="mt-1 text-xs text-muted-foreground">{order.storeName} · {formatMemberDate(order.createdAt)}</p>
             <p className="mt-1 text-xs text-muted-foreground">預購尾碼 {order.id.slice(-4)}</p>
           </div>

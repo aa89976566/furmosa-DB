@@ -133,6 +133,9 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       const after = JSON.parse(String(opts.body)).ordersAfter;
       if (after) {
         assert.equal(after, 'E');
+        if (checkout.block === 'changed-flavour') return Response.json({ orders: [
+          { ...records[5], status: 'completed', statusLabel: '已領取', deliveredFlavourName: '棒棒牛' },
+        ], more: false });
         if (checkout.block === 'expired-on-page') {
           return listing === 'many' ? new Response('login required', { status: 401 })
             : Response.json({ error: 'IdToken expired.' }, { status: 400 });
@@ -677,6 +680,18 @@ for (const mode of ['many', 'recent'] as const) {
     assert.deepEqual(view.submissions, []);
   });
 }
+
+test('已領取且有改款才在會員紀錄並列原預購與實際口味，仍連到同筆訂單', async t => {
+  const view = await fixture(t, 'payment_failed', { view: 'profile' }, undefined, undefined, undefined, 'recent');
+  assert.doesNotMatch(view.visible(), /實際領取/);
+  view.checkout.block = 'changed-flavour';
+  await view.click(/查看更多預購/, true);
+  const delivered = document.querySelector('a[href="/liff/refill?orderId=F"]');
+  assert.match(delivered?.textContent ?? '', /原預購：菜菜雞.*實際領取：棒棒牛.*好好寵物美容.*NT\$129.*已領取.*查看領取紀錄/);
+  assert.equal(view.visible().match(/實際領取/g)?.length, 1);
+  assert.deepEqual(view.calls, ['/api/line/liff/me', '/api/line/liff/me']);
+  assert.deepEqual(view.submissions, []);
+});
 
 for (const mode of ['many', 'remaining', 'recent'] as const) {
   test('多筆預購依編號選單，分頁失敗可重讀，不誤付、不自動打開最新一筆 ' + mode, async t => {

@@ -215,9 +215,13 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
         status: 'paid_waiting_return', paidAt: new Date(),
         payments: { create: { ...trade, merchantTradeNo: kind + key.slice(0, 12), status: 'paid', amount: 99, paidAt: new Date() } },
       } });
-      const pickup = { ...delivery, emptyJarConfirmed: true, orderId: exchange.id, newSerialRaw: next.code };
+      const pickup = {
+        ...delivery, emptyJarConfirmed: true, orderId: exchange.id, newSerialRaw: next.code,
+        ...(kind === 'issued' ? { flavourId: beef.id, substitutionConfirmed: true } : {}),
+      };
       const prior = { id: previous.id };
-      const beforeQty = await onHand(chicken.id);
+      const beforeQty = await onHand(pickup.flavourId);
+      const reservedQty = await onHand(chicken.id);
       await prisma.jarCode.update({ where: prior, data: { redeemedByCustomerId: other.id } });
       await assert.rejects(completeRefillDelivery(pickup), { code: 'SERIAL_NOT_OWNED' });
       await prisma.jarCode.update({ where: prior, data: { redeemedByCustomerId: owner.id, returnedAt: old } });
@@ -226,12 +230,18 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
       await prisma.jarCode.update({ where: prior, data: { returnedAt: null } });
       await prisma.jarCode.update({ where: prior, data: { lockedByRefillOrderId: held.id } });
       await assert.rejects(completeRefillDelivery(pickup), { code: 'SERIAL_NOT_OWNED' });
-      assert.equal(await onHand(chicken.id), beforeQty);
+      assert.equal(await onHand(pickup.flavourId), beforeQty);
       assert.equal((await prisma.jarCode.findUniqueOrThrow({ where: { id: next.id } })).status, 'unused');
       await prisma.jarCode.update({ where: prior, data: { lockedByRefillOrderId: exchange.id } });
       const attempts = await Promise.all([completeRefillDelivery(pickup), completeRefillDelivery(pickup)]);
       assert.deepEqual(attempts.map(r => r.repeated).sort(), [false, true]);
-      assert.equal(await onHand(chicken.id), beforeQty - 1);
+      assert.equal(await onHand(pickup.flavourId), beforeQty - 1);
+      if (kind === 'issued') assert.equal(await onHand(chicken.id), reservedQty);
+      const entry = (await memberPreorders(owner.id, 'recent')).orders.find(row => row.id === exchange.id);
+      assert.equal(entry?.flavourName, chicken.name);
+      assert.equal(entry?.deliveredFlavourName, kind === 'issued' ? beef.name : undefined);
+      assert.equal(entry?.status, 'completed');
+      assert.equal(entry?.totalAmount, 99);
       const returned = await prisma.jarCode.findUniqueOrThrow({ where: prior });
       const completed = await prisma.refillOrder.findUniqueOrThrow({ where: { id: exchange.id } });
       assert.ok(returned.returnedAt);
