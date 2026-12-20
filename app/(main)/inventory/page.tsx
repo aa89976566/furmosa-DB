@@ -75,13 +75,6 @@ export default async function InventoryPage(props: {
                 .map(b => ({ name: b.warehouse.name, quantity: b.quantity, unit: inventoryUnit(b.unit) })),
         };
     });
-    const signatures = new Map<string, typeof pendingOrders>();
-    for (const order of pendingOrders) {
-      const key = JSON.stringify([order.vendorId, order.warehouseId, String(order.totalAmount), order.items.map(item => [item.productId, item.quantityGrams, String(item.rawAmount)]).sort((a,b) => String(a[0]).localeCompare(String(b[0])))]);
-      signatures.set(key, [...(signatures.get(key) ?? []), order]);
-    }
-    const alerts = [...signatures.values()].filter(group => group.length > 1).map(group => ({ id: group[0].id, title: `${group[0].vendor?.name ?? '未指定廠商'}：${group.length} 筆採購內容相同`, detail: '請核對是否重複下單，勿直接重複入庫' }));
-    for (const order of pendingOrders) if (/需沖銷|提前入庫|不得重複入庫/.test(order.note ?? '')) alerts.push({ id: order.id, title: `${order.orderNumber} 備註需核對`, detail: '原單註記入庫異常，收貨前請先核對' });
     return <div className="mx-auto w-full max-w-[1600px] p-4 sm:p-6">
       {visibleVariants.length > 0 ? <div className="mb-6"><SectionCard title="香氣庫存" description="同香氣共用數量，各商品列不可相加；查看商品可核對異動紀錄">
         <div className="overflow-x-auto"><Table aria-label="香氣庫存總覽">
@@ -92,6 +85,6 @@ export default async function InventoryPage(props: {
           ))}</TableBody>
         </Table></div>
       </SectionCard></div> : null}
-      <InventoryWorkbench supply={supply} rows={rows} settingsView={query.view === 'settings'} canEdit={canEdit} canVerifyUnits={canEdit} initialQuery={query.q} pendingCount={pendingCount} purchaseAlerts={alerts.slice(0,5)} />
+      <InventoryWorkbench supply={supply} rows={rows} settingsView={query.view === 'settings'} canEdit={canEdit} canVerifyUnits={canEdit} initialQuery={query.q} pendingCount={pendingCount} />
     </div>;
 }
