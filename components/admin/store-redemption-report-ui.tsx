@@ -11,12 +11,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { GROOMING_COUPON_DISCOUNT_LABEL } from '@/lib/coupons/constants';
+import { formatTaipeiDate, formatTaipeiDateTime } from '@/lib/settlements/taipei-display';
 import type {
   StoreRedemptionDetailRow,
   StoreRedemptionReportRow,
 } from '@/lib/coupons/service';
-import { formatCurrency, formatDate, formatDateTime, formatNumber } from '@/lib/format';
+import { formatCurrency, formatNumber } from '@/lib/format';
 import {
   buildStoreReportHref,
   storeReportQuickPresets,
@@ -69,8 +69,8 @@ export function StoreRedemptionFilterPanel({
     <SectionCard
       tone="supply"
       icon={CalendarRange}
-      title="結帳查詢"
-      description="選擇店家與期間，統計應付金額以便與合作店家對帳"
+      title="核銷查詢"
+      description="依台北時間查詢。實際補貼及付款狀態請以結算紀錄為準。"
       contentClassName="pt-6"
     >
       {error && (
@@ -99,7 +99,7 @@ export function StoreRedemptionFilterPanel({
               <option value="" disabled={error === 'store'}>{error === 'store' ? '請重新選擇店家' : '全部店家'}</option>
               {stores.map((store) => (
                 <option key={store.slug} value={store.slug}>
-                  {store.name}
+                  {store.name}（{store.slug}）
                 </option>
               ))}
             </select>
@@ -147,7 +147,7 @@ export function StoreRedemptionFilterPanel({
 
       {!error && <div className="mt-4 flex flex-wrap gap-2">
         <Badge variant="outline">
-          {formatDate(from)} ～ {formatDate(to)}
+          {formatTaipeiDate(from)} ～ {formatTaipeiDate(to)}
         </Badge>
         <Badge variant={storeSlug ? 'info' : 'muted'}>
           {storeLabel ? storeLabel : '全部店家'}
@@ -172,12 +172,12 @@ export function StoreRedemptionKpiStrip({
   return (
     <div className="grid gap-3 lg:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]">
       <HeroKpi
-        title={storeLabel ? `${storeLabel} · 應付總額` : '應付店家總額'}
+        title={storeLabel ? `${storeLabel} · 核銷票面合計` : '核銷票面合計'}
         value={formatCurrency(totalPayable)}
         description={
           totalCount > 0
-            ? `共 ${formatNumber(totalCount)} 張 · ${GROOMING_COUPON_DISCOUNT_LABEL}`
-            : '此期間尚無核銷，無需結帳'
+            ? `本期已核銷 ${formatNumber(totalCount)} 張，含已結算紀錄`
+            : '本期沒有核銷紀錄'
         }
         icon={CircleDollarSign}
         accent="success"
@@ -190,9 +190,9 @@ export function StoreRedemptionKpiStrip({
         accent="primary"
       />
       <MetricKpi
-        title="結算方式"
+        title="統計方式"
         value="依券面"
-        description={GROOMING_COUPON_DISCOUNT_LABEL}
+        description="保留每張券原有面額"
         icon={Receipt}
         accent="info"
       />
@@ -220,8 +220,8 @@ export function StoreRedemptionSummaryTable({
     <SectionCard
       tone="supply"
       icon={BarChart3}
-      title="各店結算摘要"
-      description="依店家彙總期間內核銷張數與應付金額"
+      title="各店核銷摘要"
+      description="依門市代碼彙總期間內核銷的折價券"
       contentClassName="pt-6"
     >
       <div className="overflow-hidden rounded-2xl border border-border/70">
@@ -231,7 +231,7 @@ export function StoreRedemptionSummaryTable({
               <TableHead>店家</TableHead>
               <TableHead>代碼</TableHead>
               <TableHead className="text-right">核銷數量</TableHead>
-              <TableHead className="text-right">應付金額</TableHead>
+              <TableHead className="text-right">票面合計</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -254,7 +254,7 @@ export function StoreRedemptionSummaryTable({
                         <p className="font-medium">{row.storeName}</p>
                         <p className="text-xs text-muted-foreground">
                           {row.redeemedCount > 0
-                            ? `均單 ${formatCurrency(row.totalPayable / row.redeemedCount)}`
+                            ? `平均每張 ${formatCurrency(row.totalPayable / row.redeemedCount)}`
                             : '依券面金額'}
                         </p>
                       </div>
@@ -293,8 +293,8 @@ export function StoreRedemptionDetailTable({
       title="核銷明細"
       description={
         storeLabel
-          ? `${storeLabel} · 逐筆核對後即可結帳`
-          : '逐筆列出優惠碼、核銷時間與應付金額'
+          ? `${storeLabel} · 依核銷時間排序`
+          : '逐筆列出優惠碼、核銷時間與票面金額'
       }
       contentClassName="pt-6"
     >
@@ -306,7 +306,7 @@ export function StoreRedemptionDetailTable({
               <TableHead>優惠碼</TableHead>
               {!storeLabel ? <TableHead>店家</TableHead> : null}
               <TableHead>核銷人員</TableHead>
-              <TableHead className="text-right">應付金額</TableHead>
+              <TableHead className="text-right">票面金額</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -323,12 +323,12 @@ export function StoreRedemptionDetailTable({
               details.map((detail) => (
                 <TableRow key={detail.couponCode} className="hover:bg-muted/20">
                   <TableCell className="whitespace-nowrap text-sm tabular-nums">
-                    {formatDateTime(detail.redeemedAt)}
+                    {formatTaipeiDateTime(detail.redeemedAt)}
                   </TableCell>
                   <TableCell>
                     <code className="rounded-md bg-muted px-2 py-1 text-xs">{detail.couponCode}</code>
                   </TableCell>
-                  {!storeLabel ? <TableCell>{detail.storeName}</TableCell> : null}
+                  {!storeLabel ? <TableCell>{detail.storeName}（{detail.storeId}）</TableCell> : null}
                   <TableCell className="text-muted-foreground">
                     {detail.redeemedBy ?? '—'}
                   </TableCell>

@@ -6,9 +6,8 @@ import {
   StoreRedemptionLinkPanel,
   StoreRedemptionSummaryTable,
 } from '@/components/admin/store-redemption-report-ui';
-import { GROOMING_COUPON_DISCOUNT_LABEL } from '@/lib/coupons/constants';
 import {
-  getStoreRedemptionReport,
+  summarizeStoreRedemptions,
   listStoreRedemptionDetails,
 } from '@/lib/coupons/service';
 import { parseStoreRedemptionReportParams } from '@/lib/store-redemption-report-query';
@@ -27,10 +26,8 @@ export default async function StoreReportPage(
   const params = parseStoreRedemptionReportParams(searchParams, stores);
 
   const filter = params.filter;
-  const [rows, details] = filter ? await Promise.all([
-    getStoreRedemptionReport(filter),
-    listStoreRedemptionDetails(filter),
-  ]) : [[], []];
+  const details = filter ? await listStoreRedemptionDetails(filter) : [];
+  const rows = summarizeStoreRedemptions(details);
 
   const totalCount = rows.reduce((sum, row) => sum + row.redeemedCount, 0);
   const totalPayable = rows.reduce((sum, row) => sum + row.totalPayable, 0);
@@ -41,7 +38,7 @@ export default async function StoreReportPage(
       <PageHeader
         tone="supply"
         title="店家核銷報表"
-        description={`換罐計畫店家折價券（${GROOMING_COUPON_DISCOUNT_LABEL}）· 依店家與期間查看核銷紀錄`}
+        description="換罐計畫店家折價券 · 依店家與期間查看核銷紀錄"
       />
 
       <div className="space-y-6 p-4 sm:p-6">

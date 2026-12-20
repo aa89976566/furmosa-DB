@@ -354,20 +354,20 @@ function buildRedeemedCouponWhere(filter?: StoreRedemptionReportFilter): Prisma.
 export async function getStoreRedemptionReport(
   filter?: StoreRedemptionReportFilter,
 ): Promise<StoreRedemptionReportRow[]> {
-  const grouped = await prisma.groomingCoupon.groupBy({
-    by: ['storeId', 'storeName'],
-    where: buildRedeemedCouponWhere(filter),
-    _count: { _all: true },
-    _sum: { discountAmount: true },
-    orderBy: { storeName: 'asc' },
-  });
+  return summarizeStoreRedemptions(await listStoreRedemptionDetails(filter));
+}
 
-  return grouped.map((g) => ({
-    storeId: g.storeId,
-    storeName: g.storeName,
-    redeemedCount: g._count._all,
-    totalPayable: Number(g._sum.discountAmount ?? 0),
-  }));
+/** 與明細使用同一次讀取。店名變更保留在明細，摘要依門市代碼採最新核銷名稱。 */
+export function summarizeStoreRedemptions(details: readonly StoreRedemptionDetailRow[]) {
+  const grouped = new Map<string, StoreRedemptionReportRow>();
+  for (const { storeId, storeName, discountAmount } of details) {
+    const row = grouped.get(storeId) ?? { storeId, storeName, redeemedCount: 0, totalPayable: 0 };
+    row.redeemedCount++;
+    row.totalPayable += discountAmount;
+    grouped.set(storeId, row);
+  }
+  return [...grouped.values()].sort((a, b) =>
+    a.storeName.localeCompare(b.storeName, 'zh-TW') || a.storeId.localeCompare(b.storeId));
 }
 
 export async function listStoreRedemptionDetails(

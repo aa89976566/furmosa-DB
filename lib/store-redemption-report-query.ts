@@ -48,7 +48,7 @@ export function parseStoreRedemptionReportParams(
   const rawStore = pickParam(searchParams, 'store');
   const matchedStore = rawStore ? stores.find((s) => s.slug === rawStore) : null;
   const storeSlug = matchedStore?.slug ?? null;
-  const storeLabel = matchedStore?.name ?? null;
+  const storeLabel = matchedStore ? `${matchedStore.name}（${matchedStore.slug}）` : null;
 
   // 只有未指定或表單明確選「全部店家」時能跨店查詢。
   const invalidStore = searchParams.store !== undefined && searchParams.store !== '' && !matchedStore;
