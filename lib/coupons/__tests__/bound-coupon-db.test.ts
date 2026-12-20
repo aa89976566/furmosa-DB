@@ -23,6 +23,32 @@ test('新券的原店識別與扣點保護', {
   const { resolveCouponStoreForMerchant } = await import('@/lib/coupons/merchant-store-access');
   const { merchantToStoreSlug } = await import('@/lib/stores/sync-merchant-stores');
   const { loadStoreLedger } = await import('@/lib/pos/load-store-ledger');
+  await t.test('同名商家不共用門市，舊名稱也不能指到另一店的門市代碼', async () => {
+    const name = 'CI-legacy-' + key;
+    const [owner, visitor] = await Promise.all(['owner', 'visitor'].map(tag => prisma.merchant.create({
+      data: { merchantId: tag + '-' + key, name, status: 'active' },
+    })));
+    const store = await prisma.store.create({ data: {
+      slug: merchantToStoreSlug(owner.merchantId), name, secretToken: 'ci-legacy-' + key,
+    } });
+    assert.equal((await resolveCouponStoreForMerchant(owner.id))?.storeSlug, store.slug);
+    assert.equal(await resolveCouponStoreForMerchant(visitor.id), null);
+    const { requireRefillPreorderStore } = await import('@/lib/refill/stock-holds');
+    await assert.rejects(requireRefillPreorderStore(visitor.id), { code: 'STORE_NOT_READY' });
+    await prisma.merchant.update({ where: { id: owner.id }, data: { name: name + '-renamed', status: 'inactive' } });
+    assert.equal(await resolveCouponStoreForMerchant(visitor.id), null);
+    assert.equal(await resolveCouponStoreForMerchant(owner.id), null);
+    // 保留舊門市一對一、尚無代碼對應的路徑。
+    const legacy = await prisma.store.create({ data: {
+      slug: 'legacy-' + key, name: name + '-unique', secretToken: 'ci-unique-' + key,
+    } });
+    await prisma.merchant.update({ where: { id: visitor.id }, data: { name: legacy.name } });
+    assert.equal((await resolveCouponStoreForMerchant(visitor.id))?.storeSlug, legacy.slug);
+    await prisma.merchant.create({ data: {
+      merchantId: 'old-' + key, name: legacy.name.toUpperCase(), status: 'inactive',
+    } });
+    assert.equal(await resolveCouponStoreForMerchant(visitor.id), null);
+  });
   const [a, b] = await Promise.all(['A', 'B'].map(async name => {
     const m = await prisma.merchant.create({
       data: { merchantId: 'CI-' + name + '-' + key, name: 'CI 同名核銷店', status: 'active' },

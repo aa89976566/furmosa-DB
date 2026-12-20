@@ -66,6 +66,17 @@ export async function resolveCouponStoreForMerchant(
   // 同名店超過一間時拒絕猜測，避免跨店核銷。
   const store = exactStore ?? (sameNameStores.length === 1 ? sameNameStores[0] : null);
   if (!store) return null;
+  if (!exactStore) {
+    // 舊門市僅在雙向一對一時沿用名稱。另一商家改名或停用都不會讓出原門市。
+    const name = merchant.name.trim().toLowerCase();
+    if (!name) return null;
+    const others = await db.merchant.findMany({
+      where: { id: { not: merchant.id } },
+      select: { merchantId: true, name: true },
+    });
+    if (others.some(other => other.name.trim().toLowerCase() === name ||
+        merchantToStoreSlug(other.merchantId) === store.slug)) return null;
+  }
 
   return {
     merchantId: merchant.id,
