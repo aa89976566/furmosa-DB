@@ -134,8 +134,36 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
       assert.equal(await audits('ecpay_payment_paid'), Number(paid));
       assert.deepEqual(await jobs('line.refill_paid'), paid ? [{ status: 'pending', attempts: 0 }] : []);
     };
-    return { order, trade, read, notify, response, jobs, audits, reviews, queries, check, sign, conflicts };
+    return { order, trade, code: buyer.customerId, read, notify, response, jobs, audits, reviews, queries, check, sign, conflicts };
   }
+
+  await t.test('舊資料不符合試行資格時向後查，並保留每輪最多兩筆及原有冷卻', async () => {
+    const invalidKey = await fixture(15);
+    const invalidNo = await fixture(14);
+    const first = await fixture(13);
+    const second = await fixture(12);
+    const last = await fixture(11);
+    process.env.ECPAY_PREVIEW_TEST_MEMBERS = [invalidKey, invalidNo, first, second, last].map(v => v.code).join(',');
+    await prisma.refillOrder.update({
+      where: { id: invalidKey.order.id }, data: { idempotencyKey: trialKey('wrong-owner', prior) },
+    });
+    const bad = await prisma.paymentOrder.update({
+      where: { merchantTradeNo: invalidNo.trade }, data: { merchantTradeNo: 'RF-' + randomUUID(), updatedAt: ago(14) },
+    });
+    const start = calls.length;
+    respond = async () => calls.at(-1) === first.trade ? first.response('1') : second.response('1');
+    assert.deepEqual(await tick(), { ok: true, examined: 4, queried: 2, updated: 2, manualReview: 0, errors: 0 });
+    assert.deepEqual(calls.slice(start), [first.trade, second.trade]);
+    await first.check(true);
+    await second.check(true);
+    await last.check(false);
+    respond = async () => last.response('1');
+    assert.equal((await tick()).queried, 1);
+    assert.deepEqual(calls.slice(start), [first.trade, second.trade, last.trade]);
+    await last.check(true);
+    await invalidKey.check(false);
+    assert.deepEqual(await prisma.paymentOrder.findUnique({ where: { id: bad.id } }), bad);
+  });
 
   await t.test('會員離開後兩次觸發，無需開頁就查到付款，通知重送仍只入帳一次', async () => {
     const x = await fixture(11);

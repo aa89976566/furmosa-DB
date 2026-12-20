@@ -180,6 +180,36 @@ function previewPaymentScope() {
   return { scope, prior };
 }
 
+// Continue past malformed rows without modifying them. The cursor is a
+// snapshot of the last row, not a reference to a timestamp a claim can move.
+async function* duePayments(scope: Prisma.PaymentOrderWhereInput, started: number) {
+  const due = new Date(started - REFILL_QUERY_INTERVAL_MS);
+  let after: { id: string; updatedAt: Date } | undefined;
+  while (Date.now() - started < 20_000 && trialEnabled()) {
+    const page = await prisma.paymentOrder.findMany({
+      where: {
+        ...scope, createdAt: { lte: due }, updatedAt: { lte: due },
+        ...(after && { OR: [
+          { updatedAt: { gt: after.updatedAt } },
+          { updatedAt: after.updatedAt, id: { gt: after.id } },
+        ] }),
+      },
+      orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }], take: BATCH_SIZE,
+      select: {
+        id: true, merchantTradeNo: true, provider: true, purpose: true, amount: true,
+        createdAt: true, updatedAt: true, status: true, callbackPayload: true,
+        refillOrder: { select: {
+          id: true, status: true, customerId: true, idempotencyKey: true,
+          customer: { select: { customerId: true } },
+        } },
+      },
+    });
+    yield* page;
+    if (page.length < BATCH_SIZE) return;
+    after = page[page.length - 1];
+  }
+}
+
 /** Standalone consumer. No LINE delivery, order creation or checkout here. */
 export async function processPreviewRefillPayments() {
   if (!trialEnabled()) return null;
@@ -187,43 +217,37 @@ export async function processPreviewRefillPayments() {
   if (!trial) return null;
   const { scope, prior } = trial;
   const started = Date.now();
-  const due = new Date(started - REFILL_QUERY_INTERVAL_MS);
-  const attempts = await prisma.paymentOrder.findMany({
-    where: { ...scope, createdAt: { lte: due }, updatedAt: { lte: due } },
-    orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }], take: BATCH_SIZE,
-    select: {
-      id: true, merchantTradeNo: true, provider: true, purpose: true, amount: true,
-      createdAt: true, updatedAt: true, status: true, callbackPayload: true,
-      refillOrder: { select: {
-        id: true, status: true, customerId: true, idempotencyKey: true,
-        customer: { select: { customerId: true } },
-      } },
-    },
-  });
-  const result = { examined: attempts.length, queried: 0, updated: 0, manualReview: 0, errors: 0 };
-  for (const attempt of attempts) {
+  const result = { examined: 0, queried: 0, updated: 0, manualReview: 0, errors: 0 };
+  let remaining = BATCH_SIZE;
+  for await (const attempt of duePayments(scope, started)) {
     // Leave room for the gateway timeout and the existing settlement transaction.
     if (Date.now() - started >= 20_000 || !trialEnabled()) break;
+    result.examined++;
     const order = attempt.refillOrder;
     if (!previewCardMemberAllowed(order.customer.customerId) ||
         !/^RF[A-Z0-9]{6,18}$/.test(attempt.merchantTradeNo) ||
         (prior && (order.id === prior || order.idempotencyKey !== trialKey(order.customerId, prior)))) continue;
+    const exactScope = previewOwnerLookupScope(order.customerId, attempt.merchantTradeNo);
+    if (!exactScope) continue;
     const now = new Date();
+    remaining--;
     try {
       const outcome = await claimAndReconcileRefillPayment({
         orderId: order.id, customerId: order.customerId, orderStatus: order.status,
-        attempt, now, scope,
+        attempt, now, scope: exactScope,
       });
-      if (!outcome) continue;
-      result.queried++;
-      if (outcome.updated) result.updated++;
-      else if (await reviewUnconfirmedPreviewPayment(attempt, order.id, order.customerId, now)) {
-        result.manualReview++;
+      if (outcome) {
+        result.queried++;
+        if (outcome.updated) result.updated++;
+        else if (await reviewUnconfirmedPreviewPayment(attempt, order.id, order.customerId, now)) {
+          result.manualReview++;
+        }
       }
     } catch {
       // Retain the cooldown on failures. Do not expose provider or database details.
       result.errors++;
     }
+    if (!remaining) break;
   }
   return result;
 }
