@@ -48,11 +48,15 @@ export function acceptsLineShopCardPayments() {
 export async function registerLineShopPayment(
   db: Prisma.TransactionClient, order: { id: string; total: number }, lineUserId: string,
 ) {
-  if (!acceptsLineShopCardPayments() || !Number.isSafeInteger(order.total) || order.total < 1) return;
+  if (!Number.isSafeInteger(order.total) || order.total < 1) throw new Error('LINE_SHOP_INVALID_AMOUNT');
+  // Keep the owner of bank transfers recoverable after the chat moves to a new cart.
+  // Only ready/card_open can enter ECPay. The order remains the payment authority.
+  const card = acceptsLineShopCardPayments();
   await db.lineShopPayment.create({ data: {
     orderId: order.id,
     lineUserId,
     merchantTradeNo: newMerchantTradeNo(),
+    status: card ? 'ready' : 'transfer',
     amount: order.total,
     expiresAt: new Date(Date.now() + CARD_PAYMENT_LIFETIME),
   } });
