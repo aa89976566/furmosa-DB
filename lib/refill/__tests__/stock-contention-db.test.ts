@@ -176,5 +176,29 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
   const history = await memberPreorders(customerId, 'recent', ids[4]);
   assert.ok(history.orders.some(o => o.status === 'completed'));
   await assert.rejects(() => memberPreorders(first.customerId, 'open', ids[4]), { code: 'ORDER_NOT_FOUND' });
+  // An existing reservation keeps its NT$99 price but cannot fund another flavour.
+  const owner = await prisma.customer.create({
+    data: { customerId: `ci-${key}-owner`, name: 'CI 持罐會員', storeId: merchant.id },
+  });
+  const readOwner = () => getRefillEligibility({ customerId: owner.id, customerName: owner.name });
+  const another = (requestedFlavourId: string) => createRefillOrder({
+    customerId: owner.id, requestedFlavourId, requestedOrderType: 'exchange',
+  });
+  assert.equal((await readOwner()).hasAvailableJar, false);
+  await prisma.jarCode.create({ data: {
+    code: String(randomInt(10_000_000, 100_000_000)), redeemedByCustomerId: owner.id, status: 'used',
+  } });
+  await prisma.merchantRefillStock.updateMany({ where: { storeId: store.id }, data: { quantity: 3 } });
+  assert.equal((await readOwner()).hasAvailableJar, true);
+  const held = (await another(chicken.id)).order;
+  const heldMenu = await readOwner();
+  assert.equal(heldMenu.hasIssuedJar, true);
+  assert.equal(heldMenu.hasAvailableJar, false);
+  assert.equal(heldMenu.amount, 99);
+  assert.equal((await another(chicken.id)).order.id, held.id);
+  await assert.rejects(another(beef.id), { code: 'NO_RETURNABLE_JAR' });
+  assert.equal((await readOwner()).openOrders.length, 1);
+  await cancelUnpaidRefillOrder({ orderId: held.id, customerId: owner.id });
+  assert.equal((await readOwner()).hasAvailableJar, true);
   assert.deepEqual(await shoppingRows(), before, '換罐預購與領取不建立一般購物訂單、付款或出貨單');
 });

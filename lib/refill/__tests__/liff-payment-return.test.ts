@@ -151,6 +151,10 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       const request = JSON.parse(String(opts.body));
       attemptedKey = request.idempotencyKey;
       assert.equal(request.requestedFlavourId, 'y');
+      if (checkout.block === 'NO_RETURNABLE_JAR' || checkout.block === 'stock-offline') {
+        assert.equal(request.requestedOrderType, 'exchange');
+        return Response.json({ code: checkout.block === 'stock-offline' ? 'FLAVOUR_OUT_OF_STOCK' : checkout.block }, { status: 409 });
+      }
       assert.equal(request.requestedOrderType, 'first');
       if (cardTrial?.priorOrderId) {
         assert.equal(request.previewPriorOrderId, 'A');
@@ -166,7 +170,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
       return Response.json({ code: 'PAYMENT_PENDING' }, { status: 409 });
     }
-    const recover = url === '/api/refill/eligibility' && attemptedKey && !cardTrial?.priorOrderId;
+    if (url === '/api/refill/eligibility' && attemptedKey && checkout.block === 'stock-offline') throw Error('timeout');
+    const recover = url === '/api/refill/eligibility' && attemptedKey && !cardTrial?.priorOrderId && !checkout.block;
     assert.deepEqual(JSON.parse(String(opts.body)), { idToken: 'offline', ...(recover ? { checkoutKey: attemptedKey } : {}) });
     if (url === '/api/refill/orders/A/extra-payment') {
       Object.assign(order, { paymentPending: true, canPay: false });
@@ -189,6 +194,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
     }
     if (url === '/api/refill/eligibility') return Response.json({
       recoveredOrderId: recover && createFailure !== 'unrelated' ? 'B' : null,
+      hasIssuedJar: true, hasAvailableJar: checkout.block !== 'NO_RETURNABLE_JAR',
       cardTrial, store: { name: cardTrial ? '好好寵物美容' : '測試店', merchantId: 'store' }, openOrders: cardTrial?.priorOrderId ? [
         { ...records[0], id: 'A', merchantId: 'store', status, requestedFlavourId: 'y', totalAmount: 129 },
         ...(listing === 'prior-with-draft' ? [
@@ -467,9 +473,31 @@ test('select a different flavour without charging or cancelling the old pre-orde
   await view.click(/保留這筆，另選口味/);
   assert.match(view.visible(), /菜菜雞/);
   assert.doesNotMatch(view.visible(), /測試口味/);
+  assert.equal(document.querySelector('a[href*="orderId="]')?.getAttribute('href'), '/liff/refill?orderId=A');
   assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A']);
   assert.deepEqual(view.submissions, []);
 });
+
+for (const conflict of ['NO_RETURNABLE_JAR', 'stock-offline']) {
+  test('另選口味時保留原單，空罐或庫存臨時變動不可自動改價或開付款 ' + conflict, async t => {
+    const view = await fixture(t, 'payment_failed', {});
+    view.checkout.block = conflict;
+    for (const label of [/保留這筆，另選口味/, /我要換罐/, /菜菜雞/, /確認這一罐/, /前往綠界付款/]) await view.click(label);
+    if (conflict === 'NO_RETURNABLE_JAR') {
+      assert.match(view.visible(), /空罐已保留/);
+      assert.doesNotMatch(view.visible(), /測試口味|本次計算價格|尚未找到空罐/);
+      for (const label of ['我要換罐', '確認這一罐']) {
+        assert.equal([...document.querySelectorAll('button')].find(el => el.textContent?.includes(label))?.disabled, true);
+      }
+      assert.equal(document.querySelector('a[href*="orderId="]')?.getAttribute('href'), '/liff/refill?orderId=A');
+    } else {
+      assert.match(view.visible(), /無法更新.*回會員中心/);
+    }
+    assert.doesNotMatch(view.visible(), /前往綠界|確認預購/);
+    assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A', '/api/refill/orders', '/api/refill/eligibility']);
+    assert.deepEqual(view.submissions, []);
+  });
+}
 
 const priorTrial = { member: 'furmosa-9903', allowed: true, priorOrderId: 'A' };
 test('paid first jar leads to pickup and the member centre, never another payment check', async t => {

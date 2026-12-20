@@ -393,14 +393,20 @@ export async function getRefillEligibility(input: {
   const orderType: RefillOrderType = hasIssuedJar ? 'exchange' : 'first';
   const amounts = amountsForOrderType(orderType);
 
-  const stockedFlavours = await prisma.merchantRefillStock.findMany({
-    where: {
-      store: { slug: storeAccess.storeSlug },
-      isAvailable: true,
-      quantity: { gt: 0 },
-    },
-    select: { flavourId: true, quantity: true },
-  });
+  // Keep the original reservation's pricing. Only a new exchange needs another free jar.
+  const [stockedFlavours, availableJar] = await Promise.all([
+    prisma.merchantRefillStock.findMany({
+      where: {
+        store: { slug: storeAccess.storeSlug },
+        isAvailable: true,
+        quantity: { gt: 0 },
+      },
+      select: { flavourId: true, quantity: true },
+    }),
+    hasIssuedJar ? prisma.jarCode.findFirst({
+      where: refillJarReservationWhere(input.customerId), select: { id: true },
+    }) : null,
+  ]);
   const holds = await refillHoldCounts(prisma, merchantId, stockedFlavours.map(row => row.flavourId));
   const availableFlavourIds = new Set(stockedFlavours
     .filter(row => row.quantity > (holds.get(row.flavourId) ?? 0))
@@ -427,6 +433,7 @@ export async function getRefillEligibility(input: {
     customerName: customer.name ?? input.customerName,
     petName: customer.petName,
     hasIssuedJar,
+    hasAvailableJar: !!availableJar,
     issuedJarCount: issuedCount,
     orderType,
     amount: amounts.totalAmount,

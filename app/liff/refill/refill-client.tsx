@@ -17,6 +17,7 @@ type Props = {
 };
 type Flavour = { id: string; available: boolean; code: string; name: string; imageUrl: string | null; size: string; description: string; fulfillmentNote: string };
 type Eligibility = {
+  hasAvailableJar?: boolean;
   recoveredOrderId?: string | null;
   cardTrial?: { member: string; allowed: boolean; priorOrderId?: string; trialOrderId?: string };
   registered: boolean; customerName: string; petName: string | null; hasIssuedJar: boolean;
@@ -74,6 +75,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   const [checkResult, setCheckResult] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [elig, setElig] = useState<Eligibility | null>(null);
+  const [keptOrder, setKeptOrder] = useState<{ id: string; flavourId?: string } | null>(null);
   const [selectedOrderType, setSelectedOrderType] = useState<'first' | 'exchange' | null>(null);
   const [selectedFlavourId, setSelectedFlavourId] = useState<string | null>(null);
   const [expandedFlavourId, setExpandedFlavourId] = useState<string | null>(null);
@@ -216,12 +218,31 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         const created = await createRes.json();
         if (createRes.ok && !created?.order?.id) throw new Error('Missing order reference');
         awaitingCreation = false;
-        if (createRes.status === 409 && created.code === 'FLAVOUR_OUT_OF_STOCK') {
+        if (createRes.status === 409 &&
+            (created.code === 'FLAVOUR_OUT_OF_STOCK' || created.code === 'NO_RETURNABLE_JAR')) {
           setSelectedFlavourId(null);
-          const refreshed = await loadEligibility();
-          if (!refreshed) return;
-          setStep('pick');
-          setError(created.error ?? REFILL_COPY.genericError);
+          setExpandedFlavourId(null);
+          setStep('load');
+          try {
+            const refreshed = await loadEligibility();
+            if (!refreshed) return;
+            if (refreshed.store.merchantId !== elig?.store.merchantId || previewPriorOrderId) {
+              setError('預購條件已變更，請回會員中心查看原預購。');
+              setStep('error');
+              return;
+            }
+            if (keptOrder) {
+              setElig({ ...refreshed, flavours: refreshed.flavours.filter(f => f.id !== keptOrder.flavourId) });
+            }
+            const jarChanged = created.code === 'NO_RETURNABLE_JAR' ||
+              (selectedOrderType === 'exchange' && !(refreshed.hasAvailableJar ?? refreshed.hasIssuedJar));
+            if (jarChanged) setSelectedOrderType(null);
+            setStep('pick');
+            setError(jarChanged ? '空罐狀態已變更，請重新選擇方式和口味。' : '這款剛售完，請改選有庫存的口味。');
+          } catch {
+            setError('暫時無法更新空罐和庫存。請回會員中心查看預購。');
+            setStep('error');
+          }
           return;
         }
         if (createRes.status === 409 && created.code === 'STORE_NOT_READY') {
@@ -335,6 +356,10 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       setLookup(null);
       setStep('load');
       setOrder(null);
+      setKeptOrder(null);
+      setSelectedOrderType(null);
+      setSelectedFlavourId(null);
+      setExpandedFlavourId(null);
       setIdempotencyKey(newCheckoutKey());
       const current = await loadEligibility();
       if (current) showEligibility(current, true);
@@ -425,6 +450,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         <Button type="button" className="min-h-12 w-full rounded-2xl" variant="outline"
           disabled={busy || checking} onClick={() => {
             setElig({ ...elig, flavours: elig.flavours.filter(f => f.id !== order.requestedFlavour?.id) });
+            setKeptOrder({ id: order.id, flavourId: order.requestedFlavour?.id });
             setLookup(null); setOrder(null); setError(null);
             setSelectedFlavourId(null); setSelectedOrderType(null); setExpandedFlavourId(null);
             setIdempotencyKey(newCheckoutKey()); setStep('pick');
@@ -511,10 +537,12 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     </div>;
   }
   if (step === 'pick' && elig) {
+    const canExchange = elig.hasAvailableJar ?? elig.hasIssuedJar;
     return <div className="space-y-5 text-[#173f78]">
+      {keptOrder && <a className="block font-bold underline" href={`/liff/refill?orderId=${encodeURIComponent(keptOrder.id)}`}>查看保留的預購</a>}
       <div className="overflow-hidden rounded-[28px] border-2 border-[#87b7f4] bg-[#fffaf0]"><Image src="/line/refill/intro-products.png" alt="棒棒牛、菜菜雞與脆脆鴨換罐商品" width={1200} height={804} priority className="h-auto w-full" /></div>
       <section className="rounded-[26px] border-2 border-[#87b7f4] bg-white p-5 shadow-[7px_7px_0_#ffd447]"><h2 className="mt-1 text-xl font-black">{elig.petName ?? '毛孩'}的換罐預購</h2><div className="mt-4"><Info label="綁定店家" value={elig.store.name} /></div><p className="mt-4 rounded-2xl bg-[#fff4c4] px-4 py-3 text-sm font-bold">領到新罐後輸入罐底 8 位序號才會累積 1 點；集滿 10 點可兌換 NT$200 店家折價券。</p></section>
-      <section className="space-y-3"><div><p className="text-xs font-bold tracking-widest text-[#5277a8]">先選方式</p><h3 className="text-xl font-black">這次要換罐嗎？</h3></div><div className="grid grid-cols-2 gap-3"><button type="button" className={`rounded-[22px] border-2 p-4 text-left ${selectedOrderType === 'first' ? 'border-[#173f78] bg-[#fff4c4]' : 'border-[#b9d3f5] bg-white'}`} onClick={() => setSelectedOrderType('first')}><span className="font-black">第一次買罐 NT$129</span><span className="mt-1 block text-sm">不用帶空罐</span></button><button type="button" disabled={!elig.hasIssuedJar} className={`rounded-[22px] border-2 p-4 text-left disabled:opacity-45 ${selectedOrderType === 'exchange' ? 'border-[#173f78] bg-[#fff4c4]' : 'border-[#b9d3f5] bg-white'}`} onClick={() => setSelectedOrderType('exchange')}><span className="font-black">我要換罐 NT$99</span><span className="mt-1 block text-sm">領取時帶空罐</span></button></div>{!elig.hasIssuedJar ? <p className="text-sm text-[#5277a8]">尚未找到空罐紀錄；輸入罐身序號後即可選擇換罐。</p> : null}{selectedOrderType ? <Info label="本次計算價格" value={selectedOrderType === 'exchange' ? '換罐 NT$99' : '第一罐 NT$129'} /> : null}</section>
+      <section className="space-y-3"><div><p className="text-xs font-bold tracking-widest text-[#5277a8]">先選方式</p><h3 className="text-xl font-black">這次要換罐嗎？</h3></div><div className="grid grid-cols-2 gap-3"><button type="button" className={`rounded-[22px] border-2 p-4 text-left ${selectedOrderType === 'first' ? 'border-[#173f78] bg-[#fff4c4]' : 'border-[#b9d3f5] bg-white'}`} onClick={() => setSelectedOrderType('first')}><span className="font-black">第一次買罐 NT$129</span><span className="mt-1 block text-sm">不用帶空罐</span></button><button type="button" disabled={!canExchange} className={`rounded-[22px] border-2 p-4 text-left disabled:opacity-45 ${selectedOrderType === 'exchange' ? 'border-[#173f78] bg-[#fff4c4]' : 'border-[#b9d3f5] bg-white'}`} onClick={() => setSelectedOrderType('exchange')}><span className="font-black">我要換罐 NT$99</span><span className="mt-1 block text-sm">領取時帶空罐</span></button></div>{!elig.hasIssuedJar ? <p className="text-sm text-[#5277a8]">尚未找到空罐紀錄；輸入罐身序號後即可選擇換罐。</p> : !canExchange ? <p className="text-sm text-[#5277a8]">空罐已保留給其他預購，這次無法重複使用。</p> : null}{selectedOrderType ? <Info label="本次計算價格" value={selectedOrderType === 'exchange' ? '換罐 NT$99' : '第一罐 NT$129'} /> : null}</section>
       <section className="space-y-3"><div><p className="text-xs font-bold tracking-widest text-[#5277a8]">選一罐</p><h3 className="text-xl font-black">這次想換哪一款？</h3></div>{elig.flavours.map((flavour) => { const selected = selectedFlavourId === flavour.id; const expanded = expandedFlavourId === flavour.id; return <article key={flavour.id} className={`rounded-[24px] border-2 bg-white p-4 transition ${selected ? 'border-[#173f78] shadow-[5px_5px_0_#ffd447]' : 'border-[#b9d3f5]'}`}><button type="button" className="w-full text-left disabled:opacity-60" disabled={!flavour.available} onClick={() => setSelectedFlavourId(flavour.id)}><div className="flex items-start justify-between gap-3"><div><h4 className="text-lg font-black">{flavour.name}</h4><p className="mt-1 text-sm text-[#5277a8]">{flavour.size}</p><p className="mt-1 text-xs font-bold text-[#5277a8]">{flavour.available ? '本店有庫存' : '本店暫無庫存'}</p></div><span className={`mt-1 grid h-7 w-7 place-items-center rounded-full border-2 ${selected ? 'border-[#173f78] bg-[#ffd447]' : 'border-[#87b7f4]'}`}>{selected ? '✓' : ''}</span></div></button><button type="button" className="mt-3 text-sm font-bold underline underline-offset-4" onClick={() => setExpandedFlavourId(expanded ? null : flavour.id)}>{expanded ? '收起內容' : '看內容與製作方式'}</button>{expanded ? <p className="mt-3 rounded-2xl bg-[#eef5ff] p-3 text-sm leading-6">{flavour.description}</p> : null}</article>; })}</section>
       <p className="rounded-2xl bg-[#fff4c4] px-4 py-3 text-sm font-bold">{elig.flavours.some((flavour) => flavour.available) ? '請選擇本店有庫存的口味，領取時間由合作店確認。' : '這間店目前沒有可預購的口味，請稍後再查看。'}</p>
       {error && <LiffStatus message={error} variant="error" />}
