@@ -23,8 +23,8 @@ modules._load = (request, ...rest) => {
 const { RefillWorkspace } = load('@/components/pos/refill-workspace');
 modules._load = original;
 
-function order(id: string, productLabel: string) {
-  return { id, productLabel, date: '預購', time: '待通知', customerName: '同名會員', paid: true, status: 'paid_waiting_return',
+function order(id: string, productLabel: string, requestedFlavourId: string) {
+  return { id, productLabel, requestedFlavourId, date: '預購', time: '待通知', customerName: '同名會員', paid: true, status: 'paid_waiting_return',
     orderType: 'first', deliveryMode: 'first', totalAmount: 129 };
 }
 const stock = (name: string, id: string, quantity = 1) =>
@@ -45,12 +45,12 @@ test('切單要重新核對預購口味和序號，交付成功後即使清單�
   });
   let refreshed = 0;
   const router = { refresh: () => { refreshed++; } };
-  const chicken = order('first-order-full-id', '菜菜雞');
-  const beef = order('second-order-full-id', '棒棒牛');
-  const duck = order('third-order-full-id', '脆脆鴨');
+  const chicken = order('first-order-full-id', '菜菜雞', 'chicken');
+  const beef = order('second-order-full-id', '棒棒牛', 'beef');
+  const duck = order('third-order-full-id', '脆脆鴨', 'duck');
   const render = (pendingOrders: ReturnType<typeof order>[]) => act(async () => {
     const dashboard = { storeReady: true, summary: {}, plan: {}, transactions: [], pendingOrders,
-      inventory: [stock('棒棒牛', 'beef'), stock('菜菜雞', 'chicken'), stock('脆脆鴨', 'duck', 0)] };
+      inventory: [stock('棒棒牛', 'beef', 20), stock('菜菜雞', 'chicken'), stock('脆脆鴨', 'duck', 0)] };
     root.render(React.createElement(AppRouterContext.Provider, { value: router },
       React.createElement(RefillWorkspace, { account: {}, dashboard, memberList: '本店會員' })));
   });
@@ -81,18 +81,25 @@ test('切單要重新核對預購口味和序號，交付成功後即使清單�
     select().value = 'beef';
     select().dispatchEvent(new window.Event('change', { bubbles: true }));
   });
-  assert.match(page.textContent!, /請輸入新罐的 8 位序號/);
+  assert.equal(page.querySelector('input[type=number]'), null);
+  assert.match(page.textContent!, /預購品項 脆脆鴨 × 1 罐/);
+  assert.match(page.textContent!, /請確認會員同意更換口味/);
   await enterSerial();
-  assert.ok(!button('確認交付')!.disabled);
-  const number = page.querySelector<HTMLInputElement>('input[type=number]')!;
-  assert.equal(number.max, '1');
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(number, '2');
-    number.dispatchEvent(new window.Event('input', { bubbles: true }));
-  });
-  assert.match(page.textContent!, /最多可交付 1 罐/);
   assert.ok(button('確認交付')!.disabled);
+  const consent = () => page.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+  await act(async () => consent().click());
+  assert.ok(!button('確認交付')!.disabled);
+  await act(async () => {
+    select().value = 'chicken';
+    select().dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(consent().checked, false);
+  assert.equal(serial().value, '');
+  assert.ok(button('確認交付')!.disabled);
+  await act(async () => consent().click());
+  assert.match(page.textContent!, /請輸入新罐的 8 位序號/);
   await pick(chicken.id);
+  assert.equal(consent(), null);
   await enterSerial();
   const confirm = button('確認交付')!;
   await act(async () => { confirm.click(); confirm.click(); });
@@ -105,11 +112,45 @@ test('切單要重新核對預購口味和序號，交付成功後即使清單�
     assert.equal(button(chicken.id), undefined);
     assert.equal(button('確認交付'), undefined);
     assert.equal(page.querySelector('input[maxlength="8"]'), null);
-    assert.match(page.querySelector('[role=status]')!.textContent!, /交付完成.*first-order-full-id.*LINE.*1 點/);
+    assert.match(page.querySelector('[role=status]')!.textContent!, /交付完成.*first-order-full-id.*菜菜雞.*× 1 罐.*LINE.*1 點/);
     assert.match(page.textContent!, /本店會員/);
     assert.doesNotMatch(page.textContent!, /LINE 已連線|00000001/);
   }
   assert.equal(calls.length, 1);
+});
+
+test('同名不同規格仍須重選並取得同意，送出一罐並在收據顯示實際交付規格', async (t) => {
+  const page = document.getElementById('root')!;
+  const root = createRoot(page);
+  t.after(async () => { await act(async () => root.unmount()); });
+  const requests: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    requests.push(JSON.parse(String(options.body)));
+    return Response.json({ ok: true });
+  });
+  const dashboard = { storeReady: true, summary: {}, plan: {}, transactions: [],
+    pendingOrders: [order('only', '菜菜雞', 'original')],
+    inventory: [{ ...stock('菜菜雞', 'alternate', 20), weightGrams: 25 }] };
+  await act(async () => root.render(React.createElement(AppRouterContext.Provider, { value: { refresh() {} } },
+    React.createElement(RefillWorkspace, { account: {}, dashboard }))));
+  const select = page.querySelector('select')!;
+  assert.equal(select.value, '');
+  await act(async () => {
+    select.value = 'alternate';
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  const submit = Array.from(page.querySelectorAll('button')).find(b => b.textContent?.includes('確認交付'))!;
+  await act(async () => {
+    const serial = page.querySelector<HTMLInputElement>('input[maxlength="8"]')!;
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(serial, '00000012');
+    serial.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  assert.ok(submit.disabled);
+  await act(async () => page.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());
+  await act(async () => submit.click());
+  assert.deepEqual(requests, [{ flavourId: 'alternate', quantity: 1, newSerial: '00000012',
+    substitutionConfirmed: true, emptyJarConfirmed: false }]);
+  assert.match(page.querySelector('[role=status]')!.textContent!, /實際交付 菜菜雞｜25g × 1 罐/);
 });
 
 test('單筆待領訂單的缺貨提示、補款限制與已入點交易明細', async (t) => {
@@ -117,7 +158,7 @@ test('單筆待領訂單的缺貨提示、補款限制與已入點交易明細',
   const root = createRoot(page);
   t.after(async () => { await act(async () => root.unmount()); });
   t.mock.method(globalThis, 'fetch', () => { throw Error('不應送出交付或補款'); });
-  const first = order('only-order', '菜菜雞');
+  const first = order('only-order', '菜菜雞', 'chicken');
   const exchange = { ...first, orderType: 'exchange', deliveryMode: 'exchange', totalAmount: 99 };
   const transaction = { id: 'log', customerName: '同名會員', codeMasked: '****1234', points: 1 };
   const render = (row: typeof first, quantity = 0, productName = '換罐序號') => act(async () => {

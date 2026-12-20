@@ -34,7 +34,12 @@ describe('LINE 換罐預購流程契約', () => {
     assert.match(clientSource, /本店暫無庫存/);
     assert.match(clientSource, /created\.code === 'FLAVOUR_OUT_OF_STOCK'[\s\S]*?await loadEligibility\(\)[\s\S]*?setStep\('pick'\)/);
     assert.match(refillServiceSource, /available: availableFlavourIds\.has\(flavour\.id\)/);
-    assert.match(refillServiceSource, /tx\.merchantRefillStock\.findFirst\([\s\S]*?quantity: \{ gt: 0 \}[\s\S]*?'FLAVOUR_OUT_OF_STOCK'[\s\S]*?tx\.refillOrder\.create/);
+    const holds = readFileSync(new URL('../stock-holds.ts', import.meta.url), 'utf8');
+    const payment = readFileSync(new URL('../payment.ts', import.meta.url), 'utf8');
+    assert.match(refillServiceSource, /row\.quantity > \(holds\.get/);
+    assert.match(refillServiceSource, /await assertRefillStockAvailable\(tx, merchantId, flavour\.id\)[\s\S]*?tx\.refillOrder\.create/);
+    assert.match(holds, /'FLAVOUR_OUT_OF_STOCK'[\s\S]*?s\.is_available AND s\.quantity > 0 AND f\.is_active[\s\S]*?FOR UPDATE OF s[\s\S]*?stock\.quantity <= held/);
+    assert.match(payment, /await assertRefillStockAvailable\(tx, order\.merchantId, order\.requestedFlavourId, order\.id\)[\s\S]*?tx\.paymentOrder\.create/);
   });
 
   it('已註冊但缺店家時導向補店流程，完成後回到預購', () => {

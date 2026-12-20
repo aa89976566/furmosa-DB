@@ -1,7 +1,7 @@
+import { assertRefillStockAvailable, refillHoldCounts, requireRefillPreorderStore, unavailableRefillStore } from '@/lib/refill/stock-holds';
 import { REFILL_QUERY_INTERVAL_MS, claimAndReconcileRefillPayment } from '@/lib/refill/payment-reconciliation';
 import { isEcpayCheckoutAllowed, isEcpayConfigured, isPreviewCardRun, previewCardMemberAllowed } from '@/lib/payments/ecpay/config';
 import { blockingRefillPayments, isUnresolvedRefillPayment, refillPaymentState, type RefillPaymentSnapshot } from '@/lib/refill/payment-state';
-import { merchantCommercialPeriodStatus } from '@/lib/merchants/commercial-module-input';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import {
@@ -12,7 +12,6 @@ import {
   type RefillOrderType,
   type RefillOrderStatus,
 } from '@/lib/refill/constants';
-import { resolveCouponStoreForMerchant } from '@/lib/coupons/merchant-store-access';
 import { RefillError } from '@/lib/refill/errors';
 import { writeRefillAudit } from '@/lib/refill/audit';
 import { formatLocalDate, formatLocalTime } from '@/lib/booking/availability';
@@ -329,33 +328,6 @@ export async function listRefillBookings(input: {
   });
 }
 
-function unavailableRefillStore() {
-  return new RefillError(
-    '原綁定店家目前無法提供換罐預購，請聯絡匠寵協助更換合作店家。',
-    'STORE_NOT_READY',
-    409,
-  );
-}
-
-async function requireRefillPreorderStore(
-  merchantId: string,
-  db: Prisma.TransactionClient = prisma,
-) {
-  const store = await resolveCouponStoreForMerchant(merchantId, db);
-  if (!store) throw unavailableRefillStore();
-
-  const periods = await db.merchantCommercialModule.findMany({
-    where: { merchantId, mode: 'jar_exchange' },
-    select: { effectiveFrom: true, effectiveUntil: true },
-  });
-  const now = new Date();
-  // Existing stores without an explicit refill period still use their legacy configuration.
-  if (periods.length && !periods.some((period) => merchantCommercialPeriodStatus(period, now) === 'active')) {
-    throw unavailableRefillStore();
-  }
-  return store;
-}
-
 export async function getRefillEligibility(input: {
   customerId: string;
   customerName: string;
@@ -416,9 +388,12 @@ export async function getRefillEligibility(input: {
       isAvailable: true,
       quantity: { gt: 0 },
     },
-    select: { flavourId: true },
+    select: { flavourId: true, quantity: true },
   });
-  const availableFlavourIds = new Set(stockedFlavours.map(({ flavourId }) => flavourId));
+  const holds = await refillHoldCounts(prisma, merchantId, stockedFlavours.map(row => row.flavourId));
+  const availableFlavourIds = new Set(stockedFlavours
+    .filter(row => row.quantity > (holds.get(row.flavourId) ?? 0))
+    .map(row => row.flavourId));
 
   const productDetails = new Map<string, (typeof REFILL_INTRO_PRODUCTS)[number]>(
     REFILL_INTRO_PRODUCTS.map((item) => [item.name, item]),
@@ -554,19 +529,7 @@ export async function createRefillOrder(input: {
       });
       if (prior && (separate ? active : !active)) throw trialConflict();
       if (active) return reuse(active);
-      const storeAccess = await requireRefillPreorderStore(merchantId, tx);
-      const stock = await tx.merchantRefillStock.findFirst({
-        where: {
-          store: { slug: storeAccess.storeSlug },
-          flavourId: flavour.id,
-          isAvailable: true,
-          quantity: { gt: 0 },
-        },
-        select: { id: true },
-      });
-      if (!stock) {
-        throw new RefillError('這款目前缺貨，請改選有庫存的口味。', 'FLAVOUR_OUT_OF_STOCK', 409);
-      }
+      await assertRefillStockAvailable(tx, merchantId, flavour.id);
 
       const requestedAmounts = amountsForOrderType(input.requestedOrderType);
       let created = await tx.refillOrder.create({
@@ -650,6 +613,7 @@ async function loadCustomerOrder(orderId: string, customerId: string) {
       appointment: {
         select: { id: true, startsAt: true, petName: true, status: true, serviceName: true },
       },
+      deliveredFlavour: { select: { id: true, name: true, weightGrams: true } },
       requestedFlavour: { select: { id: true, name: true, weightGrams: true } },
       payments: {
         orderBy: { createdAt: 'desc' },
@@ -711,6 +675,8 @@ export function serializeOrder(order: {
     status: string;
     serviceName: string;
   } | null;
+  deliveredFlavour?: { id: string; name: string; weightGrams: number } | null;
+  deliveredQuantity?: number | null;
   requestedFlavour?: { id: string; name: string; weightGrams: number } | null;
   payments?: RefillPaymentSnapshot[];
 }) {
@@ -741,6 +707,8 @@ export function serializeOrder(order: {
     time: order.appointment ? formatLocalTime(order.appointment.startsAt) : null,
     serviceName: order.appointment?.serviceName ?? null,
     requestedFlavour: order.requestedFlavour ?? null,
+    deliveredFlavour: order.status === 'completed' ? order.deliveredFlavour ?? null : null,
+    deliveredQuantity: order.status === 'completed' ? order.deliveredQuantity ?? null : null,
     oldContainerSerial: order.oldContainerSerial,
     newContainerSerial: order.newContainerSerial,
     missingContainerNote: order.missingContainerNote,

@@ -74,7 +74,7 @@ function updateMany(rows: Row[], { where, data }: Write) {
 const input = { orderId: 'refill-1', merchantId: 'store-1', actorId: 'staff-1', choice: 'topup' } as const;
 
 function fixture(type: 'first' | 'exchange' = 'exchange') {
-  const customer = { id: 'member-1', name: '測試會員', services: [], storeId: 'store-1' };
+  const customer = { id: 'member-1', name: '測試會員', services: [], storeId: 'store-1', orders: [], subscriptions: [] };
   const merchant = { id: input.merchantId, merchantId: 'MER-1', name: '測試門市', status: 'active' };
   const amount = type === 'first' ? 129 : 99;
   const payments: Payment[] = [{
@@ -86,7 +86,8 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
     orderType: type, deliveryMode: type, baseAmount: amount, totalAmount: amount, extraAmount: 0,
     status: 'paid_waiting_return', createdAt: new Date(), paidAt: new Date() as Date | null,
     oldContainerSerial: type === 'first' ? null : '11111111', newContainerSerial: null,
-    appointment: null, requestedFlavour: { id: 'flavour-1', name: '菜菜雞', weightGrams: 25 }, payments,
+    appointment: null, requestedFlavourId: 'flavour-1', deliveredFlavourId: null as string | null,
+    requestedFlavour: { id: 'flavour-1', name: '菜菜雞', weightGrams: 25 }, payments,
   };
   const audit: string[] = [];
   const events: Row[] = [];
@@ -99,6 +100,10 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
   const oldJar = { id: 'old', code: '11111111', status: 'used', redeemedByCustomerId: customer.id, lockedByRefillOrderId: order.id };
   const stock = { id: 'stock-1', flavourId: 'flavour-1', isAvailable: true, quantity: 3,
     flavour: { ...order.requestedFlavour, isActive: true } };
+  const readOrder = ({ include, select }: Query & { include?: Row; select?: Row }) => ({
+    ...order,
+    deliveredFlavour: (include ?? select)?.deliveredFlavour && order.deliveredFlavourId === stock.flavourId ? stock.flavour : null,
+  });
   const product = { id: 'stock-2', merchantId: merchant.id, productId: 'product-1', quantity: 3 };
   const record = (rows: Row[]) => async ({ data }: Write) => {
     const row = { ...data, id: String(rows.length + 1) };
@@ -115,6 +120,10 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
     $transaction: async (run: (tx: typeof db) => unknown) => run(db),
     $queryRaw: async (query: { strings?: readonly string[] } | TemplateStringsArray, ...values: unknown[]) => {
       const sql = ('strings' in query ? query.strings : query as TemplateStringsArray)?.join('?') ?? '';
+      if (sql.includes('merchant_refill_stocks') && sql.includes('refill_flavours')) {
+        assert.deepEqual(values, ['mer_1', stock.flavourId]);
+        return [{ quantity: stock.quantity, name: stock.flavour.name }];
+      }
       if (sql.includes('refill_flavours')) return [{ product_id: product.productId }];
       if (sql.includes('merchant_refill_stocks')) return [{ id: stock.id }];
       if (sql.includes('jar_codes')) return [{ id: jar.id }];
@@ -128,6 +137,7 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
         where.customerId_serviceType.serviceType === 'jar_exchange' ? { serviceStatus: 'active' } : null,
     },
     merchant: { findUnique: async ({ where }: Query) => matches(merchant, where) ? merchant : null, findMany: async () => [merchant] },
+    merchantCommercialModule: { findMany: async () => [] },
     store: { findUnique: async () => ({ id: 's1', slug: 'mer_1', name: merchant.name }) },
     appointment: { findMany: async () => [] },
     groomingCoupon: { findMany: async () => [], count: async () => 0 },
@@ -159,9 +169,17 @@ function fixture(type: 'first' | 'exchange' = 'exchange') {
     },
     financialEvent: { findUnique: async ({ where }: Query) => events.find(row => matches(row, where)), create: record(events) },
     refillOrder: {
-      findUnique: async ({ where }: Query) => matches(order, where) ? { ...order } : null,
+      findUnique: async (args: Query) => matches(order, args.where) ? readOrder(args) : null,
       findFirst: async ({ where }: Query) => matches(order, where) ? { id: order.id } : null,
-      findMany: async ({ where }: Query) => matches(order, where) ? [{ ...order }] : [],
+      findMany: async (args: Query & { select?: Row; take?: number }) => {
+        if (args.where.status === 'completed') {
+          assert.equal(args.where.customerId, customer.id);
+          assert.equal(args.take, 3);
+          assert.equal(args.select?.deliveredQuantity, true);
+          assert.equal(args.select?.newContainerSerial, undefined);
+        }
+        return matches(order, args.where) ? [readOrder(args)] : [];
+      },
       updateMany: async (args: Write) => updateOrder(args),
       update: async (args: Write) => {
         assert.equal(updateOrder(args).count, 1);
@@ -341,6 +359,10 @@ for (const [type, topup, amount] of [['first', false, 129], ['exchange', false, 
     assert.equal((await completeRefillDelivery(delivery)).repeated, false);
     assert.equal((await completeRefillDelivery(delivery)).repeated, true);
     assert.deepEqual(await listMerchantRefillOrders(order.merchantId, 'paid_open'), []);
+    const receipt = await getRefillOrderForCustomer(order.id, order.customerId);
+    const [delivered] = await listMerchantRefillOrders(order.merchantId);
+    assert.deepEqual([receipt.deliveredFlavour?.name, receipt.deliveredQuantity, delivered.productLabel, delivered.deliveredQuantity],
+      ['菜菜雞', 1, '菜菜雞', 1]);
     assert.deepEqual([stock.quantity, product.quantity, points.length], [2, 2, 0]);
     assert.deepEqual(stockTxns.map(row => row.changeQty), [-1]);
     assert.deepEqual(productTxns.map(row => [row.quantity, row.companyRevenue, row.settlementQuantity]), [[-1, 0, 0]]);
@@ -378,6 +400,47 @@ for (const [type, topup, amount] of [['first', false, 129], ['exchange', false, 
       [['refill-1', amount, topup ? 30 : null, 0]]);
   });
 }
+
+test('換款後會員、HQ、POS 的同筆交付一致，HQ 另列最近交付且不提供操作', async (t) => {
+  const { order, stock, jar, points } = fixture('first');
+  order.requestedFlavourId = 'original';
+  order.requestedFlavour = { id: 'original', name: '棒棒牛', weightGrams: 0 };
+  const before = await loadCustomerDetail(order.customerId);
+  assert.deepEqual(before?.recentRefillDeliveries, []);
+  assert.deepEqual(before?.openRefillOrders.map(row => row.id), [order.id]);
+  await completeRefillDelivery({
+    ...input, quantity: 1, flavourId: stock.flavourId, newSerialRaw: jar.code,
+    emptyJarConfirmed: false, substitutionConfirmed: true,
+  });
+  const member = await getRefillOrderForCustomer(order.id, order.customerId);
+  const hq = await loadCustomerDetail(order.customerId);
+  const [pos] = await listMerchantRefillOrders(order.merchantId);
+  assert.ok(hq);
+  assert.deepEqual(hq.openRefillOrders, []);
+  assert.equal(hq.recentRefillDeliveries.length, 1);
+  const [delivery] = hq.recentRefillDeliveries;
+  for (const row of [member, delivery]) {
+    assert.deepEqual([row.id, row.requestedFlavour?.name, row.deliveredFlavour?.name, row.deliveredQuantity],
+      [order.id, '棒棒牛', '菜菜雞', 1]);
+  }
+  assert.deepEqual([pos.id, pos.productLabel, pos.deliveredQuantity], [order.id, '菜菜雞', 1]);
+  assert.deepEqual(points, []);
+
+  const React = load('react');
+  Object.assign(globalThis, { React });
+  const { renderToStaticMarkup } = load('react-dom/server');
+  const { JSDOM } = load('jsdom');
+  const { CustomerMemberWorkspace } = load('@/components/customers/customer-member-workspace');
+  const dom = new JSDOM(renderToStaticMarkup(React.createElement(CustomerMemberWorkspace, { data: hq })));
+  t.after(() => dom.window.close());
+  const doc: Document = dom.window.document;
+  const section = Array.from(doc.querySelectorAll('h3')).find(h => h.textContent === '最近換罐交付')?.closest('section');
+  assert.ok(section);
+  assert.match(section.textContent!, /實際交付 菜菜雞 25g × 1 罐.*原預購 棒棒牛.*預購編號 refill-1.*測試門市/);
+  assert.equal(section.querySelector('button, a, input'), null);
+  assert.equal(section.textContent!.includes(jar.code), false);
+  assert.doesNotMatch(doc.body.textContent!, /待處理換罐/);
+});
 
 test('未開啟財務流水時，原付款仍可對帳，不列入店家代收', async () => {
   delete process.env.FINANCIAL_LEDGER_DUAL_WRITE;

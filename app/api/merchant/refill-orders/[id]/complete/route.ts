@@ -9,20 +9,22 @@ export async function POST(req: Request, props: { params: Promise<{ id: string }
   const params = await props.params;
   try {
     const session = await requireRefillMerchantSession();
-    const body = (await req.json()) as {
+    const body = (await req.json().catch(() => null)) as {
       flavourId?: string;
       quantity?: number;
+      substitutionConfirmed?: boolean;
       emptyJarConfirmed?: boolean;
       newSerial?: string;
-    };
+    } | null;
     const result = await completeRefillDelivery({
       orderId: params.id,
       merchantId: session.merchantId,
       actorId: session.merchantUserId,
-      flavourId: body.flavourId ?? '',
-      quantity: body.quantity ?? 0,
-      emptyJarConfirmed: body.emptyJarConfirmed === true,
-      newSerialRaw: body.newSerial ?? '',
+      flavourId: body?.flavourId ?? '',
+      quantity: body?.quantity ?? 0,
+      substitutionConfirmed: body?.substitutionConfirmed === true,
+      emptyJarConfirmed: body?.emptyJarConfirmed === true,
+      newSerialRaw: body?.newSerial ?? '',
     });
     return NextResponse.json(result);
   } catch (e) {

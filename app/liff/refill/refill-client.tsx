@@ -25,10 +25,12 @@ type OrderView = {
   pickupPoints?: 'available' | 'credited' | 'review';
   id: string; status: string; orderType: string; deliveryMode: string; totalAmount: number; petName: string | null;
   canPay: boolean; canCancel: boolean; paymentPending: boolean; extraDueAmount: number;
+  deliveredFlavour?: { id: string; name: string; weightGrams: number } | null;
+  deliveredQuantity?: number | null;
   merchantName: string; requestedFlavour: { id: string; name: string; weightGrams: number } | null;
 };
 type Step = 'load' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'confirming' | 'view' | 'closed' | 'error';
-type Lookup = { id: string; attempt: number; notice?: string; manual?: boolean };
+type Lookup = { id: string; attempt: number; notice?: string; manual?: boolean; blocked?: 'stock' | 'store' };
 
 // Only query our authenticated order detail endpoint. A browser return never
 // starts checkout or decides whether money was received.
@@ -119,7 +121,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         }
         const current = data.order as OrderView;
         const nextStep = orderStep(current);
-        setError(nextStep === 'error' ? '暫時無法確認預購款項，請聯絡匠寵。' : lookup.notice ?? null);
+        setError(nextStep === 'error' ? '暫時無法確認預購款項，請聯絡匠寵。' : (lookup.blocked && nextStep !== 'resume' ? null : lookup.notice ?? null));
         setOrder(current);
         setStep(nextStep);
         const pending = nextStep === 'confirming' ||
@@ -171,9 +173,9 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     return () => { cancelled = true; };
   }, [loadEligibility, orderId, missingOrder]);
 
-  function checkOriginal(id: string, notice?: string) {
+  function checkOriginal(id: string, notice?: string, blocked?: Lookup['blocked']) {
     setStep('load');
-    setLookup({ id, attempt: 0, notice });
+    setLookup({ id, attempt: 0, notice, blocked });
   }
 
   async function goToPayment(existingOrder?: OrderView) {
@@ -239,6 +241,13 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       const pay = await payRes.json();
       if (payRes.status === 409 && ['PAYMENT_PENDING', 'ALREADY_PAID', 'INVALID_STATUS'].includes(pay.code)) {
         checkOriginal(activeOrder.id);
+        return;
+      }
+      if (payRes.status === 409 && (pay.code === 'FLAVOUR_OUT_OF_STOCK' || pay.code === 'STORE_NOT_READY')) {
+        // Reload the order before offering cancellation. A concurrent payment
+        // overrides the stale stock notice and must never offer another charge.
+        checkOriginal(activeOrder.id, pay.error ?? REFILL_COPY.genericError,
+          pay.code === 'FLAVOUR_OUT_OF_STOCK' ? 'stock' : 'store');
         return;
       }
       if (!payRes.ok) {
@@ -352,19 +361,22 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   </div>;
   if ((step === 'resume' || step === 'confirming') && order) {
     const pending = step === 'confirming';
+    const blocked = !pending && lookup?.id === order.id ? lookup.blocked : undefined;
     return <div className="space-y-5 text-[#173f78]">
       <h2 className="text-2xl font-black">{pending ? REFILL_COPY.confirmingPayment : order.status === 'payment_failed' ? '付款未完成' : '接續原預購'}</h2>
       <RefillSummary item={order.requestedFlavour?.name ?? '—'} store={order.merchantName} orderType={order.orderType} amount={order.totalAmount} />
       <Row label="訂單編號" value={order.id} />
       {error && <LiffStatus message={error} variant="error" />}
-      {pending || !order.canPay ? <>
+      {blocked ? (
+        <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>
+      ) : pending || !order.canPay ? <>
         <LiffStatus message="請勿重複付款。若已扣款但狀態尚未更新，請聯絡匠寵確認。" />
         {refresh}
       </> : <>
         {order.status === 'payment_failed' && <p className="text-sm">若已收到扣款通知，請先聯絡匠寵確認。</p>}
         <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable} onClick={() => goToPayment(order)}>{busy ? '正在開啟綠界…' : `繼續前往綠界付款 NT$${order.totalAmount}`}</Button>
       </>}
-      {!pending && order.canCancel && elig?.flavours.some(f => f.available && f.id !== order.requestedFlavour?.id) && (
+      {!pending && !blocked && order.canCancel && elig?.flavours.some(f => f.available && f.id !== order.requestedFlavour?.id) && (
         <Button type="button" className="min-h-12 w-full rounded-2xl" variant="outline"
           disabled={busy || checking} onClick={() => {
             setElig({ ...elig, flavours: elig.flavours.filter(f => f.id !== order.requestedFlavour?.id) });
@@ -373,7 +385,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
             setIdempotencyKey(newCheckoutKey()); setStep('pick');
           }}>保留這筆，另選口味</Button>
       )}
-      {!pending && order.canCancel && <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button>}
+      {!pending && blocked !== 'store' && order.canCancel && <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button>}
     </div>;
   }
   if (step === 'view' && order) {
@@ -408,6 +420,9 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
         </div>
         <dl className="text-sm">
           <Row label="預購品項" value={order.requestedFlavour?.name ?? '—'} />
+          {completed && order.deliveredFlavour && <Row label="實際領取"
+            value={order.deliveredFlavour.name + (order.deliveredFlavour.weightGrams > 0 ? ' ' + order.deliveredFlavour.weightGrams + 'g' : '') +
+              (order.deliveredQuantity ? ' × ' + order.deliveredQuantity + ' 罐' : '')} />}
           {order.petName?.trim() && <Row label="毛孩" value={order.petName} />}
           <Row label="已付款" value={`NT$${order.totalAmount}`} />
           {topup && <Row label="待補差額" value={`NT$${order.extraDueAmount}`} />}

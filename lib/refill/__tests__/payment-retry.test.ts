@@ -46,6 +46,8 @@ describe('refill payment retry', () => {
   it('blocks repeat clicks until a confirmed failure, then opens a fresh attempt on the same order', async () => {
     let status = 'draft';
     let sequence = 0;
+    let quantity = 1;
+    let merchantStatus = 'active';
     const tradeNos: string[] = [];
     const payments: { status: string; purpose: string; amount: number }[] = [];
 
@@ -53,7 +55,12 @@ describe('refill payment retry', () => {
       fn: (tx: unknown) => Promise<unknown>,
     ) => {
       const tx = {
-        $queryRaw: async () => [{ id: 'refill-1' }],
+        $queryRaw: async () => [{ id: 'refill-1', quantity, name: '菜菜雞' }],
+        merchant: { findUnique: async () => ({
+          id: 'merchant-1', merchantId: 'MER-1', name: '測試店家', status: merchantStatus,
+        }) },
+        store: { findUnique: async () => ({ slug: 'mer_1', name: '測試店家' }) },
+        merchantCommercialModule: { findMany: async () => [] },
         paymentOrder: {
           create: async ({ data }: { data: { merchantTradeNo: string; status: string; purpose: string; amount: number } }) => {
             payments.push({ ...data });
@@ -67,7 +74,9 @@ describe('refill payment retry', () => {
           },
         },
         refillOrder: {
+          findMany: async () => [],
           findUnique: async () => ({
+            requestedFlavourId: 'chicken',
             id: 'refill-1',
             customerId: 'customer-1',
             merchantId: 'merchant-1',
@@ -103,6 +112,15 @@ describe('refill payment retry', () => {
     assert.equal(tradeNos.length, 1);
     status = 'payment_failed';
     payments[0].status = 'failed';
+    const attempt = () => initiateRefillPayment({ orderId: 'refill-1', customerId: 'customer-1' });
+    merchantStatus = 'inactive';
+    await assert.rejects(attempt, { code: 'STORE_NOT_READY', status: 409 });
+    merchantStatus = 'active';
+    quantity = 0;
+    await assert.rejects(attempt, { code: 'FLAVOUR_OUT_OF_STOCK', status: 409 });
+    assert.equal(tradeNos.length, 1, 'a stale draft must not reach checkout');
+    assert.equal(status, 'payment_failed');
+    quantity = 1;
     const retry = await initiateRefillPayment({
       orderId: 'refill-1',
       customerId: 'customer-1',

@@ -1,3 +1,4 @@
+import { assertRefillStockAvailable, REFILL_DRAFT_WINDOW_MS } from '@/lib/refill/stock-holds';
 import { Prisma } from '@prisma/client';
 import { refillPaymentState } from '@/lib/refill/payment-state';
 import { prisma } from '@/lib/prisma';
@@ -103,7 +104,7 @@ export async function initiateRefillPayment(input: {
       const eligible = order.status === 'draft' && order.orderType === 'first' && purpose === 'refill' &&
         (!prior || (order.id !== prior && order.idempotencyKey === trialKey(input.customerId, prior))) &&
         order.baseAmount === 129 && order.totalAmount === 129 && !order.payments.length &&
-        Date.now() - order.createdAt.getTime() < 60 * 60_000 &&
+        Date.now() - order.createdAt.getTime() < REFILL_DRAFT_WINDOW_MS &&
         await tx.refillOrder.findFirst({
           where: {
             id: order.id, customerId: input.customerId,
@@ -155,6 +156,9 @@ export async function initiateRefillPayment(input: {
         totalAmount: order.totalAmount,
         hasValidReservation,
       });
+      // Reacquire an expired draft or a failed attempt under the same lock
+      // as new orders. A top-up already has a paid jar, not a second unit.
+      await assertRefillStockAvailable(tx, order.merchantId, order.requestedFlavourId, order.id);
     } else if (purpose !== 'extra_topup' || order.status !== 'awaiting_extra_payment') {
       throw new RefillError('這筆訂單目前不需要補差額。', 'INVALID_STATUS', 409);
     } else if (!state.canPay) {

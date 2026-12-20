@@ -57,7 +57,7 @@ test('manual return and browser result preserve the original order but never ass
 async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated', pickupPoints?: 'available' | 'duplicate' | 'credited' | 'review' | 'timeout') {
   const calls: string[] = [];
   const submissions: string[] = [];
-  const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' }, unavailable: false };
+  const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' }, unavailable: false, block: '' };
   t.mock.method(window.HTMLFormElement.prototype, 'submit', function (this: HTMLFormElement) {
     submissions.push(String(new window.FormData(this).get('TotalAmount')));
     this.remove();
@@ -148,6 +148,9 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       flavours: [{ id: 'x', name: '測試口味', available: false }, { id: 'y', name: '菜菜雞', available: true }],
     });
     if (url === '/api/refill/orders/A/payment') {
+      if (checkout.block) return Response.json({
+        code: checkout.block, error: checkout.block === 'STORE_NOT_READY' ? '請聯絡匠寵協助更換合作店家' : '這款目前缺貨',
+      }, { status: 409 });
       Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
       return Response.json({ code: 'PAYMENT_PENDING' }, { status: 409 });
     }
@@ -514,4 +517,43 @@ test('Preview browser return stays on the branch unless explicitly bound to the 
   process.env.LINE_LOGIN_CHANNEL_ID = '2011004252';
   process.env.ECPAY_PREVIEW_LIFF_ID = process.env.LINE_LIFF_ID_REFILL = '123-other';
   assert.equal(await read(), 'https://refill-test.vercel.app/liff/refill?orderId=N');
+});
+
+test('付款前缺貨會重讀原單，只允許明確取消並改選，無自動取消或付款', async t => {
+  const view = await fixture(t, 'payment_failed');
+  view.checkout.block = 'FLAVOUR_OUT_OF_STOCK';
+  await view.click(/綠界付款/);
+  assert.match(view.visible(), /這款目前缺貨.*取消這筆並重新選擇/);
+  assert.doesNotMatch(view.visible(), /綠界付款|保留這筆/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/payment', '/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('付款前店家下架只引導聯絡匠寵，不以缺貨或重付提示取代', async t => {
+  const view = await fixture(t, 'payment_failed');
+  view.checkout.block = 'STORE_NOT_READY';
+  await view.click(/綠界付款/);
+  assert.match(view.visible(), /聯絡匠寵協助更換合作店家.*回會員中心/);
+  assert.doesNotMatch(view.visible(), /缺貨|綠界付款|取消這筆/);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('已領取清楚區分預購與領取口味，不虛構零克規格', async t => {
+  const view = await fixture(t, 'paid_waiting_return');
+  Object.assign(view.order, {
+    status: 'completed', deliveredFlavour: { id: 'y', name: '菜菜雞', weightGrams: 0 }, deliveredQuantity: 1,
+  });
+  await view.click(/查看取貨進度/);
+  assert.match(view.visible(), /預購品項測試口味.*實際領取菜菜雞 × 1 罐/);
+  assert.doesNotMatch(view.visible(), /0g|綠界付款/);
+});
+
+test('重新讀取時若付款已成立，待領取優先於較早的缺貨訊息', async t => {
+  const view = await fixture(t, 'payment_failed');
+  view.checkout.block = 'FLAVOUR_OUT_OF_STOCK';
+  Object.assign(view.order, { status: 'paid_waiting_return', canPay: false, canCancel: false });
+  await view.click(/綠界付款/);
+  assert.match(view.visible(), /已付款，待領取/);
+  assert.doesNotMatch(view.visible(), /缺貨|取消這筆|綠界付款/);
+  assert.deepEqual(view.submissions, []);
 });

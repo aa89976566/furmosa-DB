@@ -51,18 +51,19 @@ function deliveryPriceLabel(order: PendingOrder) {
 function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }) {
   const router = useRouter();
   // A refresh can briefly return the old list. Never offer a completed order again.
-  const [deliveredIds, setDeliveredIds] = useState<string[]>([]);
-  const orders = dashboard.pendingOrders.filter((order) => !deliveredIds.includes(order.id));
+  const [deliveries, setDeliveries] = useState<{ id: string; product: string }[]>([]);
+  const orders = dashboard.pendingOrders.filter((order) => !deliveries.some((item) => item.id === order.id));
   const [selectedId, setSelectedId] = useState<string | null>(orders.length === 1 ? orders[0].id : null);
   const selected = orders.find((order) => order.id === selectedId) ?? null;
   const available = dashboard.inventory.filter((item) => item.isAvailable && item.quantity > 0);
-  const matches = available.filter((item) => item.name === selected?.productLabel);
+  const requested = available.find((item) => item.flavourId === selected?.requestedFlavourId);
   const [chosenId, setChosenId] = useState<string | null>(null);
-  const flavourId = chosenId ?? (matches.length === 1 ? matches[0].flavourId : "");
+  const flavourId = chosenId ?? requested?.flavourId ?? "";
   const stock = available.find((item) => item.flavourId === flavourId);
-  const maxQuantity = Math.min(20, stock?.quantity ?? 0);
+  const product = stock && stock.weightGrams > 0 ? formatFlavourLabel(stock.name, stock.weightGrams) : stock?.name;
+  const substituted = selected?.requestedFlavourId != null && !!stock && stock.flavourId !== selected.requestedFlavourId;
   const inFlight = useRef(false);
-  const [quantity, setQuantity] = useState<number | "">(1);
+  const [substitutionConfirmed, setSubstitutionConfirmed] = useState(false);
   const [emptyJarConfirmed, setEmptyJarConfirmed] = useState(false);
   const [newSerial, setNewSerial] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -71,16 +72,16 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
   useEffect(() => {
     setChosenId(null);
     setEmptyJarConfirmed(false);
-  }, [selectedId, selected?.status]);
+  }, [selectedId, selected?.status, selected?.requestedFlavourId]);
 
   useEffect(() => {
-    setQuantity(1);
+    setSubstitutionConfirmed(false);
     setNewSerial("");
     setMessage(null);
-  }, [selectedId, selected?.status, stock?.flavourId]);
+  }, [selectedId, selected?.status, selected?.requestedFlavourId, stock?.flavourId]);
 
   async function completeDelivery() {
-    if (!selected || !canSubmit || inFlight.current) return;
+    if (!selected || !product || !canSubmit || inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
     setMessage(null);
@@ -88,11 +89,14 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
       const response = await fetch(`/api/merchant/refill-orders/${selected.id}/complete`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ flavourId, quantity, emptyJarConfirmed, newSerial }),
+        body: JSON.stringify({
+          flavourId, quantity: 1, emptyJarConfirmed, newSerial,
+          ...(substituted ? { substitutionConfirmed } : {}),
+        }),
       });
       const result = await response.json() as { ok?: boolean; error?: string };
       if (!response.ok || !result.ok) throw new Error(result.error || "交付失敗，請重新整理後再試。");
-      setDeliveredIds((ids) => [...ids, selected.id]);
+      setDeliveries((items) => [...items, { id: selected.id, product }]);
       setSelectedId(null);
       router.refresh();
     } catch (error) {
@@ -126,10 +130,11 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
     }
   }
 
-  const lastDelivered = deliveredIds.at(-1);
+  const lastDelivered = deliveries.at(-1);
   const receipt = lastDelivered && !selected ? (
     <div role="status" className="rounded-xl bg-[#f2f7f4] px-4 py-3 text-sm text-[#174733]">
-      <p className="break-all font-semibold">交付完成 · 預購編號 {lastDelivered}</p>
+      <p className="break-all font-semibold">交付完成 · 預購編號 {lastDelivered.id}</p>
+      <p className="mt-1">實際交付 {lastDelivered.product} × 1 罐</p>
       <p className="mt-1">請提醒會員在 LINE 輸入新罐的 8 位序號，驗證成功才會累積 1 點。</p>
     </div>
   ) : null;
@@ -142,11 +147,10 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
   const awaitingTopup = selected?.status === "awaiting_extra_payment";
   const needsEmptyJar = !awaitingTopup && !selectedView?.skipOldJar;
   const showForm = selectedView?.canFulfill && available.length > 0;
-  const validQuantity = typeof quantity === "number" && Number.isInteger(quantity) && quantity >= 1 && quantity <= maxQuantity;
-  const canHandleMissingJar = showForm && validQuantity && needsEmptyJar && !emptyJarConfirmed;
+  const canHandleMissingJar = showForm && !!stock && needsEmptyJar && !emptyJarConfirmed;
   let missing = "";
   if (!stock) missing = "請選擇實際交付品項。";
-  else if (!validQuantity) missing = `請填寫正整數，最多可交付 ${maxQuantity} 罐。`;
+  else if (substituted && !substitutionConfirmed) missing = "請確認會員同意更換口味。";
   else if (!/^\d{8}$/.test(newSerial)) missing = "請輸入新罐的 8 位序號。";
   else if (needsEmptyJar && !emptyJarConfirmed) missing = "請確認已收到空罐，或選擇未帶空罐的處理方式。";
   const canSubmit = showForm && !missing;
@@ -163,20 +167,25 @@ function DeliveryWorkspace({ dashboard }: { dashboard: MerchantRefillDashboard }
         </ul>
         {selected ? <div className="space-y-4 p-5"><ol aria-label="到店交付確認步驟" className="grid grid-cols-2 gap-2 text-xs text-zinc-600 sm:grid-cols-4"><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">1 核對會員</strong>姓名與毛孩</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">2 核對方式</strong>首罐或續罐</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">3 核對商品</strong>品項與新罐序號</li><li className="rounded-lg bg-[#f2f7f4] px-3 py-2"><strong className="block text-[#174733]">4 完成交付</strong>扣庫存留紀錄</li></ol><div><p className="text-xs font-medium text-[#2e7d4f]">本次領取人</p><h3 className="mt-1 text-lg font-semibold">{selected.customerName}{selected.petName ? ` · ${selected.petName}` : ""}</h3>
             <p className="mt-1 break-all font-mono text-xs text-zinc-600">預購編號 {selected.id}</p>
-            <p className="mt-1 text-sm font-medium">預購品項 {selected.productLabel}</p>
+            <p className="mt-1 text-sm font-medium">預購品項 {selected.productLabel} × 1 罐</p>
             <p className="mt-1 text-sm text-zinc-500">{deliveryPriceLabel(selected)}{awaitingTopup ? "，尚待補款" : needsEmptyJar ? "，需確認收到實體空罐" : "，不需繳回空罐"}</p></div>
           {!available.length ? <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">暫無可交付庫存，請先補貨。</p> : null}
           {awaitingTopup ? <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
             {available.length ? "請客人回官方 LINE 補付 NT$30，付款完成後才能交付。" : "尚待補付 NT$30。補貨後再通知會員補款。"}
           </p> : null}
           {showForm ? <>
-            {(!matches.length || (stock && stock.name !== selected.productLabel)) ? (
+            {selected.requestedFlavourId && !requested && !stock ? (
               <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                {!matches.length ? "預購品項目前無法交付。" : ""}請先與會員確認是否同意更換口味，再選擇實際交付品項。
+                預購品項目前無法交付。請先與會員確認是否同意更換口味，再選擇實際交付品項。
               </p>
             ) : null}
             <label className="block text-sm font-medium">實際交付品項<select disabled={submitting} value={stock?.flavourId ?? ""} onChange={(event) => setChosenId(event.target.value)} className="mt-2 w-full rounded-xl border border-neutral-200 bg-white px-3 py-3 font-normal"><option value="">請選擇品項</option>{available.map((item) => <option key={item.flavourId} value={item.flavourId}>{formatFlavourLabel(item.name, item.weightGrams)}（庫存 {item.quantity}）</option>)}</select></label>
-            <label className="block text-sm font-medium">數量<input disabled={submitting || !stock} type="number" min={1} max={maxQuantity || undefined} value={quantity} onChange={(event) => setQuantity(event.target.value === "" ? "" : event.target.valueAsNumber)} className="mt-2 w-full rounded-xl border border-neutral-200 px-3 py-3 font-normal" /></label>
+            {substituted ? (
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <input type="checkbox" disabled={submitting} checked={substitutionConfirmed} onChange={(event) => setSubstitutionConfirmed(event.target.checked)} className="mt-1 h-4 w-4 accent-[#2e7d4f]" />
+                <span>會員已同意將「{selected.productLabel}」更換為「{product}」1 罐</span>
+              </label>
+            ) : null}
             <label className="block text-sm font-medium">新罐 8 位序號<input disabled={submitting || !stock} inputMode="numeric" maxLength={8} value={newSerial} onChange={(event) => setNewSerial(event.target.value.replace(/\D/g, "").slice(0, 8))} placeholder="例如 12345678" className="mt-2 w-full rounded-xl border border-neutral-200 px-3 py-3 font-mono font-normal tracking-[0.18em]" /><span className="mt-1 block text-xs font-normal leading-5 text-zinc-500">登記後，這組序號會綁定此會員與本店。</span></label>
           </> : null}
           {needsEmptyJar ? <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#cfe0d6] bg-[#f2f7f4] px-4 py-3"><input disabled={submitting || !showForm || !stock} type="checkbox" checked={emptyJarConfirmed} onChange={(event) => setEmptyJarConfirmed(event.target.checked)} className="mt-1 h-4 w-4 accent-[#2e7d4f]" /><span><strong className="block text-sm">已收到客人的實體空罐</strong><span className="mt-1 block text-xs leading-5 text-zinc-500">只核對實物，不輸入或掃描舊罐序號。</span></span></label> : null}

@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { deductLinkedRefillProductStock } from '@/lib/refill/counted-product-stock';
+import { countRefillStockHolds } from '@/lib/refill/stock-holds';
 import { prisma } from '@/lib/prisma';
 import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes';
 import { getPointsBalance } from '@/lib/jar-exchange/points';
@@ -109,6 +110,7 @@ export async function listMerchantRefillOrders(
         select: { startsAt: true, petName: true, serviceName: true },
       },
       requestedFlavour: { select: { name: true } },
+      deliveredFlavour: { select: { name: true } },
       customer: { select: { name: true } },
       payments: {
         where: { status: 'paid' },
@@ -144,7 +146,9 @@ export async function listMerchantRefillOrders(
     newContainerSerial: o.newContainerSerial,
     missingContainerNote: o.missingContainerNote,
     oldContainerReturnedAt: o.oldContainerReturnedAt?.toISOString() ?? null,
-    productLabel: o.requestedFlavour?.name ??
+    requestedFlavourId: o.requestedFlavourId,
+    deliveredQuantity: o.deliveredQuantity,
+    productLabel: o.deliveredFlavour?.name ?? o.requestedFlavour?.name ??
       (o.deliveryMode === 'first' || o.orderType === 'first' ? '首罐' : '換罐'),
   }));
 }
@@ -156,7 +160,7 @@ type CompleteDeliveryTxResult = {
 };
 
 /**
- * 新版到店交付：店員只確認空罐與實際交付品項，不碰 8 位序號。
+ * 一筆預購對應一罐與一組新序號。換口味須由店員確認會員同意。
  * 扣庫存、寫異動、完成訂單與稽核在同一個交易內，重送不會重複扣庫存。
  */
 export async function completeRefillDelivery(input: {
@@ -165,15 +169,16 @@ export async function completeRefillDelivery(input: {
   actorId: string;
   flavourId: string;
   quantity: number;
+  substitutionConfirmed?: boolean;
   emptyJarConfirmed: boolean;
   newSerialRaw: string;
 }) {
-  const quantity = Math.trunc(input.quantity);
-  const newSerial = normalizeJarCode(input.newSerialRaw);
-  if (!input.flavourId || quantity < 1 || quantity > 20) {
-    throw new RefillError('請選擇實際交付品項與正確數量。', 'INVALID_DELIVERY', 400);
+  const quantity = 1;
+  if (input.quantity !== quantity || typeof input.flavourId !== 'string' || !input.flavourId.trim()) {
+    throw new RefillError('請選擇實際交付品項，每筆訂單只能交付 1 罐。', 'INVALID_DELIVERY', 400);
   }
-  if (!isValidJarCodeFormat(newSerial)) {
+  const newSerial = input.newSerialRaw;
+  if (typeof newSerial !== 'string' || !/^\d{8}$/.test(newSerial)) {
     throw new RefillError('新罐序號須為 8 位數字。', 'INVALID_SERIAL', 400);
   }
 
@@ -194,11 +199,15 @@ export async function completeRefillDelivery(input: {
     const order = await tx.refillOrder.findUnique({ where: { id: input.orderId } });
     if (!order) throw new RefillError('找不到訂單。', 'ORDER_NOT_FOUND', 404);
 
+    const needsEmptyJar = refillDeliveryRequiresEmptyJar(order);
+    const substituted = order.requestedFlavourId != null && order.requestedFlavourId !== input.flavourId;
     if (order.status === 'completed') {
       if (
         order.deliveredFlavourId === input.flavourId &&
         order.deliveredQuantity === quantity &&
-        order.newContainerSerial === newSerial
+        order.newContainerSerial === newSerial &&
+        (!needsEmptyJar || input.emptyJarConfirmed === true) &&
+        (!substituted || input.substitutionConfirmed === true)
       ) {
         return { outcome: 'ALREADY_COMPLETED', orderId: order.id };
       }
@@ -216,10 +225,12 @@ export async function completeRefillDelivery(input: {
         }));
     if (!paid) throw new RefillError('尚未付款，不能交付。', 'UNPAID', 409);
 
-    const needsEmptyJar = refillDeliveryRequiresEmptyJar(order);
     const isFirstPath = !needsEmptyJar;
-    if (needsEmptyJar && !input.emptyJarConfirmed) {
+    if (needsEmptyJar && input.emptyJarConfirmed !== true) {
       throw new RefillError('續罐需先確認已收到實體空罐。', 'NEED_EMPTY_JAR', 409);
+    }
+    if (substituted && input.substitutionConfirmed !== true) {
+      throw new RefillError('請先確認會員同意更換口味。', 'NEED_SUBSTITUTION_CONSENT', 409);
     }
     if (order.oldContainerSerial && normalizeJarCode(order.oldContainerSerial) === newSerial) {
       throw new RefillError('新罐序號不可與舊罐相同。', 'INVALID_SERIAL', 400);
@@ -229,21 +240,6 @@ export async function completeRefillDelivery(input: {
     const newJar = await tx.jarCode.findUnique({ where: { code: newSerial } });
     if (!newJar) throw new RefillError('找不到新罐序號。', 'SERIAL_NOT_FOUND', 404);
     if (newJar.status !== 'unused' || newJar.redeemedByCustomerId != null) {
-      throw new RefillError('這個新罐序號已經使用或發出。', 'SERIAL_USED', 409);
-    }
-
-    const issuedAt = new Date();
-    const issued = await tx.jarCode.updateMany({
-      where: { id: newJar.id, status: 'unused', redeemedByCustomerId: null },
-      data: {
-        status: 'issued',
-        redeemedByCustomerId: order.customerId,
-        issuedAt,
-        issuedMerchantId: input.merchantId,
-        lockedByRefillOrderId: null,
-      },
-    });
-    if (issued.count !== 1) {
       throw new RefillError('這個新罐序號已經使用或發出。', 'SERIAL_USED', 409);
     }
 
@@ -263,6 +259,27 @@ export async function completeRefillDelivery(input: {
     });
     if (!stock || !stock.isAvailable || !stock.flavour.isActive || stock.quantity < quantity) {
       throw new RefillError('本店此品項庫存不足，請選擇其他品項。', 'INSUFFICIENT_STOCK', 409);
+    }
+    // 改款或未指定口味的舊單只能取用尚未被其他訂單保留的庫存。
+    if (order.requestedFlavourId !== input.flavourId) {
+      const held = await countRefillStockHolds(tx, input.merchantId, input.flavourId, order.id);
+      if (stock.quantity - held < quantity) {
+        throw new RefillError('這個品項已為其他訂單保留，請選擇其他品項。', 'INSUFFICIENT_STOCK', 409);
+      }
+    }
+
+    const issued = await tx.jarCode.updateMany({
+      where: { id: newJar.id, status: 'unused', redeemedByCustomerId: null },
+      data: {
+        status: 'issued',
+        redeemedByCustomerId: order.customerId,
+        issuedAt: new Date(),
+        issuedMerchantId: input.merchantId,
+        lockedByRefillOrderId: null,
+      },
+    });
+    if (issued.count !== 1) {
+      throw new RefillError('這個新罐序號已經使用或發出。', 'SERIAL_USED', 409);
     }
 
     const deducted = await tx.merchantRefillStock.updateMany({
@@ -321,6 +338,8 @@ export async function completeRefillDelivery(input: {
       merchantId: input.merchantId,
       serial: newSerial,
       detail: {
+        requestedFlavourId: order.requestedFlavourId,
+        substitutionConfirmed: substituted && input.substitutionConfirmed === true,
         flavourId: stock.flavourId,
         flavourName: stock.flavour.name,
         weightGrams: stock.flavour.weightGrams,

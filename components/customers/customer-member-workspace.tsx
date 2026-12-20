@@ -240,6 +240,32 @@ function Overview({ data }: { data: CustomerDetailData }) {
 
       <OperationsSummary data={data} />
 
+      {data.recentRefillDeliveries.length > 0 ? (
+        <section className="mt-4 rounded-xl border border-border p-4">
+          <SectionHeading title="最近換罐交付" />
+          <ul className="mt-2 divide-y divide-border text-sm">
+            {data.recentRefillDeliveries.map(({ id, merchant, completedAt, requestedFlavour, deliveredFlavour, deliveredQuantity }) => (
+              <li key={id} className="flex flex-wrap items-start justify-between gap-2 py-3">
+                <div className="min-w-0">
+                  <p className="font-medium">
+                    實際交付 {deliveredFlavour?.name ?? '品項未記錄'}
+                    {deliveredFlavour && deliveredFlavour.weightGrams > 0 ? ` ${deliveredFlavour.weightGrams}g` : ''}
+                    {deliveredQuantity && deliveredQuantity > 0 ? ` × ${deliveredQuantity} 罐` : ' · 數量未記錄'}
+                  </p>
+                  {requestedFlavour && deliveredFlavour && requestedFlavour.id !== deliveredFlavour.id ? (
+                    <p className="mt-1 text-xs text-muted-foreground">原預購 {requestedFlavour.name}</p>
+                  ) : null}
+                  <p className="mt-1 break-all font-mono text-xs text-muted-foreground">預購編號 {id}</p>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {merchant.name} · {completedAt ? formatDateTime(completedAt) : '交付時間未記錄'}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       {data.customer.subscriptions.length > 0 ? (
         <section className="mt-4 rounded-xl border border-border p-4">
           <SectionHeading title="訂閱" href="/subscriptions" />

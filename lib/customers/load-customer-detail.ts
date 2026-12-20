@@ -13,6 +13,7 @@ export async function loadCustomerDetail(customerId: string) {
     issuedJars,
     recentAppointments,
     openRefillOrders,
+    recentRefillDeliveries,
     recentPointsLedger,
     draftOrderCount,
     earnedPointsAggregate,
@@ -132,6 +133,19 @@ export async function loadCustomerDetail(customerId: string) {
             merchantTradeNo: true,
           },
         },
+      },
+    }),
+    prisma.refillOrder.findMany({
+      where: { customerId, status: 'completed' },
+      orderBy: [{ completedAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }],
+      take: 3,
+      select: {
+        id: true,
+        completedAt: true,
+        merchant: { select: { name: true } },
+        requestedFlavour: { select: { id: true, name: true } },
+        deliveredFlavour: { select: { id: true, name: true, weightGrams: true } },
+        deliveredQuantity: true,
       },
     }),
     prisma.memberPointsLedger.findMany({
@@ -269,7 +283,9 @@ export async function loadCustomerDetail(customerId: string) {
     jar,
     issuedJars,
     recentAppointments,
-    openRefillOrders,
+    // POS 可能剛好在兩次查詢之間完成交付，同筆訂單以已交付為準。
+    openRefillOrders: openRefillOrders.filter(order => !recentRefillDeliveries.some(row => row.id === order.id)),
+    recentRefillDeliveries,
     recentPointsLedger,
     pointsBalance,
     draftOrderCount,

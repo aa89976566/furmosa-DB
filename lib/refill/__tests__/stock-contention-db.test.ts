@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { randomInt, randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+
+const enabled = process.env.RF_ISOLATED_STOCK_TEST === '1' &&
+  process.env.CI === 'true' && process.env.NODE_ENV === 'test';
+
+test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 重送都不重複扣庫存', {
+  skip: enabled ? false : 'requires the opt-in disposable CI database',
+}, async t => {
+  // Validate the target before loading Prisma. The disposable database owns these fixtures.
+  const url = process.env.DATABASE_URL;
+  assert.ok(url && URL.canParse(url), 'Missing isolated database URL');
+  const target = new URL(url);
+  assert.ok(target.protocol === 'postgresql:' && target.hostname === '127.0.0.1' &&
+    target.username === 'ci' && target.pathname === '/ci' && !target.search && !target.hash,
+  'Expected the isolated loopback CI database');
+  const saved = process.env;
+  process.env = { ...saved, APP_ENV: 'test', EXTERNAL_EFFECTS_MODE: 'disabled', VERCEL_ENV: '' };
+  t.after(() => { process.env = saved; });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected external request'));
+  t.after(() => assert.equal(fetch.mock.callCount(), 0));
+
+  const { prisma } = await import('@/lib/prisma');
+  t.after(() => prisma.$disconnect());
+  const { createRefillOrder, cancelUnpaidRefillOrder, getRefillEligibility } = await import('@/lib/refill/service');
+  const { assertRefillStockAvailable, countRefillStockHolds, REFILL_DRAFT_WINDOW_MS } =
+    await import('@/lib/refill/stock-holds');
+  const { completeRefillDelivery } = await import('@/lib/refill/merchant');
+  const { merchantToStoreSlug } = await import('@/lib/stores/sync-merchant-stores');
+
+  const key = randomUUID();
+  const merchant = await prisma.merchant.create({
+    data: { merchantId: `ci-${key}`, name: `CI 測試店 ${key}` },
+  });
+  const store = await prisma.store.create({
+    data: { slug: merchantToStoreSlug(merchant.merchantId), name: merchant.name, secretToken: `ci-${key}` },
+  });
+  const buyers = await Promise.all(['A', 'B'].map(name => prisma.customer.create({
+    data: { customerId: `ci-${key}-${name}`, name: `CI 會員 ${name}`, storeId: merchant.id },
+  })));
+  const [chicken, beef] = await Promise.all(['菜菜雞', '棒棒牛'].map((name, index) =>
+    prisma.refillFlavour.create({
+      data: {
+        code: `ci-${key}-${index}`, name, weightGrams: 25,
+        stocks: { create: { storeId: store.id, quantity: 1 } },
+      },
+    })));
+
+  const reserve = (customerId: string, requestedFlavourId: string) => createRefillOrder({
+    customerId, requestedFlavourId, requestedOrderType: 'first', idempotencyKey: randomUUID(),
+  });
+  const holds = (flavourId: string) => countRefillStockHolds(prisma, merchant.id, flavourId);
+  const recheck = (flavourId: string, orderId: string) =>
+    prisma.$transaction(tx => assertRefillStockAvailable(tx, merchant.id, flavourId, orderId));
+  const onHand = async (flavourId: string) => (await prisma.merchantRefillStock.findUniqueOrThrow({
+    where: { storeId_flavourId: { storeId: store.id, flavourId } },
+  })).quantity;
+  const soldOut = { code: 'FLAVOUR_OUT_OF_STOCK', status: 409 };
+  const old = new Date(Date.now() - REFILL_DRAFT_WINDOW_MS - 60_000);
+
+  const race = await Promise.allSettled(buyers.map(buyer => reserve(buyer.id, chicken.id)));
+  const won = race.find(result => result.status === 'fulfilled');
+  const lost = race.find(result => result.status === 'rejected');
+  assert.ok(won?.status === 'fulfilled' && lost?.status === 'rejected');
+  assert.equal(lost.reason.code, soldOut.code);
+  assert.equal(lost.reason.status, soldOut.status);
+  const first = won.value.order;
+  const other = buyers.find(buyer => buyer.id !== first.customerId)!;
+  assert.equal(await prisma.refillOrder.count({ where: { merchantId: merchant.id } }), 1);
+  assert.equal((await reserve(first.customerId, chicken.id)).order.id, first.id);
+  assert.equal(await holds(chicken.id), 1);
+  assert.equal(await onHand(chicken.id), 1);
+  await recheck(chicken.id, first.id);
+
+  const menu = await getRefillEligibility({ customerId: other.id, customerName: other.name });
+  assert.equal(menu.flavours.find(f => f.id === chicken.id)?.available, false);
+  assert.equal(menu.flavours.find(f => f.id === beef.id)?.available, true);
+  const alternative = (await reserve(other.id, beef.id)).order;
+  assert.equal(await holds(beef.id), 1);
+  const cancel = () => cancelUnpaidRefillOrder({ orderId: first.id, customerId: first.customerId });
+  assert.equal((await cancel()).repeated, false);
+  assert.equal((await cancel()).repeated, true);
+  assert.equal(await holds(chicken.id), 0);
+  assert.equal(await onHand(chicken.id), 1);
+
+  // An old draft yields its slot. A stale checkout still has to recheck the new owner's hold.
+  await prisma.refillOrder.update({ where: { id: alternative.id }, data: { createdAt: old } });
+  assert.equal(await holds(beef.id), 0);
+  const replacement = (await reserve(first.customerId, beef.id)).order;
+  await assert.rejects(recheck(beef.id, alternative.id), soldOut);
+  await recheck(beef.id, replacement.id);
+
+  // Synthetic receipts only. No checkout, callback, gateway lookup or LINE identity.
+  const retry = (await reserve(first.customerId, chicken.id)).order;
+  assert.notEqual(retry.id, first.id);
+  const trade = { merchantTradeNo: `CI${key.slice(0, 16)}`, purpose: 'refill', amount: 129, createdAt: old };
+  await prisma.refillOrder.update({
+    where: { id: retry.id },
+    data: { status: 'payment_pending', createdAt: old, payments: { create: trade } },
+  });
+  assert.equal(await holds(chicken.id), 1);
+  await assert.rejects(reserve(other.id, chicken.id), soldOut);
+  await assert.rejects(cancelUnpaidRefillOrder({ orderId: retry.id, customerId: first.customerId }),
+    { code: 'ORDER_CANNOT_BE_CANCELLED' });
+  const where = { merchantTradeNo: trade.merchantTradeNo };
+  await prisma.refillOrder.update({
+    where: { id: retry.id },
+    data: {
+      status: 'payment_failed',
+      payments: { update: { where, data: { status: 'failed', callbackPayload: { RtnCode: '10300066' } } } },
+    },
+  });
+  assert.equal(await holds(chicken.id), 1, '舊版誤記為失敗的未決付款仍保留庫存');
+  await prisma.paymentOrder.update({ where, data: { callbackPayload: { RtnCode: '0' } } });
+  assert.equal(await holds(chicken.id), 0);
+
+  const paid = (await reserve(other.id, chicken.id)).order;
+  await assert.rejects(recheck(chicken.id, retry.id), soldOut);
+  await prisma.refillOrder.update({
+    where: { id: paid.id },
+    data: {
+      status: 'paid_waiting_return', createdAt: old, paidAt: old,
+      payments: { create: { ...trade, merchantTradeNo: `OK${key.slice(0, 16)}`, status: 'paid', paidAt: old } },
+    },
+  });
+  assert.equal(await holds(chicken.id), 1);
+  assert.equal(await onHand(chicken.id), 1);
+  const jar = await prisma.jarCode.create({ data: { code: String(randomInt(10_000_000, 100_000_000)) } });
+  const delivery = {
+    merchantId: merchant.id, orderId: paid.id, actorId: `ci-${key}`, flavourId: chicken.id,
+    quantity: 1, newSerialRaw: jar.code, emptyJarConfirmed: false,
+  };
+  await assert.rejects(completeRefillDelivery({
+    ...delivery, flavourId: beef.id, substitutionConfirmed: true,
+  }), { code: 'INSUFFICIENT_STOCK' });
+  assert.equal((await prisma.jarCode.findUniqueOrThrow({ where: { id: jar.id } })).status, 'unused');
+  const receipts = await Promise.all([completeRefillDelivery(delivery), completeRefillDelivery(delivery)]);
+  assert.deepEqual(receipts.map(result => result.repeated).sort(), [false, true]);
+  assert.equal(await holds(chicken.id), 0);
+  assert.equal(await onHand(chicken.id), 0);
+  assert.equal(await holds(beef.id), 1);
+  assert.equal(await onHand(beef.id), 1);
+  assert.deepEqual(await prisma.refillStockTxn.findMany({
+    where: { storeId: store.id },
+    select: { flavourId: true, changeQty: true, quantityAfter: true, reason: true },
+  }), [{ flavourId: chicken.id, changeQty: -1, quantityAfter: 0, reason: 'refill_delivery' }]);
+});

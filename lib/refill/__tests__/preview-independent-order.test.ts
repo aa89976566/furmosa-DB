@@ -48,14 +48,19 @@ function fixture(t: TestContext) {
     store: { findUnique: async () => ({ name: merchant.name, slug: 'mer_1' }) },
     merchantCommercialModule: { findMany: async () => [] },
     refillFlavour: { findFirst: async () => ({ id: 'chicken', name: '菜菜雞' }) },
-    merchantRefillStock: { findFirst: async () => ({ id: 'stock' }) },
     $queryRaw: async (parts: TemplateStringsArray, value: string) => {
+      if (parts.join('?').includes('merchant_refill_stocks')) {
+        assert.ok(locked);
+        assert.equal(value, 'mer_1');
+        return [{ quantity: 2, name: '菜菜雞' }];
+      }
       assert.match(parts.join('?'), /"Customer".*FOR (?:NO KEY )?UPDATE/is);
       assert.equal(value, request.customerId);
       locked = true;
       return [{ id: value }];
     },
     refillOrder: {
+      findMany: async () => [prior],
       findUnique: async ({ where }: { where: { id?: string; idempotencyKey?: string } }) =>
         rows.find(row => where.id ? row.id === where.id : row.idempotencyKey === where.idempotencyKey) ?? null,
       findFirst: async ({ where }: { where: {
@@ -132,7 +137,7 @@ test('ordinary entry preserves the original paid pickup without creating another
 });
 
 test('only the independent draft can open the simulated checkout, and only once', async t => {
-  const { rows, prior } = fixture(t);
+  const { rows, prior, db } = fixture(t);
   const created = await createRefillOrder(independent);
   const newId = created.order.id;
   const now = new Date();
@@ -140,8 +145,10 @@ test('only the independent draft can open the simulated checkout, and only once'
   const realTransaction = prisma.$transaction;
   const foreignDraft = { ...rows[1], id: 'existing-draft', idempotencyKey: 'earlier-test' };
   const tx = {
-    $queryRaw: async () => [],
+    $queryRaw: async () => [{ quantity: 2, name: '菜菜雞' }],
+    merchant: db.merchant, store: db.store, merchantCommercialModule: db.merchantCommercialModule,
     refillOrder: {
+      findMany: async () => [prior],
       findUnique: async ({ where }: { where: { id: string } }) => ({
         ...[...rows, foreignDraft].find(row => row.id === where.id), createdAt: now,
       }),
