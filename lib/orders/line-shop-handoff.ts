@@ -59,6 +59,17 @@ export type LineShopShipmentPlan = {
   items: LineShopShipmentItem[];
 };
 
+export class LineShopDeliveryIncomplete extends Error {}
+
+/** Preserve existing transfer evidence while replacing HQ-edited recipient fields. */
+export function updateLineShopRecipientNote(original: string | null, note: string | null, name: string, phone: string | null) {
+  const clean = (value: string) => value.replace(/[\r\n]+/g, ' ').trim();
+  const receipt = /^(?:轉帳末五碼：\d{5}|顧客已回報，待人工核帳)$/;
+  const lines = (note ?? '').split(/\r?\n/).filter(line => !/^(?:收件人|手機)：/.test(line) && !receipt.test(line));
+  const evidence = (original ?? '').split(/\r?\n/).filter(line => receipt.test(line));
+  return [`收件人：${clean(name)}`, `手機：${clean(phone ?? '')}`, ...lines, ...evidence].join('\n').trimEnd();
+}
+
 function labelledValue(note: string | null, label: string) {
   if (!note) return null;
   const prefix = `${label}：`;
@@ -74,6 +85,28 @@ export function readLineShopRecipientFromNote(note: string | null) {
     name: labelledValue(note, '收件人'),
     phone: phone && /^09\d{8}$/.test(phone) ? phone : null,
   };
+}
+
+export function lineShopShipmentRepair(order: LineShopPaymentOrder & {
+  archivedAt: Date | null; deletedAt: Date | null; omsStatus: string | null;
+  shippedAt: Date | null; fulfillmentStatus: string; total: number;
+  lineShopPayment: { amount: number; status: string; paidAt: Date | null; providerTradeNo: string | null } | null;
+}) {
+  if (order.source !== 'line' || order.externalStore !== 'line-chat' || order.omsStatus ||
+      order.archivedAt || order.deletedAt || order.shippedAt || order.fulfillmentStatus !== 'pending' ||
+      !['draft', 'confirmed'].includes(order.status) || order.shipments.length ||
+      order.paymentStatus !== 'paid') return null;
+  const payment = order.lineShopPayment;
+  if (!order.paidAt || !Number.isSafeInteger(order.total) || order.total < 1 ||
+      (payment && (payment.amount !== order.total || (payment.status !== 'transfer' &&
+       !(payment.status === 'paid' && payment.providerTradeNo && payment.paidAt))))) return 'review';
+  try {
+    planLineShopPaymentHandoff(order, 'paid');
+    return 'ready';
+  } catch (error) {
+    if (error instanceof LineShopDeliveryIncomplete) return 'incomplete';
+    throw error;
+  }
 }
 
 export function planLineShopPaymentHandoff(
@@ -111,7 +144,7 @@ export function planLineShopPaymentHandoff(
     ...(order.items.length === 0 ? ['商品明細'] : []),
   ];
   if (!recipientName || !recipientPhone || !recipientAddress || order.items.length === 0) {
-    throw new Error(`LINE 訂單尚缺${missing.join('、')}，不能標記已付款或建立出貨單`);
+    throw new LineShopDeliveryIncomplete(`LINE 訂單尚缺${missing.join('、')}，請先補齊出貨資料`);
   }
 
   return {

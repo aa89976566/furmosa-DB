@@ -76,14 +76,17 @@ test('LINE card callback records one payment and one notification in the HQ data
 
   const { prisma } = await import('@/lib/prisma');
   let orderId: string | undefined;
+  const sku = 'CI-' + randomUUID();
   t.after(async () => {
     try {
       if (orderId) {
+        await prisma.shipment.deleteMany({ where: { orderId } });
         await prisma.automationJob.deleteMany({ where: { entityId: orderId } });
         await prisma.lineShopPaymentAttempt.deleteMany({ where: { payment: { orderId } } });
         await prisma.lineShopPayment.deleteMany({ where: { orderId } });
         await prisma.order.delete({ where: { id: orderId } });
       }
+      await prisma.product.deleteMany({ where: { sku } });
     } finally {
       await prisma.$disconnect();
     }
@@ -92,8 +95,15 @@ test('LINE card callback records one payment and one notification in the HQ data
   const { registerLineShopPayment, lineShopPaymentUrl, startLineShopCardPayment } =
     await import('@/lib/line/shop-card-payment-service');
   const { POST } = await import('@/app/api/payments/ecpay/line-shop/callback/route');
+  const product = await prisma.product.create({ data: { productId: sku, sku, name: 'CI 商品', price: 152 } });
   const order = await prisma.order.create({
-    data: { orderNumber, source: 'line', externalStore: 'line-chat', subtotal: 304, shippingFee: 60, total: 364 },
+    data: {
+      orderNumber, source: 'line', externalStore: 'line-chat', subtotal: 304, shippingFee: 60, total: 364,
+      note: '收件人：測試收件人\n手機：0900000000',
+      shippingMethod: 'convenience', cvsBrand: '711', shippingAddress: 'CI 門市 123456',
+      items: { create: { productId: product.id, productName: product.name, sku,
+        quantity: 2, unitPrice: 152, subtotal: 304, variantKey: 'CI-large', weightGrams: 50 } },
+    },
   });
   orderId = order.id;
   await registerLineShopPayment(prisma, order, lineUserId);
@@ -156,11 +166,22 @@ test('LINE card callback records one payment and one notification in the HQ data
   assert.equal(await callback(notice({ TradeAmt: '1' })), '0|InvalidPayment');
   assert.equal(await callback(notice({ SimulatePaid: '1' })), '1|OK');
   assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: orderId } })).paymentStatus, 'unpaid');
+  assert.equal(await prisma.shipment.count({ where: { orderId } }), 0);
   assert.deepEqual(sent, []);
 
   assert.deepEqual(await Promise.all([callback(notice()), callback(notice())]), ['1|OK', '1|OK']);
   const recordedOrder = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
   assert.equal(recordedOrder.paymentStatus, 'paid');
+  assert.equal(recordedOrder.status, 'confirmed');
+  const shipments = await prisma.shipment.findMany({ where: { orderId }, include: { items: true } });
+  assert.equal(shipments.length, 1);
+  assert.equal(shipments[0].status, 'pending');
+  assert.equal(shipments[0].type, 'customer_order');
+  assert.equal(shipments[0].carrier, '7-11');
+  assert.equal(shipments[0].recipientAddress, 'CI 門市 123456');
+  assert.match(shipments[0].notes ?? '', /信用卡已付款/);
+  assert.deepEqual(shipments[0].items.map(i => [i.productId, i.quantity, i.variantKey, i.weightGrams]),
+    [[product.id, 2, 'CI-large', 50]]);
   assert.equal(recordedOrder.shippingFeeType, 'prepaid');
   assert.equal(recordedOrder.fulfillmentStatus, 'pending');
   assert.equal(recordedOrder.total, 364);

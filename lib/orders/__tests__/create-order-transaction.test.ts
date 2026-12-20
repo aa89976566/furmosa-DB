@@ -7,7 +7,10 @@ const formSource = readFileSync(new URL('../../../app/(main)/orders/new/order-fo
 
 test('建立訂單的編號查詢與寫入使用同一筆資料庫交易', () => {
   assert.match(actionSource, /nextOrderNumber\(tx: Prisma\.TransactionClient\)/);
-  assert.match(actionSource, /nextShipmentNumber\(tx: Prisma\.TransactionClient\)/);
+  assert.match(actionSource, /import \{ nextShipmentNumber \} from '@\/lib\/orders\/shipment-number'/);
+  const shipmentSource = readFileSync(new URL('../shipment-number.ts', import.meta.url), 'utf8');
+  assert.match(shipmentSource, /nextShipmentNumber\(tx: Prisma\.TransactionClient\)/);
+  assert.match(shipmentSource, /pg_advisory_xact_lock/);
   assert.match(actionSource, /pg_advisory_xact_lock/);
   const source = actionSource.slice(actionSource.indexOf('export async function createOrder'), actionSource.indexOf('export async function updateOrder'));
   assert.doesNotMatch(source, /await nextOrderNumber\(\)/);

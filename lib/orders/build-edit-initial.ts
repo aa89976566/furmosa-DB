@@ -3,6 +3,7 @@ import type { ProductOption } from '@/app/(main)/orders/new/order-form';
 import type { MerchantOrderMode } from '@/lib/orders/merchant-order-mode';
 import { resolveOrderItemUnitCost } from '@/lib/order-item-cost';
 import { findMerchantWholesalePrice } from '@/lib/orders/merchant-wholesale-price';
+import { readLineShopRecipientFromNote } from '@/lib/orders/line-shop-handoff';
 
 export type OrderEditInitial = {
   orderId: string;
@@ -120,6 +121,8 @@ export function buildOrderEditInitial(
 ): OrderEditInitial {
   const orderType = deriveOrderType(order);
   const customerSource = deriveCustomerSource(order);
+  const recipient = order.source === 'line' && order.externalStore === 'line-chat'
+    ? readLineShopRecipientFromNote(order.note) : null;
   const merchantOrderMode = deriveMerchantOrderMode(order, order.items, products);
 
   const items = order.items.map((item) => {
@@ -178,8 +181,8 @@ export function buildOrderEditInitial(
     discount: Number(order.discount),
     shippingFeeType,
     paymentStatus,
-    recipientName: shipment?.recipientName ?? '',
-    recipientPhone: shipment?.recipientPhone ?? '',
+    recipientName: shipment?.recipientName ?? recipient?.name ?? '',
+    recipientPhone: shipment?.recipientPhone ?? recipient?.phone ?? '',
     shippingMethod:
       order.shippingMethod === 'convenience' || order.shippingMethod === 'delivery'
         ? order.shippingMethod

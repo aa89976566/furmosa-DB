@@ -31,8 +31,9 @@ import { guardLegacyOrderTx } from '@/lib/shopify/legacy-gate';
 import { nextSourceOrderNumber, SOURCE_ORDER_PREFIX } from '@/lib/orders/source-order-number';
 import type { Prisma } from '@prisma/client';
 import { isOrderCancellationReasonCode, orderCancellationReasonLabel } from '@/lib/orders/cancellation-reasons';
-import { planLineShopFinancialEvent, planLineShopPaymentHandoff } from '@/lib/orders/line-shop-handoff';
-import { appendFinancialEventTx, financialLedgerDualWriteEnabled } from '@/lib/finance/append-financial-event';
+import { applyOrderPaymentTx, guardLineShopOrderEditTx } from '@/lib/orders/apply-order-payment';
+import { updateLineShopRecipientNote } from '@/lib/orders/line-shop-handoff';
+import { nextShipmentNumber } from '@/lib/orders/shipment-number';
 
 const pad = (n: number, width = 3) => String(n).padStart(width, '0');
 
@@ -61,18 +62,6 @@ async function nextLineOrderNumber(tx: Prisma.TransactionClient) {
     select: { orderNumber: true },
   });
   return nextSourceOrderNumber(prefix, last?.orderNumber);
-}
-
-async function nextShipmentNumber(tx: Prisma.TransactionClient) {
-  const prefix = `SHP-${ymd()}-`;
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`shipment-number-v2:${prefix}`}))`;
-  const last = await tx.shipment.findFirst({
-    where: { shipmentNumber: { startsWith: prefix } },
-    orderBy: { shipmentNumber: 'desc' },
-    select: { shipmentNumber: true },
-  });
-  const seq = last ? Number(last.shipmentNumber.slice(prefix.length)) + 1 : 1;
-  return `${prefix}${pad(seq, 4)}`;
 }
 
 const VALID_SHIPPING_FEE_TYPES = SHIPPING_FEE_TYPES;
@@ -321,6 +310,7 @@ export async function updateOrder(formData: FormData): Promise<UpdateOrderResult
 
   await prisma.$transaction(async (tx) => {
     await guardLegacyOrderTx(tx, orderId);
+    const shop = await guardLineShopOrderEditTx(tx, orderId, payload);
     await tx.orderItem.deleteMany({ where: { orderId } });
 
     const order = await tx.order.update({
@@ -334,16 +324,19 @@ export async function updateOrder(formData: FormData): Promise<UpdateOrderResult
         merchantOrderMode: payload.merchantOrderMode,
         subtotal: payload.subtotal,
         discount: payload.discount,
-        shippingFee: payload.shippingFee,
-        companyShippingCost: payload.companyShippingCost,
+        // The HQ form treats prepaid freight as zero. Keep the LINE amount collected at checkout.
+        ...(!shop && {
+          shippingFee: payload.shippingFee,
+          companyShippingCost: payload.companyShippingCost,
+          total: payload.total,
+        }),
         giftCost: payload.giftCost,
-        total: payload.total,
         shippingMethod: payload.shippingMethod,
-        shippingAddress: payload.shippingAddress,
+        shippingAddress: shop ? payload.shipmentRecipientAddress : payload.shippingAddress,
         cvsBrand: payload.cvsBrand,
         cvsStoreId: payload.cvsStoreId,
         cvsStoreName: payload.cvsStoreName,
-        note: payload.note,
+        note: shop ? updateLineShopRecipientNote(shop.note, payload.note, payload.recipientName, payload.recipientPhone) : payload.note,
         items: {
           create: payload.items.map((it) => {
             const previous = existingCommercialSnapshots.get(
@@ -540,79 +533,17 @@ export async function updateOrderPaymentStatus(formData: FormData) {
     throw new Error('付款狀態錯誤');
   }
   await prisma.$transaction(async tx => {
-    await guardLegacyOrderTx(tx, orderId);
-    await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
-    const order = await tx.order.findUnique({
-      where: { id: orderId },
-      include: {
-        customer: { select: { name: true, phone: true } },
-        items: {
-          select: {
-            productId: true,
-            productName: true,
-            sku: true,
-            quantity: true,
-            weightGrams: true,
-            variantKey: true,
-            unit: true,
-          },
-        },
-        shipments: { select: { status: true } },
-      },
-    });
-    if (!order) throw new Error('訂單不存在');
-    const paymentConfirmedAt = new Date();
-    const plan = planLineShopPaymentHandoff(order, next, paymentConfirmedAt);
-    const financialPlan = planLineShopFinancialEvent(order, next, paymentConfirmedAt);
-    await tx.order.update({ where: { id: orderId }, data: plan.orderData });
-    if (financialPlan?.kind === 'payment_confirmed') {
-      await appendFinancialEventTx(tx, {
-        orderId: order.id,
-        refillOrderId: null,
-        merchantId: order.merchantId,
-        sourceKind: 'line_shop',
-        eventType: 'payment_confirmed',
-        amountTwd: order.total,
-        idempotencyKey: `line_shop:${order.id}:payment_confirmed`,
-        occurredAt: financialPlan.occurredAt,
-        actorType: 'hq',
-        actorId: actor.userId,
-        metadata: { paymentMethod: 'manual_transfer' },
-      });
-    }
-    if (financialPlan?.kind === 'reversal' && financialLedgerDualWriteEnabled()) {
-      const originalPaymentEvent = await tx.financialEvent.findUnique({
-        where: { idempotencyKey: `line_shop:${order.id}:payment_confirmed` },
-      });
-      if (originalPaymentEvent) {
-        await appendFinancialEventTx(tx, {
-          orderId: order.id,
-          refillOrderId: null,
-          merchantId: order.merchantId,
-          sourceKind: 'line_shop',
-          eventType: 'reversal',
-          amountTwd: -originalPaymentEvent.amountTwd,
-          idempotencyKey: `line_shop:${order.id}:payment_refunded`,
-          occurredAt: financialPlan.occurredAt,
-          actorType: 'hq',
-          actorId: actor.userId,
-          metadata: { reason: 'payment_refunded' },
-          reversesEventId: originalPaymentEvent.id,
-        });
-      }
-    }
-    if (plan.shipment) {
-      const shipmentNumber = await nextShipmentNumber(tx);
-      const { items, ...shipment } = plan.shipment;
-      await tx.shipment.create({
-        data: {
-          ...shipment,
-          shipmentNumber,
-          orderId,
-          items: { create: items },
-        },
-      });
-    }
+    await applyOrderPaymentTx(tx, orderId, next, { kind: 'hq', userId: actor.userId });
+  }, { maxWait: 10_000, timeout: 30_000 });
+  await revalidateOrderPaths(orderId);
+}
+
+export async function recoverPaidLineShipment(formData: FormData) {
+  const orderId = String(formData.get('orderId') ?? '').trim();
+  if (!orderId) throw new Error('缺少訂單');
+  const actor = await assertLegacyOrderActionAllowed(orderId);
+  await prisma.$transaction(async tx => {
+    await applyOrderPaymentTx(tx, orderId, 'paid', { kind: 'hq', userId: actor.userId, shipmentOnly: true });
   }, { maxWait: 10_000, timeout: 30_000 });
   await revalidateOrderPaths(orderId);
 }
@@ -654,6 +585,7 @@ export async function updateOrderShippingFeeType(formData: FormData) {
 
   await prisma.$transaction(async tx => {
     await guardLegacyOrderTx(tx, orderId);
+    await guardLineShopOrderEditTx(tx, orderId);
     await tx.order.update({
       where: { id: orderId },
       data: { shippingFeeType: next, shippingFee, companyShippingCost, total },
@@ -709,17 +641,11 @@ export async function approveOrderForShipment(formData: FormData) {
     }
     if (order.shipments.length > 0) throw new Error('此訂單已有出貨單，請先檢查重複資料');
 
-    const prefix = `SHP-${ymd()}-`;
-    const last = await tx.shipment.findFirst({
-      where: { shipmentNumber: { startsWith: prefix } },
-      orderBy: { shipmentNumber: 'desc' },
-      select: { shipmentNumber: true },
-    });
-    const seq = last ? Number(last.shipmentNumber.slice(prefix.length)) + 1 : 1;
+    const shipmentNumber = await nextShipmentNumber(tx);
 
     await tx.shipment.create({
       data: {
-        shipmentNumber: `${prefix}${pad(seq, 4)}`,
+        shipmentNumber,
         type: 'customer_order',
         status: 'pending',
         customerId: order.customerId,

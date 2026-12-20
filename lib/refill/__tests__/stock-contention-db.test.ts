@@ -23,6 +23,10 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
 
   const { prisma } = await import('@/lib/prisma');
   t.after(() => prisma.$disconnect());
+  const shoppingRows = () => Promise.all([
+    prisma.order.count(), prisma.lineShopPayment.count(), prisma.shipment.count(),
+  ]);
+  const before = await shoppingRows();
   const { createRefillOrder, cancelUnpaidRefillOrder, getRefillEligibility } = await import('@/lib/refill/service');
   const { assertRefillStockAvailable, countRefillStockHolds, REFILL_DRAFT_WINDOW_MS } =
     await import('@/lib/refill/stock-holds');
@@ -145,4 +149,5 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
     where: { storeId: store.id },
     select: { flavourId: true, changeQty: true, quantityAfter: true, reason: true },
   }), [{ flavourId: chicken.id, changeQty: -1, quantityAfter: 0, reason: 'refill_delivery' }]);
+  assert.deepEqual(await shoppingRows(), before, '換罐預購與領取不建立一般購物訂單、付款或出貨單');
 });

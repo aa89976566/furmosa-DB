@@ -60,7 +60,8 @@ import {
   OrderPaymentStatusToggles,
   OrderStatusToggles,
 } from '@/components/orders/order-status-toggles';
-import { updateOrderShippingFeeType } from '../actions';
+import { recoverPaidLineShipment, updateOrderShippingFeeType } from '../actions';
+import { lineShopShipmentRepair } from '@/lib/orders/line-shop-handoff';
 import { approveOrderForShipment } from '../actions';
 import { ShopifyIntakePanel } from '@/components/orders/shopify-intake-panel';
 import { HqAdjustmentTrigger } from '@/components/orders/hq-adjustment-trigger';
@@ -94,6 +95,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
     where: { id: params.id },
     include: {
       customer: true,
+      lineShopPayment: { select: { amount: true, status: true, paidAt: true, providerTradeNo: true } },
       omsReviewedBy: { select: { name: true } },
       merchant: true,
       items: { include: { product: true, commercialOverrideBy: { select: { name: true } } } },
@@ -199,6 +201,8 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
   const merchantModeLabel = merchantOrderDisplayLabel(order.merchantOrderMode);
 
   const activeShipments = order.shipments.filter(shipment => shipment.status !== 'cancelled');
+  const isLineShop = order.source === 'line' && order.externalStore === 'line-chat';
+  const repair = lineShopShipmentRepair(order);
   const omsTask = order.deletedAt
     ? { label: '已刪除', message: '這張訂單已停止處理，不會進入審核或出貨流程。', tone: 'danger' as const }
     : order.archivedAt
@@ -526,7 +530,10 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
                 <StatusBadge kind="fulfillment" value={displayFulfillmentStatus} />
               </div>
               <p className="mt-3 text-sm font-medium">
-                {completedByShipments ? '此訂單的出貨單均已驗收或送達'
+                {repair === 'ready' ? '已收款，尚未建立出貨單。補建出貨單不會再次收款。'
+                  : repair === 'incomplete' ? '已收款。請先補齊商品、收件人、手機和配送資料，再回來補建出貨單。'
+                  : repair === 'review' ? '付款紀錄需要人工核對，請勿要求顧客再次付款。'
+                  : completedByShipments ? '此訂單的出貨單均已驗收或送達'
                   : order.status === 'completed' || order.fulfillmentStatus === 'delivered'
                   ? '此訂單已完成'
                   : !paymentLabel && order.paymentStatus !== 'paid'
@@ -537,6 +544,14 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
                         ? '請確認訂單內容'
                         : '請查看出貨進度'}
               </p>
+              {repair === 'incomplete' ? (
+                <Button asChild size="sm" className="mt-3"><Link href={`/orders/${order.id}/edit`}>補齊資料</Link></Button>
+              ) : repair === 'ready' ? (
+                <form action={recoverPaidLineShipment} className="mt-3">
+                  <input type="hidden" name="orderId" value={order.id} />
+                  <Button type="submit" size="sm">補建出貨單</Button>
+                </form>
+              ) : null}
             </div>
           )}
         </section>
@@ -757,7 +772,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
             tone="finance"
             icon={CreditCard}
             title="付款與運費"
-            description={order.omsStatus ? '付款與金額由 Shopify 同步' : '可隨時調整'}
+            description={order.omsStatus ? '付款與金額由 Shopify 同步' : isLineShop ? '運費依 LINE 原訂單保留' : '可隨時調整'}
           >
             {order.omsStatus ? (
               <div className="space-y-3">
@@ -771,16 +786,16 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
             <div className="space-y-3">
               <div>
                 <p className="mb-1.5 text-xs font-medium text-muted-foreground">付款狀態</p>
-                <OrderPaymentStatusToggles
-                  orderId={order.id}
-                  paymentStatus={order.paymentStatus}
-                />
+                {isLineShop && order.lineShopPayment && ['card_open', 'ready'].includes(order.lineShopPayment.status) ? (
+                  <p className="text-sm">信用卡付款尚未確認，請勿重複收款。</p>
+                ) : <OrderPaymentStatusToggles orderId={order.id} paymentStatus={order.paymentStatus} />}
               </div>
 
               <div>
                 <p className="mb-1.5 text-xs font-medium text-muted-foreground">運費類型</p>
                 <div className="flex flex-wrap gap-1.5">
-                  {(['free', 'prepaid', 'unpaid', 'cod'] as const).map((s) => (
+                  {isLineShop ? <span className="text-sm">{shippingFeeTypeLabel[order.shippingFeeType]}</span> :
+                  (['free', 'prepaid', 'unpaid', 'cod'] as const).map((s) => (
                     <form key={s} action={updateOrderShippingFeeType}>
                       <input type="hidden" name="orderId" value={order.id} />
                       <input type="hidden" name="shippingFeeType" value={s} />

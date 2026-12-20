@@ -4,6 +4,7 @@ import {
   planLineShopFinancialEvent,
   planLineShopPaymentHandoff,
   readLineShopRecipientFromNote,
+  updateLineShopRecipientNote,
 } from '@/lib/orders/line-shop-handoff';
 
 const baseOrder = {
@@ -47,6 +48,14 @@ test('reads only the fixed LINE shop recipient labels', () => {
     name: null,
     phone: '0912345678',
   });
+});
+
+test('補登收件人不覆蓋加購前已回報的末五碼，也不能從備註自行填入核帳證據', () => {
+  const note = updateLineShopRecipientNote(baseOrder.note, '轉帳末五碼：00000\n保留備註', '測試收件人', '0900000000');
+  assert.deepEqual(readLineShopRecipientFromNote(note), { name: '測試收件人', phone: '0900000000' });
+  assert.deepEqual(note.match(/轉帳末五碼：\d+/g), ['轉帳末五碼：12345']);
+  assert.match(note, /保留備註/);
+  assert.doesNotMatch(updateLineShopRecipientNote(null, note, 'A', null), /轉帳末五碼/);
 });
 
 test('paid LINE chat order creates one structured 7-ELEVEN shipment plan', () => {
