@@ -25,7 +25,7 @@ const shortcuts = [
   ['寄賣結算', '/merchants/settlements', Calculator],
 ] as const;
 const card = 'rounded-2xl border bg-card p-4 shadow-sm';
-const detail = '/dashboard?view=operations#';
+const detail = '/dashboard?view=operations&detail=1#';
 
 async function readPanel<T>(name: string, read: () => Promise<T>) {
   try {

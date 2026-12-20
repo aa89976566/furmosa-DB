@@ -16,7 +16,7 @@ import { Check, ListTodo, Loader2, Plus, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 import { inScope, isRole, roles, roleReference, taskRole, team, type RoleKey } from '@/lib/team-work';
-import { TeamShortcuts } from './friendly-role-dashboard';
+import { TeamRoleTitle, TeamShortcuts, TeamWorkLinks } from './friendly-role-dashboard';
 
 export function DashboardTodayTasks({ tasks, selected, boards, receiving }: { tasks: TodayTaskRow[]; selected: RoleKey | null; boards: string[]; receiving?: ReactNode }) {
   const router = useRouter();
@@ -30,6 +30,16 @@ export function DashboardTodayTasks({ tasks, selected, boards, receiving }: { ta
   const scope = items.filter(task => inScope(task, selected));
   const active = scope.filter((t) => t.status !== 'done');
   const done = scope.filter((t) => t.status === 'done');
+  const required = active.filter(t => t.status !== 'blocked').sort((a, b) => Number(b.overdue) - Number(a.overdue));
+  const blocked = active.filter(t => t.status === 'blocked');
+  const trelloList = selected === 'cc' ? 'CC｜專案／行政'
+    : selected === 'jia-jun' ? '內容與社群｜佳君'
+    : selected === 'jie-xin' ? '潔心｜產品與視覺'
+    : '本月目標・本週共同行動';
+  // If the deployment has configured board links, prefer those. These are the
+  // verified Furmosa team boards; opening them still requires Trello access.
+  const teamBoard = boards[0] ?? 'https://trello.com/b/d4yjQn4T';
+  const salesBoard = boards[1] ?? 'https://trello.com/b/KNn76j6Z';
 
   async function handleAdd(e?: React.FormEvent) {
     e?.preventDefault();
@@ -110,38 +120,27 @@ export function DashboardTodayTasks({ tasks, selected, boards, receiving }: { ta
     }
   }
 
+  const renderRows = (rows: TodayTaskRow[]) => rows.map(task => (
+    <TaskRow key={task.id} task={task} onToggle={onToggle} onAssign={onAssign} onRemove={onRemove} disabled={saving} />
+  ));
+
   return (
-    <>
-    <TeamShortcuts selected={selected} tasks={items} />
-    {receiving}
-    {boards.length === 2 && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-      <span className="font-semibold">Trello</span>
-      <a href={boards[0]} rel="noopener noreferrer" target="_blank" className="underline underline-offset-4">團隊看板 ↗</a>
-      {(!selected || selected === 'cc' || selected === 'ming') && <a href={boards[1]} rel="noopener noreferrer" target="_blank" className="underline underline-offset-4">店家開發 ↗</a>}
-      <span className="text-xs text-muted-foreground">卡片在 Trello 管理</span>
-    </div>}
-    <div className="flex flex-col rounded-2xl border border-border/70 bg-surface-raised p-4 shadow-card">
-      <div className="mb-3 flex items-start justify-between gap-2">
+    <section aria-label="今日角色工作台" className="space-y-5">
+      <TeamShortcuts selected={selected} tasks={items} navigationOnly />
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="flex items-center gap-2 text-sm font-semibold">
-            <ListTodo className="h-4 w-4 text-primary" />
-            {selected ? team[selected] + ' 的看板任務' : '全公司進度'}
-          </p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            待辦 {active.length}　<span className="text-destructive">逾期 {active.filter(t => t.overdue).length}</span>　已完成 {done.length}
+          <TeamRoleTitle selected={selected} />
+          <p className="mt-1 text-sm text-muted-foreground">HQ 待辦 {active.length}　<span className="text-destructive">逾期 {active.filter(t => t.overdue).length}</span>　已完成 {done.length}
             {!selected && <>　未指派 {active.filter(t => !t.assignee && !taskRole(t)).length}</>}
           </p>
         </div>
-        <Link
-          href="/tasks"
-          title="開啟完整任務看板（待辦、進行中、已完成等）"
-          className="relative z-20 inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background px-3 text-xs font-medium text-foreground shadow-sm transition-colors hover:border-primary/40 hover:bg-muted/60"
-        >
-          任務看板
-        </Link>
+        <Link href="/tasks" className="inline-flex min-h-11 items-center rounded-xl border bg-card px-3 text-sm font-medium hover:bg-muted">完整任務看板 →</Link>
       </div>
-
-      <form onSubmit={handleAdd} className="mb-2 flex gap-2">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_17rem]">
+        <div className="min-w-0 space-y-4">
+          <div className="rounded-2xl border bg-card p-4">
+            <h3 className="mb-3 flex items-center gap-2 font-semibold"><ListTodo className="h-4 w-4" /> 新增 HQ 待辦</h3>
+      <form onSubmit={handleAdd} className="flex flex-wrap gap-2">
         {!selected && <OwnerSelect label="新任務負責人" value={owner} disabled={saving} onChange={setOwner} />}
         <Input
           value={draft}
@@ -180,52 +179,37 @@ export function DashboardTodayTasks({ tasks, selected, boards, receiving }: { ta
         </p>
       ) : null}
 
-      <ul className="max-h-[28rem] space-y-1 overflow-y-auto">
-        {active.length === 0 && done.length === 0 ? (
-          <li className="py-6 text-center text-sm text-muted-foreground">
-            {selected ? '目前沒有指派給 ' + team[selected] + ' 的看板任務。' : '尚無任務，上方輸入後按 + 或 Enter 新增'}
-          </li>
-        ) : null}
-        {active.map((task) => (
-          <TaskRow
-            key={task.id}
-            task={task}
-            onToggle={onToggle}
-            onAssign={onAssign}
-            onRemove={onRemove}
-            disabled={saving}
-          />
-        ))}
-        {done.length > 0 ? (
-          <li className="pt-2">
-            <div className="mb-1 flex items-center justify-between gap-2 px-1">
-              <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                已完成
-              </p>
-              <Link
-                href="/tasks#column-done"
-                className="text-[10px] text-info hover:underline"
-              >
-                在看板查看 →
-              </Link>
-            </div>
-            <ul className="space-y-1">
-              {done.map((task) => (
-                <TaskRow
-                  key={task.id}
-                  task={task}
-                  onToggle={onToggle}
-                  onAssign={onAssign}
-                  onRemove={onRemove}
-                  disabled={saving}
-                />
-              ))}
-            </ul>
-          </li>
-        ) : null}
-      </ul>
-    </div>
-    </>
+          </div>
+          {receiving}
+          <section aria-label="今天必做" className="rounded-2xl border bg-card p-4">
+            <h3 className="mb-3 border-l-4 border-[#ffcf19] pl-2 font-bold">今天必做</h3>
+            {required.length ? <ul className="divide-y">{renderRows(required)}</ul>
+              : <p className="py-2 text-sm text-muted-foreground">目前沒有待辦。</p>}
+          </section>
+          <section aria-label="待確認" className="rounded-2xl border bg-card p-4">
+            <h3 className="mb-3 border-l-4 border-[#ffcf19] pl-2 font-bold">待確認</h3>
+            {blocked.length ? <ul className="divide-y">{renderRows(blocked)}</ul>
+              : <p className="py-2 text-sm text-muted-foreground">目前沒有需要協助的 HQ 任務。</p>}
+          </section>
+          <details className="rounded-2xl border bg-card p-4">
+            <summary className="cursor-pointer font-semibold">已完成（{done.length}）</summary>
+            {done.length ? <ul className="mt-3 divide-y">{renderRows(done)}</ul>
+              : <p className="mt-3 text-sm text-muted-foreground">今天尚無完成紀錄。</p>}
+          </details>
+        </div>
+        <aside className="space-y-4">
+          <TeamWorkLinks selected={selected} />
+          <section aria-label="Trello 任務入口" className="space-y-3 rounded-2xl border bg-card p-4">
+            <h3 className="font-bold">Trello 任務</h3>
+            <p className="text-sm text-muted-foreground">{trelloList}</p>
+            <a href={teamBoard} rel="noopener noreferrer" target="_blank" className="flex min-h-11 items-center justify-between rounded-xl border px-3 text-sm font-semibold hover:border-[#ffcf19]">開啟團隊看板 <span aria-hidden>↗</span></a>
+            <p className="text-xs text-muted-foreground">團隊看板也包含本週共同行動。</p>
+            {(!selected || selected === 'cc' || selected === 'ming') && <a href={salesBoard} rel="noopener noreferrer" target="_blank" className="flex min-h-11 items-center justify-between rounded-xl border px-3 text-sm font-medium hover:border-[#ffcf19]">店家開發 <span aria-hidden>↗</span></a>}
+            <p className="text-xs leading-relaxed text-muted-foreground">Trello 卡片在原看板管理；此頁勾選只更新 HQ，尚未同步 Trello。</p>
+          </section>
+        </aside>
+      </div>
+    </section>
   );
 }
 
@@ -236,7 +220,7 @@ function OwnerSelect({ label, value, disabled, onChange }: {
   onChange: (role: RoleKey | null) => void;
 }) {
   return <select aria-label={label} disabled={disabled} value={value ?? ''}
-    className="min-h-10 rounded-lg border bg-card px-2 text-sm"
+    className="min-h-10 max-w-full rounded-lg border bg-card px-2 text-sm"
     onChange={event => onChange(isRole(event.target.value) ? event.target.value : null)}>
     <option value="">未指派</option>
     {roles.map(role => <option key={role} value={role}>{team[role]}</option>)}
@@ -262,7 +246,7 @@ function TaskRow({
   return (
     <li
       className={cn(
-        'group flex items-start gap-2 rounded-lg border border-transparent px-1 py-1.5 hover:border-border/60 hover:bg-muted/30',
+        'group flex flex-wrap items-center gap-2 rounded-lg border border-transparent px-1 py-3 hover:border-border/60 hover:bg-muted/30',
         isDone && 'opacity-70',
       )}
     >
@@ -274,7 +258,7 @@ function TaskRow({
         disabled={disabled}
         onClick={() => void onToggle(task, !isDone)}
         className={cn(
-          'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors',
+          'flex h-9 w-9 shrink-0 items-center justify-center rounded-md border transition-colors',
           isDone
             ? 'border-primary bg-primary text-primary-foreground'
             : 'border-input bg-background hover:border-primary/50',

@@ -24,17 +24,18 @@ export class WorkbenchErrorBoundary extends Component<BoundaryProps, BoundarySta
 const plans: Record<RoleKey, RolePlan> = {
   ming: { title: 'Ming｜公司負責人', intro: '今天先做一個能讓團隊往前的決定。', priorities: [{ title: '全公司進度', href: '/dashboard?view=operations', icon: Factory }, { title: '看通路成長', href: '/merchants', icon: Store }, { title: '看產品進度', href: '/products', icon: Lightbulb }] },
   cc: {
-    title: 'CC｜庫存、食品製作與業務',
+    title: 'CC｜專案／行政',
     intro: '核對庫存與今天要製作的品項，再跟進店家開發與補貨。',
     priorities: [
       { title: '查貨源與備貨', href: '/inventory/supply', icon: ClipboardList },
       { title: '庫存與盤點', href: '/inventory', icon: PackageCheck },
-      { title: '食品製作需求', href: '/dashboard?view=operations#production-demand', icon: Factory },
+      { title: '待收貨', href: '/inventory/purchases?view=pending', icon: PackageCheck },
+      { title: '食品製作需求', href: '/dashboard?view=operations&detail=1#production-demand', icon: Factory },
       { title: '業務與店家追蹤', href: '/merchants', icon: Store },
     ],
   },
   'jia-jun': {
-    title: '佳君｜社群活動與客戶關係',
+    title: '佳君｜內容與社群',
     intro: '安排社群發文與活動，追蹤客戶回饋及後續聯繫。',
     priorities: [
       { title: '社群與活動任務', href: '/tasks', icon: ClipboardList },
@@ -42,33 +43,52 @@ const plans: Record<RoleKey, RolePlan> = {
       { title: '客戶關係與回訪', href: '/customers', icon: Users },
     ],
   },
-  'jie-xin': { title: '潔心｜產品專案', intro: '先把一個洞察變成下一個可測試的動作。', priorities: [{ title: '看產品專案', href: '/products', icon: Lightbulb }, { title: '商品健檢', href: '/products/health', icon: Users }, { title: '看生產與庫存', href: '/inventory', icon: PackageCheck }] },
+  'jie-xin': { title: '潔心｜產品與視覺', intro: '先把一個洞察變成下一個可測試的動作。', priorities: [{ title: '看產品專案', href: '/products', icon: Lightbulb }, { title: '商品健檢', href: '/products/health', icon: Users }, { title: '看生產與庫存', href: '/inventory', icon: PackageCheck }] },
 };
 
 function today(value: string | null) {
   return value ? new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei' }).format(new Date(value)) === new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei' }).format(new Date()) : false;
 }
 
-export function TeamShortcuts({ selected, tasks }: { selected: RoleKey | null; tasks: TodayTaskRow[] }) {
+export function TeamShortcuts({ selected, tasks, navigationOnly = false }: { selected: RoleKey | null; tasks: TodayTaskRow[]; navigationOnly?: boolean }) {
   const plan = selected && plans[selected];
   const open = tasks.filter(task => task.status !== 'done');
   return <section aria-label="工作分工" className="space-y-3">
-    <nav aria-label="切換工作分工" className="flex flex-wrap gap-2">
+    <nav aria-label="切換工作分工" className="flex gap-2 overflow-x-auto pb-2">
       {[null, ...roles].map(key => (
         <Link key={key ?? 'all'} prefetch={false}
           href={key ? '/dashboard?view=operations&role=' + key : '/dashboard?view=operations'}
           aria-current={selected === key ? 'page' : undefined}
-          className="inline-flex min-h-11 items-center gap-2 rounded-xl border bg-card px-3 text-sm font-bold hover:bg-muted aria-[current=page]:border-[#ffcf19] aria-[current=page]:bg-[#ffcf19] aria-[current=page]:text-black">
+          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border bg-card px-3 text-sm font-bold hover:bg-muted aria-[current=page]:border-[#ffcf19] aria-[current=page]:bg-[#ffcf19] aria-[current=page]:text-black">
           {key ? team[key] : '全公司'}
           <span className="text-xs tabular-nums opacity-75">看板待辦 {open.filter(task => inScope(task, key)).length}</span>
         </Link>
       ))}
     </nav>
-    {plan && <div className="flex flex-wrap items-center gap-2">
+    {!navigationOnly && plan && <div className="flex flex-wrap items-center gap-2">
       <h2 className="mr-auto text-base font-semibold">{plan.title}</h2>
       {plan.priorities.map(({title,href,icon:Icon}) =>
         <Link key={href} href={href} prefetch={false} className="flex min-h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm hover:border-amber-400"><Icon size={16} aria-hidden />{title}</Link>)}
     </div>}
+  </section>;
+}
+
+export function TeamRoleTitle({ selected }: { selected: RoleKey | null }) {
+  return <h2 className="text-xl font-bold tracking-tight">{selected ? plans[selected].title : '全公司進度'}</h2>;
+}
+
+export function TeamWorkLinks({ selected }: { selected: RoleKey | null }) {
+  const links = selected ? plans[selected].priorities : [
+    { title: '今日營運', href: '/dashboard', icon: Factory },
+    { title: '查看完整任務看板', href: '/tasks', icon: ClipboardList },
+    { title: '全部工作入口', href: '/dashboard?view=directory', icon: Lightbulb },
+  ];
+  return <section aria-label="角色工作入口" className="space-y-2 rounded-2xl border bg-card p-4">
+    <h3 className="mb-1 font-bold">工作入口</h3>
+    {links.map(({ title, href, icon: Icon }) =>
+      <Link key={href} href={href} prefetch={false} className="flex min-h-11 items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium hover:border-[#ffcf19] hover:bg-muted">
+        <Icon size={18} aria-hidden /> <span className="min-w-0 flex-1">{title}</span><span aria-hidden>→</span>
+      </Link>)}
   </section>;
 }
 

@@ -24,7 +24,7 @@ const WorkbenchEntry = nextDynamic(() => import('@/components/dashboard/workbenc
 
 export const dynamic = 'force-dynamic';
 
-type DashboardPageProps = { searchParams: Promise<{ view?: string; role?: string }> };
+type DashboardPageProps = { searchParams: Promise<{ view?: string; role?: string; detail?: string }> };
 
 export default async function DashboardPage(props: DashboardPageProps) {
   const searchParams = await props.searchParams;
@@ -41,7 +41,7 @@ export default async function DashboardPage(props: DashboardPageProps) {
     : [[], null, []];
   return <>
     <PageHeader tone="overview" title={directory ? '工作入口' : insights ? '財務與報表' : workbench ? '角色工作台預覽' : '今日工作'}
-      description={directory ? '選擇要處理的事，右側標示在哪個系統操作。' : insights ? '看懂近期營運變化，需要時再深入完整報表。' : workbench ? '用自己的工作視角開始今天，資料仍來自同一套 HQ。' : '先看全公司進度，點人名查看個人分工。'}
+      description={directory ? '選擇要處理的事，右側標示在哪個系統操作。' : insights ? '看懂近期營運變化，需要時再深入完整報表。' : workbench ? '用自己的工作視角開始今天，資料仍來自同一套 HQ。' : '切換角色，查看今天的工作與操作入口。'}
       actions={directory ? <Link className="text-sm font-bold underline" href="/dashboard">回營運首頁</Link> : workbench ? <Button size="sm" variant="outline" asChild><Link href="/dashboard?view=insights">看營運數據</Link></Button> : <Button size="sm" asChild><Link href="/orders/new"><Plus className="mr-1 h-4 w-4" />新增訂單</Link></Button>} />
     <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-5 sm:px-6 sm:py-7">
       {insights ? <OperationTabs section="finance" active="營運數據" /> : <nav aria-label="Dashboard 顯示模式" className="flex flex-wrap gap-4 text-sm font-semibold">
@@ -57,10 +57,13 @@ export default async function DashboardPage(props: DashboardPageProps) {
         ? <Suspense fallback={<DashboardBodyFallback />}><DashboardBodySection /></Suspense>
         : workbench
           ? <><RoleSwitcher activeRole={searchParams.role} /><WorkbenchEntry initialRole={searchParams.role} initialTasks={todayTasks} assignees={assignees} kpis={dashboardData?.kpis ?? null} /></>
-          : role ? null : <>
-              <Suspense fallback={null}><PurchaseWork today /></Suspense>
-              <Suspense fallback={<DashboardTasksFallback />}><OmsDashboard /></Suspense>
-            </>}
+          : role ? null : <details className="rounded-2xl border bg-card px-4 py-3" id="operations-details" open={searchParams.detail === '1'}>
+              <summary className="min-h-11 cursor-pointer py-2 font-semibold">查看採購、訂單及庫存的完整營運明細</summary>
+              <div className="space-y-5 pt-4">
+                <Suspense fallback={null}><PurchaseWork today /></Suspense>
+                <Suspense fallback={<DashboardTasksFallback />}><OmsDashboard /></Suspense>
+              </div>
+            </details>}
       {workbench && <Suspense fallback={null}><PurchaseWork today /></Suspense>}
     </main>
   </>;
