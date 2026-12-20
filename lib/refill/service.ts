@@ -654,9 +654,15 @@ export async function getRefillOrderForCustomer(orderId: string, customerId: str
     p.provider === 'ecpay' && isUnresolvedRefillPayment(p)
     && p.createdAt.getTime() <= due && p.updatedAt.getTime() <= due);
   if (!attempt) return serializeOrder(order);
-  await claimAndReconcileRefillPayment({
-    orderId: order.id, customerId, orderStatus: order.status, attempt, now,
+  const preview = isPreviewCardRun() ? await import('@/lib/refill/preview-payment-reconciliation') : null;
+  const scope = preview?.previewOwnerLookupScope(customerId, attempt.merchantTradeNo);
+  if (scope === null) return serializeOrder(order);
+  const outcome = await claimAndReconcileRefillPayment({
+    orderId: order.id, customerId, orderStatus: order.status, attempt, now, scope,
   });
+  if (preview && outcome && !outcome.updated) {
+    await preview.reviewUnconfirmedPreviewPayment(attempt, order.id, customerId, now);
+  }
   // Both the signed query and an independent server callback may have settled
   // this order while the customer was waiting. Never infer payment from a URL.
   return serializeOrder(await loadCustomerOrder(orderId, customerId));

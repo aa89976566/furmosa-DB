@@ -40,9 +40,12 @@ function isIsolatedPreview() {
     process.env.EXTERNAL_EFFECTS_MODE === 'disabled' && usesPreviewDatabase();
 }
 
+function previewLookupEnabled() {
+  return isIsolatedPreview() && isPreviewCardRun() && isEcpayCheckoutAllowed() && isEcpayConfigured();
+}
+
 function trialEnabled() {
-  return process.env.ECPAY_PREVIEW_RECONCILE_ENABLED === 'true' && isIsolatedPreview() &&
-    isPreviewCardRun() && isEcpayCheckoutAllowed() && isEcpayConfigured();
+  return process.env.ECPAY_PREVIEW_RECONCILE_ENABLED === 'true' && previewLookupEnabled();
 }
 
 // The HQ audit page checks its existing role gate first. Reviews stay readable
@@ -64,12 +67,34 @@ export async function listPreviewRefillPaymentReviews() {
   });
 }
 
-async function requestReview(
-  scope: Prisma.PaymentOrderWhereInput,
-  paymentOrderId: string,
+// Manual reads can still show the local order when the pilot is off. Only
+// a matching, unreviewed attempt may consume the pilot's gateway lookup.
+export function previewOwnerLookupScope(customerId: string, merchantTradeNo: string) {
+  if (!previewLookupEnabled() || !/^RF[A-Z0-9]{6,18}$/.test(merchantTradeNo)) return null;
+  const trial = previewPaymentScope();
+  if (!trial) return null;
+  const { scope, prior } = trial;
+  return {
+    ...scope,
+    AND: {
+      merchantTradeNo,
+      refillOrder: { customerId, ...(prior && { idempotencyKey: trialKey(customerId, prior) }) },
+    },
+  };
+}
+
+// Whichever lookup won the shared cooldown must also handle an overdue result.
+// Re-check the pilot and exact owner/order inside the same locked read for both paths.
+export async function reviewUnconfirmedPreviewPayment(
+  attempt: { id: string; createdAt: Date; merchantTradeNo: string },
   refillOrderId: string,
+  customerId: string,
   claimedAt: Date,
 ) {
+  if (claimedAt.getTime() - attempt.createdAt.getTime() < REVIEW_AFTER_MS || !trialEnabled()) return false;
+  const scope = previewOwnerLookupScope(customerId, attempt.merchantTradeNo);
+  if (!scope) return false;
+  const paymentOrderId = attempt.id;
   return prisma.$transaction(async tx => {
     // A verified callback may have settled while the query was in flight.
     await tx.$queryRaw`SELECT id FROM refill_orders WHERE id = ${refillOrderId} FOR UPDATE`;
@@ -96,9 +121,7 @@ async function requestReview(
   });
 }
 
-/** Standalone consumer. No LINE delivery, order creation or checkout here. */
-export async function processPreviewRefillPayments() {
-  if (!trialEnabled()) return null;
+function previewPaymentScope() {
   const members = (process.env.ECPAY_PREVIEW_TEST_MEMBERS ?? '').split(',').filter(Boolean);
   if (!members.length) return null;
   const prior = priorCardTrialId();
@@ -119,6 +142,15 @@ export async function processPreviewRefillPayments() {
       }),
     },
   };
+  return { scope, prior };
+}
+
+/** Standalone consumer. No LINE delivery, order creation or checkout here. */
+export async function processPreviewRefillPayments() {
+  if (!trialEnabled()) return null;
+  const trial = previewPaymentScope();
+  if (!trial) return null;
+  const { scope, prior } = trial;
   const started = Date.now();
   const due = new Date(started - REFILL_QUERY_INTERVAL_MS);
   const attempts = await prisma.paymentOrder.findMany({
@@ -150,8 +182,9 @@ export async function processPreviewRefillPayments() {
       if (!outcome) continue;
       result.queried++;
       if (outcome.updated) result.updated++;
-      else if (now.getTime() - attempt.createdAt.getTime() >= REVIEW_AFTER_MS &&
-          await requestReview(scope, attempt.id, order.id, now)) result.manualReview++;
+      else if (await reviewUnconfirmedPreviewPayment(attempt, order.id, order.customerId, now)) {
+        result.manualReview++;
+      }
     } catch {
       // Retain the cooldown on failures. Do not expose provider or database details.
       result.errors++;
