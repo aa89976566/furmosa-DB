@@ -12,11 +12,13 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
       idToken?: string;
+      checkoutKey?: string;
     };
     const customer = await requireRefillCustomer(body.idToken ?? '');
     const data = await getRefillEligibility({
       customerId: customer.customerId,
       customerName: customer.name,
+      checkoutKey: body.checkoutKey,
     });
     if (isPreviewCardRun()) {
       const allowed = previewCardMemberAllowed(customer.customerCode);

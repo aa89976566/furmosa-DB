@@ -52,6 +52,10 @@ test('LINE 首次轉址保留會員入口，付款回跳優先鎖定原單，矛
     assert.notEqual(result.type, profile.type);
     assert.equal(result.props.orderId, 'A');
   }
+  for (const query of [{ paid: '0' }, { returnType: '' }, { 'liff.state': '/?paid=0' }]) {
+    const result = await entry(query);
+    assert.equal(result.props.missingOrder, true, 'a return without an order must never select another purchase');
+  }
   for (const state of ['/?orderId=B', '/?orderId=A&orderId=A']) {
     const result = await entry({ orderId: 'A', 'liff.state': state });
     assert.equal(result.props.orderId, null);
@@ -106,6 +110,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
     merchantName: '好好寵物美容', orderType: 'first', deliveryMode: 'first', totalAmount: 129,
     requestedFlavour: { id: 'y', name: '菜菜雞' },
   });
+  let attemptedKey: string | undefined;
   t.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
     calls.push(url);
     assert.equal(opts.method, 'POST');
@@ -126,6 +131,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
     } });
     if (url === '/api/refill/orders') {
       const request = JSON.parse(String(opts.body));
+      attemptedKey = request.idempotencyKey;
       assert.equal(request.requestedFlavourId, 'y');
       assert.equal(request.requestedOrderType, 'first');
       if (cardTrial?.priorOrderId) {
@@ -141,7 +147,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       Object.assign(order, { status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false });
       return Response.json({ code: 'PAYMENT_PENDING' }, { status: 409 });
     }
-    assert.deepEqual(JSON.parse(String(opts.body)), { idToken: 'offline' });
+    const recover = url === '/api/refill/eligibility' && attemptedKey && !cardTrial?.priorOrderId;
+    assert.deepEqual(JSON.parse(String(opts.body)), { idToken: 'offline', ...(recover ? { checkoutKey: attemptedKey } : {}) });
     if (url === '/api/refill/orders/A/extra-payment') {
       Object.assign(order, { paymentPending: true, canPay: false });
       return Response.json({
@@ -149,7 +156,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
         checkout: { paymentUrl: 'https://checkout.invalid', fields: checkout.fields },
       });
     }
-    if (url === '/api/refill/eligibility' && createFailure && calls.includes('/api/refill/orders')) {
+    if (url === '/api/refill/eligibility' && cardTrial?.priorOrderId && createFailure && calls.includes('/api/refill/orders')) {
       return Response.json({
         cardTrial: { member: 'furmosa-9903', allowed: true, trialOrderId: createFailure === 'committed' ? 'B' : undefined },
         store: { name: '好好寵物美容', merchantId: 'store' }, flavours: [],
@@ -162,6 +169,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       });
     }
     if (url === '/api/refill/eligibility') return Response.json({
+      recoveredOrderId: recover && createFailure !== 'unrelated' ? 'B' : null,
       cardTrial, store: { name: cardTrial ? '好好寵物美容' : '測試店', merchantId: 'store' }, openOrders: cardTrial?.priorOrderId ? [
         { id: 'A', merchantId: 'store', status, requestedFlavourId: 'y', totalAmount: 129 },
         { id: 'PAST', merchantId: 'store', status: 'draft', requestedFlavourId: 'x', totalAmount: 129 },
@@ -420,6 +428,16 @@ test('a late first-jar insert recovers only the matching draft without retry or 
   assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A',
     '/api/refill/orders', '/api/refill/eligibility', '/api/refill/orders/B']);
   assert.match(view.visible(), /菜菜雞/);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('another tab buying the same flavour is never mistaken for a timed-out checkout', async t => {
+  const view = await fixture(t, 'payment_failed', {}, undefined, 'unrelated');
+  for (const label of [/保留這筆，另選口味/, /第一次買罐/, /菜菜雞/, /確認這一罐/, /前往綠界付款/]) await view.click(label);
+  assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A',
+    '/api/refill/orders', '/api/refill/eligibility']);
+  assert.match(view.visible(), /請勿重複下單/);
+  assert.doesNotMatch(view.visible(), /前往綠界|找回剛才/);
   assert.deepEqual(view.submissions, []);
 });
 

@@ -15,6 +15,7 @@ type Props = {
 };
 type Flavour = { id: string; available: boolean; code: string; name: string; imageUrl: string | null; size: string; description: string; fulfillmentNote: string };
 type Eligibility = {
+  recoveredOrderId?: string | null;
   cardTrial?: { member: string; allowed: boolean; priorOrderId?: string; trialOrderId?: string };
   registered: boolean; customerName: string; petName: string | null; hasIssuedJar: boolean;
   orderType: 'first' | 'exchange'; amount: number; message: string | null;
@@ -82,10 +83,10 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   const [idempotencyKey, setIdempotencyKey] = useState(newCheckoutKey);
   const [previewPriorOrderId, setPreviewPriorOrderId] = useState<string>();
 
-  const loadEligibility = useCallback(async () => {
+  const loadEligibility = useCallback(async (checkoutKey?: string) => {
     setError(null);
     const res = await fetch('/api/refill/eligibility', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken, checkoutKey }),
       signal: AbortSignal.timeout(orderRequestTimeout),
     });
     const data = await res.json();
@@ -287,18 +288,15 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       } else if (awaitingCreation) {
         // The insert can commit after the browser gives up. Read only. Never
         // submit another order or start a payment from an ambiguous response.
-        const previous = new Set(elig?.openOrders.map(o => o.id));
         setStep('load');
         try {
-          const current = await loadEligibility();
+          const current = await loadEligibility(previewPriorOrderId ? undefined : idempotencyKey);
           if (!current) return;
-          const matches = current.openOrders.filter(o =>
-            (!previewPriorOrderId || (current.cardTrial?.allowed && current.cardTrial.trialOrderId === o.id)) &&
-            !previous.has(o.id) && o.status === 'draft' &&
-            o.merchantId === elig?.store.merchantId && o.merchantId === current.store.merchantId &&
-            o.requestedFlavourId === selectedFlavourId && o.totalAmount === (selectedOrderType === 'first' ? 129 : 99));
-          if (matches.length === 1) {
-            checkOriginal(matches[0].id, '已找回剛才的預購，請確認品項與金額。');
+          const original = previewPriorOrderId
+            ? current.cardTrial?.allowed && current.cardTrial.trialOrderId
+            : current.recoveredOrderId;
+          if (original && original !== previewPriorOrderId && !elig?.openOrders.some(o => o.id === original)) {
+            checkOriginal(original, '已找回剛才的預購，請確認品項與金額。');
             return;
           }
         } catch { /* Do not retry a write when the status check also fails. */ }

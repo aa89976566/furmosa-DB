@@ -53,7 +53,7 @@ export default async function LiffRefillPage(
   const orderId = typeof rawId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(rawId) ? rawId : null;
   const returnType = searchParams?.returnType ?? nested.get('returnType');
   const legacyReturn = searchParams?.paid === '1' || nested.get('paid') === '1';
-  const missingOrder = !orderId && (rawId !== undefined || !!returnType || legacyReturn);
+  const missingOrder = !orderId && returning;
   const reconnect = new URLSearchParams();
   if (orderId) reconnect.set('orderId', orderId);
   if (returnType === 'result') reconnect.set('returnType', 'result');

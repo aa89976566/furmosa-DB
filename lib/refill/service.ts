@@ -359,8 +359,10 @@ export async function boundPreorderStore(customer: CustomerStoreIdentity) {
 export async function getRefillEligibility(input: {
   customerId: string;
   customerName: string;
+  checkoutKey?: string;
 }) {
-  const [issuedCount, customer, activeFlavours, openPaid] = await Promise.all([
+  const checkoutKey = input.checkoutKey;
+  const [issuedCount, customer, activeFlavours, openPaid, recovered] = await Promise.all([
     countIssuedJars(input.customerId),
     prisma.customer.findUnique({
       where: { id: input.customerId },
@@ -390,6 +392,13 @@ export async function getRefillEligibility(input: {
         requestedFlavourId: true,
       },
     }),
+    // An identical flavour and amount in another tab cannot identify this request.
+    typeof checkoutKey === 'string' && /^line-refill-[a-zA-Z0-9-]{1,80}$/.test(checkoutKey)
+      ? prisma.refillOrder.findUnique({
+          where: { idempotencyKey: checkoutKey, customerId: input.customerId },
+          select: { id: true },
+        })
+      : null,
   ]);
   if (!customer) {
     throw new RefillError('請先完成會員註冊。', 'NOT_REGISTERED', 404);
@@ -447,6 +456,7 @@ export async function getRefillEligibility(input: {
     },
     flavours,
     openOrders: openPaid,
+    recoveredOrderId: recovered?.id ?? null,
   };
 }
 

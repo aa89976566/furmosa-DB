@@ -52,7 +52,7 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
     })));
 
   const reserve = (customerId: string, requestedFlavourId: string) => createRefillOrder({
-    customerId, requestedFlavourId, requestedOrderType: 'first', idempotencyKey: randomUUID(),
+    customerId, requestedFlavourId, requestedOrderType: 'first', idempotencyKey: `line-refill-${randomUUID()}`,
   });
   const holds = (flavourId: string) => countRefillStockHolds(prisma, merchant.id, flavourId);
   const recheck = (flavourId: string, orderId: string) =>
@@ -72,6 +72,11 @@ test('兩位會員同搶最後一罐，保留、改款、逾時、重試及 POS 
   const first = won.value.order;
   const other = buyers.find(buyer => buyer.id !== first.customerId)!;
   assert.equal(await prisma.refillOrder.count({ where: { merchantId: merchant.id } }), 1);
+  const recover = async (customerId: string, checkoutKey: string) =>
+    (await getRefillEligibility({ customerId, customerName: '測試會員', checkoutKey })).recoveredOrderId;
+  assert.equal(await recover(first.customerId, first.idempotencyKey!), first.id);
+  assert.equal(await recover(other.id, first.idempotencyKey!), null);
+  assert.equal(await recover(first.customerId, 'line-refill-' + randomUUID()), null);
   assert.equal((await reserve(first.customerId, chicken.id)).order.id, first.id);
   assert.equal(await holds(chicken.id), 1);
   assert.equal(await onHand(chicken.id), 1);
