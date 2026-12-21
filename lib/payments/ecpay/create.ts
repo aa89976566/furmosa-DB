@@ -69,7 +69,7 @@ export function buildEcpayAioCheckout(input: {
     }
     const pair = input.merchantTradeNo + '/' + orderId;
     const tag = createHmac('sha256', dest.pathname.slice(1)).update(pair).digest('hex').slice(0, 40);
-    if (dest.hostname === 'furmosa-payment-stage-check-66gx393i2-aa89976566s-projects.vercel.app') {
+    if (dest.hostname === 'furmosa-payment-stage-check-20ii9937h-aa89976566s-projects.vercel.app') {
       const base = dest.origin + '/api/relay?k=' + tag + '&t=' + input.merchantTradeNo + '&o=' + orderId + '&m=';
       notification = base + 'callback';
       browserResult = base + 'return';
