@@ -189,6 +189,33 @@ test('only the independent draft can open the simulated checkout, and only once'
   } finally { client.$transaction = realTransaction; }
 });
 
+test('one unpaid queue rehearsal requires a completed mobile trial and cannot replace or repeat it', async t => {
+  const { rows, prior, audits } = fixture(t);
+  const originalKey = trialKey(request.customerId, priorId);
+  process.env.ECPAY_PREVIEW_PRIOR_ORDER_ID = 'lookup:' + priorId;
+  process.env.EXTERNAL_EFFECTS_MODE = 'disabled';
+  process.env.ECPAY_PREVIEW_RECONCILE_ENABLED = 'true';
+  await assert.rejects(createRefillOrder(independent), blocked);
+  const mobile = { ...structuredClone(paid), id: 'previous-mobile', idempotencyKey: originalKey };
+  rows.push(mobile);
+  await assert.rejects(createRefillOrder(independent), blocked);
+  mobile.status = 'completed';
+  const saved = structuredClone(mobile);
+  const draft = await createRefillOrder(independent);
+  assert.equal(draft.reused, false);
+  assert.notEqual(draft.order.idempotencyKey, originalKey);
+  assert.equal(draft.order.totalAmount, 129);
+  rows[2].status = 'payment_pending';
+  const same = await createRefillOrder({ ...independent, idempotencyKey: 'second-tab' });
+  assert.equal(same.reused, true);
+  assert.equal(same.order.id, draft.order.id);
+  assert.deepEqual(prior, paid);
+  assert.deepEqual(mobile, saved);
+  assert.deepEqual(audits, [draft.order.id]);
+  process.env.ECPAY_PREVIEW_RECONCILE_ENABLED = 'false';
+  await assert.rejects(createRefillOrder(independent), blocked);
+});
+
 test('explicit Preview checkout creates one independent draft even across tabs or a terminal result', async t => {
   const { rows, prior, audits } = fixture(t);
   const result = await createRefillOrder(independent);
