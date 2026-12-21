@@ -49,6 +49,20 @@ export const BB_BUNDLE_VARIANTS: readonly BundleDefinition[] = [
   },
 ];
 
+const CHICKEN_BEEF_BUNDLE: BundleDefinition = {
+  productTitle: '餒魯的愛｜雞牛雙排凍乾組',
+  variantTitle: 'Default Title',
+  shopifyVariantId: '65453000753529',
+  shopifySku: 'FM-GROUP-CHICKEN-BEEF-800',
+  components: [
+    { name: '雞霸雞排', weightGrams: 50, quantity: 2, unit: '片' },
+    { name: '牛排（瘦牛肉）', weightGrams: 50, quantity: 2, unit: '片' },
+    { name: '雞肉丁凍乾', weightGrams: 30, quantity: 1, unit: '包' },
+    { name: '牛肉丁凍乾', weightGrams: 30, quantity: 1, unit: '包' },
+    { name: '牛肉地瓜乾', weightGrams: 30, quantity: 1, unit: '包' },
+  ],
+};
+
 function normalize(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('zh-TW');
 }
@@ -92,9 +106,13 @@ export function resolveShopifyBundleDisplay(
   const sourceItem = snapshotView(snapshot)?.items.find(
     (item) => normalize(item.title) === normalize(shipmentProductName),
   );
-  if (!sourceItem?.variantTitle) return null;
+  if (!sourceItem) return null;
 
-  const definition = BB_BUNDLE_VARIANTS.find(
+  const isChickenBeefBundle =
+    normalize(sourceItem.title) === normalize(CHICKEN_BEEF_BUNDLE.productTitle) &&
+    (sourceItem.variantId === CHICKEN_BEEF_BUNDLE.shopifyVariantId ||
+      sourceItem.sku === CHICKEN_BEEF_BUNDLE.shopifySku);
+  const definition = isChickenBeefBundle ? CHICKEN_BEEF_BUNDLE : BB_BUNDLE_VARIANTS.find(
     (candidate) =>
       normalize(candidate.productTitle) === normalize(sourceItem.title) &&
       normalize(candidate.variantTitle) === normalize(sourceItem.variantTitle),
@@ -102,7 +120,7 @@ export function resolveShopifyBundleDisplay(
   if (!definition) return null;
 
   return {
-    variantLabel: definition.variantTitle,
+    variantLabel: isChickenBeefBundle ? '團購組' : definition.variantTitle,
     contentsLabel:
       bundleContentsFromShipmentNotes(shipmentNotes, shipmentQuantity) ??
       definition.components
