@@ -20,6 +20,9 @@ import { pendingQueueCounts } from '@/lib/orders/pending-queue-counts';
 import { taipeiDateInput, taipeiTodayRange } from '@/lib/taipei-date';
 import { formatCurrency } from '@/lib/format';
 import { visibleDashboardActions, type DashboardAction } from '@/lib/dashboard-action-visibility';
+import { getCurrentUser } from '@/lib/auth';
+import { getPersonalWorkPreview } from '@/lib/dashboard-tasks';
+import { kanbanStages, roleForName } from '@/lib/team-work';
 
 const shortcuts = [
   ['新增訂單', '/orders/new', FilePlus],
@@ -96,16 +99,7 @@ export function OperationsHome() {
       <DashboardHeader active="home" title="今日營運" action />
       <div className="hq-home-grid">
         <Suspense fallback={<div className="hq-home-actions"><Loading title="需要處理" /></div>}><Tasks metrics={metrics} /></Suspense>
-        <div className="hq-home-team">
-          <section className="hq-dashboard-panel">
-            <h2>今日工作</h2>
-            <div className="hq-home-role-list">
-              {([['ming', 'Ming'], ['cc', 'CC'], ['jia-jun', '佳君'], ['jie-xin', '潔心']] as const).map(([role, name]) =>
-                <Link prefetch={false} key={role} href={'/dashboard?view=operations&role=' + role}><span>{name}</span><ChevronRight size={16} aria-hidden /></Link>)}
-            </div>
-            <Link prefetch={false} href="/dashboard?view=operations&role=all" className="hq-outline-action">查看全部工作</Link>
-          </section>
-        </div>
+        <Suspense fallback={<div className="hq-home-team"><Loading title="今日工作" /></div>}><PersonalWork /></Suspense>
         <div className="hq-home-summary">
           <Suspense fallback={<Loading title="營運摘要" />}><Summary metrics={metrics} /></Suspense>
         </div>
@@ -124,6 +118,50 @@ export function OperationsHome() {
       </details>
     </div>
   );
+}
+
+const dueFormat = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric' });
+
+async function PersonalWork() {
+  const result = await readPanel('personal-work', async () => {
+    const session = await getCurrentUser();
+    if (!session) return null;
+    const viewer = { id: session.userId, name: session.name, role: roleForName(session.name) };
+    return { name: viewer.name, ...await getPersonalWorkPreview(viewer) };
+  });
+  if (!result) return <div className="hq-home-team">
+    <section className="hq-dashboard-panel">
+      <h2>今日工作</h2>
+      <p role="status" className="py-2 text-sm text-muted-foreground">個人任務暫時無法載入。</p>
+      <Link prefetch={false} href="/dashboard?view=operations" className="hq-outline-action">開啟我的工作看板</Link>
+    </section>
+  </div>;
+  if (result.total === 0) return null;
+  return <div className="hq-home-team">
+    <section className="hq-dashboard-panel" aria-label="我的今日工作">
+      <div className="hq-personal-heading">
+        <h2>今日工作 · {result.name}</h2>
+        <span className="text-sm text-muted-foreground">{result.total} 項待辦</span>
+      </div>
+      <ul className="hq-personal-list">
+        {result.rows.map(task => <li className="hq-personal-row" key={task.id}>
+          <div className="min-w-0">
+            <p className="font-semibold break-words">{task.title}</p>
+            <p className="hq-personal-task-meta">
+              <span className={task.overdue ? 'hq-overdue' : undefined}>
+                {task.overdue ? '逾期 · ' : ''}{task.dueDate ? dueFormat.format(task.dueDate) : '未排期限'}
+              </span>
+              <span>{kanbanStages.find(stage => stage.key === task.status)?.label ?? task.status}</span>
+            </p>
+          </div>
+        </li>)}
+      </ul>
+      <div className="hq-personal-footer">
+        <Link prefetch={false} href="/dashboard?view=operations" className="hq-outline-action">我的工作看板{result.total > result.rows.length ? '（查看全部）' : ''}<ChevronRight size={16} aria-hidden /></Link>
+        <Link prefetch={false} href="/dashboard?view=operations&role=all" className="hq-work-board-link">團隊看板</Link>
+      </div>
+    </section>
+  </div>;
 }
 
 async function Summary({ metrics }: { metrics: Metrics }) {

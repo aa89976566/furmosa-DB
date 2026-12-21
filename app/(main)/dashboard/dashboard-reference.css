@@ -216,3 +216,21 @@
   .hq-home-grid:not(:has(> .hq-home-actions)) .hq-summary-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .hq-home-grid:not(:has(> .hq-home-actions)) .hq-summary-item:nth-child(odd) { border-left:0; }
 }
+
+/* Home cards show the signed-in user's tasks, with no vacant grid area when empty. */
+.hq-personal-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; }
+.hq-personal-heading h2 { overflow-wrap:anywhere; }
+.hq-personal-list { list-style:none; margin:0; padding:0; }
+.hq-personal-row { display:flex; align-items:center; min-height:52px; border-bottom:1px solid hsl(var(--border)); padding:8px 0; font-size:14px; }
+.hq-personal-task-meta { display:flex; flex-wrap:wrap; gap:5px 12px; color:hsl(var(--muted-foreground)); font-size:12px; margin-top:3px; }
+.hq-personal-footer { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+.hq-personal-footer .hq-outline-action { flex:1; min-width:0; }
+.hq-personal-footer .hq-work-board-link { margin-top:12px; }
+.hq-home-grid:not(:has(> .hq-home-team)) { grid-template-areas:"actions" "summary"; }
+.hq-home-grid:not(:has(> .hq-home-actions)):not(:has(> .hq-home-team)) { grid-template-areas:"summary"; }
+@media(min-width:1050px) {
+  .hq-home-grid:not(:has(> .hq-home-team)) { grid-template-areas:"actions actions" "summary summary"; }
+  .hq-home-grid:not(:has(> .hq-home-actions)):not(:has(> .hq-home-team)) { grid-template-areas:"summary summary"; }
+  .hq-home-grid:not(:has(> .hq-home-actions)):not(:has(> .hq-home-team)) .hq-summary-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .hq-home-grid:not(:has(> .hq-home-actions)):not(:has(> .hq-home-team)) .hq-summary-item:not(:first-child) { border-left:1px solid hsl(var(--border)); }
+}

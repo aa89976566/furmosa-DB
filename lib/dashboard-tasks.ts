@@ -1,4 +1,4 @@
-import { referenceRole, roleReference, todayTaskWhere, kanbanTaskWhere } from './team-work';
+import { referenceRole, roleReference, todayTaskWhere, kanbanTaskWhere, personalOpenTaskWhere, personalWorkPreview, type TaskViewer } from './team-work';
 import { prisma } from '@/lib/prisma';
 
 export type TaskAssignee = { id: string; name: string };
@@ -73,4 +73,15 @@ export async function getKanbanTasks(history = false): Promise<TodayTaskRow[]> {
       completedAt: row.completedAt?.toISOString() ?? null,
     };
   });
+}
+
+/** Home needs only the viewer's open tasks, not the whole team's records. */
+export async function getPersonalWorkPreview(viewer: TaskViewer) {
+  const { start } = todayRange();
+  const tasks = await prisma.task.findMany({
+    where: personalOpenTaskWhere(viewer),
+    select: { id: true, title: true, status: true, dueDate: true, priority: true },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  });
+  return personalWorkPreview(tasks, start);
 }

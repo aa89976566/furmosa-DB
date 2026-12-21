@@ -73,3 +73,24 @@ export function todayTaskWhere(start: Date, end: Date) {
     { status: 'done', completedAt: { gte: start, lte: end } },
   ] };
 }
+
+/** Match the same authenticated-account and unassigned role references as the personal Kanban. */
+export function personalOpenTaskWhere(viewer: Pick<TaskViewer, 'id' | 'role'>) {
+  return {
+    status: { in: ['todo', 'in_progress', 'blocked'] },
+    OR: [
+      { assigneeId: viewer.id },
+      ...(viewer.role ? [{ assigneeId: null, reference: roleReference(viewer.role) }] : []),
+    ],
+  };
+}
+
+export function personalWorkPreview<T extends { dueDate: Date | null; priority: string }>(tasks: readonly T[], start: Date) {
+  const ranks: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+  const overdue = (task: T) => task.dueDate !== null && task.dueDate < start;
+  const time = (task: T) => task.dueDate?.getTime() ?? Infinity;
+  const sorted = [...tasks].sort((a, b) => Number(overdue(b)) - Number(overdue(a)) ||
+    (ranks[a.priority] ?? 9) - (ranks[b.priority] ?? 9) ||
+    (time(a) < time(b) ? -1 : time(a) > time(b) ? 1 : 0));
+  return { total: sorted.length, rows: sorted.slice(0, 5).map(task => ({ ...task, overdue: overdue(task) })) };
+}
