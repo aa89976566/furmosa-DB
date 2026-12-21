@@ -32,6 +32,14 @@ export function previewBuildEnvironment(env) {
 export function runPreviewBuild(env = process.env) {
   const childEnv = previewBuildEnvironment(env);
   const require = createRequire(import.meta.url);
+  if (childEnv.VERCEL_GIT_COMMIT_REF === 'codex/rf1216' && childEnv.APP_ENV === 'preview') {
+    // Same-origin, pinned SDK. No account data or environment substitutions.
+    require('esbuild').buildSync({
+      entryPoints: ['components/liff/receipt-entry.ts'],
+      outfile: 'public/liff/receipt-rf1216-v1.js',
+      platform: 'browser', target: 'es2020', format: 'esm', bundle: true, minify: true,
+    });
+  }
   if (childEnv.VERCEL_GIT_COMMIT_REF === 'codex/rf1216' && childEnv.ECPAY_PREVIEW_STAGE_ENABLED === 'true') {
     const report = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/preview-refill-check.ts'],
       { env: childEnv, stdio: 'inherit' });

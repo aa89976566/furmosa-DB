@@ -5,6 +5,7 @@ import type { MemberPreorder } from '@/lib/refill/member-preorders';
 import Image from 'next/image';
 import { useCallback, useEffect, useRef, useState, type MouseEventHandler } from 'react';
 import { ProfileBody } from '../profile/profile-client';
+import { markEntryClock } from '@/lib/line/preview-entry-clock';
 import { LiffShell } from '@/components/liff/liff-shell';
 import { LiffStatus } from '@/components/liff/liff-status';
 import { Button } from '@/components/ui/button';
@@ -15,6 +16,7 @@ import { memberEntries } from '../register/member-return';
 
 type Props = {
   liffId: string; reconnectPath: string; orderId: string | null;
+  inlineReceipt?: boolean;
   missingOrder: boolean; paymentAvailable: boolean;
 };
 type Flavour = { id: string; available: boolean; code: string; name: string; imageUrl: string | null; size: string; description: string; fulfillmentNote: string };
@@ -80,13 +82,13 @@ export function LiffRefillClient(props: Props) {
   // still verifies the token and fetches live balances; nothing is prefetched.
   const [profile, setProfile] = useState(false);
   useEffect(() => {
-    if (!props.orderId) return;
+    if (!props.orderId && !props.inlineReceipt) return;
     const onPop = () => setProfile(window.location.pathname + window.location.search === memberEntries.profile.path);
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, [props.orderId]);
+  }, [props.orderId, props.inlineReceipt]);
   const openPoints: MouseEventHandler<HTMLAnchorElement> = event => {
-    if (!props.orderId || event.defaultPrevented || event.button !== 0 ||
+    if ((!props.orderId && !props.inlineReceipt) || event.defaultPrevented || event.button !== 0 ||
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     try {
       if (window.location.pathname + window.location.search !== memberEntries.profile.path) {
@@ -98,9 +100,10 @@ export function LiffRefillClient(props: Props) {
     document.documentElement.scrollTop = 0;
   };
   return (
-    <LiffShell liffId={props.liffId} title={profile ? '會員中心' : '換罐預購'} variant="sunny" reconnectPath={props.reconnectPath} restoreRefillOrder>
-      {({ idToken }) => profile ? <ProfileBody idToken={idToken} intent="profile" /> :
-        <RefillFlow key={props.reconnectPath} idToken={idToken} openPoints={openPoints} {...props} />}
+    <LiffShell liffId={props.liffId} title={profile ? '會員中心' : '換罐預購'} variant="sunny" reconnectPath={props.reconnectPath} restoreRefillOrder={props.inlineReceipt ? 'inline' : true}>
+      {({ idToken, resumedOrderId }) => profile ? <ProfileBody idToken={idToken} intent="profile" /> :
+        <RefillFlow key={props.reconnectPath} idToken={idToken} openPoints={openPoints} {...props}
+          orderId={props.orderId ?? resumedOrderId ?? null} />}
     </LiffShell>
   );
 }
@@ -122,6 +125,16 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
   const paymentInFlight = useRef(false);
   const [idempotencyKey, setIdempotencyKey] = useState(newCheckoutKey);
   const [previewPriorOrderId, setPreviewPriorOrderId] = useState<string>();
+
+  useEffect(() => {
+    if (!orderId || order?.id !== orderId || order.status !== 'completed' || step !== 'view' ||
+        typeof window.requestAnimationFrame !== 'function') return;
+    // Measure after the completed receipt gets a frame, not at a loading screen.
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => markEntryClock('paint'));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [orderId, order, step]);
 
   const loadEligibility = useCallback(async (checkoutKey?: string, signal?: AbortSignal) => {
     setError(null);
@@ -157,6 +170,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
     setCheckResult('');
     (async () => {
       try {
+        if (id === orderId) markEntryClock('read');
         const res = await fetch(`/api/refill/orders/${encodeURIComponent(id)}`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
           signal: request.signal, cache: 'no-store',

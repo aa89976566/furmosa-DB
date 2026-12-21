@@ -15,6 +15,7 @@ const { createRoot } = require('react-dom/client');
 const internal = Module as typeof Module & { _load: (...args: unknown[]) => unknown };
 const originalLoad = internal._load.bind(Module);
 const callbacks: string[] = [];
+const paymentGate = { allowed: true, configured: true };
 let reconnectPath: string;
 internal._load = (request, ...rest) => {
   if (request === '@/components/liff/liff-shell') return {
@@ -24,7 +25,13 @@ internal._load = (request, ...rest) => {
     },
   };
   if (request === '@/lib/line/liff-config') return { getLiffIdIfConfigured: () => 'offline-liff' };
-  if (request === '@/lib/refill/payment') return { isRefillPaymentAvailable: () => true };
+  if (request === '@/lib/refill/payment' || request === '@/lib/prisma' || request === '@prisma/client') {
+    assert.fail(`LIFF page must not load ${request}`);
+  }
+  if (request === '@/lib/payments/ecpay/config') return {
+    isEcpayCheckoutAllowed: () => paymentGate.allowed,
+    isEcpayConfigured: () => paymentGate.configured,
+  };
   if (request === '@/lib/refill/callback') return {
     parseEcpayFormBody: (body: string) => Object.fromEntries(new URLSearchParams(body)),
     handleEcpayCallback: async (params: { CustomField1: string }) => { callbacks.push(params.CustomField1); },
@@ -34,6 +41,17 @@ internal._load = (request, ...rest) => {
 const page = require('../../../app/liff/refill/page').default;
 const { GET, POST } = require('../../../app/api/payments/ecpay/return/route');
 internal._load = originalLoad;
+
+test('原單首屏不載入結帳或 Prisma，付款仍須同時通過環境與設定檢查', async t => {
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected request'));
+  t.after(() => { paymentGate.allowed = paymentGate.configured = true; });
+  for (const [allowed, configured] of [[false, true], [true, false], [true, true]]) {
+    Object.assign(paymentGate, { allowed, configured });
+    const result = await page({ searchParams: Promise.resolve({ orderId: 'A' }) });
+    assert.equal(result.props.orderId, 'A');
+    assert.equal(result.props.paymentAvailable, allowed && configured);
+  }
+});
 
 test('LINE 首次轉址保留會員入口，付款回跳優先鎖定原單，矛盾的編號不猜測', async t => {
   t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected request'));

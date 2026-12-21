@@ -2,54 +2,32 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { isLineIdTokenUsable } from '@/lib/line/id-token-client';
-import { missingRefillPath, reconcileRefillPath } from '@/lib/line/refill-return';
+import { reconcileRefillPath, refillReturn } from '@/lib/line/refill-return';
+import { clearPath, orderPath, receiptAsset, rememberPath, takePath, testRefillId } from '@/lib/line/receipt-launch';
 
-// Start fetching the LIFF SDK as soon as this client module is evaluated.
-// Previously the download did not begin until React ran the effect, adding an
-// avoidable network round trip before initialization could even start.
-const liffModulePromise = import('@line/liff');
+// The server includes the script only for validated, isolated receipt pages.
+// Reuse that exact ESM instance, including if its initialization is in flight.
+// The regular SDK remains the fallback if the static asset cannot be loaded.
+function loadReceiptModule(): Promise<typeof import('./receipt-entry') | null> {
+  return import(/* webpackIgnore: true */ receiptAsset).catch(() => null);
+}
+const earlyModule =
+  typeof document !== 'undefined' && document.querySelector('script[data-refill-launch="1"][src="' + receiptAsset + '"]')
+    ? loadReceiptModule() : null;
+const liffModulePromise = typeof window !== 'undefined' && !earlyModule ? import('@line/liff') : null;
+
+let activeSdk: typeof import('@line/liff').default | undefined;
+export async function sdkForReconnect() {
+  return activeSdk ?? (await (liffModulePromise ?? import('@line/liff'))).default;
+}
 
 export type LiffState = 'loading' | 'slow' | 'ready' | 'error';
 
-const reconnectKey = 'furmosa:liff-reconnect-path';
-const pendingKey = 'furmosa:liff-pending-refill';
-const orderPath = /^\/liff\/refill\?(?:orderId=[a-zA-Z0-9_-]{1,128}(?:&(?:paid=1|returnType=result))?|returnType=back)$/;
-
-function rememberPath(expectedPath: string, liffId: string, primary: boolean) {
-  try {
-    window.sessionStorage.removeItem(pendingKey);
-    window.sessionStorage.setItem(reconnectKey, expectedPath);
-    if (orderPath.test(expectedPath)) {
-      window.sessionStorage.setItem(pendingKey, JSON.stringify({ liffId, primary, at: Date.now() }));
-    }
-  } catch { /* The current URL still works when browser storage is disabled. */ }
-}
-
-function clearPath() {
-  try {
-    window.sessionStorage.removeItem(reconnectKey);
-    window.sessionStorage.removeItem(pendingKey);
-  } catch { /* No persistent storage available. */ }
-}
-
-function takePath(liffId: string, oauth: boolean) {
-  try {
-    const saved = window.sessionStorage.getItem(reconnectKey);
-    const marker = window.sessionStorage.getItem(pendingKey);
-    clearPath();
-    if (!saved?.startsWith('/liff/')) return null;
-    if (!orderPath.test(saved)) return oauth ? saved : null;
-    const pending = marker && JSON.parse(marker);
-    const age = Date.now() - pending?.at;
-    if (pending?.liffId === liffId && age >= 0 && age < 120_000 && (oauth || pending.primary)) return saved;
-    return oauth ? missingRefillPath : null;
-  } catch { return null; }
-}
-
-export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrder = false) {
+export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrder: boolean | 'inline' = false) {
   const restoredOrder = useRef<string | null>(null);
   const [state, setState] = useState<LiffState>('loading');
   const [idToken, setIdToken] = useState<string | null>(null);
+  const [resumedOrderId, setResumedOrderId] = useState<string>();
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -60,6 +38,12 @@ export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrd
 
     (async () => {
       try {
+        // The script tag can arrive after this chunk on a streamed response.
+        // Use the server's receipt flag to join the same module even then.
+        const early = await (earlyModule ?? (restoreRefillOrder === 'inline' && liffId === testRefillId &&
+          reconnectPath?.startsWith('/liff/refill?orderId=') ? loadReceiptModule() : null));
+        if (cancelled) return;
+        const launch = restoreRefillOrder && liffId === testRefillId ? early?.takeReceiptLaunch() : null;
         const currentUrl = new URL(window.location.href);
         const oauth = currentUrl.searchParams.has('code');
         // LINE's primary and secondary redirects can expose the order at
@@ -67,7 +51,9 @@ export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrd
         restoredOrder.current = null;
         const saved = takePath(liffId, oauth);
         const path = reconnectPath ?? (oauth ? window.location.pathname : window.location.pathname + window.location.search);
-        const explicit = restoreRefillOrder ? reconcileRefillPath(path, currentUrl.searchParams) : path;
+        const serverPath = launch
+          ? reconcileRefillPath(path, new URLSearchParams(launch.path.split('?')[1])) : path;
+        const explicit = restoreRefillOrder ? reconcileRefillPath(serverPath, currentUrl.searchParams) : path;
         const resume = restoreRefillOrder && explicit === '/liff/refill' && saved && orderPath.test(saved) &&
           !currentUrl.searchParams.has('liff.state') && !currentUrl.searchParams.has('view') &&
           !currentUrl.searchParams.has('storeId');
@@ -76,12 +62,14 @@ export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrd
 
         // Persist before init, which may redirect during external browser login.
         if (expectedPath.startsWith('/liff/') && (!oauth || restoredOrder.current)) {
-          rememberPath(expectedPath, liffId, currentUrl.searchParams.has('liff.state'));
+          rememberPath(expectedPath, liffId, launch?.primary || currentUrl.searchParams.has('liff.state'));
         }
 
-        const liff = (await liffModulePromise).default;
-        await liff.init({ liffId, withLoginOnExternalBrowser: true });
+        const liff = launch ? await launch.ready : (await (liffModulePromise ?? import('@line/liff'))).default;
         if (cancelled) return;
+        if (!launch) await liff.init({ liffId, withLoginOnExternalBrowser: true });
+        if (cancelled) return;
+        activeSdk = liff;
         if (restoreRefillOrder) {
           const after = new URL(window.location.href);
           const resolved = reconcileRefillPath(explicit, after.searchParams);
@@ -102,9 +90,12 @@ export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrd
           ? saved : expectedPath;
         clearPath();
         const currentPath = window.location.pathname + window.location.search;
-        if (restoredOrder.current && savedPath === path) {
-          // The server already rendered this order. A full reload could
-          // repeat the SDK's URL cleanup forever.
+        // A bare refill shell can accept a validated order revealed by init.
+        // A conflict, profile route or store-specific entry must still redirect.
+        const inlineId = restoreRefillOrder === 'inline' && path === '/liff/refill' &&
+          restoredOrder.current && savedPath === restoredOrder.current
+          ? refillReturn(new URLSearchParams(savedPath.split('?')[1])).orderId : null;
+        if (restoredOrder.current && (savedPath === path || inlineId)) {
           if (savedPath !== currentPath) {
             try { window.history.replaceState(window.history.state, '', savedPath); }
             catch { /* Continue with the validated server route. */ }
@@ -124,6 +115,7 @@ export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrd
           window.location.replace(reconnectUrl);
           return;
         }
+        setResumedOrderId(inlineId ?? undefined);
         setIdToken(token);
         window.clearTimeout(slowTimer);
         setState('ready');
@@ -160,5 +152,5 @@ export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrd
     window.location.replace(reconnectUrl.toString());
   };
 
-  return { state, idToken, error, retry };
+  return { state, idToken, resumedOrderId, error, retry };
 }

@@ -63,7 +63,9 @@ test('member centre reuses the active refill LIFF instead of the retired profile
 });
 
 test('shared LIFF preserves the requested member sub-view before external login redirects', () => {
-  const persistIndex = useLiffSource.indexOf('sessionStorage.setItem(reconnectKey, expectedPath)');
+  const launch = readFileSync(new URL('../receipt-launch.ts', import.meta.url), 'utf8');
+  assert.ok(launch.includes('sessionStorage.setItem(reconnectKey, expectedPath)'));
+  const persistIndex = useLiffSource.indexOf('rememberPath(expectedPath, liffId,');
   const initIndex = useLiffSource.indexOf('await liff.init');
   assert.ok(persistIndex >= 0, 'expected reconnect path to be persisted');
   assert.ok(initIndex >= 0, 'expected LIFF initialization');

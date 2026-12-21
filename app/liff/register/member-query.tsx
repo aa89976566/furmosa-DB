@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { LiffStatus } from '@/components/liff/liff-status';
 import type { getLineMemberDashboard } from '@/lib/line/liff-customer';
+import { entryTimingHeaders } from '@/lib/line/preview-entry-clock';
 
 export type MemberDashboard = Awaited<ReturnType<typeof getLineMemberDashboard>>;
 
@@ -15,7 +16,8 @@ export function MemberRetry({ reconnectPath, expired, retry, readOnly }: {
 }) {
   async function reconnectLine() {
     try {
-      const liff = (await import('@line/liff')).default;
+      const { sdkForReconnect } = await import('@/components/liff/use-liff');
+      const liff = await sdkForReconnect();
       if (liff.isLoggedIn()) liff.logout();
     } catch {
       // The SDK can also be unavailable. Reopen only the known entry.
@@ -51,7 +53,7 @@ export function useMemberDashboard(idToken: string) {
       try {
         const res = await fetch('/api/line/liff/me', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...entryTimingHeaders() },
           body: JSON.stringify({ idToken, includeRewards: false }),
           signal: request.signal,
         });

@@ -1,6 +1,7 @@
-import { isRefillPaymentAvailable } from '@/lib/refill/payment';
+import { isRefillPaymentAvailable } from '@/lib/refill/payment-availability';
 import { getLiffIdIfConfigured } from '@/lib/line/liff-config';
 import { refillReturn } from '@/lib/line/refill-return';
+import { receiptAsset, receiptEntryEnabled } from '@/lib/line/receipt-launch';
 import { LiffProfileClient } from '../profile/profile-client';
 import { LiffRefillClient } from './refill-client';
 
@@ -51,13 +52,21 @@ export default async function LiffRefillPage(
   const store = searchParams?.storeId;
   const reconnectPath = path ?? (store ? '/liff/refill?' + new URLSearchParams({ storeId: store }) : '/liff/refill');
 
-  return (
+  const inlineReceipt = receiptEntryEnabled(process.env, liffId);
+  const receipt = (
     <LiffRefillClient
       liffId={liffId}
       orderId={orderId}
+      inlineReceipt={inlineReceipt}
       missingOrder={!orderId && !!path}
       reconnectPath={reconnectPath}
       paymentAvailable={isRefillPaymentAvailable()}
     />
   );
+  if (!orderId || !inlineReceipt) return receipt;
+  return <>
+    <link rel="preconnect" href="https://api.line.me" crossOrigin="anonymous" />
+    <script type="module" async fetchPriority="high" src={receiptAsset} data-refill-launch="1" />
+    {receipt}
+  </>;
 }

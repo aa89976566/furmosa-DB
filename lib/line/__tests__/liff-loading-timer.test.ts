@@ -22,11 +22,10 @@ test('LIFF slow-loading timer stops after initialization fails', () => {
   );
 });
 
-test('LIFF SDK download begins when the client module loads', () => {
-  assert.match(source, /const liffModulePromise = import\('@line\/liff'\);/);
-  assert.match(source, /const liff = \(await liffModulePromise\)\.default;/);
-  assert.doesNotMatch(
-    source,
-    /useEffect\(\(\) => \{[\s\S]*?const liff = \(await import\('@line\/liff'\)\)\.default;/,
-  );
+test('browser preloads one SDK before effects, then shares receipt init or falls back to npm', () => {
+  const firstRender = source.split('export function useLiff')[0];
+  assert.match(firstRender, /typeof window !== 'undefined' && !earlyModule \? import\('@line\/liff'\)/);
+  assert.match(firstRender, /webpackIgnore: true/);
+  assert.match(source, /launch \? await launch\.ready/);
+  assert.match(source, /if \(!launch\) await liff\.init/);
 });

@@ -55,7 +55,7 @@ async function load(t: TestContext) {
   t.mock.method(liff, 'init', async () => onInit());
   t.mock.method(liff, 'isLoggedIn', () => true);
   t.mock.method(liff, 'getIDToken', () => 'test.' + btoa(JSON.stringify({ exp: Date.now() / 1000 + 300 })) + '.test');
-  const run = async (serverPath: string | undefined, browserPath: string, change?: () => void, refill = true) => {
+  const run = async (serverPath: string | undefined, browserPath: string, change?: () => void, refill: boolean | 'inline' = true) => {
     navigate(browserPath);
     redirects.length = 0;
     onInit = change ?? (() => {});
@@ -78,6 +78,37 @@ test('LINE 初始化後才出現的訂單必須先回原單，不掛載一般預
   assert.deepEqual(redirects, [origin + order]);
   assert.notEqual(first.state, 'ready');
   assert.equal((await run(order, order)).state, 'ready');
+  assert.deepEqual(redirects, []);
+});
+
+test('獨立 Preview 直接接住初始化後的原單，矛盾編號不能略過檢查', async t => {
+  const { run, navigate, redirects } = await load(t);
+  const current = await run(entry, entry, () => navigate(order), 'inline');
+  assert.equal(current.state, 'ready');
+  assert.equal(current.resumedOrderId, 'order-A');
+  assert.deepEqual(redirects, []);
+  current.retry();
+  assert.deepEqual(redirects, [origin + order]);
+  const conflict = await run(entry, primary, () => navigate(other), 'inline');
+  assert.notEqual(conflict.state, 'ready');
+  assert.equal(conflict.resumedOrderId, undefined);
+  assert.deepEqual(redirects, [origin + unavailable]);
+  await run(order, primary, () => { throw Error('Fetch is aborted'); }, 'inline');
+  const resumed = await run(entry, entry, undefined, 'inline');
+  assert.equal(resumed.resumedOrderId, 'order-A');
+  assert.deepEqual(redirects, []);
+  assert.equal((await run(entry, entry, undefined, 'inline')).resumedOrderId, undefined);
+});
+
+test('登入轉址前已保存會員子頁，SDK 只初始化一次', async t => {
+  const { run, redirects } = await load(t);
+  const target = entry + '?view=profile&next=enter_code';
+  const paths: (string | null)[] = [];
+  const state = await run(target, target, () => {
+    paths.push(sessionStorage.getItem('furmosa:liff-reconnect-path'));
+  }, false);
+  assert.equal(state.state, 'ready');
+  assert.deepEqual(paths, [target]);
   assert.deepEqual(redirects, []);
 });
 

@@ -20,10 +20,7 @@ import { isEcpayCheckoutAllowed, isEcpayConfigured } from '@/lib/payments/ecpay/
 import type { RefillOrderStatus } from '@/lib/refill/constants';
 import { priorCardTrialId, trialKey } from '@/lib/refill/preview-card';
 
-
-export function isRefillPaymentAvailable(): boolean {
-  return isEcpayCheckoutAllowed() && isEcpayConfigured();
-}
+export { isRefillPaymentAvailable } from '@/lib/refill/payment-availability';
 
 export function assertRefillPaymentSnapshot(input: {
   orderType: string;
