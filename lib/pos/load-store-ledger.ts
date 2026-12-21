@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { isConsignmentProductCategory } from '@/lib/product-category';
 import { merchantToStoreSlug } from '@/lib/stores/sync-merchant-stores';
 import { refillReviewDisplay } from '@/lib/pos/refill-review-view';
 import { formatRefillOrderNo } from '@/lib/pos/refill-view';
@@ -462,7 +463,7 @@ export async function loadStoreLedger(
         orderId: true,
         productId: true,
         createdAt: true,
-        product: { select: { name: true } },
+        product: { select: { name: true, productCategory: true } },
         order: { select: { orderNumber: true } },
       },
     }),
@@ -473,7 +474,8 @@ export async function loadStoreLedger(
 
   for (const order of refillOrders) {
     const refillDisplay = formatRefillOrderNo(order.id, order.createdAt);
-    const jarSerial = order.oldContainerSerial ?? order.newContainerSerial;
+    // 已領取的預購對應這次交付的新罐，不能拿上次用掉的空罐查集點。
+    const jarSerial = order.newContainerSerial || order.oldContainerSerial;
     const paidRefill =
       order.paidAt != null ||
       order.payments.some(
@@ -582,6 +584,14 @@ export async function loadStoreLedger(
   for (const txn of stockTxns) {
     if (txn.settlementQuantity === 0) continue;
     if (txn.type === 'adjust' && txn.quantity >= 0) continue;
+    // 不能因歷史換罐出庫也有售價和分潤欄位，就再列為一般寄賣收入。
+    if (txn.type === 'sale' && !isConsignmentProductCategory(txn.product.productCategory)) {
+      pending.push(pendingSource({
+        reason: 'SALE_NOT_CONSIGNMENT_PRODUCT', sourceKind: 'consignment_sale',
+        sourceRef: txn.id, occurredAt: txn.createdAt, label: `${txn.product.name}（${txn.txnNumber}）`,
+      }));
+      continue;
+    }
     const classified = classifyConsignmentSaleTxn({
       id: txn.id,
       txnNumber: txn.txnNumber,

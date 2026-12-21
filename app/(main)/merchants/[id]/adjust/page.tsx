@@ -1,4 +1,6 @@
 import { notFound } from 'next/navigation';
+import { HQ_READ_BUSY, readHqPage } from '@/lib/hq-read-load';
+import { HqReadBusy } from '@/components/shared/hq-read-busy';
 import Link from 'next/link';
 import { PageHeader } from '@/components/shared/page-header';
 import { SectionCard } from '@/components/shared/section-card';
@@ -20,12 +22,14 @@ export default async function MerchantAdjustPage(
   }
 ) {
   const params = await props.params;
-  const [catalog, stockSnapshot, unpostedRestocks] = await Promise.all([
-    loadActiveMerchantProductCatalog(params.id),
-    loadMerchantStockSnapshot(params.id),
-    loadUnpostedMerchantRestocks(params.id),
-  ]);
+  const catalog = await readHqPage(() => loadActiveMerchantProductCatalog(params.id));
+  if (catalog === HQ_READ_BUSY) return <HqReadBusy />;
   if (!catalog) notFound();
+  const [stockSnapshot, unpostedRestocks] = await Promise.all([
+    readHqPage(() => loadMerchantStockSnapshot(params.id)),
+    readHqPage(() => loadUnpostedMerchantRestocks(params.id)),
+  ]);
+  if (stockSnapshot === HQ_READ_BUSY || unpostedRestocks === HQ_READ_BUSY) return <HqReadBusy />;
 
   const { merchant, products, ruleByProduct, stockByProduct, consignedProductIds } = catalog;
 

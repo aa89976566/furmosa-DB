@@ -1,4 +1,5 @@
 import { cache } from 'react';
+import { sharePendingHqTotal } from '@/lib/hq-read-load';
 import { prisma } from '@/lib/prisma';
 import { formatDate } from '@/lib/format';
 import { APP_STATUS } from '@/lib/campaigns/jiba-two-piece/constants';
@@ -454,9 +455,9 @@ async function countPendingPartnerApplications() {
 }
 
 /** 側欄／首頁用的待審核筆數，不載入明細。 */
-// React cache deduplicates sidebar, mobile navigation and page reads within one request only.
-export const countReviewInbox = cache(async function countReviewInbox(): Promise<Record<ReviewKind, number>> {
-  const [shopify_order, restock, ugc, partner] = await Promise.all([
+// React deduplicates one render. Concurrent HQ tabs also share the same unfinished counts.
+export const countReviewInbox = cache(sharePendingHqTotal(async (): Promise<Record<ReviewKind, number>> => {
+  const [shopify_order, restock] = await Promise.all([
     prisma.order.count({
       where: {
         ...activeOrderWhere,
@@ -467,11 +468,10 @@ export const countReviewInbox = cache(async function countReviewInbox(): Promise
     prisma.restockRequest.count({
       where: { status: { in: ['submitted', 'under_review'] } },
     }),
-    countPendingUgc(),
-    countPendingPartnerApplications(),
   ]);
+  const [ugc, partner] = await Promise.all([countPendingUgc(), countPendingPartnerApplications()]);
   return { shopify_order, restock, ugc, partner };
-});
+}));
 
 export async function loadReviewInbox(): Promise<{
   items: ReviewInboxItem[];

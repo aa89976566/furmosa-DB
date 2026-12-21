@@ -128,7 +128,30 @@ test('同一預購 99 加 30 必須對到原收款、用途與台北月份，總
   assert.equal(check([base]).mismatched[0]?.reason, 'amount_mismatch');
 });
 
-test('唯讀查核按台北月界分開主款與補款，報表不寫入資料', {
+test('收款跟流水一起重複或同時金額錯誤，也不會被列為相符', () => {
+  const check = (entries: typeof parts, orderType: 'first' | 'exchange', deliveryMode = orderType) => {
+    const baseAmount = orderType === 'first' ? 129 : 99;
+    const extraAmount = orderType === deliveryMode ? 0 : 30;
+    const sum = (purpose?: string) => entries.reduce((a, e) => a + (!purpose || purpose === e.purpose ? e.amountTwd : 0), 0);
+    return reconcileFinancialEvents({
+      sources: [{ ...sources[1], amountTwd: sum(), refillPayments: entries, refillOrder: {
+        orderType, deliveryMode, baseAmount, extraAmount, totalAmount: baseAmount + extraAmount,
+        receiptCount: entries.length, basePaid: sum('refill'), topupPaid: sum('extra_topup'),
+        completedAt: null, jarId: null, creditIds: [],
+      } }],
+      events: entries.map(p => ({ ...sources[1], ...p, eventType: 'payment_confirmed', idempotencyKey: p.paymentOrderId })),
+    });
+  };
+  const first = { ...parts[0], amountTwd: 129 };
+  assert.equal(check([first], 'first').summary.matchedCount, 1);
+  assert.equal(check([parts[0]], 'exchange').summary.matchedCount, 1);
+  assert.equal(check(parts, 'exchange', 'first').summary.matchedCount, 1);
+  assert.equal(check([first, { ...first, paymentOrderId: 'again' }], 'first').summary.mismatchCount, 1);
+  assert.equal(check([{ ...parts[0], amountTwd: 100 }, { ...parts[1], amountTwd: 29 }],
+    'exchange', 'first').summary.mismatchCount, 1);
+});
+
+test('台北月界主款、補款、交付與序號逐筆對回 POS，寄賣與券分列且同名店不互見', {
   skip: process.env.RF_ISOLATED_PAYMENT_TEST === '1' && process.env.CI === 'true' &&
     process.env.NODE_ENV === 'test' && process.env.APP_ENV === 'test' &&
     process.env.EXTERNAL_EFFECTS_MODE === 'disabled' ? false : 'requires the opt-in disposable CI database',
@@ -136,11 +159,14 @@ test('唯讀查核按台北月界分開主款與補款，報表不寫入資料',
   const url = new URL(process.env.DATABASE_URL!);
   assert.ok(url.protocol === 'postgresql:' && url.hostname === '127.0.0.1' && url.username === 'ci' &&
     url.pathname === '/ci' && !url.search && !url.hash);
-  const { randomUUID } = await import('node:crypto');
+  const { randomInt, randomUUID } = await import('node:crypto');
   const { execFileSync } = await import('node:child_process');
   const { prisma } = await import('@/lib/prisma');
+  const { loadStoreLedger } = await import('@/lib/pos/load-store-ledger');
   t.after(() => prisma.$disconnect());
-  const merchant = await prisma.merchant.create({ data: { name: '合成門市', merchantId: randomUUID() } });
+  const name = '同名門市 ' + randomUUID();
+  const [merchant, other] = await Promise.all([0, 1].map(() =>
+    prisma.merchant.create({ data: { name, merchantId: randomUUID() } })));
   const buyer = await prisma.customer.create({ data: { customerId: randomUUID(), name: '合成會員' } });
   const order = await prisma.refillOrder.create({ data: {
     customerId: buyer.id, merchantId: merchant.id, orderType: 'exchange', deliveryMode: 'first',
@@ -159,6 +185,35 @@ test('唯讀查核按台北月界分開主款與補款，報表不寫入資料',
       metadata: { paymentOrderId: payment.id, purpose },
     } });
   }
+  const completedAt = new Date('2032-02-01T04:00:00Z');
+  const jar = await prisma.jarCode.create({ data: {
+    code: String(randomInt(10000000, 100000000)), status: 'used', issuedMerchantId: merchant.id,
+    redeemedByCustomerId: buyer.id, issuedAt: completedAt, redeemedAt: completedAt,
+  } });
+  const credit = await prisma.memberPointsLedger.create({ data: {
+    customerId: buyer.id, sourceType: 'jar_code_redeem', sourceRefId: jar.id,
+    pointsChange: 1, balanceAfter: 1, createdAt: completedAt,
+  } });
+  await prisma.refillOrder.update({ where: { id: order.id }, data: {
+    status: 'completed', completedAt, deliveredQuantity: 1, oldContainerSerial: '00000000', newContainerSerial: jar.code,
+  } });
+  // 同名商品，只有一般商品的成交金額能加入寄賣結算。
+  for (const productCategory of ['STANDARD', 'JAR_EXCHANGE', 'VOUCHER']) {
+    const product = await prisma.product.create({ data: {
+      productId: randomUUID(), sku: randomUUID(), name: '菜菜雞', price: 100, productCategory,
+    } });
+    await prisma.merchantStockTxn.create({ data: {
+      merchantId: merchant.id, productId: product.id, txnNumber: randomUUID(), type: 'sale',
+      quantity: -1, balanceAfter: 0, unitPrice: 100, commissionAmount: 20, companyRevenue: 80, createdAt: completedAt,
+    } });
+  }
+  // 另張已核銷的歷史券，無訂單關聯，不把它拼到這筆預購。
+  const holder = await prisma.customer.create({ data: { customerId: randomUUID(), name: '合成持券人' } });
+  const coupon = await prisma.groomingCoupon.create({ data: {
+    customerId: holder.id, storeId: merchant.merchantId, storeName: name, status: 'redeemed',
+    couponCode: 'CI' + randomUUID().replaceAll('-', '').toUpperCase(), discountAmount: 200, pointsUsed: 10,
+    expiresAt: new Date('2032-03-01T00:00:00Z'), redeemedAt: completedAt,
+  } });
   function report(cutover: string) {
     const result = execFileSync(process.execPath, ['--import', 'tsx', 'scripts/reconcile-financial-events.ts'], {
       env: { ...process.env, FINANCIAL_LEDGER_CUTOVER_AT: cutover }, encoding: 'utf8',
@@ -169,6 +224,25 @@ test('唯讀查核按台北月界分開主款與補款，報表不寫入資料',
   }
   const both = report('2032-01-01T00:00:00+08:00');
   assert.equal(both.actualAmountTwd, 129);
+  assert.equal(both.refillOrder.jarId, jar.id);
+  assert.deepEqual(both.refillOrder.creditIds, [credit.id]);
+  assert.equal(new Date(both.refillOrder.completedAt).toISOString(), completedAt.toISOString());
+  const read = (merchantId: string) => loadStoreLedger({
+    merchantId, periodStart: new Date('2032-01-01T00:00:00+08:00'), periodEnd: new Date('2032-02-29T23:59:59+08:00'),
+  });
+  const ledger = await read(merchant.id);
+  const payments = ledger.entries.filter(e => e.relatedOrderId === order.id).sort((a, b) => b.amount - a.amount);
+  assert.deepEqual(payments.map(e => [e.sourceId, e.amount, e.paymentCollector, e.fundDirection, e.jarSerial]), [
+    [both.refillPayments[0].paymentOrderId, 99, 'FURMOSA', 'NO_SETTLEMENT', jar.code],
+    [both.refillPayments[1].paymentOrderId, 30, 'FURMOSA', 'NO_SETTLEMENT', jar.code],
+  ]);
+  assert.equal(ledger.summary.storeCollections, 0);
+  assert.deepEqual(ledger.entries.filter(e => e.couponId === coupon.id).map(e => e.relatedOrderId), [null]);
+  assert.deepEqual(ledger.sources.map(s => [s.sourceKind, s.originalAmount, s.commissionAmount]).sort(),
+    [['consignment_sale', 100, 20], ['coupon_subsidy', 200, null]]);
+  assert.deepEqual(ledger.pending.map(p => p.reason), ['SALE_NOT_CONSIGNMENT_PRODUCT', 'SALE_NOT_CONSIGNMENT_PRODUCT']);
+  const hidden = await read(other.id);
+  assert.deepEqual([hidden.entries, hidden.sources, hidden.pending], [[], [], []]);
   assert.deepEqual(both.refillPayments.map((p: { month: string }) => p.month), ['2032-01', '2032-02']);
   const onlyTopup = report('2032-02-01T00:00:00+08:00');
   assert.equal(onlyTopup.actualAmountTwd, 30);

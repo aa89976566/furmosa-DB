@@ -48,6 +48,7 @@ async function main() {
       "total"::double precision AS "amountTwd",
       "merchantId"::text AS "merchantId",
       NULL::jsonb AS "refillPayments",
+      NULL::jsonb AS "refillOrder",
       jsonb_build_object(
         'refunded', "paymentStatus" = 'refunded',
         'paidMonth', to_char("paid_at" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Taipei', 'YYYY-MM'),
@@ -69,20 +70,37 @@ async function main() {
     SELECT
       'refill'::text AS "sourceKind",
       r."id"::text AS "sourceId",
-      SUM(p."amount")::integer AS "amountTwd",
+      SUM(p."amount") FILTER (WHERE p."paid_at" >= ${cutoverAt})::integer AS "amountTwd",
       r."merchant_id"::text AS "merchantId",
       jsonb_agg(jsonb_build_object(
         'paymentOrderId', p."id", 'purpose', p."purpose", 'amountTwd', p."amount",
         'month', to_char(p."paid_at" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Taipei', 'YYYY-MM')
-      ) ORDER BY p."paid_at", p."id") AS "refillPayments",
+      ) ORDER BY p."paid_at", p."id") FILTER (WHERE p."paid_at" >= ${cutoverAt}) AS "refillPayments",
+      jsonb_build_object(
+        'orderType', r.order_type, 'deliveryMode', r.delivery_mode, 'baseAmount', r.base_amount,
+        'extraAmount', r.extra_amount, 'totalAmount', r.total_amount, 'receiptCount', count(*),
+        'basePaid', COALESCE(sum(p.amount) FILTER (WHERE p.purpose = 'refill'), 0),
+        'topupPaid', COALESCE(sum(p.amount) FILTER (WHERE p.purpose = 'extra_topup'), 0),
+        'completedAt', r.completed_at AT TIME ZONE 'UTC', 'jarId', j.id,
+        'creditIds', ARRAY(
+          SELECT l.id FROM member_points_ledger l
+          WHERE l.customer_id = r.customer_id AND l.points_change = 1 AND (
+            (l.source_type = 'jar_code_redeem' AND l.source_ref_id = j.id) OR
+            (l.source_type = 'refill_completed' AND l.source_ref_id = r.id)
+          ) ORDER BY l.id
+        )
+      ) AS "refillOrder",
       NULL::jsonb AS shop
     FROM "refill_orders" r
     INNER JOIN "payment_orders" p
       ON p."refill_order_id" = r."id"
       AND p."status" = 'paid'
-      AND p."paid_at" >= ${cutoverAt}
+      AND p."paid_at" IS NOT NULL
+    LEFT JOIN jar_codes j ON j.code = r.new_container_serial
+      AND j.redeemed_by_customer_id = r.customer_id AND j.issued_merchant_id = r.merchant_id
     WHERE r."status" <> 'cancelled'
-    GROUP BY r."id", r."merchant_id"
+    GROUP BY r."id", r."merchant_id", r."customer_id", j.id
+    HAVING bool_or(p."paid_at" >= ${cutoverAt})
   `;
 
   const events = prisma.$queryRaw<FinancialEventFact[]>`

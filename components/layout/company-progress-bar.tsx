@@ -1,11 +1,12 @@
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
+import { isPoolWaitTimeout, sharePendingHqTotal } from '@/lib/hq-read-load';
 import { defaultTaipeiMonthRange, taipeiWeekRangeSunday } from '@/lib/taipei-date';
 
 const TARGET = 1000;
 const SHIPPED_STATUSES = ['shipped', 'delivered'] as const;
 
-async function getShippedProgress() {
+const getShippedProgress = sharePendingHqTotal(async () => {
   const { start: monthStart } = defaultTaipeiMonthRange();
   const { start: weekStart } = taipeiWeekRangeSunday();
 
@@ -33,10 +34,14 @@ async function getShippedProgress() {
     percent: Math.min(100, Math.round((shipped / TARGET) * 100)),
     remaining: Math.max(0, TARGET - shipped),
   };
-}
+});
 
 export async function CompanyProgressBar() {
-  const progress = await getShippedProgress();
+  const progress = await getShippedProgress().catch(error => {
+    if (!isPoolWaitTimeout(error)) throw error;
+    return null;
+  });
+  if (!progress) return <Link href="/mission">出貨進度暫時無法載入</Link>;
 
   return (
     <Link

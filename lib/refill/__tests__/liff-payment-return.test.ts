@@ -285,6 +285,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
 test('reconnect preserves A, waits for late confirmation and stops after payment', async (t) => {
   const view = await fixture(t, 'payment_pending');
   assert.equal(new URL(reconnectPath, origin).searchParams.get('orderId'), 'A');
+  assert.match(view.visible(), /確認中金額NT\$99/);
+  assert.doesNotMatch(view.visible(), /應付總額/);
   assert.match(view.visible(), /請勿重複付款/);
   assert.doesNotMatch(view.visible(), /綠界付款|取消這筆|付款完成啦/);
   Object.assign(view.order, { status: 'paid_waiting_return', paymentPending: false });
@@ -407,6 +409,7 @@ test('automatic checks are bounded and manual refresh still checks only the same
 test('a concurrent checkout conflict returns to status lookup and never resubmits', async (t) => {
   const view = await fixture(t, 'payment_failed');
   assert.match(view.visible(), /付款未完成|付款失敗/);
+  assert.match(view.visible(), /應付總額NT\$99/);
   assert.deepEqual(view.calls, ['/api/refill/orders/A']);
   await view.click(/綠界付款/);
   assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/payment', '/api/refill/orders/A']);
@@ -430,6 +433,10 @@ for (const status of ['cancelled', 'expired']) {
     const view = await fixture(t, status);
     assert.match(view.visible(), /已取消|已過期|已逾期/);
     assert.doesNotMatch(view.visible(), /正在確認付款|付款完成啦|綠界付款/);
+    assert.deepEqual([...document.querySelectorAll('a,button')].map(a => [a.textContent, a.getAttribute('href')]),
+      [['回會員中心', '/liff/refill?view=profile']]);
+    assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+    assert.deepEqual(view.submissions, []);
     assert.equal(view.timers.size, 0);
   });
 }
@@ -1007,6 +1014,17 @@ test('Preview browser return stays on the branch unless explicitly bound to the 
   process.env.LINE_LOGIN_CHANNEL_ID = '2011004252';
   process.env.ECPAY_PREVIEW_LIFF_ID = process.env.LINE_LIFF_ID_REFILL = '123-other';
   assert.equal(await read(), 'https://refill-test.vercel.app/liff/refill?orderId=N');
+});
+
+test('首罐舊卡回跳仍在確認時只提供查款，保留原單金額，不顯示應付金額', async t => {
+  const view = await fixture(t, 'payment_pending', { 'liff.state': '/?orderId=A&returnType=result' }, priorTrial);
+  assert.match(view.visible(), /正在確認付款.*菜菜雞.*確認中金額NT\$129.*訂單編號A/);
+  assert.doesNotMatch(view.visible(), /應付總額|付款未完成|取消這筆|另開一次|綠界付款/);
+  assert.deepEqual([...document.querySelectorAll('a,button')].map(a => a.textContent), ['更新付款狀態']);
+  await view.click(/更新付款狀態/);
+  assert.match(view.visible(), /仍在確認付款，請勿重複付款/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
 });
 
 test('Preview 手機回跳模擬，登入過期後仍只讀同一筆首罐的待領取與已領取狀態', async t => {

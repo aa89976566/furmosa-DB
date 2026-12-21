@@ -73,6 +73,7 @@ export type SettlementSourceDraft = {
 };
 
 export type PendingSourceReason =
+  | 'SALE_NOT_CONSIGNMENT_PRODUCT'
   | 'SALE_MISSING_PRICE'
   | 'SALE_COMPANY_REVENUE_MISMATCH'
   | 'STOCKTAKE_REDUCTION'
@@ -84,6 +85,7 @@ export type PendingSourceReason =
   | 'UNSUPPORTED_LEDGER_AMOUNT';
 
 const PENDING_REASON_LABEL: Record<PendingSourceReason, string> = {
+  SALE_NOT_CONSIGNMENT_PRODUCT: '商品類別不屬於一般寄賣，請核對出庫紀錄。這筆不列入寄賣分潤。',
   SALE_MISSING_PRICE: '這筆銷售沒有存成交價或分潤，需要人工確認後才能結算。',
   SALE_COMPANY_REVENUE_MISMATCH: '這筆銷售的公司實收與成交額減分潤不符，需要人工確認，系統不會自行更正。',
   STOCKTAKE_REDUCTION: '盤點減損沒有成交價，需要人工確認是否為銷售。',

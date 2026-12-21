@@ -1,3 +1,5 @@
+import { REFILL_PRICES } from '../refill/constants';
+
 type RefillReceipt = {
   paymentOrderId: string;
   amountTwd: number;
@@ -14,6 +16,11 @@ export type FinancialSourceFact = {
     shippingTwd: number | null;
   } | null;
   refillPayments?: readonly RefillReceipt[] | null;
+  refillOrder?: {
+    orderType: string; deliveryMode: string; baseAmount: number; extraAmount: number; totalAmount: number;
+    receiptCount: number; basePaid: number; topupPaid: number;
+    completedAt: string | null; jarId: string | null; creditIds: string[];
+  } | null;
   sourceKind: string;
   sourceId: string;
   amountTwd: number;
@@ -59,6 +66,18 @@ function sourceKey(sourceKind: string, sourceId: string): string {
 function receiptMatch(source: FinancialSourceFact, events: FinancialEventFact[]) {
   const receipts = source.refillPayments;
   if (!receipts?.length || receipts.length !== events.length) return false;
+  // An extra payment can be the sole in-period row. Check the entire order
+  // independently, without adding any out-of-period receipts to the report.
+  const order = source.refillOrder;
+  if (order) {
+    if (order.orderType !== 'first' && order.orderType !== 'exchange') return false;
+    const base = REFILL_PRICES[order.orderType];
+    const topup = order.orderType === 'exchange' && order.deliveryMode === 'first' ? REFILL_PRICES.extraTopup : 0;
+    if ((!topup && order.deliveryMode !== order.orderType) ||
+        order.baseAmount !== base || order.extraAmount !== topup || order.totalAmount !== base + topup ||
+        order.basePaid !== base || order.topupPaid !== topup || order.receiptCount !== (topup ? 2 : 1)) return false;
+  }
+  if (new Set(receipts.map(row => row.purpose)).size !== receipts.length) return false;
   const remaining = new Map(receipts.map(row => [row.paymentOrderId, row]));
   if (remaining.size !== receipts.length) return false;
   for (const event of events) {

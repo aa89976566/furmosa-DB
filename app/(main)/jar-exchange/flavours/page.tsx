@@ -1,6 +1,8 @@
 import { prisma } from '@/lib/prisma';
 import { JarShell, JarPanel } from '@/components/jar-exchange/jar-shell';
-import { ensureRefillPlanSeeded } from '@/lib/jar-exchange/refill-flavours';
+import { resolveRefillHeroImage } from '@/lib/jar-exchange/refill-flavours';
+import { HQ_READ_BUSY, readHqPage } from '@/lib/hq-read-load';
+import { HqReadBusy } from '@/components/shared/hq-read-busy';
 import { formatFlavourLabel, formatRefillSize } from '@/lib/jar-exchange/refill-plan-content';
 import { formatDateTime } from '@/lib/format';
 import {
@@ -13,21 +15,26 @@ import {
 export const dynamic = 'force-dynamic';
 
 export default async function RefillFlavoursAdminPage() {
-  await ensureRefillPlanSeeded();
-  const [settings, flavours, stores, stocks, txns] = await Promise.all([
-    prisma.refillPlanSettings.findUnique({ where: { id: 'default' } }),
-    prisma.refillFlavour.findMany({ orderBy: { sortOrder: 'asc' } }),
-    prisma.store.findMany({ orderBy: { name: 'asc' } }),
-    prisma.merchantRefillStock.findMany({
-      include: { store: true, flavour: true },
-      orderBy: [{ store: { name: 'asc' } }, { flavour: { sortOrder: 'asc' } }],
-    }),
-    prisma.refillStockTxn.findMany({
-      take: 30,
-      orderBy: { createdAt: 'desc' },
-      include: { flavour: true },
-    }),
+  // Keep reads free of upserts. The edit actions initialise missing settings.
+  const [settings, flavours] = await Promise.all([
+    readHqPage(() => prisma.refillPlanSettings.findUnique({ where: { id: 'default' } })),
+    readHqPage(() => prisma.refillFlavour.findMany({ orderBy: { sortOrder: 'asc' } })),
   ]);
+  if (settings === HQ_READ_BUSY || flavours === HQ_READ_BUSY) return <HqReadBusy />;
+  const [stores, stocks] = await Promise.all([
+    readHqPage(() => prisma.store.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } })),
+    readHqPage(() => prisma.merchantRefillStock.findMany({
+      include: { store: { select: { name: true } }, flavour: true },
+      orderBy: [{ store: { name: 'asc' } }, { flavour: { sortOrder: 'asc' } }],
+    })),
+  ]);
+  if (stores === HQ_READ_BUSY || stocks === HQ_READ_BUSY) return <HqReadBusy />;
+  const txns = await readHqPage(() => prisma.refillStockTxn.findMany({
+    take: 30,
+    orderBy: { createdAt: 'desc' },
+    include: { flavour: { select: { name: true } } },
+  }));
+  if (txns === HQ_READ_BUSY) return <HqReadBusy />;
 
   return (
     <JarShell
@@ -46,9 +53,7 @@ export default async function RefillFlavoursAdminPage() {
                 主視覺路徑
                 <input
                   name="heroImageUrl"
-                  defaultValue={
-                    settings?.heroImageUrl ?? '/images/refill-plan/refill-flavours-v2.jpg'
-                  }
+                  defaultValue={resolveRefillHeroImage(settings?.heroImageUrl)}
                   className="mt-1 w-full rounded border px-2 py-1.5"
                 />
               </label>

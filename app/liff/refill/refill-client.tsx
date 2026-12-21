@@ -519,13 +519,16 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
     <h2 className="text-xl font-bold">{order.status === 'cancelled' ? '這筆預購已取消' : '這筆預購已過期'}</h2>
     <Row label="訂單編號" value={order.id} />
     <p className="text-sm">如有扣款疑問，請聯絡匠寵確認。</p>
+    <Button asChild className="min-h-12 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white">
+      <a href={memberEntries.profile.path}>回會員中心</a>
+    </Button>
   </div>;
   if ((step === 'resume' || step === 'confirming') && order) {
     const pending = step === 'confirming';
     const blocked = !pending && lookup?.id === order.id ? lookup.blocked : undefined;
     return <div className="space-y-5 text-[#173f78]">
       <h2 className="text-2xl font-black">{pending ? REFILL_COPY.confirmingPayment : order.status === 'payment_failed' ? '付款未完成' : '接續原預購'}</h2>
-      <RefillSummary item={order.requestedFlavour?.name ?? '—'} store={order.merchantName} orderType={order.orderType} amount={order.totalAmount} />
+      <RefillSummary item={order.requestedFlavour?.name ?? '—'} store={order.merchantName} orderType={order.orderType} amount={order.totalAmount} pending={pending} />
       <Row label="訂單編號" value={order.id} />
       {error && <LiffStatus message={error} variant="error" />}
       {blocked ? (
@@ -664,12 +667,14 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
   </div>;
 }
 
-function RefillSummary({ item, store, orderType, amount }: { item: string; store: string; orderType: string | null; amount: number }) {
+function RefillSummary({ item, store, orderType, amount, pending }: {
+  item: string; store: string; orderType: string | null; amount: number; pending?: boolean;
+}) {
   const pickup = orderType === 'exchange' ? '到店換罐，請帶空罐' : '到店取貨，第一次買罐';
   return <dl className="rounded-[24px] border-2 border-[#87b7f4] bg-white p-5 shadow-[6px_6px_0_#ffd447]">
     <Row label="品項" value={item} />
     <Row label="取貨方式" value={`${store}｜${pickup}`} />
-    <Row label="應付總額" value={`NT$${amount}`} />
+    <Row label={pending ? '確認中金額' : '應付總額'} value={`NT$${amount}`} />
   </dl>;
 }
 

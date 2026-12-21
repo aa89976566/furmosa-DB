@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
+import { HQ_READ_BUSY, readHqPage } from '@/lib/hq-read-load';
+import { HqReadBusy } from '@/components/shared/hq-read-busy';
 import { SectionCard } from '@/components/shared/section-card';
 import { Button } from '@/components/ui/button';
 import { MerchantStockFilterLinks } from '@/components/merchants/merchant-stock-filter-links';
@@ -20,16 +22,17 @@ export default async function MerchantLedgerPage(
 ) {
   const searchParams = await props.searchParams;
   const params = await props.params;
-  const merchant = await prisma.merchant.findUnique({
+  const merchant = await readHqPage(() => prisma.merchant.findUnique({
     where: { id: params.id },
     select: { id: true, name: true },
-  });
+  }));
+  if (merchant === HQ_READ_BUSY) return <HqReadBusy />;
   if (!merchant) notFound();
 
   const filters = parseMerchantStockLedgerSearchParams(searchParams ?? {});
   const where = buildMerchantStockTxnWhere({ ...filters, merchantId: merchant.id });
 
-  const txns = await prisma.merchantStockTxn.findMany({
+  const txns = await readHqPage(() => prisma.merchantStockTxn.findMany({
     where,
     include: {
       merchant: { select: { id: true, name: true, merchantId: true } },
@@ -39,7 +42,8 @@ export default async function MerchantLedgerPage(
     },
     orderBy: { createdAt: 'desc' },
     take: 200,
-  });
+  }));
+  if (txns === HQ_READ_BUSY) return <HqReadBusy />;
 
   const basePath = `/merchants/${merchant.id}/ledger`;
 

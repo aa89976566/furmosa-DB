@@ -440,7 +440,7 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
     }
   });
 
-  await t.test('補差額釋放自己的原罐一次，保留下次領取、失敗、其他訂單占用均不解除', async () => {
+  await t.test('補差額釋放自己的原罐一次，保留下次領取、失敗、其他訂單占用均不解除', async sub => {
     const { markMissingContainer, listMerchantRefillOrders } = await import('@/lib/refill/merchant');
     const { refillJarReservationWhere } = await import('@/lib/refill/service');
     for (const kind of ['used', 'issued', 'other order', 'other member', 'returned'] as const) {
@@ -475,13 +475,12 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
           refillOrderId: row.id, merchantTradeNo: trade, purpose: 'extra_topup', amount: 30,
         } });
         const params = { MerchantTradeNo: trade, TradeNo: randomUUID(), TradeAmt: '30' };
-        const notice = x.sign({ ...params, RtnCode: result });
         if (result === '1' && kind === 'issued') {
           respond = async () => new Response(new URLSearchParams(x.sign({ ...params, TradeStatus: '1' })));
           assert.equal((await reconcileRefillTrade({ merchantTradeNo: trade, amount: 30, orderId: row.id })).updated, true);
           assert.equal(calls.filter(no => no === trade).length, 1);
         }
-        return () => handleEcpayCallback(notice);
+        return (code = result) => handleEcpayCallback(x.sign({ ...params, RtnCode: code }));
       };
       const notice = async () => (await listMerchantRefillOrders(merchant.id, 'paid_open')).find(o => o.id === row.id)?.collectionNotice;
       assert.equal(await notice(), 'restricted', 'pilot only allows a new first jar');
@@ -516,6 +515,23 @@ test('換罐付款補查以合成交易核對臨時 PostgreSQL 帳本', {
         assert.equal((await success()).updated, false);
         assert.equal((await readJar()).lockedByRefillOrderId, other.order.id);
         assert.equal(await x.audits(action), 1);
+        if (kind === 'used') await sub.test('舊補款遲到成功只列一次覆核，不再解罐、收款或發更正通知', async () => {
+          const reservation = await readJar();
+          await Promise.all([failed('1'), failed('1'), success()]);
+          assert.equal(await x.audits('ecpay_duplicate_payment_requires_refund'), 1);
+          assert.deepEqual((await x.conflicts())?.map(item => [item.purpose, item.amount, item.reason]),
+            [['extra_topup', 30, '同筆預購有第二筆成功款']]);
+          assert.equal(await notice(), 'review');
+          const view = await x.read();
+          assert.deepEqual([view.status, view.deliveryMode, view.totalAmount, view.paymentReview, view.canPay],
+            ['paid_waiting_return', 'first', 129, true, false]);
+          assert.equal(await x.audits(action), 1);
+          assert.deepEqual(await readJar(), reservation);
+          assert.equal((await x.jobs('line.refill_paid')).length, 2);
+          assert.deepEqual((await prisma.financialEvent.findMany({
+            where: { refillOrderId: row.id }, select: { amountTwd: true }, orderBy: { amountTwd: 'asc' },
+          })).map(event => event.amountTwd), [30, 99]);
+        });
       }
     }
   });
