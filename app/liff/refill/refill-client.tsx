@@ -180,7 +180,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
         if (id === orderId) markEntryClock('read');
         const res = await fetch(`/api/refill/orders/${encodeURIComponent(id)}`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
-          signal: request.signal, cache: 'no-store', priority: 'high',
+          signal: request.signal, cache: 'no-store',
         });
         const data = await res.json().catch(error => {
           if (res.ok) throw error;
@@ -734,7 +734,7 @@ function PickupPoints({ orderId, idToken, status, initialBalance, reconnect, ope
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
-  const [result, setResult] = useState(status === 'credited' ? '這罐已集點，已入帳 1 點。' :
+  const [result, setResult] = useState(status === 'credited' ? '這罐曾獲得 1 點。' :
     status === 'review' ? '這罐的集點紀錄需要確認，請聯絡匠寵。' : '');
 
   async function submit() {
@@ -772,7 +772,7 @@ function PickupPoints({ orderId, idToken, status, initialBalance, reconnect, ope
   </Button>;
   if (result) return <>
     <p role="status" className="rounded-2xl bg-[#fff4c4] p-4 font-bold text-[#173f78]">
-      {result}{balance != null && <span className="mt-1 block">本店目前共有 {balance} 點。</span>}
+      {result}{balance != null && <span className="mt-1 block">本店目前可用 {balance} 點。</span>}
     </p>
     {profile}
   </>;

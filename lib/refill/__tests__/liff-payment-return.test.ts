@@ -991,7 +991,7 @@ for (const mode of ['inline', 'pending', 'regular'] as const) {
     });
     assert.equal(window.location.search, '?orderId=A');
     assert.equal(window.history.length, size + 1);
-    assert.match(view.visible(), /已領取.*目前共有 3 點/);
+    assert.match(view.visible(), /已領取.*這罐曾獲得 1 點。.*本店目前可用 3 點/);
     assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/line/liff/me', '/api/refill/orders/A']);
     await act(async () => {
       window.history.replaceState(null, '', profileUrl);
@@ -1009,9 +1009,14 @@ for (const state of ['available', 'duplicate', 'credited', 'review', 'timeout'] 
     const field = document.querySelector<HTMLInputElement>('input[inputmode="numeric"]');
     if (state === 'credited' || state === 'review') {
       assert.equal(field, null);
-      assert.match(view.visible(), state === 'credited' ? /已集點/ : /聯絡匠寵/);
-      if (state === 'credited') assert.match(view.visible(), /目前共有 0 點。.*查看我的點數/);
-      else assert.doesNotMatch(view.visible(), /目前共有|查看我的點數/);
+      if (state === 'credited') {
+        assert.match(view.visible(), /這罐曾獲得 1 點。.*本店目前可用 0 點。.*查看我的點數/);
+        assert.doesNotMatch(view.visible(), /已入帳|目前共有|集點成功/);
+        assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+      } else {
+        assert.match(view.visible(), /聯絡匠寵/);
+        assert.doesNotMatch(view.visible(), /曾獲得|本店目前可用|查看我的點數/);
+      }
       assert.equal(view.calls.length, 1);
       return;
     }
@@ -1024,9 +1029,9 @@ for (const state of ['available', 'duplicate', 'credited', 'review', 'timeout'] 
     await view.click(/登錄序號集 1 點/, true);
     assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A/serial']);
     assert.match(view.visible(), state === 'available' ? /已加 1 點/ : state === 'duplicate' ? /不會重複加點/ : /回會員中心確認/);
-    if (state === 'timeout') assert.doesNotMatch(view.visible(), /目前共有|查看我的點數/);
+    if (state === 'timeout') assert.doesNotMatch(view.visible(), /本店目前可用|查看我的點數/);
     else {
-      assert.match(view.visible(), state === 'duplicate' ? /目前共有 13 點。/ : /目前共有 4 點。/);
+      assert.match(view.visible(), state === 'duplicate' ? /本店目前可用 13 點。/ : /本店目前可用 4 點。/);
       const link = document.querySelectorAll('a[href="/liff/refill?view=profile"]');
       assert.equal(link.length, 1);
       assert.equal(link[0].textContent, '查看我的點數');

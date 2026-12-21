@@ -1,10 +1,3 @@
-import { readFileSync } from 'node:fs';
-
-function isReceiptPreview() {
-  return process.env.VERCEL_ENV === 'preview' && process.env.APP_ENV === 'preview' &&
-    process.env.VERCEL_GIT_COMMIT_REF === 'codex/rf1216';
-}
-
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -12,22 +5,9 @@ const nextConfig = {
   // would be resolved against the storefront domain and turn the API call into
   // a storefront 404, so the route must accept both forms directly.
   skipTrailingSlashRedirect: true,
-  webpack(config, { nextRuntime, webpack }) {
-    if (nextRuntime === 'edge' && isReceiptPreview()) {
-      // This is the exact public module emitted by the Preview build. Never
-      // interpolate request parameters or deployment settings into JavaScript.
-      const source = readFileSync('public/liff/receipt-rf1216-v3.js', 'utf8');
-      if (!source.includes('takeReceiptLaunch') || /<\/script|<!--/i.test(source)) {
-        throw new Error('Unexpected Preview receipt module');
-      }
-      config.plugins.push(new webpack.DefinePlugin({
-        __RF_PREVIEW_RECEIPT_SOURCE__: JSON.stringify(source),
-      }));
-    }
-    return config;
-  },
   async headers() {
-    if (!isReceiptPreview()) return [];
+    if (process.env.VERCEL_ENV !== 'preview' || process.env.APP_ENV !== 'preview' ||
+        process.env.VERCEL_GIT_COMMIT_REF !== 'codex/rf1216') return [];
     // Both LIFF documents execute the same versioned, account-independent file.
     // Never cache the documents or the API response here.
     return [{

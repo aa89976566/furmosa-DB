@@ -38,26 +38,6 @@ test('only the plain first LINE receipt redirect skips full app hydration', asyn
   }
 });
 
-test('Preview embeds a fixed startup module once, separate from the requested order', async t => {
-  const marker = '__RF_PREVIEW_RECEIPT_SOURCE__';
-  const src = 'export function takeReceiptLaunch(){}';
-  Object.assign(globalThis, { [marker]: src });
-  t.after(() => { Reflect.deleteProperty(globalThis, marker); });
-  for (const id of ['order_A', 'order_B']) {
-    const request = new Request('https://test.invalid/liff/refill?liff.state=%3ForderId%3D' + id);
-    const page = previewReceiptLanding(request, { ...env, LINE_LIFF_ID_REFILL: testRefillId })!;
-    const parsed = new JSDOM(await page.text());
-    const doc = parsed.window.document;
-    assert.equal(doc.scripts.length, 1);
-    assert.equal(doc.scripts[0].textContent, src);
-    assert.equal(doc.scripts[0].type, 'module');
-    assert.equal(doc.scripts[0].hasAttribute('src'), false);
-    assert.equal(doc.querySelector('link[rel=modulepreload]')?.getAttribute('href'), receiptAsset);
-    assert.equal(doc.querySelector('a')?.getAttribute('href'), '/liff/refill?orderId=' + id);
-    parsed.window.close();
-  }
-});
-
 test('only the independent test LIFF gets the first-screen script', () => {
   assert.equal(receiptEntryEnabled(env, testRefillId), true);
   assert.equal(receiptEntryEnabled(env, 'other'), false);
