@@ -1,3 +1,4 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import type { PrismaClient } from '@prisma/client';
 import { outstandingDemand } from './outstanding-demand';
 
@@ -8,7 +9,7 @@ export async function loadOutstandingDemand(db: Pick<PrismaClient, '$transaction
       product: { select: { id: true, sku: true, unit: true, category: true, productCategory: true, inventorySourceProductId: true,
         priceTiers: { select: { id: true, weightGrams: true, unit: true, unitQty: true,
           bundleComponents: { select: { componentProductId: true, gramsPerPack: true } } } } } } } } as const;
-    const orders = await tx.order.findMany({ where: { status: { not: 'cancelled' }, paymentStatus: { not: 'refunded' },
+    const orders = await tx.order.findMany({ where: { ...operationalOrderWhere, status: { not: 'cancelled' }, paymentStatus: { not: 'refunded' },
       fulfillmentStatus: { in: ['pending', 'packed'] } },
       select: { id: true, externalOrderId: true, omsIssueFlags: true, items, shipments: { select: { id: true } } }, orderBy: { id: 'asc' }, take: 1001 });
     // Linked shipments are already represented by their parent order; do not reserve twice.

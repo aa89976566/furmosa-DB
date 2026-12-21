@@ -1,3 +1,4 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import { cache } from 'react';
 import { prisma } from '@/lib/prisma';
 import { formatDate } from '@/lib/format';
@@ -167,7 +168,7 @@ export function reviewSnapshotView(snapshot: unknown, adjustment: { id: string; 
 async function loadPendingOrders(): Promise<ReviewInboxItem[]> {
   const orders = await prisma.order.findMany({
     where: {
-      ...activeOrderWhere,
+      ...activeOrderWhere, ...operationalOrderWhere,
       status: 'pending_review',
       OR: [{ omsStatus: null }, { omsStatus: { in: ['NEW', 'REVIEW', 'READY'] } }],
     },
@@ -459,7 +460,7 @@ export const countReviewInbox = cache(async function countReviewInbox(): Promise
   const [shopify_order, restock, ugc, partner] = await Promise.all([
     prisma.order.count({
       where: {
-        ...activeOrderWhere,
+        ...activeOrderWhere, ...operationalOrderWhere,
         status: 'pending_review',
         OR: [{ omsStatus: null }, { omsStatus: { in: ['NEW', 'REVIEW', 'READY'] } }],
       },

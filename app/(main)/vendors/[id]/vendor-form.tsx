@@ -5,11 +5,13 @@ import { useFormStatus } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Save, Trash2 } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { basisPointsToPercent } from '@/lib/vendor-consignment-settings';
+import { googleSheetUrl, type VendorSheets } from '@/lib/inventory/vendor-sheets';
 
 type VendorInput = {
   id?: string;
+  version?: string;
   vendorId?: string;
   name: string;
   contactName: string | null;
@@ -25,11 +27,15 @@ type VendorInput = {
 
 export function VendorForm({
   vendor,
+  sheets,
+  editSheets = false,
   saveAction,
   deleteAction,
   submitLabel,
 }: {
   vendor: VendorInput;
+  sheets?: VendorSheets;
+  editSheets?: boolean;
   saveAction: (formData: FormData) => void | Promise<void>;
   deleteAction?: (formData: FormData) => void | Promise<void>;
   submitLabel?: string;
@@ -37,10 +43,22 @@ export function VendorForm({
   const router = useRouter();
   const deleteFormRef = useRef<HTMLFormElement>(null);
   const isEdit = Boolean(vendor.id);
+  const [sheetError, setSheetError] = useState('');
 
   return (
     <div className="space-y-4">
       <form
+        onSubmit={event => {
+          if (!editSheets) return;
+          const form = new FormData(event.currentTarget);
+          try {
+            googleSheetUrl(String(form.get('orderSheetUrl') ?? ''));
+            googleSheetUrl(String(form.get('dispatchSheetUrl') ?? ''));
+          } catch (error) {
+            event.preventDefault();
+            setSheetError(error instanceof Error ? error.message : '請確認試算表連結');
+          }
+        }}
         action={async (formData) => {
           try {
             await saveAction(formData);
@@ -52,6 +70,7 @@ export function VendorForm({
         className="space-y-4"
       >
         {vendor.id && <input type="hidden" name="id" value={vendor.id} />}
+        {vendor.version && <input type="hidden" name="vendorVersion" value={vendor.version} />}
 
         {vendor.vendorId && (
           <Field label="廠商編號">
@@ -60,7 +79,7 @@ export function VendorForm({
         )}
 
         <Field label="名稱" required>
-          <Input name="name" defaultValue={vendor.name} required maxLength={120} />
+          <Input aria-label="名稱" name="name" defaultValue={vendor.name} required maxLength={120} />
         </Field>
 
         <Field label="聯絡人">
@@ -100,6 +119,32 @@ export function VendorForm({
             placeholder="例：月結 30 天"
           />
         </Field>
+
+        {(editSheets || sheets) && <section id="vendor-sheets" aria-label="廠商表單"
+          className="min-w-0 space-y-3 rounded-lg border bg-muted/20 p-4 text-sm">
+          <h3 className="font-semibold">廠商表單</h3>
+          {editSheets && <p className="text-xs leading-relaxed text-muted-foreground">
+            可貼同一份 Google 試算表的不同分頁。留空可移除連結。單次寄貨單請另存到對應批次。
+          </p>}
+          {(['order', 'dispatch'] as const).map(kind => {
+            const title = kind === 'order' ? '訂貨表' : '寄貨明細表';
+            const href = sheets?.[kind];
+            if (!href && !editSheets) return null;
+            return <div key={kind} className="space-y-1">
+              {editSheets && <label className="block font-medium">{title}連結
+                <Input name={kind + 'SheetUrl'} aria-label={title + '連結'} type="url" maxLength={2048}
+                  className="mt-1 h-11 min-w-0 text-base font-normal" defaultValue={href ?? ''}
+                  onChange={() => setSheetError('')} placeholder="https://docs.google.com/…" />
+              </label>}
+              {href && <a className="inline-block py-2 font-semibold underline underline-offset-2"
+                href={href} target="_blank" rel="noopener noreferrer">開啟{title}</a>}
+            </div>;
+          })}
+          {sheetError && <p role="alert" className="text-destructive">{sheetError}</p>}
+          {vendor.id && vendor.status === 'active' && <Button asChild variant="outline" className="min-h-11">
+            <a href={'/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(vendor.id)}>合併叫貨</a>
+          </Button>}
+        </section>}
 
         <div className="rounded-lg border bg-muted/20 p-4">
           <label className="inline-flex items-center gap-2 text-sm font-medium">
@@ -143,6 +188,7 @@ export function VendorForm({
         <Field label="備註">
           <textarea
             name="notes"
+            aria-label="備註"
             defaultValue={vendor.notes ?? ''}
             rows={3}
             maxLength={1000}

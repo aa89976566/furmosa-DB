@@ -89,7 +89,7 @@ test('historical receipt review closes without stock writes and a genuinely new 
     await hq.getByLabel('Email', { exact: true }).fill(hqEmail);
     await hq.getByLabel('密碼', { exact: true }).fill(hqPassword);
     await hq.getByRole('button', { name: '登入', exact: true }).click();
-    await expect(hq.getByRole('heading', { name: '營運首頁', exact: true })).toBeVisible();
+    await expect(hq.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
     await hq.goto(`http://localhost:3000/shipments/${old.id}`);
     await hq.getByRole('checkbox', { name: '已確認本批貨已包含於現有庫存或後續盤點，不再新增數量' }).check();
     await hq.getByLabel('核對說明', { exact: true }).fill('CI確認已納入現場盤點');
@@ -129,14 +129,58 @@ test('production monitor request boundary works against the isolated application
 
 test('HQ login reaches data workspaces without a rendered error or unavailable counts', async ({ page }) => {
   test.setTimeout(180_000);
+  const actor = await db.user.findUniqueOrThrow({ where: { email: hqEmail }, select: { id: true } });
+  // Disposable CI data only. Compare exact personal and other-role assignments.
+  const key = randomUUID();
+  const personalTitle = 'CI本人任務-' + key;
+  const roleTitle = 'CI跨角色任務-' + key;
+  await db.task.create({ data: {
+    taskId: 'CI-TASK-' + key, title: personalTitle, assigneeId: actor.id, status: 'todo', priority: 'urgent',
+  } });
   await page.goto('/login');
   await page.getByLabel('Email', { exact: true }).fill(hqEmail);
   await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
   await page.getByRole('button', { name: '登入', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '營運首頁', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '我的今日工作' })).toContainText(personalTitle);
+  await page.getByRole('link', { name: '工作入口', exact: true }).click();
+  const directory = page.getByRole('region', { name: '工作入口', exact: true });
+  await expect(directory).toBeVisible();
+  const filter = directory.getByRole('searchbox', { name: '搜尋工作入口' });
+  await filter.fill('官網會員');
+  await expect(directory.getByRole('link', { name: /查官網顧客名單/ })).toHaveAttribute('href', /shopify\.com\/store\/[^/]+\/customers$/);
+  await filter.fill('文章');
+  await expect(directory.getByRole('link', { name: /編輯文章/ })).toHaveAttribute('href', /\/content\/articles$/);
+  await page.getByRole('navigation', { name: 'Dashboard 顯示模式' }).getByRole('link', { name: '今日工作' }).click();
+  const team = page.getByRole('navigation', { name: '任務看板視角' });
+  await expect(team.getByRole('link', { name: /^我的工作/ })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'CI隔離HQ管理員 的工作', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: personalTitle, exact: true })).toBeVisible();
+  // Publish a card to CC through the real form; the personal view must not include it.
+  await page.getByRole('button', { name: '發布任務', exact: true }).click();
+  await page.getByLabel('任務名稱', { exact: true }).fill(roleTitle);
+  await page.getByLabel('發布任務的負責人', { exact: true }).selectOption('role:cc');
+  await page.getByRole('button', { name: '發布', exact: true }).click();
+  await expect.poll(async () => await db.task.count({ where: { title: roleTitle, reference: 'hq:role:cc', assigneeId: null, status: 'todo' } })).toBe(1);
+  await expect(page.getByRole('button', { name: '發布', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: roleTitle, exact: true })).toHaveCount(0);
+  await team.getByRole('link', { name: /^全公司/ }).click();
+  await expect(team.getByRole('link', { name: /^全公司/ })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: personalTitle, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: roleTitle, exact: true })).toBeVisible();
+  await team.getByRole('link', { name: /^CC/ }).click();
+  await expect(page.getByRole('heading', { name: 'CC｜專案／行政' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: personalTitle, exact: true })).toHaveCount(0);
+  await expect(page.locator('#column-todo').getByRole('heading', { name: roleTitle, exact: true })).toBeVisible();
+  await page.getByLabel(roleTitle + '的工作階段', { exact: true }).selectOption('in_progress');
+  await expect.poll(async () => (await db.task.findFirstOrThrow({ where: { title: roleTitle } })).status).toBe('in_progress');
+  await expect(page.locator('#column-in_progress').getByRole('heading', { name: roleTitle, exact: true })).toBeVisible();
+  await team.getByRole('link', { name: /^佳君/ }).click();
+  await expect(page.getByRole('heading', { name: '佳君｜內容與社群' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: roleTitle, exact: true })).toHaveCount(0);
   // A successful HTTP response alone does not prove streamed page content loaded.
   for (const [path, heading] of [
-    ['/orders', '訂單'], ['/reviews', '待審核'], ['/products', '產品管理'],
+    ['/orders', '訂單'], ['/reviews', '待審核'], ['/products', '商品管理'],
     ['/inventory', '庫存總覽'], ['/restock-requests', '補貨申請'],
   ]) {
     await test.step(path, async () => {
@@ -303,7 +347,7 @@ test(`HQ ${orderMode} dispatch updates its row and stage counts without a manual
   await page.getByLabel('Email', { exact: true }).fill(hqEmail);
   await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
   await page.getByRole('button', { name: '登入', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '營運首頁', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
   await page.goto('/shipments?status=pending&type=customer_order');
   const stages = page.getByRole('navigation', { name: '出貨階段', exact: true });
   const pending = stages.getByRole('link', { name: /^待出貨/ }).locator('span').last();
@@ -381,7 +425,7 @@ test('HQ scent inventory renders separate balances and immutable reversals on de
   await page.getByLabel('Email',{exact:true}).fill(hqEmail);
   await page.getByLabel('密碼',{exact:true}).fill(hqPassword);
   await page.getByRole('button',{name:'登入',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'營運首頁',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'今日營運',exact:true})).toBeVisible();
   await page.goto('/products/'+product.id);
   await expect(page.getByRole('heading',{name:product.name,exact:true})).toBeVisible();
   const balanceRow=name=>page.getByRole('row').filter({has:page.getByRole('cell',{name,exact:true})}).filter({has:page.getByRole('cell',{name:'20 顆',exact:true})});

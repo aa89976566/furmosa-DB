@@ -8,12 +8,15 @@ import { Save, Trash2 } from 'lucide-react';
 import { useState, useTransition } from 'react';
 import { PRODUCT_UNIT_OPTIONS } from '@/lib/product-units';
 import { productCategoryLabel } from '@/lib/labels';
-import { purchaseSource, purchaseSourceLinkLine } from '@/lib/products/purchase-source';
+import { editPurchaseSource } from '@/lib/products/purchase-source';
 import { cn } from '@/lib/utils';
+import { PurchaseFields } from '@/components/products/purchase-fields';
+import { applySupplySettings } from '@/lib/inventory/supply-settings';
 
 type ProductInput = {
   inventorySourceProductId?: string | null;
   usesInventoryRecipe?: boolean;
+  version?: string;
   id?: string;
   productId?: string;
   sku?: string;
@@ -27,6 +30,7 @@ type ProductInput = {
   status: string;
   vendorId: string | null;
   notes: string | null;
+  purchaseUrl?: string | null;
   defaultTemperature: string | null;
   productCategory: string;
   businessTier: string | null;
@@ -59,6 +63,7 @@ export function ProductForm({
   productType = 'simple',
   variationCount = 0,
   canEditUnit = false,
+  enablePurchasing = false,
 }: {
   product: ProductInput;
   vendors: VendorOption[];
@@ -74,6 +79,7 @@ export function ProductForm({
   variationCount?: number;
   /** Only true for a standard product with no tier, balance, or ledger entry. */
   canEditUnit?: boolean;
+  enablePurchasing?: boolean;
 }) {
   const isEdit = Boolean(product.id);
   const studio = layout === 'studio';
@@ -82,20 +88,20 @@ export function ProductForm({
   const [deleting, startDelete] = useTransition();
   const router = useRouter();
 
-  const initialPurchaseUrl = purchaseSource(product.notes).url ?? '';
+  const initialPurchaseUrl = product.purchaseUrl ?? '';
 
   async function handleSave(formData: FormData) {
-    if (formId) {
-      const entered = String(formData.get('purchaseUrl') ?? '').trim();
-      const url = purchaseSource(`貨源連結：${entered}`).url;
-      if (entered && !url) {
-        window.alert('請輸入有效的 http 或 https 貨源連結。');
+    if (enablePurchasing && !isEdit) {
+      try { applySupplySettings('', String(formData.get('notes') ?? ''), formData); }
+      catch (error) {
+        window.alert(error instanceof Error ? error.message : '請確認進貨設定');
         return;
       }
-      if (entered !== initialPurchaseUrl) {
-        const notes = String(formData.get('notes') ?? '').replace(purchaseSourceLinkLine, '').trim();
-        formData.set('notes', [url && `貨源連結：${url}`, notes].filter(Boolean).join('\n'));
-      }
+    }
+    if (formId) {
+      const entered = String(formData.get('purchaseUrl') ?? '').trim();
+      try { editPurchaseSource(null, entered); }
+      catch { window.alert('請輸入有效的 http 或 https 貨源連結。'); return; }
     }
     await saveAction(formData);
     router.refresh();
@@ -144,7 +150,7 @@ export function ProductForm({
         {formId && <label className="block space-y-2 text-sm font-medium">
           貨源連結
           <Input name="purchaseUrl" type="url" defaultValue={initialPurchaseUrl}
-            placeholder="貼上 LINE 或供應商商品網址" maxLength={700} />
+            placeholder="貼上 LINE 或供應商商品網址" maxLength={2048} />
         </label>}
         {product.usesInventoryRecipe ? (
           <p className="text-sm text-muted-foreground">此商品接單現做，出貨依規格配方扣原料。</p>
@@ -155,6 +161,7 @@ export function ProductForm({
           </select>
           <p className="text-sm text-muted-foreground">每罐依規格克數扣來源單品，不另建立換罐庫存。</p>
         </label> : null}
+        {product.version && <input type="hidden" name="productVersion" value={product.version} />}
         {product.id && <input type="hidden" name="id" value={product.id} />}
         <input type="hidden" name="productType" value={productType} />
         <input type="hidden" name="productCategory" value={product.productCategory} />
@@ -223,6 +230,26 @@ export function ProductForm({
               placeholder="例如：丁香魚、雞肉南瓜、牛肉"
             />
           </Field>
+
+          <Field label="廠商" layout={layout}>
+            <select
+              name="vendorId"
+              defaultValue={product.vendorId ?? ''}
+              className="block w-full rounded-md border bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">— 未指定 —</option>
+              {vendors.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name} ({v.vendorId})
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          {enablePurchasing && !isEdit && <details className="rounded-xl border p-4">
+            <summary className="cursor-pointer text-sm font-semibold">進貨設定（選填）</summary>
+            <div className="mt-4"><PurchaseFields newProduct /></div>
+          </details>}
 
           <details className={cn('group/advanced rounded-xl border', studio && 'md:col-span-2')}>
             <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-semibold">
@@ -318,21 +345,6 @@ export function ProductForm({
               step={1}
               defaultValue={product.reorderPoint}
             />
-          </Field>
-
-          <Field label="廠商" layout={layout}>
-            <select
-              name="vendorId"
-              defaultValue={product.vendorId ?? ''}
-              className="block w-full rounded-md border bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
-            >
-              <option value="">— 未指定 —</option>
-              {vendors.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name} ({v.vendorId})
-                </option>
-              ))}
-            </select>
           </Field>
 
           <Field label="狀態" layout={layout}>

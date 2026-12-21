@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma';
 import { refreshInventoryViews } from '@/lib/inventory/refresh-views';
 import { getCurrentUser } from '@/lib/auth';
 import { parseMoneyToCents } from '@/lib/inventory/purchase-cost';
+import { loadVendorBatchOrder } from '@/lib/inventory/vendor-batch-order';
 import { createPurchaseOrder, receivePurchaseOrder } from '@/lib/inventory/purchase-orders';
 
 const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
@@ -31,6 +32,14 @@ async function requireInventoryUser() {
 }
 
 export async function createPendingPurchaseOrder(formData: FormData) {
+  return submitPurchaseOrder(formData);
+}
+
+export async function createBatchPurchaseOrder(vendorId: string, batchId: string, formData: FormData) {
+  return submitPurchaseOrder(formData, { vendorId, batchId });
+}
+
+async function submitPurchaseOrder(formData: FormData, source?: { vendorId: string; batchId: string }) {
   let destination = '/inventory/purchase-orders/new';
   try {
     const user = await requireInventoryUser();
@@ -53,10 +62,24 @@ export async function createPendingPurchaseOrder(formData: FormData) {
     const remindText = String(formData.get('remindFromDate') ?? '');
     const remindFromDate = new Date(`${remindText}T00:00:00+08:00`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(remindText) || Number.isNaN(remindFromDate.getTime())) throw new Error('請選擇提醒日期');
+    const vendorId = String(formData.get('vendorId') ?? '').trim() || null;
+    const supplierDocumentNumber = String(formData.get('supplierDocumentNumber') ?? '').trim() || null;
+    if (source) {
+      const batch = await loadVendorBatchOrder(prisma, user, source.vendorId, source.batchId);
+      if ('error' in batch) throw new Error(batch.error);
+      // Reload the source URL on collisions so the page can route directly to the existing record.
+      if ('existing' in batch) throw new Error('這一批已有單據，請核對既有紀錄。');
+      if (vendorId !== batch.vendorId || supplierDocumentNumber !== batch.number ||
+        items.length !== batch.items.length || batch.items.some((line, i) =>
+          line.productId !== items[i].productId || line.quantity !== items[i].quantityGrams)) {
+        throw new Error('廠商、單號或品項與原叫貨批次不符，請重新核對。');
+      }
+    }
     const order = await createPurchaseOrder(prisma, {
-      vendorId: String(formData.get('vendorId') ?? '').trim() || null,
+      vendorBatchId: source?.batchId,
+      vendorId,
       warehouseId: String(formData.get('warehouseId') ?? '').trim(),
-      supplierDocumentNumber: String(formData.get('supplierDocumentNumber') ?? '').trim() || null,
+      supplierDocumentNumber,
       remindFromDate,
       shippingCostCents: parseMoneyToCents(formData.get('shippingCost'), '運費'),
       packagingCostCents: parseMoneyToCents(formData.get('packagingCost'), '包材費'),
@@ -71,29 +94,44 @@ export async function createPendingPurchaseOrder(formData: FormData) {
     await refreshInventoryViews();
     destination = `/inventory/purchase-orders/${order.id}?created=1`;
   } catch (error) {
-    destination = `/inventory/purchase-orders/new?error=${encodeURIComponent(safeError(error, '建立採購單失敗，資料沒有變更'))}`;
+    const query = new URLSearchParams({ error: safeError(error, '建立採購單失敗，請核對單據') });
+    if (source) {
+      query.set('vendor', source.vendorId);
+      query.set('batch', source.batchId);
+    }
+    destination = '/inventory/purchase-orders/new?' + query;
   }
   redirect(destination);
 }
 
-export async function confirmPurchaseOrderReceipt(formData: FormData) {
+export async function submitPurchaseOrderReceipt(formData: FormData) {
   const id = String(formData.get('purchaseOrderId') ?? '');
   const submissionKey = String(formData.get('submissionKey') ?? '');
-  let destination = `/inventory/purchase-orders/${id}`;
   try {
     const user = await requireInventoryUser();
     const lineIds = formData.getAll('lineId').map(String);
     const quantities = formData.getAll('receivedGrams').map(String);
+    if (lineIds.length !== quantities.length || formData.getAll('batchVersion').length > 1) {
+      throw new Error('入庫品項不完整，請重新核對。');
+    }
     const result = await receivePurchaseOrder(prisma, id, user.userId, {
       key: submissionKey,
+      batchVersion: String(formData.get('batchVersion') ?? '') || undefined,
       lines: lineIds.map((lineId,index) => ({ lineId, quantityGrams: Number(quantities[index] ?? '') })),
     });
     await refreshInventoryViews();
-    destination = `/inventory/purchases/${result.receipt.id}?received=1`;
+    return { ok: true as const, receiptId: result.receipt.id };
   } catch (error) {
-    destination = `/inventory/purchase-orders/${id}?submissionKey=${encodeURIComponent(submissionKey)}&error=${encodeURIComponent(safeError(error, '收貨結果尚未確認，請以原提交重新核對，避免重複入庫'))}`;
+    return { ok: false as const, error: safeError(error, '收貨結果尚未確認，請查看原採購單，避免重複入庫。') };
   }
-  redirect(destination);
+}
+
+export async function confirmPurchaseOrderReceipt(formData: FormData) {
+  const result = await submitPurchaseOrderReceipt(formData);
+  if (result.ok) redirect('/inventory/purchases/' + encodeURIComponent(result.receiptId) + '?received=1');
+  const id = encodeURIComponent(String(formData.get('purchaseOrderId') ?? ''));
+  const query = new URLSearchParams({ submissionKey: String(formData.get('submissionKey') ?? ''), error: result.error });
+  redirect('/inventory/purchase-orders/' + id + '?' + query);
 }
 
 export async function uploadPurchaseOrderAttachment(formData: FormData) {

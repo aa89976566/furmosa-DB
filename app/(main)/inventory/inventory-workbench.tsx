@@ -6,14 +6,25 @@ import { ScanBarcode, SlidersHorizontal, X, Search, ClipboardCheck, Plus, Packag
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { productCategoryLabel } from '@/lib/labels';
+import { isNonStock, modeLabel, type SupplyMode } from '@/lib/inventory/supply';
 import { inventoryGroup, parseCountQuantity, inventoryStockState, inventoryStateLabels, compareInventoryUrgency, inventoryPackEstimates, type InventoryRow } from '@/lib/inventory/workbench';
 import { saveInventoryQuantities } from './quantity-actions';
 import { RestockDetail } from './restock-detail';
 import type { SupplyInfo } from '@/lib/inventory/restock-card';
 const number = (value: number) => value.toLocaleString('zh-TW');
 const selectClass = 'min-h-11 min-w-0 rounded-lg border bg-background px-3 text-base text-foreground';
-export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits = false, initialQuery = '', pendingCount = 0, purchaseAlerts = [], settingsView = false }: {
-  supply?: Record<string, SupplyInfo>;   settingsView?: boolean; pendingCount?: number; purchaseAlerts?: { id: string; title: string; detail: string }[]; rows: InventoryRow[]; canEdit: boolean; canVerifyUnits?: boolean; initialQuery?: string;
+export function InventorySupplyBadge({ id, mode = 'unknown', canViewSupply, onClick }: {
+  id: string; mode?: SupplyMode; canViewSupply: boolean; onClick?: React.MouseEventHandler<HTMLAnchorElement>;
+}) {
+  return <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs">
+    <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">供貨 · {modeLabel[mode]}</span>
+    {canViewSupply && <Link prefetch={false} href={`/inventory/supply?product=${encodeURIComponent(id)}`} onClick={onClick}
+      className="inline-flex min-h-8 items-center underline underline-offset-2 md:min-h-6">查貨源</Link>}
+  </div>;
+}
+
+export function InventoryWorkbench({ supply = {}, rows, canEdit, canViewSupply = false, canVerifyUnits = false, initialQuery = '', pendingCount = 0, purchaseAlerts = [], settingsView = false }: {
+  supply?: Record<string, SupplyInfo>; settingsView?: boolean; pendingCount?: number; purchaseAlerts?: { id: string; title: string; detail: string }[]; rows: InventoryRow[]; canEdit: boolean; canViewSupply?: boolean; canVerifyUnits?: boolean; initialQuery?: string;
 }) {
   const router = useRouter();
   const [q, setQuery] = useState(initialQuery), [group, setGroup] = useState('all'), [vendor, setVendor] = useState('all');
@@ -39,8 +50,8 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
   const activeRows = editing ? snapshot : rows;
   const suppliers = useMemo(() => [...new Map(rows.filter(r => r.vendorId).map(r => [r.vendorId!, r.vendorName])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'zh-TW')), [rows]);
   const categories = [...new Set(rows.map(row => row.category))].sort((a,b) => (productCategoryLabel[a] ?? a).localeCompare(productCategoryLabel[b] ?? b, 'zh-TW'));
-  const setupRows = rows.filter(row => row.canConfirmUnit);
-  const needsSetup = rows.filter(row => row.status !== 'inactive' && (!row.productCategory || row.productCategory === 'STANDARD') && !row.canCount);
+  const setupRows = rows.filter(row => row.canConfirmUnit && !isNonStock(row.supplyMode ?? 'unknown'));
+  const needsSetup = rows.filter(row => inventoryStockState(row) === 'needs_setup');
   const stockRows = rows.filter(row => row.status !== 'inactive');
   const stockCounts = { all: stockRows.length, in_stock: stockRows.filter(r => inventoryStockState(r) === 'in_stock').length,
     low: stockRows.filter(r => inventoryStockState(r) === 'low').length, zero: stockRows.filter(r => inventoryStockState(r) === 'zero').length,
@@ -48,9 +59,9 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
   const showStatus = (status: string) => { setStatusFilter(status); setLocation('hq'); setPage(1); };
   useEffect(() => { setPage(1); }, [q, group, vendor, category, pageSize, sort, location]);
   const filtered = activeRows.filter(row => (statusFilter === 'inactive' ? row.status === 'inactive' : row.status !== 'inactive') &&
-    (location !== 'hq' || statusFilter === 'all' || (statusFilter === 'restock' && ['low','zero'].includes(inventoryStockState(row))) || statusFilter === 'inactive' || (statusFilter === 'low' && inventoryStockState(row) === 'low') || (statusFilter === 'in_stock' && inventoryStockState(row) === 'in_stock') || (statusFilter === 'zero' && row.canCount && row.quantity === 0) || (statusFilter === 'needs_setup' && (!row.productCategory || row.productCategory === 'STANDARD') && !row.canCount) || (statusFilter === 'negative' && row.quantity !== null && row.quantity < 0)) && (group === 'all' || inventoryGroup(row) === group) &&
+    (location !== 'hq' || statusFilter === 'all' || (statusFilter === 'restock' && ['low','zero'].includes(inventoryStockState(row))) || statusFilter === 'inactive' || inventoryStockState(row) === statusFilter) && (group === 'all' || inventoryGroup(row) === group) &&
     (vendor === 'all' || (vendor === 'unknown' ? !row.vendorId : row.vendorId === vendor)) && (category === 'all' || row.category === category) &&
-    `${row.name} ${row.sku} ${row.hqSku} ${row.productCode} ${row.vendorName} ${(row.merchantStocks ?? []).map(stock => stock.merchantName).join(' ')}`.toLowerCase().includes(q.trim().toLowerCase()))
+    `${row.name} ${row.sku} ${row.hqSku} ${row.productCode} ${row.vendorName} ${modeLabel[row.supplyMode ?? 'unknown']} ${(row.merchantStocks ?? []).map(stock => stock.merchantName).join(' ')}`.toLowerCase().includes(q.trim().toLowerCase()))
     .filter(row => location !== 'merchant' || (row.merchantStocks ?? []).length > 0)
     .sort(sort === 'urgency' && location === 'hq' ? compareInventoryUrgency : (a, b) => a.name.localeCompare(b.name, 'zh-TW', { numeric: true }) || a.id.localeCompare(b.id));
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -116,7 +127,7 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
       const text = String(value ?? '');
       return '"' + (/^[=+@\-\t\r]/.test(text) ? "'" + text : text).replace(/"/g, '""') + '"';
     };
-    const data = [['商品', 'SKU', '主倉現存', '單位', '補貨點', '總部狀態', '庫存分布'], ...filtered.map(row => [row.name, row.hqSku, row.quantity, row.unit, row.reorderPoint, inventoryStateLabels[inventoryStockState(row)], (row.merchantStocks ?? []).map(stock => `${stock.merchantName} ${stock.tierLabel} ${stock.quantity}件`).join('；')])];
+    const data = [['商品', 'SKU', '主倉現存', '單位', '補貨點', '總部狀態', '庫存分布', '供貨方式'], ...filtered.map(row => [row.name, row.hqSku, row.quantity, row.unit, isNonStock(row.supplyMode ?? 'unknown') ? null : row.reorderPoint, inventoryStateLabels[inventoryStockState(row)], (row.merchantStocks ?? []).map(stock => `${stock.merchantName} ${stock.tierLabel} ${stock.quantity}件`).join('；'), modeLabel[row.supplyMode ?? 'unknown']])];
     const url = URL.createObjectURL(new Blob(['\uFEFF' + data.map(line => line.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'furmosa-inventory.csv'; anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -223,14 +234,14 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
           <select aria-label="商品類別" className={selectClass + ' text-sm'} value={category} onChange={e => setCategory(e.target.value)}><option value="all">全部類別</option>{categories.map(value => <option key={value} value={value}>{productCategoryLabel[value] ?? value}</option>)}</select>
           <select aria-label="依廠商篩選" className={selectClass + ' text-sm'} value={vendor} onChange={e => setVendor(e.target.value)}><option value="all">全部廠商</option>{suppliers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}<option value="unknown">未指定廠商</option></select>
           <select aria-label="庫存排序" className={selectClass + ' text-sm'} value={sort} onChange={e => setSort(e.target.value)}><option value="urgency">急需處理優先</option><option value="name">商品名稱排序</option></select>
-          <select aria-label="庫存狀態" className={selectClass + ' text-sm'} value={statusFilter} onChange={e => showStatus(e.target.value)}>{[['all','全部狀態'],['restock','待補貨'],['in_stock','充足'],['low','偏低'],['zero','缺貨'],['negative','異常'],['needs_setup','待設定'],['inactive','已停用']].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
+          <select aria-label="庫存狀態" className={selectClass + ' text-sm'} value={statusFilter} onChange={e => showStatus(e.target.value)}>{[['all','全部狀態'],['restock','待補貨'],['in_stock','充足'],['low','偏低'],['zero','缺貨'],['negative','異常'],['needs_setup','待設定'],['non_stock','不備貨'],['inactive','已停用']].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
           </div>
         </div>
-        <div aria-label="庫存狀態篩選" className="flex gap-2 overflow-x-auto pb-1">{[['all','使用中'],['in_stock','充足'],['zero','無庫存'],['low','低於補貨點'],['needs_setup','待設定'],['negative','負庫存'],['inactive','已停用']].map(([value,label]) => <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => showStatus(value)} className={`min-h-11 shrink-0 whitespace-nowrap rounded-full border px-4 text-sm transition-colors ${statusFilter === value ? 'border-foreground bg-foreground text-background' : 'bg-card hover:bg-muted'}`}>{label}</button>)}</div>
+        <div aria-label="庫存狀態篩選" className="flex gap-2 overflow-x-auto pb-1">{[['all','使用中'],['in_stock','充足'],['zero','無庫存'],['low','低於補貨點'],['needs_setup','待設定'],['negative','負庫存'],['non_stock','不備貨'],['inactive','已停用']].map(([value,label]) => <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => showStatus(value)} className={`min-h-11 shrink-0 whitespace-nowrap rounded-full border px-4 text-sm transition-colors ${statusFilter === value ? 'border-foreground bg-foreground text-background' : 'bg-card hover:bg-muted'}`}>{label}</button>)}</div>
         </div>
         {message ? <p role={message.ok ? 'status' : 'alert'} className={`rounded-lg border p-3 text-sm ${message.ok ? 'bg-muted/40' : 'border-destructive/30 bg-destructive/5 text-destructive'}`}>{message.text}</p> : null}
         {refreshFailed ? <Button variant="outline" className="min-h-11" onClick={() => window.location.reload()}>重新載入庫存</Button> : null}
-        {detail ? <><p className="text-sm text-muted-foreground">找到 1 項商品</p><RestockDetail key={detail.id} row={detail} rows={rows} supply={supply} canEdit={canEdit}/></> : <>
+        {detail ? <><p className="text-sm text-muted-foreground">找到 1 項商品</p><InventorySupplyBadge id={detail.id} mode={detail.supplyMode} canViewSupply={canViewSupply} onClick={navigateAway} /><RestockDetail key={detail.id} row={detail} rows={rows} supply={supply} canEdit={canEdit}/></> : <>
         <p className="text-xs leading-relaxed text-muted-foreground">{location === 'hq' ? '主倉現存為帳面實存；尚未啟用獨立保留量，不推算可售量。偏低依商品補貨點判定。' : '店家庫存依規格以件數呈現，與總部克數分開，不跨單位加總；此處不包含在途貨。'}</p>
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table aria-label="全商品庫存" className="block w-full text-left text-sm md:table md:min-w-[800px]">
@@ -239,21 +250,24 @@ export function InventoryWorkbench({ supply = {}, rows, canEdit, canVerifyUnits 
               const change = changes.find(c => c.row.id === row.id);
               const isInactive = row.status === 'inactive';
               const state = inventoryStockState(row);
-              const label = inventoryStateLabels[state];
+              const nonStock = isNonStock(row.supplyMode ?? 'unknown');
+              const label = state === 'non_stock' && (row.quantity ?? 0) > 0 ? '有餘量待核對' : inventoryStateLabels[state];
               const tone = state === 'negative' || state === 'zero' ? 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-200' : state === 'low' || state === 'needs_setup' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200' : state === 'in_stock' ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200' : 'bg-muted text-muted-foreground';
               const estimates = inventoryPackEstimates(row);
               return <tr key={row.id} data-stock-state={location === 'merchant' ? 'merchant' : state} className={`grid grid-cols-[minmax(0,1fr)_minmax(100px,auto)] gap-x-3 px-3 py-2 md:table-row md:p-0 ${location === 'hq' && state === 'negative' ? 'bg-red-50/50 dark:bg-red-950/10' : location === 'hq' && state === 'low' ? 'bg-amber-50/40 dark:bg-amber-950/10' : 'hover:bg-muted/20'}`}>
-                <td className="min-w-0 py-2 md:max-w-80 md:px-4 md:py-3"><div className="flex items-center gap-3">{row.imageUrl ? <img src={row.imageUrl} alt="" width={36} height={36} loading="lazy" className="h-9 w-9 shrink-0 rounded-md border bg-muted/20 object-contain"/> : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted/40 text-muted-foreground"><Package className="h-4 w-4"/></span>}<div className="min-w-0"><Link href={`/products/${row.id}`} onClick={navigateAway} className="line-clamp-2 font-medium hover:underline">{row.name.replace(/[◈◇◆]/g,'').replace(/\s+/g,' ').trim()}</Link><p className="mt-0.5 text-xs text-muted-foreground">{row.hqSku}{row.sku !== row.hqSku ? ` · ${row.sku}` : ''}</p></div></div></td>
+                <td className="min-w-0 py-2 md:max-w-80 md:px-4 md:py-3"><div className="flex items-center gap-3">{row.imageUrl ? <img src={row.imageUrl} alt="" width={36} height={36} loading="lazy" className="h-9 w-9 shrink-0 rounded-md border bg-muted/20 object-contain"/> : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted/40 text-muted-foreground"><Package className="h-4 w-4"/></span>}<div className="min-w-0"><Link href={`/products/${row.id}`} onClick={navigateAway} className="line-clamp-2 font-medium hover:underline">{row.name.replace(/[◈◇◆]/g,'').replace(/\s+/g,' ').trim()}</Link><p className="mt-0.5 text-xs text-muted-foreground">{row.hqSku}{row.sku !== row.hqSku ? ` · ${row.sku}` : ''}</p>
+                  <InventorySupplyBadge id={row.id} mode={row.supplyMode} canViewSupply={canViewSupply} onClick={navigateAway} />
+                </div></div></td>
                 <td data-column="vendor" className="hidden max-w-32 px-3 py-2.5 text-muted-foreground md:table-cell"><span className="line-clamp-2">{row.vendorName || '待補'}</span><span className="sr-only">{row.sku}</span></td>
                 <td data-column="quantity" className="max-w-[140px] py-2 text-right align-top md:max-w-64 md:px-3 md:py-3">
                   {location === 'merchant' ? <StockLocations row={row} /> : <>
-                    <strong className={`whitespace-nowrap text-xl tabular-nums ${state === 'negative' || state === 'zero' ? 'text-red-700 dark:text-red-300' : state === 'low' ? 'text-amber-700 dark:text-amber-300' : 'text-[#245744] dark:text-emerald-300'}`}>{row.quantity === null ? '—' : number(row.quantity)}<span className="ml-1 text-xs font-normal">{row.unit}</span></strong>
+                    <strong className={`whitespace-nowrap text-xl tabular-nums ${state === 'negative' || state === 'zero' ? 'text-red-700 dark:text-red-300' : state === 'low' ? 'text-amber-700 dark:text-amber-300' : 'text-[#245744] dark:text-emerald-300'}`}>{row.quantity === null ? '—' : number(row.quantity)}<span className="ml-1 text-xs font-normal">{row.unit ?? (row.quantity !== null ? '單位待核對' : '')}</span></strong>
                     {estimates.length ? <div className="mt-1 max-w-64 text-xs leading-relaxed text-muted-foreground">約可裝 {estimates.slice(0,2).map(tier => `${tier.weight}g × ${number(tier.packs)}包`).join(' 或 ')}{estimates.length > 2 ? <details><summary className="cursor-pointer py-2">其他 {estimates.length - 2} 種規格</summary>{estimates.slice(2).map(tier => <span key={tier.weight} className="block">{tier.weight}g 約 {number(tier.packs)}包</span>)}</details> : null}</div> : null}
-                    {row.reorderPoint !== undefined && row.unit ? <p className="mt-1 text-xs text-muted-foreground">補貨點 {number(row.reorderPoint)}{row.unit}</p> : null}
+                    {!nonStock && row.reorderPoint !== undefined && row.unit ? <p className="mt-1 text-xs text-muted-foreground">補貨點 {number(row.reorderPoint)}{row.unit}</p> : null}
                   </>}
                 </td>
                 <td className={`${location === 'hq' ? 'hidden' : 'col-span-2'} px-0 py-1 text-xs text-muted-foreground md:table-cell md:max-w-64 md:px-3 md:py-3 md:text-right`}>{location === 'hq' ? <span className="hidden md:inline" title="系統尚未啟用獨立保留量">—<span className="block text-xs">未啟用</span></span> : location === 'all' ? <StockLocations row={row} includeWarehouses /> : <span>{row.otherWarehouses.length ? '另有其他倉庫庫存，請切換全通路分布' : '與總部數量分開計算'}</span>}</td>
-                <td className="col-start-2 row-start-2 pb-1 text-right md:max-w-44 md:px-3 md:py-3 md:text-left"><span data-stock-badge={state} className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${tone}`}>{location === 'merchant' ? '店家持有' : label}</span><span aria-hidden="true" className="inventory-level"><i /></span>{!row.canCount && editing ? <p className="mt-1 max-w-40 text-xs leading-relaxed text-muted-foreground">{row.countBlockedReason ?? '庫存單位尚未確認'}</p> : null}</td>
+                <td className="col-start-2 row-start-2 pb-1 text-right md:max-w-44 md:px-3 md:py-3 md:text-left"><span data-stock-badge={state} className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${tone}`}>{location === 'merchant' ? '店家持有' : label}</span>{state !== 'non_stock' && <span aria-hidden="true" className="inventory-level"><i /></span>}{!row.canCount && editing ? <p className="mt-1 max-w-40 text-xs leading-relaxed text-muted-foreground">{row.countBlockedReason ?? '庫存單位尚未確認'}</p> : null}</td>
                 <td className="col-span-2 flex items-center justify-end border-t border-dashed pt-2 text-right md:table-cell md:w-48 md:border-0 md:px-4 md:py-3">
                   {editing && row.canCount && !isInactive ? <div><label className="flex items-center justify-end gap-1"><Input id={`inventory-count-${row.id}`} aria-label={`${row.name}本次清點數量（${row.unit}）`} type="text" inputMode="numeric" pattern="[0-9]*" placeholder="不更動" value={draft[row.id] ?? ''} disabled={blocked} onChange={e => setDraft(d => ({ ...d, [row.id]: e.target.value }))} className={`min-h-11 w-24 text-right text-base tabular-nums ${change ? 'border-foreground' : ''}`}/><span className="text-xs text-muted-foreground">{row.unit}</span></label>{change && row.quantity !== null ? <p className="mt-1 text-xs text-muted-foreground">差異 {change.quantity > row.quantity ? '+' : ''}{number(change.quantity-row.quantity)} {row.unit}</p> : null}</div> : <div className="flex flex-wrap justify-end gap-2">
                     {!editing && location === 'hq' && row.canCount && supply[row.id] && <Button variant="ghost" type="button" onClick={()=>setQuery(row.hqSku)}>詳情</Button>}

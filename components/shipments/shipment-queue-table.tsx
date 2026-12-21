@@ -55,6 +55,7 @@ export type ShipmentQueueRow = {
   customer: { id: string; name: string } | null;
   order: {
     id: string;
+    source?: string;
     orderNumber: string;
     total: number;
     orderedAt: string;

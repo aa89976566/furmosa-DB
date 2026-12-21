@@ -1,3 +1,4 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import { Prisma } from '@prisma/client';
 import { OMS_STATUSES, OMS_LABELS, type OmsStatus } from './oms';
 import { activeOrderWhere, completedOrderShipmentsWhere, legacyReadyOrderWhere } from '../order-list';
@@ -91,18 +92,21 @@ export function orderWorkWhere(value?: string): Prisma.OrderWhereInput {
 export const orderListVisibleWhere: Prisma.OrderWhereInput = {
   deletedAt: null,
   archivedAt: null,
+  ...operationalOrderWhere,
 };
 
 /** Every enrolled order stays visible, including cancelled/refunded exceptions. Legacy behavior is unchanged. */
 export const workbenchVisibleWhere: Prisma.OrderWhereInput = {
   deletedAt: null,
   archivedAt: null,
+  ...operationalOrderWhere,
   OR: [{ omsStatus: { not: null } }, { AND: [{ omsStatus: null }, activeOrderWhere] }],
 };
 /** Conservative problem bucket includes warnings and incomplete checks, not only red blockers. */
 export const omsProblemsWhere: Prisma.OrderWhereInput = {
   deletedAt: null,
   archivedAt: null,
+  ...operationalOrderWhere,
   omsStatus: { not: null },
   OR: [ { omsCheckedAt: null }, { omsIssueFlags: { equals: Prisma.DbNull } },
     { omsIssueFlags: { equals: Prisma.JsonNull } }, { NOT: { omsIssueFlags: { equals: [] } } } ],

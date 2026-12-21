@@ -24,8 +24,9 @@ test('HQ-only adjustment, re-review, audit history, deletion and restoration', a
   const first = await createProduct('A', 100);
   const second = await createProduct('B', 50);
   const timestamp = new Date().toISOString();
+  // Exercise an ordinary order in the disposable CI database. The review inbox excludes test-prefixed names and IDs.
   const source = { schemaVersion: 1, promotionCaptureVersion: 1, order: {
-    id: '64020261111', name: `OMS-TEST-HQ640-${suffix}`, currency: 'TWD', created_at: timestamp, updated_at: timestamp,
+    id: '64020261111', name: `HQ640-${suffix}`, currency: 'TWD', created_at: timestamp, updated_at: timestamp,
     financial_status: 'pending', fulfillment_status: null, subtotal_price: '100.00', total_price: '100.00', total_discounts: '0.00',
     total_shipping_price_set: { shop_money: { amount: '0.00', currency_code: 'TWD' } },
     shipping_address: { name: 'HQ640測試收件人', phone: '0900000000', address1: '隔離測試地址 禁止寄送' },
@@ -33,7 +34,7 @@ test('HQ-only adjustment, re-review, audit history, deletion and restoration', a
     line_items: [{ title: first.name, sku: first.sku, quantity: 1, price: '100.00', total_discount: '0.00', requires_shipping: true, properties: [] }],
   } };
   const order = await db.order.create({ data: {
-    id: `oms-fixture-hq640-${suffix}`, orderNumber: source.order.name, source: 'shopify', status: 'pending_review',
+    orderNumber: source.order.name, source: 'shopify', status: 'pending_review',
     paymentStatus: 'unpaid', fulfillmentStatus: 'pending', subtotal: 100, total: 100,
     externalStore: `hq640-${suffix}.myshopify.com`, externalOrderId: suffix, externalOrderName: source.order.name,
     omsStatus: 'NEW', shopifySnapshot: source, shopifySourceUpdatedAt: new Date(timestamp),
@@ -179,7 +180,9 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
   const password = randomUUID();
   const email = `${suffix}@example.invalid`;
   await db.user.create({ data: { email, name: '一鍵審核驗收', role: reviewer ? 'inventory_reviewer' : 'admin', passwordHash: await bcrypt.hash(password, 10) } });
-  const product = await db.product.create({ data: { productId: suffix, sku: suffix, name: suffix, category: 'toys', productCategory: 'STANDARD', status: 'active', price: 100, unit: '件', defaultTemperature: 'ambient', priceTiers: { create: { unit: '件', unitQty: 1, price: 100, sku: suffix, shopifySku: suffix, status: 'active' } } } });
+  const product = await db.product.create({ data: { productId: suffix, sku: suffix, name: suffix, category: 'toys', productCategory: 'STANDARD', status: 'active', price: 100, unit: '件', defaultTemperature: 'ambient',
+    notes: reviewer ? '[HQ進貨] 箱 2 2 - 件 12' : null,
+    priceTiers: { create: { unit: '件', unitQty: 1, price: 100, sku: suffix, shopifySku: suffix, status: 'active' } } } });
   const timestamp = new Date();
   const order = await db.order.create({ data: { orderNumber: suffix, source: 'shopify', status: 'pending_review', paymentStatus: manualPayment ? 'unpaid' : 'paid', fulfillmentStatus: 'pending', subtotal: 100, total: 100, externalStore: `${suffix}.myshopify.com`, externalOrderId: suffix, omsStatus: 'NEW', shopifySourceUpdatedAt: timestamp,
     shopifySnapshot: { schemaVersion: 1, promotionCaptureVersion: 1, order: { id: suffix, name: suffix, currency: 'TWD', updated_at: timestamp.toISOString(), financial_status: manualPayment ? 'pending' : 'paid', subtotal_price: '100.00', total_price: '100.00', total_discounts: '0.00', total_shipping_price_set: { shop_money: { amount: '0.00' } }, shipping_address: { name: '測試', phone: '0900000000', address1: '隔離測試禁止寄送' }, shipping_lines: [{ title: '黑貓宅配' }], line_items: [{ title: product.name, sku: product.sku, quantity: 1, price: '100.00', requires_shipping: true }] } },
@@ -217,27 +220,179 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
   expect(shipments).toHaveLength(1);
   expect(shipments[0].status).toBe('pending');
   await page.goto('/reviews');
-  await page.getByRole('textbox', { name: '搜尋待審核項目', exact: true }).fill(suffix);
-  await expect(page.getByText('沒有符合條件的待審核項目。', { exact: true })).toBeVisible();
+  const search = page.getByRole('textbox', { name: '搜尋待審核項目', exact: true });
+  const emptyInbox = page.getByText('目前沒有待審核訂單', { exact: true });
+  await expect(search.or(emptyInbox)).toBeVisible();
+  if (await search.isVisible()) {
+    await search.fill(suffix);
+    await expect(search).toHaveValue(suffix);
+    await expect(page.getByText('沒有符合條件的待審核項目。', { exact: true })).toBeVisible();
+  } else {
+    await expect(emptyInbox).toBeVisible();
+    await expect(search).toHaveCount(0);
+  }
+  await expect(page.getByRole('complementary', { name: '待審核清單', exact: true }).getByRole('button').filter({ hasText: suffix })).toHaveCount(0);
   expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('confirmed');
   await page.goto(`/shipments?status=pending&q=${encodeURIComponent(suffix)}`);
   await expect(page.getByRole('main')).toContainText(suffix);
-  const panel = page.locator('details').filter({ has: page.locator('summary').filter({ hasText: '採購追蹤' }) });
-  if (reviewer) await expect(panel).toHaveCount(0);
+  const panel = page.locator('summary').filter({ hasText: '採購追蹤' }).locator('..');
+  if (reviewer) {
+    await expect(panel).toHaveCount(0);
+    await page.goto('/inventory/supply?tab=orders');
+    const line = page.getByRole('main').locator('li').filter({ hasText: suffix });
+    await expect(line.getByRole('link', { name: '查訂貨方式', exact: true })).toBeVisible();
+    await expect(line).not.toContainText('成本');
+    await line.getByRole('button', { name: '標記待採購', exact: true }).click();
+    await expect(line.getByRole('button', { name: '標記已採購', exact: true })).toBeVisible();
+    await line.getByRole('link', { name: '查訂貨方式', exact: true }).click();
+    await expect(page).toHaveURL(`/inventory/supply?product=${product.id}`);
+    const card = page.getByRole('region', { name: '商品貨源' });
+    await expect(card).toContainText(suffix);
+    await expect(card.getByRole('button', { name: '設定貨源' })).toHaveCount(0);
+    await card.getByText('試算叫貨量', { exact: true }).click();
+    await card.getByLabel('試算缺口（件）', { exact: true }).fill('25');
+    await expect(card).toContainText('最低可訂 4 箱（共 48 件），預計剩餘 23 件');
+    expect((await db.product.findUniqueOrThrow({ where: { id: product.id } })).notes).toBe(product.notes);
+    expect((await db.shipment.findUniqueOrThrow({ where: { id: shipments[0].id } })).status).toBe('pending');
+  }
+  if (entry === 'manual-inbox') {
+    await page.goto('/inventory/supply?focus=pending');
+    const card = page.getByRole('region', { name: '商品貨源' });
+    await card.getByRole('searchbox', { name: '搜尋商品貨源' }).fill(suffix);
+    await expect(card.locator('li')).toHaveCount(1);
+    await expect(card.getByRole('checkbox', { name: /只看待備貨商品/ })).toBeChecked();
+    await expect(card.getByText('1 單待備貨', {exact:true})).toBeVisible();
+    await card.getByRole('button', { name: '設定貨源' }).click();
+    await card.getByLabel('叫貨管道', { exact: true }).selectOption('line');
+    await card.getByLabel('供貨方式', { exact: true }).selectOption('direct');
+    await card.getByLabel('商品訂購網址或 LINE 連結').fill('https://lin.ee/test');
+    await card.getByLabel('訂貨提醒').fill('先確認可寄日期');
+    await card.getByRole('button', { name: '儲存設定' }).click();
+    await expect(card).toContainText('已儲存');
+    await expect(card.getByRole('link', { name: /LINE 聯絡廠商/ })).toHaveAttribute('href', 'https://lin.ee/test');
+    await expect(card.getByRole('button', { name: /^LINE 叫貨/ })).toContainText('1');
+    await page.reload();
+    await card.getByRole('searchbox', { name: '搜尋商品貨源' }).fill(suffix);
+    await expect(card.getByRole('link', { name: /LINE 聯絡廠商/ })).toHaveAttribute('href', 'https://lin.ee/test');
+    await card.getByRole('button', { name: /^LINE 叫貨/ }).click();
+    await card.getByRole('link', { name: '查看待備貨訂單' }).click();
+    await expect(page).toHaveURL(`/inventory/supply?tab=orders&product=${product.id}`);
+    await expect(page.getByRole('link', { name: '查看全部備貨訂單' })).toBeVisible();
+    const line = page.getByRole('main').locator('li').filter({ hasText: suffix });
+    await expect(line).toContainText('先確認可寄日期');
+    await expect(line).not.toContainText('缺商品直連');
+    await expect(line.getByRole('button', { name: '複製叫貨內容' })).toBeEnabled();
+    await expect(line).toContainText('廠商直寄');
+    await expect(line.getByRole('button', { name: '標記待採購' })).toHaveCount(0);
+    await line.getByRole('button', { name: '標記已通知廠商' }).click();
+    await expect(line.getByRole('button', { name: '複製叫貨內容' })).toHaveCount(0);
+    const dispatched = line.getByRole('button', { name: '標記廠商已寄出' });
+    await expect(dispatched).toBeEnabled();
+    await expect(line.getByText('儲存中…')).toHaveCount(0);
+    await dispatched.click();
+    await expect.poll(async () => (await db.statusAuditLog.findMany({
+      where: { entityType: 'hq_purchase_progress', metadataJson: { contains: order.id } }, orderBy: { createdAt: 'asc' },
+    })).map(row => row.newStatus)).toEqual(['notified', 'dispatched']);
+    expect((await db.shipment.findUniqueOrThrow({ where: { id: shipments[0].id } })).status).toBe('pending');
+    expect(await db.inventoryBalance.count({ where: { productId: product.id } })).toBe(0);
+    await page.goto('/inventory/supply?focus=pending&q=' + encodeURIComponent(suffix));
+    await expect(card.getByRole('searchbox', { name: '搜尋商品貨源' })).toHaveValue(suffix);
+    await expect(card.locator('li')).toHaveCount(0);
+    await card.getByRole('checkbox', { name: /只看待備貨商品/ }).uncheck();
+    await expect(card.locator('li')).toHaveCount(1);
+
+    // Purchasing units are independent of this item's sales unit and dispatch route.
+    await page.goto(`/products/${product.id}`);
+    const settingsTab = page.getByRole('button', { name: '進貨設定', exact: true });
+    const settings = page.getByRole('region', { name: '商品進貨設定', exact: true });
+    await settingsTab.click();
+    await settings.getByLabel('進貨單位', { exact: true }).selectOption('g');
+    await settings.getByLabel('最低叫貨量', { exact: true }).fill('1000');
+    await settings.getByLabel('每次加訂量', { exact: true }).fill('100');
+    await settings.getByLabel('試算缺口（克）', { exact: true }).fill('40');
+    await expect(settings).toContainText('960');
+    await settings.getByRole('button', { name: '儲存設定', exact: true }).click();
+    await expect(settings).toContainText('已儲存');
+    await page.reload();
+    await settingsTab.click();
+    await expect(settings.getByLabel('進貨單位', { exact: true })).toHaveValue('g');
+    await expect(settings.getByLabel('最低叫貨量', { exact: true })).toHaveValue('1000');
+    await expect(settings.getByLabel('每次加訂量', { exact: true })).toHaveValue('100');
+    await expect(settings.getByLabel('供貨方式', { exact: true })).toHaveValue('direct');
+    await expect(settings.getByLabel('叫貨管道', { exact: true })).toHaveValue('line');
+    await page.goto(`/inventory/supply?product=${product.id}`);
+    await expect(card).toContainText(/1,?000\s*克/);
+    await expect(card.getByRole('link', { name: /LINE 聯絡廠商/ })).toHaveAttribute('href', 'https://lin.ee/test');
+
+    // Count shortages can be filled in supplier units or converted to whole cases.
+    await page.goto(`/products/${product.id}`);
+    await settingsTab.click();
+    const field = name => settings.getByLabel(name, { exact: true });
+    await field('進貨單位').selectOption('瓶');
+    await field('最低叫貨量').fill('6');
+    await field('每次加訂量').fill('6');
+    await field('試算缺口（瓶）').fill('2');
+    await expect(settings).toContainText('最低可訂 6 瓶');
+    await expect(settings).toContainText('剩餘 4 瓶');
+    await field('試算缺口（瓶）').press('Enter');
+    await expect(settings.getByRole('button', { name: '儲存設定', exact: true })).toBeEnabled();
+    await expect(settings).not.toContainText('已儲存');
+    await field('供貨方式').selectOption('stock');
+    await expect(field('試算缺口（瓶）')).toHaveValue('');
+    await field('供貨方式').selectOption('direct');
+
+    await field('進貨單位').selectOption('箱');
+    await field('最低叫貨量').fill('1');
+    await field('每次加訂量').fill('1');
+    await field('換算單位').selectOption('瓶');
+    await field('每箱數量').fill('12');
+    await field('試算缺口（瓶）').fill('13');
+    await expect(settings).toContainText('最低可訂 2 箱');
+    await expect(settings).toContainText('剩餘 11 瓶');
+    await settings.getByRole('button', { name: '儲存設定', exact: true }).click();
+    await expect(settings).toContainText('已儲存');
+    await page.reload();
+    await settingsTab.click();
+    await expect(field('進貨單位')).toHaveValue('箱');
+    await expect(field('換算單位')).toHaveValue('瓶');
+    await expect(field('每箱數量')).toHaveValue('12');
+    await expect(field('試算缺口（瓶）')).toHaveValue('');
+
+    await page.goto(`/inventory/supply?product=${product.id}`);
+    await card.getByText('試算叫貨量', { exact: true }).click();
+    await card.getByLabel('試算缺口（瓶）', { exact: true }).fill('13');
+    await expect(card).toContainText('最低可訂 2 箱');
+    await expect(card).toContainText('剩餘 11 瓶');
+    await expect(card.getByRole('link', { name: /LINE 聯絡廠商/ })).toHaveAttribute('href', 'https://lin.ee/test');
+    expect(await db.inventoryBalance.count({ where: { productId: product.id } })).toBe(0);
+    expect((await db.product.findUniqueOrThrow({ where: { id: product.id } })).unit).toBe('件');
+  }
   if (entry === 'paid-inbox') {
     test.setTimeout(150_000);
     const line = panel.locator('li').filter({ hasText: suffix });
     async function reveal() {
-      const summary = panel.locator('summary');
+      const summary = panel.locator(':scope > summary');
       await expect(summary).toBeVisible();
       if (await panel.getAttribute('open') === null) await summary.click();
       await expect(line).toBeVisible();
+    }
+    // Procurement is now in the intentional company-wide work view, not the personal Kanban.
+    async function visitCompanyProcurement() {
+      await page.goto('/dashboard?view=operations');
+      const views = page.getByRole('navigation', { name: '任務看板視角' });
+      await expect(views.getByRole('link', { name: /^我的工作/ })).toHaveAttribute('aria-current', 'page');
+      await views.getByRole('link', { name: /^全公司/ }).click();
+      await expect(views.getByRole('link', { name: /^全公司/ })).toHaveAttribute('aria-current', 'page');
+      const details = page.locator('#operations-details');
+      const summary = details.locator(':scope > summary');
+      await expect(summary).toBeVisible();
+      if (await details.getAttribute('open') === null) await summary.click();
     }
     await reveal();
     await expect(line).toContainText('缺商品直連');
     await line.getByRole('button', { name: '標記待採購', exact: true }).click();
     await expect(line.getByRole('button', { name: '標記已採購', exact: true })).toBeVisible();
-    await page.goto('/dashboard?view=operations');
+    await visitCompanyProcurement();
     await reveal();
     await line.getByRole('button', { name: '標記已採購', exact: true }).click();
     await expect(line.getByRole('button', { name: '標記已到貨', exact: true })).toBeVisible();
@@ -249,8 +404,8 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
       stages: (await db.statusAuditLog.findMany({where: {entityType:'hq_purchase_progress', metadataJson:{contains:order.id}},orderBy:{createdAt:'asc'}})).map(row=>row.newStatus),
     })).toEqual({ text: expect.stringContaining('已到貨'), stages: ['needed','bought','received'] });
     await expect(line.getByText('已到貨', { exact: true })).toBeVisible();
-    await page.goto('/dashboard?view=operations');
-    await expect(page.getByRole('heading', { name: '營運首頁', exact: true })).toBeVisible();
+    await visitCompanyProcurement();
+    await expect(page.getByRole('heading', { name: '今日工作', exact: true })).toBeVisible();
     await expect(line).toHaveCount(0);
     await page.goto(`/shipments?status=pending&q=${encodeURIComponent(suffix)}`);
     await reveal();
@@ -292,4 +447,288 @@ test('standalone scent displays the same stock pool as its chicken bundle', asyn
   await expect(page.getByRole('row').filter({hasText:'牡丹'}).filter({hasText:'19 顆'})).toBeVisible();
   // Disposable CI fixtures only; the shared pool is intentionally not duplicated.
   expect(actor.role).toBe('admin');
+});
+
+test('vendor sheets, combined ordering and partial deliveries stay separate from inventory', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const suffix = `batch-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${suffix}@example.invalid`;
+  const password = randomUUID();
+  await db.user.create({ data: { email, name: '叫貨批次隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const vendor = await db.vendor.create({ data: {
+    vendorId: suffix, name: `隔離廠商-${suffix}`, status: 'active', notes: '保留原廠商備註',
+  } });
+  const product = (name, unit, notes) => db.product.create({ data: {
+    vendorId: vendor.id, productId: `${suffix}-${unit}`, sku: `${suffix}-${unit}`, name, unit, notes,
+    productCategory: 'STANDARD', category: 'other', status: 'active', price: 100,
+  } });
+  const jerky = await product('隔離肉乾', 'g', '[HQ供貨] order\n[HQ叫貨] line\n[HQ進貨] g 1000 100 -');
+  const rinse = await product('隔離潔牙水', '瓶', '[HQ供貨] stock\n[HQ叫貨] web\n貨源連結：https://example.invalid/rinse\n[HQ進貨] 箱 1 1 - 瓶 12');
+  await product('隔離未設定進貨規格', '包', '[HQ供貨] order');
+
+  // Inspect hrefs only. No worksheet is contacted by this test.
+  const sheet = gid => `https://docs.google.com/spreadsheets/d/FakeVendorSpreadsheetOnlyForIsolatedTesting/edit#gid=${gid}`;
+  await page.goto(`/login?next=${encodeURIComponent('/vendors/' + vendor.id + '#vendor-sheets')}`);
+  const field = name => page.getByLabel(name, { exact: true });
+  const button = name => page.getByRole('button', { name, exact: true });
+  await field('Email').fill(email);
+  await field('密碼').fill(password);
+  await button('登入').click();
+  await field('訂貨表連結').fill(sheet(11));
+  await field('寄貨明細表連結').fill(sheet(22));
+  await button('儲存變更').click();
+  await expect.poll(async () => (await db.vendor.findUniqueOrThrow({ where: { id: vendor.id } })).notes)
+    .toContain(sheet(22));
+
+  await page.goto('/inventory/supply?tab=vendors');
+  await field('搜尋廠商').fill(vendor.name);
+  const vendorLink = page.getByRole('link').filter({ hasText: vendor.name });
+  for (const text of ['可登記 2 項', '待設定 1 項', 'LINE', '網頁', '訂貨表']) {
+    await expect(vendorLink).toContainText(text);
+  }
+  await vendorLink.click();
+  await expect(page).toHaveURL(`/inventory/supply?tab=vendors&vendor=${vendor.id}`);
+  await expect(page.getByRole('link', { name: '開啟訂貨表', exact: true })).toHaveAttribute('href', sheet(11));
+  await expect(page.getByRole('link', { name: '開啟寄貨明細表', exact: true })).toHaveAttribute('href', sheet(22));
+  await expect(page.getByRole('link', { name: '商品訂購頁' })).toHaveAttribute('href', 'https://example.invalid/rinse');
+  await expect(page.getByText('在 LINE 搜尋')).toContainText(vendor.name);
+
+  await button('核對進貨規格').click();
+  await field('詢問隔離未設定進貨規格').check();
+  const inquiry = field('規格詢問內容');
+  await expect(inquiry).toHaveJSProperty('readOnly', true);
+  await expect(inquiry).not.toHaveValue(/最低|混品/);
+  await field('一併詢問最低叫貨量').check();
+  for (const phrase of ['隔離未設定進貨規格', '最低叫貨量', '每次加訂量', '不下單']) {
+    await expect(inquiry).toHaveValue(new RegExp(phrase));
+  }
+  await expect(inquiry).not.toHaveValue(/隔離肉乾|隔離潔牙水/);
+  await field('一併詢問最低叫貨量').uncheck();
+  await expect(inquiry).not.toHaveValue(/最低|混品/);
+  await button('設定隔離未設定進貨規格').click();
+  await field('進貨單位').selectOption('包');
+  await expect(field('最低叫貨量')).toHaveValue('');
+  await field('每次加訂 1 包').check();
+  await expect(field('每次加訂量')).toHaveValue('1');
+  await field('每次加訂 1 包').uncheck();
+  await expect(field('每次加訂量')).toHaveValue('');
+  await field('最低叫貨量').fill('10');
+  await field('每次加訂量').fill('2');
+  await button('儲存設定').click();
+  await expect(field('隔離未設定進貨規格叫貨量')).toBeVisible();
+  await expect(page.getByRole('region', { name: '進貨規格核對' })).toContainText('0 項待核對');
+  await expect(field('隔離未設定進貨規格叫貨量')).toHaveValue('');
+
+  await field(jerky.name + '叫貨量').fill('1000');
+  await field(rinse.name + '叫貨量').fill('2');
+  await expect(page.getByText('不同叫貨管道')).toBeVisible();
+  await field('叫貨批號').fill(suffix);
+  await expect(button('複製叫貨內容')).toBeEnabled();
+  await button('登記已叫貨').click();
+
+  const batch = page.getByRole('region', { name: '叫貨批次 ' + suffix, exact: true });
+  const batchField = name => batch.getByLabel(name, { exact: true });
+  const batchButton = name => batch.getByRole('button', { name, exact: true });
+  await batchButton('登記寄出／實收').click();
+  await batchButton('貼上或讀取寄貨單').click();
+  const paste = batchField('寄貨單明細');
+  const apply = batchButton('帶入本次寄出');
+  await paste.fill('品名\t寄出數量\t單位\n隔離肉乾\t1\tkg\n隔離潔牙水\t3\t箱');
+  await expect(batch.getByRole('alert')).toContainText('第 3 列');
+  await expect(apply).toBeDisabled();
+  await expect(batchButton('儲存本次紀錄')).toBeDisabled();
+  await paste.fill('品名\t寄出數量\t單位\t寄貨單號\n隔離肉乾\t0.5\tkg\tCI-TRY-01');
+  await expect(batch).toContainText('仍待寄 500 克');
+  await apply.click();
+  await expect(batchField('單據編號')).toHaveValue('CI-TRY-01');
+  await expect(batchField(jerky.name + '本次寄出')).toHaveValue('500');
+  await expect(batchField(rinse.name + '本次寄出')).toHaveValue('0');
+  await expect(batchField(jerky.name + '本次實收')).toHaveValue('');
+  await batchButton('移除帶入的明細').click();
+  await expect(batchField('單據編號')).toHaveValue('');
+  await expect(batchField(jerky.name + '本次寄出')).toHaveValue('');
+  // Keep the manual entry path usable, and never replace manually entered counts.
+  await batchField('單據編號').fill('CI-SHIP-01');
+  await batchField('本次寄貨單連結').fill(sheet(33));
+  await batchField(jerky.name + '本次寄出').fill('1000');
+  await batchField(rinse.name + '本次寄出').fill('24');
+  await expect(batchButton('貼上或讀取寄貨單')).toBeDisabled();
+  await batchField(jerky.name + '本次寄出').clear();
+  await batchField(rinse.name + '本次寄出').clear();
+  await batchButton('貼上或讀取寄貨單').click();
+  const csv = 'SKU,數量,單位,寄貨單號,實收,備註\n' + rinse.sku + ',2,箱,CI-SHIP-01,24,IGNORE-ME\n' + jerky.sku + ',1,公斤,CI-SHIP-01,1000,IGNORE-ME';
+  await batchField('選擇寄貨單檔案').setInputFiles({ name: 'slip.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await expect(batch).toContainText('2 箱 → 24 瓶');
+  await apply.click();
+  await expect(batchField(jerky.name + '本次寄出')).toHaveValue('1000');
+  await expect(batchField(rinse.name + '本次寄出')).toHaveValue('24');
+  await expect(batchField(rinse.name + '本次實收')).toHaveValue('');
+  await expect(batchField(jerky.name + '本次寄出')).toHaveJSProperty('readOnly', true);
+  expect(await db.statusAuditLog.count({ where: { entityType: 'hq_vendor_batch', entityId: vendor.id } })).toBe(1);
+  await batchField(jerky.name + '本次實收').fill('800');
+  await batchField(rinse.name + '本次實收').fill('25');
+  await expect(batch).toContainText('實收超過已寄出量 1 瓶');
+  await batchField(rinse.name + '本次實收').fill('20');
+  await expect(batch).toContainText('仍有 4 瓶');
+  await batchButton('儲存本次紀錄').click();
+  await expect(batch).toContainText('未收 200 克');
+  await expect(batch).toContainText('未收 4 瓶');
+  await page.reload();
+  await expect(batch).toContainText('未收 200 克');
+  await expect(batch).toContainText('未收 4 瓶');
+  await batch.locator('summary').filter({ hasText: '單據紀錄' }).click();
+  await expect(batch.getByText('CI-SHIP-01', { exact: false })).toBeVisible();
+  await expect(batch.getByRole('link', { name: '開啟本次寄貨單', exact: true })).toHaveAttribute('href', sheet(33));
+
+  // Receive the balance, without counting the same supplier dispatch twice.
+  await batchButton('登記寄出／實收').click();
+  await batchField('單據編號').fill('ci-ship-01');
+  await batchField(jerky.name + '本次實收').fill('200');
+  await batchField(rinse.name + '本次實收').fill('4');
+  await batchButton('儲存本次紀錄').click();
+  await expect(batch.getByRole('alert')).toContainText('本批已登記這個單號');
+  await batchField('單據編號').fill('CI-RECEIVE-02');
+  await batchButton('儲存本次紀錄').click();
+  const journal = { entityType: 'hq_vendor_batch', entityId: vendor.id };
+  await expect.poll(() => db.statusAuditLog.count({ where: journal })).toBe(3);
+  expect(await db.statusAuditLog.count({ where: { ...journal, metadataJson: { contains: 'IGNORE-ME' } } })).toBe(0);
+  const second = await db.statusAuditLog.findFirstOrThrow({ where: { ...journal, metadataJson: { contains: 'CI-RECEIVE-02' } } });
+  expect(second.newStatus).toBe('received');
+  expect(JSON.parse(second.metadataJson).lines).toEqual(expect.arrayContaining([
+    { productId: jerky.id, shipped: 0, received: 200 }, { productId: rinse.id, shipped: 0, received: 4 },
+  ]));
+  const savedVendor = await db.vendor.findUniqueOrThrow({ where: { id: vendor.id } });
+  expect(savedVendor.notes).toContain('保留原廠商備註');
+  expect(savedVendor.notes).toContain(sheet(22));
+  expect(savedVendor.notes).not.toContain(sheet(33));
+  expect(await db.inventoryBalance.count({ where: { productId: { in: [jerky.id, rinse.id] } } })).toBe(0);
+  expect(await db.purchaseOrder.count({ where: { vendorId: vendor.id } })).toBe(0);
+});
+
+test('vendor batch receipt confirms only newly counted stock in two deliveries', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const number = `receive-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${number}@example.invalid`;
+  const password = randomUUID();
+  await db.user.create({ data: { email, name: '實收入庫驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const vendor = await db.vendor.create({ data: { vendorId: number, name: `隔離廠商-${number}`, status: 'active' } });
+  const warehouse = await db.warehouse.create({ data: { code: number, name: '隔離收貨倉' } });
+  const product = await db.product.create({ data: {
+    productId: number, sku: number, name: '隔離分批肉乾', unit: 'g', vendorId: vendor.id,
+    notes: '[HQ供貨] order\n[HQ叫貨] line\n[HQ進貨] g 1000 100 -',
+    category: 'other', productCategory: 'STANDARD', status: 'active', price: 180, cost: 100,
+  } });
+  const vendorPath = `/inventory/supply?tab=vendors&vendor=${vendor.id}`;
+  const button = name => page.getByRole('button', { name, exact: true });
+  const field = name => page.getByLabel(name, { exact: true });
+  const batch = page.getByRole('region', { name: '叫貨批次 ' + number, exact: true });
+  const openOrder = batch.getByRole('link', { name: '核對採購入庫', exact: true });
+  const ccPath = '/dashboard?view=operations&role=cc';
+  const receiving = page.getByRole('region', { name: '叫貨批次收貨進度', exact: true });
+  const reminder = receiving.getByRole('link', { includeHidden: true }).filter({ hasText: number });
+  const visitWork = async () => {
+    await page.goto(ccPath);
+    await expect(receiving).toBeVisible();
+    const more = receiving.locator('details:not([open]) > summary');
+    if (await more.count()) await more.click();
+  };
+  const confirm = button('確認本次實收並入庫');
+  const grams = page.locator('input[name="receivedGrams"][type="number"]');
+  const checkStock = async (quantity, entries) => {
+    const balance = await db.inventoryBalance.findMany({ where: { productId: product.id },
+      select: { quantity: true, warehouseId: true, unit: true } });
+    expect(balance).toEqual(quantity ? [{ quantity, warehouseId: warehouse.id, unit: 'g' }] : []);
+    expect(await db.inventoryTransaction.count({ where: { productId: product.id } })).toBe(entries);
+    expect(await db.purchaseReceipt.count({ where: { vendorId: vendor.id } })).toBe(entries);
+  };
+
+  await page.goto('/login?next=' + encodeURIComponent(vendorPath));
+  await field('Email').fill(email);
+  await field('密碼').fill(password);
+  await button('登入').click();
+  await expect(page).toHaveURL(vendorPath);
+  await expect(field('叫貨批號')).toHaveValue(/^BH-/);
+  await field('叫貨批號').fill(number);
+  await field(product.name + '叫貨量').fill('1000');
+  await button('登記已叫貨').click();
+
+  await button('登記寄出／實收').click();
+  await field('單據編號').fill('SHIP-01');
+  await field(product.name + '本次寄出').fill('1000');
+  await field(product.name + '本次實收').fill('800');
+  await button('儲存本次紀錄').click();
+  await expect(batch).toContainText('未收 200 克');
+  await expect(batch).toContainText('請先核對採購單，確認後才會入庫。');
+  await expect(batch).not.toContainText('已入庫 0 克');
+  await checkStock(0, 0);
+  await visitWork();
+  await expect(reminder).toContainText('已點收，核對原批次');
+  await expect(reminder).toContainText('待點收');
+  await reminder.click();
+  await expect(batch).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('#' + await batch.getAttribute('id'));
+
+  // The order always covers the full cost and quantity. Confirmation only covers the counted portion.
+  await openOrder.click();
+  await expect(page).toHaveURL(/\/inventory\/purchase-orders\/new\?/);
+  await expect(page.locator('input[name="quantityGrams"]')).toHaveValue('1000');
+  await page.locator('select[name="warehouseId"]').selectOption(warehouse.id);
+  await page.locator('input[name="rawAmount"]').fill('100.01');
+  await button('確認建立採購單').click();
+  await expect(grams).toHaveValue('800');
+  await expect(grams).toHaveJSProperty('readOnly', true);
+  const order = await db.purchaseOrder.findUniqueOrThrow({
+    where: { vendorId_supplierDocumentNumber: { vendorId: vendor.id, supplierDocumentNumber: number } },
+  });
+  const orderPath = '/inventory/purchase-orders/' + order.id;
+  expect(new URL(page.url()).pathname).toBe(orderPath);
+  expect(order.warehouseId).toBe(warehouse.id);
+  await checkStock(0, 0);
+  await confirm.click();
+  await expect(page).toHaveURL(/\/inventory\/purchases\/[\w-]+\?received=1/);
+  await checkStock(800, 1);
+
+  await page.goto(orderPath);
+  await expect(page.getByRole('heading', { name: '採購單 ' + order.orderNumber, exact: true })).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  expect((await db.purchaseOrder.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('pending_receipt');
+
+  await page.goto(vendorPath);
+  await expect(batch).toContainText('已入庫 800 克');
+  await expect(openOrder).toHaveCount(0);
+  await button('登記寄出／實收').click();
+  await field('單據編號').fill('RECEIVE-02');
+  await expect(field(product.name + '本次寄出')).toBeDisabled();
+  await field(product.name + '本次實收').fill('200');
+  await button('儲存本次紀錄').click();
+  await expect(batch).toContainText('已收齊');
+  await expect(batch).toContainText('待入庫 200 克');
+  await visitWork();
+  await expect(reminder).toContainText('待入庫');
+  await expect(reminder).not.toContainText('待點收');
+  await reminder.click();
+  await expect(openOrder).toBeVisible();
+  expect(await openOrder.evaluate(link => link.getBoundingClientRect().top <
+    link.closest('section').querySelector('h4').getBoundingClientRect().top)).toBe(true);
+  await openOrder.click();
+  await expect(grams).toHaveValue('200');
+  await expect(grams).toHaveJSProperty('readOnly', true);
+  expect(new URL(page.url()).pathname).toBe(orderPath);
+  await checkStock(800, 1);
+  await confirm.click();
+  await expect(page).toHaveURL(/\/inventory\/purchases\/[\w-]+\?received=1/);
+  await checkStock(1000, 2);
+  await page.getByRole('link', { name: '回叫貨批次查看入庫進度', exact: true }).click();
+  await expect(batch).toContainText('已入庫 1,000 克');
+  await expect(openOrder).toHaveCount(0);
+  await expect(batch.getByRole('link', { name: '查看採購單', exact: true })).toBeVisible();
+  await visitWork();
+  await expect(reminder).toHaveCount(0);
+
+  const completed = await db.purchaseOrder.findUniqueOrThrow({ where: { id: order.id },
+    include: { receipts: { orderBy: { createdAt: 'asc' }, include: { items: true } } } });
+  expect(completed.status).toBe('received');
+  expect(await db.purchaseOrder.count({ where: { vendorId: vendor.id } })).toBe(1);
+  expect(completed.receipts.map(r => [r.items.map(i => i.quantityGrams), r.totalAmount.toFixed(2)]))
+    .toEqual([[[800], '80.00'], [[200], '20.01']]);
 });
