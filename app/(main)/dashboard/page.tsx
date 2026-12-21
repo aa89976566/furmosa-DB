@@ -2,7 +2,8 @@ import { OperationTabs } from '@/components/layout/operation-tabs';
 import './dashboard-reference.css';
 import { WorkDirectory } from '@/components/dashboard/work-directory';
 import { boardLinks } from '@/lib/work-directory';
-import { isRole, type RoleKey } from '@/lib/team-work';
+import { resolveTaskView, roleForName, type TaskView } from '@/lib/team-work';
+import { redirect } from 'next/navigation';
 import { DashboardTodayTasks } from '@/components/dashboard/dashboard-today-tasks';
 import { DashboardHeader, OperationsHome } from '@/components/dashboard/operations-home';
 import Link from 'next/link';
@@ -10,7 +11,7 @@ import nextDynamic from 'next/dynamic';
 import { Suspense } from 'react';
 import { PurchaseWork } from '@/components/orders/purchase-work';
 import { OmsDashboard } from '@/components/orders/oms-dashboard';
-import { getTaskAssignees, getTodayTasksForDashboard } from '@/lib/dashboard-tasks';
+import { getKanbanTasks, getTaskAssignees, getTodayTasksForDashboard } from '@/lib/dashboard-tasks';
 import { getDashboardData } from '@/features/dashboard/queries';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -21,7 +22,7 @@ const WorkbenchEntry = nextDynamic(() => import('@/components/dashboard/workbenc
 
 export const dynamic = 'force-dynamic';
 
-type DashboardPageProps = { searchParams: Promise<{ view?: string; role?: string; detail?: string }> };
+type DashboardPageProps = { searchParams: Promise<{ view?: string; role?: string; detail?: string; history?: string }> };
 
 export default async function DashboardPage(props: DashboardPageProps) {
   const searchParams = await props.searchParams;
@@ -29,7 +30,8 @@ export default async function DashboardPage(props: DashboardPageProps) {
     return <Suspense fallback={<DashboardTasksFallback />}><OperationsHome /></Suspense>;
   }
   const directory = searchParams.view === 'directory';
-  const role = isRole(searchParams.role) ? searchParams.role : null;
+  const taskView = resolveTaskView(searchParams.role);
+  const history = searchParams.history === '1';
   const boards = boardLinks(process.env.HQ_TRELLO_BOARDS);
   const insights = searchParams.view === 'insights';
   const workbench = process.env.HQ_WORKBENCH_PREVIEW === 'true' && searchParams.view === 'workbench';
@@ -42,33 +44,37 @@ export default async function DashboardPage(props: DashboardPageProps) {
     <div className="hq-dashboard-content">
       {insights && <OperationTabs section="finance" active="營運數據" />}
       {!directory && !insights && !workbench && <Suspense fallback={<p>團隊待辦載入中…</p>}>
-        <TeamTasks role={role} boards={boards} />
+        <TeamTasks view={taskView} boards={boards} history={history} />
       </Suspense>}
       {directory ? <WorkDirectory boards={boards} /> : insights
         ? <Suspense fallback={<DashboardBodyFallback />}><DashboardBodySection /></Suspense>
         : workbench
           ? <><RoleSwitcher activeRole={searchParams.role} /><WorkbenchEntry initialRole={searchParams.role} initialTasks={todayTasks} assignees={assignees} kpis={dashboardData?.kpis ?? null} /></>
-          : role ? null : <details className="rounded-2xl border bg-card px-4 py-3" id="operations-details" open={searchParams.detail === '1'}>
+          : ((taskView === 'all' && !history) || searchParams.detail === '1') ? <details className="rounded-2xl border bg-card px-4 py-3" id="operations-details" open={searchParams.detail === '1'}>
               <summary className="min-h-11 cursor-pointer py-2 font-semibold">查看採購、訂單及庫存的完整營運明細</summary>
               <div className="space-y-5 pt-4">
                 <Suspense fallback={null}><PurchaseWork today /></Suspense>
                 <Suspense fallback={<DashboardTasksFallback />}><OmsDashboard /></Suspense>
               </div>
-            </details>}
+            </details> : null}
       {workbench && <Suspense fallback={null}><PurchaseWork today /></Suspense>}
     </div>
   </div>;
 }
 
-async function TeamTasks({ role, boards }: { role: RoleKey | null; boards: string[] }) {
-  const receiving = role === 'cc' && <Suspense fallback={<p role="status">正在核對叫貨批次…</p>}>
+async function TeamTasks({ view, boards, history }: { view: TaskView; boards: string[]; history: boolean }) {
+  const session = await getCurrentUser();
+  if (!session) redirect('/login?next=%2Fdashboard%3Fview%3Doperations');
+  const viewer = { id: session.userId, name: session.name, role: roleForName(session.name) };
+  const effectiveRole = view === 'mine' ? viewer.role : view === 'all' ? null : view;
+  const receiving = effectiveRole === 'cc' && <Suspense fallback={<p role="status">正在核對叫貨批次…</p>}>
     <ReceivingWork />
   </Suspense>;
   try {
-    const tasks = await getTodayTasksForDashboard();
-    return <DashboardTodayTasks key={role ?? "all"} selected={role} tasks={tasks} boards={boards} receiving={receiving} />;
+    const [tasks, assignees] = await Promise.all([getKanbanTasks(history), getTaskAssignees()]);
+    return <DashboardTodayTasks key={view + ':' + String(history)} view={view} viewer={viewer} tasks={tasks} assignees={assignees} boards={boards} history={history} receiving={receiving} />;
   } catch {
-    return <>{receiving}<Link href="/tasks" className="underline">暫時無法載入今日任務，開啟任務看板</Link></>;
+    return <>{receiving}<p role="alert">暫時無法載入任務，請稍後重新整理。</p></>;
   }
 }
 

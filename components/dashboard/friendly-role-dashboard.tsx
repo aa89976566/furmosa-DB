@@ -22,7 +22,7 @@ export class WorkbenchErrorBoundary extends Component<BoundaryProps, BoundarySta
 }
 
 const plans: Record<RoleKey, RolePlan> = {
-  ming: { title: 'Ming｜公司負責人', intro: '今天先做一個能讓團隊往前的決定。', priorities: [{ title: '全公司進度', href: '/dashboard?view=operations', icon: Factory }, { title: '看通路成長', href: '/merchants', icon: Store }, { title: '看產品進度', href: '/products', icon: Lightbulb }] },
+  ming: { title: 'Ming｜公司負責人', intro: '今天先做一個能讓團隊往前的決定。', priorities: [{ title: '全公司進度', href: '/dashboard?view=operations&role=all', icon: Factory }, { title: '看通路成長', href: '/merchants', icon: Store }, { title: '看產品進度', href: '/products', icon: Lightbulb }] },
   cc: {
     title: 'CC｜專案／行政',
     intro: '核對庫存與今天要製作的品項，再跟進店家開發與補貨。',
@@ -57,7 +57,7 @@ export function TeamShortcuts({ selected, tasks, navigationOnly = false }: { sel
     <nav aria-label="切換工作分工" className="hq-role-tabs">
       {[null, ...roles].map(key => (
         <Link key={key ?? 'all'} prefetch={false}
-          href={key ? '/dashboard?view=operations&role=' + key : '/dashboard?view=operations'}
+          href={key ? '/dashboard?view=operations&role=' + key : '/dashboard?view=operations&role=all'}
           aria-current={selected === key ? 'page' : undefined}
           className="hq-role-tab">
           {key ? team[key] : '全公司'}

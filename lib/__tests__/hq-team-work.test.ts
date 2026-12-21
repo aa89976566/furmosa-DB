@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inScope, isRole, referenceRole, roleReference, roles, taskRole, todayTaskWhere } from '../team-work';
+import { inScope, isRole, referenceRole, roleReference, roles, taskRole, todayTaskWhere, inTaskView, resolveTaskView, roleForName, isKanbanStage, kanbanTaskWhere } from '../team-work';
 import { boardLinks, workDirectory } from '../work-directory';
 
 test('全公司保留未指派工作，個人只看自己的任務', () => {
@@ -52,4 +52,34 @@ test('入口區分通路、換罐與官網，Trello 僅允許一般看板連結'
   assert.ok(links.some(([, href, target]) => href.endsWith('/content/articles') && target === 'Shopify'));
   assert.ok(links.some(([, href, target]) => href.endsWith('/customers') && target === 'Shopify'));
   assert.deepEqual(links.filter(item => item[2] === 'Trello').map(item => item[1]), ['https://trello.com/b/A1234567', 'https://trello.com/b/a7654321']);
+});
+
+test('登入後預設本人，角色與帳號 ID 不混淆', () => {
+  const viewer = { id: 'jia-id', name: '佳君', role: roleForName('佳君') };
+  const rows = [
+    { assignee: { id: 'jia-id', name: '佳君' } },
+    { assignee: { id: 'other-id', name: '佳君' } },
+    { assignee: null, reference: roleReference('jia-jun') },
+    { assignee: null, reference: roleReference('cc') },
+    { assignee: null },
+  ];
+  assert.equal(resolveTaskView(undefined), 'mine');
+  assert.equal(resolveTaskView('invalid'), 'mine');
+  assert.equal(resolveTaskView('all'), 'all');
+  assert.deepEqual(rows.filter(task => inTaskView(task, 'mine', viewer)), [rows[0], rows[2]]);
+  assert.deepEqual(rows.filter(task => inTaskView(task, 'mine', { id: 'other-id', name: '其他人', role: null })), [rows[1]]);
+  assert.deepEqual(rows.filter(task => inTaskView(task, 'cc', viewer)), [rows[3]]);
+});
+
+test('看板保留未排期與未來工作，完成歷史和階段校驗清楚', () => {
+  const start = new Date('2026-12-21T00:00:00+08:00');
+  const end = new Date('2026-12-21T23:59:59.999+08:00');
+  assert.deepEqual(kanbanTaskWhere(start, end), { OR: [
+    { status: { in: ['todo', 'in_progress', 'blocked'] } },
+    { status: 'done', completedAt: { gte: start, lte: end } },
+  ] });
+  assert.deepEqual(kanbanTaskWhere(start, end, true), {});
+  assert.equal(isKanbanStage('blocked'), true);
+  assert.equal(isKanbanStage('done'), true);
+  assert.equal(isKanbanStage('invalid'), false);
 });

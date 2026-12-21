@@ -1,7 +1,7 @@
 'use server';
 
 import { getCurrentUser } from '@/lib/auth';
-import { roleReference, referenceRole, type RoleKey } from '@/lib/team-work';
+import { roleReference, referenceRole, isKanbanStage, isRole, type KanbanStage, type RoleKey } from '@/lib/team-work';
 import { prisma } from '@/lib/prisma';
 import { endOfToday, type TodayTaskRow } from '@/lib/dashboard-tasks';
 import { revalidatePath } from 'next/cache';
@@ -24,19 +24,28 @@ function refreshTasks() {
   revalidatePath('/tasks');
 }
 
-export async function createTodayTask(title: string, assigneeId?: string, role: RoleKey | null = null): Promise<TodayTaskRow> {
+export async function createTodayTask(title: string, assigneeId?: string, role: RoleKey | null = null, details?: { description?: string; dueDate?: string; priority?: string }): Promise<TodayTaskRow> {
   if (!await getCurrentUser()) throw new Error('請重新登入 HQ');
   if (role && assigneeId) throw new Error('請只選一位負責人');
   const trimmed = title.trim();
-  if (!trimmed) throw new Error('請輸入工作內容');
+  if (!trimmed || trimmed.length > 200) throw new Error('請輸入 1 至 200 字的工作名稱');
+  if (assigneeId && !await prisma.user.findUnique({ where: { id: assigneeId }, select: { id: true } })) throw new Error('找不到這位協作者');
+  const description = details?.description?.trim() || null;
+  if (description && description.length > 4000) throw new Error('說明不得超過 4000 字');
+  const priority = details?.priority ?? 'medium';
+  if (!['low', 'medium', 'high', 'urgent'].includes(priority)) throw new Error('請選擇有效優先順序');
+  const due = details?.dueDate;
+  if (due && (!/^\d{4}-\d{2}-\d{2}$/.test(due) || Number.isNaN(Date.parse(due)) || new Date(due).toISOString().slice(0, 10) !== due)) throw new Error('請輸入有效日期');
+  const dueDate = due ? new Date(due + 'T23:59:59.999+08:00') : endOfToday();
   const created = await prisma.task.create({
     data: {
       taskId: await nextTaskId(),
       title: trimmed,
       type: 'general',
       status: 'todo',
-      priority: 'medium',
-      dueDate: endOfToday(),
+      priority,
+      dueDate,
+      description,
       reference: roleReference(role),
       assigneeId: assigneeId || undefined,
     },
@@ -48,7 +57,12 @@ export async function createTodayTask(title: string, assigneeId?: string, role: 
     taskId: created.taskId,
     reference: created.reference,
     assignable: !created.assignee,
-    overdue: false,
+    overdue: created.dueDate ? created.dueDate < new Date() : false,
+    dueDate: created.dueDate?.toISOString() ?? null,
+    priority: created.priority,
+    description: created.description,
+    type: created.type,
+    canReassign: true,
     title: created.title,
     status: created.status,
     completedAt: created.completedAt ? created.completedAt.toISOString() : null,
@@ -64,6 +78,34 @@ export async function setTaskRole(id: string, role: RoleKey | null, previous: Ro
     data: { reference: roleReference(role) },
   });
   if (result.count !== 1) throw new Error('分工已變更，請重新整理後再試');
+  refreshTasks();
+}
+
+/** Kanban moves use the persisted stage, not a local-only checkbox. */
+export async function moveKanbanTask(id: string, previous: KanbanStage, next: KanbanStage) {
+  if (!await getCurrentUser()) throw new Error('請重新登入 HQ');
+  if (!id || !isKanbanStage(previous) || !isKanbanStage(next)) throw new Error('任務階段無效');
+  if (previous === next) return;
+  const result = await prisma.task.updateMany({
+    where: { id, status: previous },
+    data: { status: next, completedAt: next === 'done' ? new Date() : null },
+  });
+  if (result.count !== 1) throw new Error('任務階段已變更，請重新整理後再試');
+  refreshTasks();
+}
+
+/** Only manually managed general tasks can be reassigned here; keep order/shipment references intact. */
+export async function setKanbanOwner(id: string, owner: { role: RoleKey | null; assigneeId: string | null }) {
+  if (!await getCurrentUser()) throw new Error('請重新登入 HQ');
+  if (owner.role !== null && (!isRole(owner.role) || owner.assigneeId)) throw new Error('請選擇單一有效負責人');
+  if (owner.assigneeId && !await prisma.user.findUnique({ where: { id: owner.assigneeId }, select: { id: true } })) throw new Error('找不到這位協作者');
+  const task = await prisma.task.findUnique({ where: { id }, select: { reference: true, type: true, assigneeId: true, status: true } });
+  if (!task || task.type !== 'general' || task.status === 'done' || (task.reference !== null && !referenceRole(task.reference))) throw new Error('這筆任務需從原工作流程變更負責人');
+  const result = await prisma.task.updateMany({
+    where: { id, type: 'general', reference: task.reference, assigneeId: task.assigneeId, status: task.status },
+    data: { reference: roleReference(owner.role), assigneeId: owner.assigneeId || null },
+  });
+  if (result.count !== 1) throw new Error('任務已變更，請重新整理後再試');
   refreshTasks();
 }
 
@@ -92,6 +134,7 @@ export async function assignTodayTask(taskId: string, assigneeId: string | null)
 }
 
 export async function deleteTodayTask(taskId: string) {
+  if (!await getCurrentUser()) throw new Error('請重新登入 HQ');
   await prisma.task.delete({ where: { id: taskId } });
   refreshTasks();
 }

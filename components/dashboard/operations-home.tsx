@@ -104,7 +104,7 @@ export function OperationsHome() {
               {([['ming', 'Ming'], ['cc', 'CC'], ['jia-jun', '佳君'], ['jie-xin', '潔心']] as const).map(([role, name]) =>
                 <Link prefetch={false} key={role} href={'/dashboard?view=operations&role=' + role}><span>{name}</span><ChevronRight size={16} aria-hidden /></Link>)}
             </div>
-            <Link prefetch={false} href="/dashboard?view=operations" className="hq-outline-action">查看全部工作</Link>
+            <Link prefetch={false} href="/dashboard?view=operations&role=all" className="hq-outline-action">查看全部工作</Link>
           </section>
         </div>
         <div className="hq-home-summary">
