@@ -1,6 +1,17 @@
 import { receiptAsset, receiptEntryEnabled } from './receipt-launch';
 import { refillReturn } from './refill-return';
 
+declare const __RF_PREVIEW_RECEIPT_SOURCE__: string | undefined;
+
+function primaryScript() {
+  // The first document can initialize immediately while modulepreload warms
+  // the cache for the separate, authenticated receipt document.
+  if (typeof __RF_PREVIEW_RECEIPT_SOURCE__ === 'string') {
+    return '<script type="module" async data-refill-primary>' + __RF_PREVIEW_RECEIPT_SOURCE__ + '</script>';
+  }
+  return '<script type="module" async fetchpriority="high" src="' + receiptAsset + '" data-refill-primary></script>';
+}
+
 // Only LINE's first document. The SDK reads the untouched URL and performs
 // the redirect. Neither this page nor its retry link contains identity data.
 export function previewReceiptLanding(req: Request, env: Readonly<Record<string, string | undefined>>) {
@@ -25,7 +36,8 @@ export function previewReceiptLanding(req: Request, env: Readonly<Record<string,
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>匠寵換罐預購</title>
 <link rel="preconnect" href="https://api.line.me" crossorigin>
-<script type="module" async fetchpriority="high" src="${receiptAsset}" data-refill-primary></script>
+<link rel="modulepreload" href="${receiptAsset}" fetchpriority="low">
+${primaryScript()}
 <style>body{margin:0;background:#fffaf0;color:#17345f;font:16px/1.6 system-ui,sans-serif}
 main{max-width:26rem;margin:auto;padding:24px 16px}b{color:#2368b5;font-size:12px;letter-spacing:2px}
 h1{font-size:24px;margin:6px 0 24px}h1:after{content:"";display:block;width:96px;height:8px;background:#ffd84d;border-radius:4px;margin-top:12px}

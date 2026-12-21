@@ -180,7 +180,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
         if (id === orderId) markEntryClock('read');
         const res = await fetch(`/api/refill/orders/${encodeURIComponent(id)}`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
-          signal: request.signal, cache: 'no-store',
+          signal: request.signal, cache: 'no-store', priority: 'high',
         });
         const data = await res.json().catch(error => {
           if (res.ok) throw error;
