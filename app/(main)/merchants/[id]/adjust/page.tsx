@@ -1,5 +1,4 @@
-import { notFound, redirect } from 'next/navigation';
-import { revalidatePath } from 'next/cache';
+import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { PageHeader } from '@/components/shared/page-header';
 import { SectionCard } from '@/components/shared/section-card';
@@ -12,42 +11,23 @@ import {
 } from '@/lib/merchant-product-catalog';
 import { resolveProductWeightLabel } from '@/lib/product-label';
 import { loadMerchantStockSnapshot, loadUnpostedMerchantRestocks } from '@/lib/merchant-operation-options';
-import { confirmHaohaoCount, countNames, haohaoCountStatus } from '@/lib/merchants/haohao-preview-count';
 
 export const dynamic = 'force-dynamic';
 
 export default async function MerchantAdjustPage(
   props: {
     params: Promise<{ id: string }>;
-    searchParams?: Promise<{ countFailed?: string }>;
   }
 ) {
   const params = await props.params;
-  const [catalog, stockSnapshot, unpostedRestocks, countStatus] = await Promise.all([
+  const [catalog, stockSnapshot, unpostedRestocks] = await Promise.all([
     loadActiveMerchantProductCatalog(params.id),
     loadMerchantStockSnapshot(params.id),
     loadUnpostedMerchantRestocks(params.id),
-    haohaoCountStatus(params.id),
   ]);
   if (!catalog) notFound();
 
   const { merchant, products, ruleByProduct, stockByProduct, consignedProductIds } = catalog;
-  const merchantId = merchant.id;
-  const countFailed = (await props.searchParams)?.countFailed === '1';
-
-  async function submitCount(form: FormData) {
-    'use server';
-    const path = `/merchants/${merchantId}`;
-    try {
-      await confirmHaohaoCount(merchantId, form);
-    } catch {
-      redirect(`${path}/adjust?countFailed=1`);
-    }
-    for (const route of [path, `${path}/adjust`, `${path}/ledger`, '/merchants/adjust', '/merchants/stock']) {
-      revalidatePath(route);
-    }
-    redirect(`${path}/adjust`);
-  }
 
   const productOptions = products.map((product) => {
     const rule = ruleByProduct.get(product.id);
@@ -86,21 +66,7 @@ export default async function MerchantAdjustPage(
           </Button>
         }
       />
-      <div className="space-y-4 p-6">
-        {countStatus !== 'hidden' && (
-          <SectionCard title="好好寵物美容 · 已送達寄賣盤點" description={`${countNames}，各 1 件，共 6 件。`}>
-            {countStatus === 'ready' && (
-              <form action={submitCount} className="space-y-3 pt-3">
-                <p className="text-sm">只登記現有數量。商品尚未定價，維持下架，不產生出貨、銷售或分潤。</p>
-                {countFailed && <p role="alert">未能確認盤點結果，請先核對動作流水。</p>}
-                <Button type="submit" name="confirm" value="count-six">確認盤點 6 項各 1 件</Button>
-              </form>
-            )}
-            {countStatus === 'modules' && <p>請先確認寄賣與換罐兩項合作模組均已生效。</p>}
-            {countStatus === 'conflict' && <p>已有相近商品或部分紀錄，已停止整批盤點，請先核對品項。</p>}
-            {countStatus === 'done' && <p role="status">本批已盤點。<Link className="underline" href={`/merchants/${merchantId}/ledger`}>查看動作流水</Link></p>}
-          </SectionCard>
-        )}
+      <div className="p-6">
         <SectionCard title="清點庫存" description="就地展開輸入現場數量，完成後 5 秒內可撤銷">
           <MerchantAdjustWorkspace
             merchants={[
