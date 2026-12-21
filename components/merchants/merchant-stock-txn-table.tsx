@@ -8,7 +8,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { StatusBadge } from '@/components/shared/status-badge';
-import { formatCurrency, formatDateTime } from '@/lib/format';
+import { formatCurrency } from '@/lib/format';
+import { formatTaipeiDateTime as formatDateTime } from '@/lib/settlements/taipei-display';
 
 export type MerchantStockTxnRow = {
   id: string;
@@ -63,6 +64,7 @@ export function MerchantStockTxnTable({
             </TableCell>
             <TableCell>
               <Link
+                prefetch={false}
                 href={
                   t.order
                     ? `/orders/${t.order.id}`
@@ -86,7 +88,7 @@ export function MerchantStockTxnTable({
               <StatusBadge kind="merchantStock" value={t.type} />
             </TableCell>
             <TableCell>
-              <Link href={`/products/${t.product.id}`} className="hover:underline">
+              <Link prefetch={false} href={`/products/${t.product.id}`} className="hover:underline">
                 {t.product.name}
               </Link>
               <div className="font-mono text-xs text-muted-foreground">{t.product.sku}</div>

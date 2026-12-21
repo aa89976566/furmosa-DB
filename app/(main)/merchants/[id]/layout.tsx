@@ -1,5 +1,7 @@
 import { MerchantTypeBadges } from '@/components/merchants/merchant-type-badges';
 import { getMerchantShell } from '@/lib/merchants/load-merchant-shell';
+import { HQ_READ_BUSY } from '@/lib/hq-read-load';
+import { HqReadBusy } from '@/components/shared/hq-read-busy';
 import { Badge } from '@/components/ui/badge';
 import { merchantIndustryDisplay } from '@/lib/labels';
 import { MerchantBackButton } from './merchant-back-button';
@@ -20,6 +22,7 @@ export default async function MerchantLayout(
   } = props;
 
   const shell = await getMerchantShell(params.id);
+  if (shell === HQ_READ_BUSY) return <HqReadBusy />;
 
   return (
     <>

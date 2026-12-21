@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import { getMerchantShell } from '@/lib/merchants/load-merchant-shell';
+import { HQ_READ_BUSY } from '@/lib/hq-read-load';
+import { HqReadBusy } from '@/components/shared/hq-read-busy';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/format';
@@ -70,6 +72,7 @@ export default async function MerchantOverviewPage(
     }),
     getMerchantShell(params.id),
   ]);
+  if (shell === HQ_READ_BUSY) return <HqReadBusy />;
   if (!merchant) notFound();
 
   const session = await getCurrentUser();

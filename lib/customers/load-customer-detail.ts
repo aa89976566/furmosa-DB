@@ -3,27 +3,15 @@ import { syncCustomerServices } from '@/lib/jar-exchange/services';
 import { getStorePointsBalance } from '@/lib/jar-exchange/store-points';
 import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
 import { refillRewardOption } from '@/lib/coupons/store-discount';
-import { CUSTOMER_OPEN_REFILL_STATUSES } from '@/lib/customers/customer-crm-labels';
+import { CUSTOMER_OPEN_REFILL_STATUSES, hqOpenRefillStatus } from '@/lib/customers/customer-crm-labels';
+import { orderReviewSelection } from '@/lib/refill/payment-review';
 import { summarizeMemberPoints } from '@/lib/customers/member-points-summary';
 
 export async function loadCustomerDetail(customerId: string) {
   await syncCustomerServices(prisma, customerId);
 
-  const [
-    customer,
-    issuedJars,
-    recentAppointments,
-    openRefillOrders,
-    recentRefillDeliveries,
-    recentPointsLedger,
-    draftOrderCount,
-    earnedPointsAggregate,
-    redeemedPointsAggregate,
-    recentRedeemedCodes,
-    usedCodeCount,
-    availableCouponCount,
-    recentGroomingCoupons,
-  ] = await Promise.all([
+  // Avoid queuing all thirteen queries against the same small pool at once.
+  const [customer, issuedJars, recentAppointments] = await Promise.all([
     prisma.customer.findUnique({
       where: { id: customerId },
       include: {
@@ -92,6 +80,10 @@ export async function loadCustomerDetail(customerId: string) {
         merchant: { select: { id: true, name: true } },
       },
     }),
+  ]);
+  if (!customer) return null;
+
+  const [openRefillOrders, recentRefillDeliveries, recentPointsLedger] = await Promise.all([
     prisma.refillOrder.findMany({
       where: {
         customerId,
@@ -103,6 +95,9 @@ export async function loadCustomerDetail(customerId: string) {
         id: true,
         orderType: true,
         status: true,
+        paidAt: true,
+        merchantId: true,
+        ...orderReviewSelection,
         baseAmount: true,
         extraAmount: true,
         totalAmount: true,
@@ -124,8 +119,8 @@ export async function loadCustomerDetail(customerId: string) {
         requestedFlavour: { select: { name: true } },
         payments: {
           orderBy: { createdAt: 'desc' },
-          take: 3,
           select: {
+            callbackPayload: true,
             id: true,
             purpose: true,
             amount: true,
@@ -163,6 +158,8 @@ export async function loadCustomerDetail(customerId: string) {
         createdAt: true,
       },
     }),
+  ]);
+  const [draftOrderCount, earnedPointsAggregate, redeemedPointsAggregate] = await Promise.all([
     prisma.order.count({
       where: { customerId, status: 'draft' },
     }),
@@ -178,6 +175,8 @@ export async function loadCustomerDetail(customerId: string) {
       },
       _sum: { pointsChange: true },
     }),
+  ]);
+  const [recentRedeemedCodes, usedCodeCount, availableCouponCount, recentGroomingCoupons] = await Promise.all([
     prisma.jarCode.findMany({
       where: { redeemedByCustomerId: customerId, status: 'used' },
       orderBy: { redeemedAt: 'desc' },
@@ -213,8 +212,6 @@ export async function loadCustomerDetail(customerId: string) {
       },
     }),
   ]);
-
-  if (!customer) return null;
 
   const hasJar = customer.services.some(
     (s) => s.serviceType === 'jar_exchange' && s.serviceStatus === 'active',
@@ -285,7 +282,17 @@ export async function loadCustomerDetail(customerId: string) {
     issuedJars,
     recentAppointments,
     // POS 可能剛好在兩次查詢之間完成交付，同筆訂單以已交付為準。
-    openRefillOrders: openRefillOrders.filter(order => !recentRefillDeliveries.some(row => row.id === order.id)),
+    openRefillOrders: openRefillOrders
+      .filter(order => !recentRefillDeliveries.some(row => row.id === order.id))
+      .map(order => {
+        const { payments, auditLogs: _evidence, ...row } = order;
+        return {
+          ...row,
+          statusLabel: hqOpenRefillStatus(order),
+          // Resolve the status server-side. Never send provider payloads or review logs to the UI.
+          payments: payments.slice(0, 3).map(({ callbackPayload: _payload, ...payment }) => payment),
+        };
+      }),
     recentRefillDeliveries,
     recentPointsLedger,
     pointsBalance,

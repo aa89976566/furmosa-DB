@@ -4,11 +4,11 @@ import { CustomerActivityTimeline } from '@/components/customers/customer-activi
 import { CustomerDetailTabs } from '@/components/customers/customer-detail-tabs';
 import { appointmentStatusLabelForMerchant } from '@/lib/booking/constants';
 import {
-  refillOrderStatusLabel,
   refillOrderTypeLabel,
 } from '@/lib/customers/customer-crm-labels';
 import type { CustomerDetailData } from '@/lib/customers/load-customer-detail';
-import { formatCurrency, formatDateTime, formatNumber } from '@/lib/format';
+import { formatCurrency, formatNumber } from '@/lib/format';
+import { formatTaipeiDateTime as formatDateTime } from '@/lib/settlements/taipei-display';
 import { ledgerSourceLabel } from '@/lib/jar-exchange/labels';
 import { orderSourceLabel, orderStatusLabel } from '@/lib/labels';
 
@@ -177,7 +177,7 @@ function OperationsSummary({ data }: { data: CustomerDetailData }) {
               <li key={order.id} className="py-3">
                 <p className="font-medium">{refillOrderTypeLabel(order.orderType)} · {order.requestedFlavour?.name ?? order.product?.name ?? '未指定商品'}</p>
                 <p className="mt-1 break-all font-mono text-xs text-muted-foreground">預購編號 {order.id}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{refillOrderStatusLabel(order.status, order.orderType === 'first' || order.deliveryMode === 'first')} · NT${formatNumber(order.totalAmount)}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{order.statusLabel} · NT${formatNumber(order.totalAmount)}</p>
               </li>
             ))}
           </ul>

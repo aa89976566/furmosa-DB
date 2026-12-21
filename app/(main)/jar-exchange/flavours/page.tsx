@@ -4,7 +4,7 @@ import { resolveRefillHeroImage } from '@/lib/jar-exchange/refill-flavours';
 import { HQ_READ_BUSY, readHqPage } from '@/lib/hq-read-load';
 import { HqReadBusy } from '@/components/shared/hq-read-busy';
 import { formatFlavourLabel, formatRefillSize } from '@/lib/jar-exchange/refill-plan-content';
-import { formatDateTime } from '@/lib/format';
+import { formatTaipeiDateTime as formatDateTime } from '@/lib/settlements/taipei-display';
 import {
   copyRefillPeriodAction,
   setRefillStockAction,

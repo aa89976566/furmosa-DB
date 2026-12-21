@@ -396,6 +396,9 @@ for (const [type, topup, amount] of [['first', false, 129], ['exchange', false, 
     }
     const member = await getRefillOrderForCustomer(order.id, order.customerId);
     const hq = (await loadCustomerDetail(order.customerId))?.openRefillOrders;
+    assert.equal(hq?.[0]?.statusLabel, topup || type === 'first' ? '已付款 待領取' : '已付款 待驗舊罐');
+    assert.equal('auditLogs' in hq![0], false);
+    assert.equal(hq![0].payments.some(payment => 'callbackPayload' in payment), false);
     const pos = await listMerchantRefillOrders(order.merchantId, 'paid_open');
     assert.equal(hq?.length, 1);
     assert.equal(pos.length, 1);
@@ -504,6 +507,13 @@ test('換款後會員、HQ、POS 的同筆交付一致，HQ 另列最近交付�
   const { renderToStaticMarkup } = load('react-dom/server');
   const { JSDOM } = load('jsdom');
   const { CustomerMemberWorkspace } = load('@/components/customers/customer-member-workspace');
+  // The POS receipt and the HQ member history must use the same local day.
+  const redeemedAt = new Date('2026-12-31T16:05:00Z');
+  hq.recentGroomingCoupons = [{
+    id: 'coupon-hq', couponCode: 'TEST-HQ', pointsUsed: 10, discountAmount: 200, status: 'redeemed',
+    createdAt: new Date('2026-12-31T15:52:00Z'), redeemedAt, redeemedStore: '測試門市',
+    expiresAt: new Date('2027-01-31T15:59:00Z'),
+  }];
   const dom = new JSDOM(renderToStaticMarkup(React.createElement(CustomerMemberWorkspace, { data: hq })));
   t.after(() => dom.window.close());
   const doc: Document = dom.window.document;
@@ -512,6 +522,7 @@ test('換款後會員、HQ、POS 的同筆交付一致，HQ 另列最近交付�
   assert.match(section.textContent!, /實際交付 菜菜雞 25g × 1 罐.*原預購 棒棒牛.*預購編號 refill-1.*測試門市/);
   assert.equal(section.querySelector('button, a, input'), null);
   assert.equal(section.textContent!.includes(jar.code), false);
+  assert.match(doc.body.textContent!, /測試門市核銷 2027\/01\/01 00:05/);
   assert.doesNotMatch(doc.body.textContent!, /待處理換罐/);
 });
 

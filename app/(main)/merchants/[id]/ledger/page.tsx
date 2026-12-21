@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
+import { getMerchantIdentity } from '@/lib/merchants/load-merchant-shell';
 import { HQ_READ_BUSY, readHqPage } from '@/lib/hq-read-load';
 import { HqReadBusy } from '@/components/shared/hq-read-busy';
 import { SectionCard } from '@/components/shared/section-card';
@@ -22,10 +23,7 @@ export default async function MerchantLedgerPage(
 ) {
   const searchParams = await props.searchParams;
   const params = await props.params;
-  const merchant = await readHqPage(() => prisma.merchant.findUnique({
-    where: { id: params.id },
-    select: { id: true, name: true },
-  }));
+  const merchant = await getMerchantIdentity(params.id);
   if (merchant === HQ_READ_BUSY) return <HqReadBusy />;
   if (!merchant) notFound();
 

@@ -6,12 +6,12 @@ import type { CustomerDetailData } from '@/lib/customers/load-customer-detail';
 import {
   paymentOrderStatusLabel,
   paymentPurposeLabel,
-  refillOrderStatusLabel,
   refillOrderTypeLabel,
 } from '@/lib/customers/customer-crm-labels';
 import { appointmentStatusLabelForMerchant } from '@/lib/booking/constants';
 import { jarCodeStatusLabel, ledgerSourceLabel } from '@/lib/jar-exchange/labels';
-import { formatDateTime, formatNumber } from '@/lib/format';
+import { formatNumber } from '@/lib/format';
+import { formatTaipeiDateTime as formatDateTime } from '@/lib/settlements/taipei-display';
 
 type IssuedJar = CustomerDetailData['issuedJars'][number];
 type AppointmentRow = CustomerDetailData['recentAppointments'][number];
@@ -164,7 +164,7 @@ export function CustomerOpenRefills({ orders }: { orders: OpenRefill[] }) {
   return (
     <SectionCard
       title="待處理換罐"
-      description="未完成訂單（待付款／待補款／待驗罐／待交付）"
+      description="付款確認中或待核對時，請勿再收款。"
       tone="operations"
     >
       {orders.length === 0 ? (
@@ -184,7 +184,7 @@ export function CustomerOpenRefills({ orders }: { orders: OpenRefill[] }) {
                       {refillOrderTypeLabel(order.orderType)}
                     </Badge>
                     <Badge variant="warning" className="text-[10px]">
-                      {refillOrderStatusLabel(order.status, order.orderType === 'first' || order.deliveryMode === 'first')}
+                      {order.statusLabel}
                     </Badge>
                   </div>
                   <span className="text-sm font-semibold tabular-nums">

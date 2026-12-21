@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readHqPage, HQ_READ_BUSY, sharePendingHqTotal } from '../hq-read-load';
+import { getMerchantIdentity } from '../merchants/load-merchant-shell';
+import { prisma } from '../prisma';
 
 test('three concurrent HQ pages share only an unfinished company total', async () => {
   let queries = 0;
@@ -56,4 +58,20 @@ test('do not retry or hide other errors such as access failures', async () => {
     }), { code });
     assert.equal(attempts, 1);
   }
+});
+
+test('merchant lookup retains the requested store on retry and does not expose a different store', async t => {
+  const reads: string[] = [];
+  const original = prisma.merchant.findUnique;
+  t.after(() => { prisma.merchant.findUnique = original; });
+  Object.assign(prisma.merchant, { findUnique: async ({ where }: { where: { id: string } }) => {
+    reads.push(where.id);
+    if (reads.length === 1) throw { code: 'P2024' };
+    return where.id === 'missing' ? null : { id: where.id };
+  } });
+  const [a, b] = await Promise.all([getMerchantIdentity('a'), getMerchantIdentity('b')]);
+  assert.deepEqual(a, { id: 'a' });
+  assert.deepEqual(b, { id: 'b' });
+  assert.equal(await getMerchantIdentity('missing'), null);
+  assert.deepEqual(reads, ['a', 'b', 'a', 'missing']);
 });

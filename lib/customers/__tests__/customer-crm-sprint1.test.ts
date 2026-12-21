@@ -4,6 +4,8 @@ import {
   CUSTOMER_OPEN_REFILL_STATUSES,
   filterIssuedJarsForCustomer,
   isOpenRefillStatus,
+  paymentOrderStatusLabel,
+  hqOpenRefillStatus,
   refillOrderStatusLabel,
 } from '@/lib/customers/customer-crm-labels';
 import { ledgerSourceLabel } from '@/lib/jar-exchange/labels';
@@ -25,11 +27,37 @@ describe('customer CRM sprint1 helpers', () => {
   });
 
   it('refill status labels cover HQ quick-scan wording', () => {
-    assert.equal(refillOrderStatusLabel('payment_pending'), '待付款');
+    assert.equal(refillOrderStatusLabel('payment_pending'), '付款確認中');
+    assert.equal(paymentOrderStatusLabel('pending'), '付款確認中');
+    assert.equal(paymentOrderStatusLabel('duplicate_paid'), '付款待核對，請勿再收款');
     assert.equal(refillOrderStatusLabel('awaiting_extra_payment'), '待補款 NT$30');
     assert.equal(refillOrderStatusLabel('paid_waiting_return'), '已付款 待驗舊罐');
     assert.equal(refillOrderStatusLabel('paid_waiting_return', true), '已付款 待領取');
     assert.equal(refillOrderStatusLabel('old_container_verified'), '舊罐已驗收 待交付');
+  });
+
+  it('keeps HQ in step with LINE for unresolved charges, top-ups and review evidence', () => {
+    const first = {
+      id: 'one', merchantId: 'shop', status: 'payment_pending', orderType: 'first', deliveryMode: 'first',
+      baseAmount: 129, totalAmount: 129, extraAmount: 0, paidAt: null, payments: [],
+    };
+    const pending = { status: 'pending', purpose: 'refill', amount: 129 };
+    assert.equal(hqOpenRefillStatus(first), '付款確認中');
+    assert.equal(hqOpenRefillStatus({ ...first, status: 'draft', payments: [pending] }), '付款確認中');
+    assert.equal(hqOpenRefillStatus({ ...first, status: 'draft' }), '草稿');
+    const topup = { ...first, status: 'awaiting_extra_payment', orderType: 'exchange', deliveryMode: 'exchange',
+      baseAmount: 99, totalAmount: 99, paidAt: new Date(), payments: [{ ...pending, amount: 99, status: 'paid' }] };
+    assert.equal(hqOpenRefillStatus(topup), '待補款 NT$30');
+    assert.equal(hqOpenRefillStatus({ ...topup, payments: [
+      ...topup.payments, { ...pending, amount: 30, purpose: 'extra_topup' },
+    ] }), '補款確認中');
+    const log = { action: 'ecpay_query_timeout_requires_review', merchantId: 'shop',
+      paymentOrder: { refillOrderId: 'one', status: 'pending' } };
+    assert.equal(hqOpenRefillStatus({ ...first, auditLogs: [log] }), '付款待核對，請勿再收款');
+    assert.equal(hqOpenRefillStatus({ ...first, auditLogs: [{ ...log, merchantId: 'other' }] }), '付款確認中');
+    assert.equal(hqOpenRefillStatus({ ...first, status: 'paid_waiting_return', payments: [
+      { ...pending, status: 'duplicate_paid' },
+    ] }), '已付款 待領取 · 付款待核對，請勿再收款');
   });
 
   it('filterIssuedJarsForCustomer keeps only issued jars for that customer', () => {
