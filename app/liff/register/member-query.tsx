@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react';
 import { LiffStatus } from '@/components/liff/liff-status';
 import type { getLineMemberDashboard } from '@/lib/line/liff-customer';
-import { entryTimingHeaders } from '@/lib/line/preview-entry-clock';
 
 export type MemberDashboard = Awaited<ReturnType<typeof getLineMemberDashboard>>;
 
@@ -53,7 +52,7 @@ export function useMemberDashboard(idToken: string) {
       try {
         const res = await fetch('/api/line/liff/me', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...entryTimingHeaders() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ idToken, includeRewards: false }),
           signal: request.signal,
         });

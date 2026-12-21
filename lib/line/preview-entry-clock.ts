@@ -1,10 +1,9 @@
-// Only the first document's navigation timestamp crosses the LIFF redirect.
-// The request carries elapsed milliseconds, never the timestamp or entry URL.
+// Called only by the independent Preview's receipt launcher. The first
+// document shares two timestamps across the SDK redirect, never an identity.
 const storageKey = 'rf1216:entry-start';
 const ttl = 30_000;
-export const entryTimingHeader = 'x-rf1216-entry';
+const stages = { init: 5, read: 6, response: 7, paint: 8 } as const;
 
-// The early SDK entry and React load this module in separate bundles.
 declare global {
   interface Window { __rf1216EntryTimes?: number[] }
 }
@@ -18,48 +17,69 @@ export function startEntryClock(primary: boolean) {
   delete window.__rf1216EntryTimes;
   if (typeof window.performance?.now !== 'function') return;
   const origin = Math.round(window.performance.timeOrigin);
-  if (!Number.isSafeInteger(origin) || origin <= 0) return;
+  const started = now();
+  if (!Number.isSafeInteger(origin) || origin <= 0 || !Number.isSafeInteger(started)) return;
   let first = origin;
+  let boot = origin;
   try {
     if (primary) {
-      window.sessionStorage.setItem(storageKey, String(origin));
+      window.sessionStorage.setItem(storageKey, [origin, started].join(','));
     } else {
       const saved = window.sessionStorage.getItem(storageKey);
       window.sessionStorage.removeItem(storageKey);
-      const prior = saved && /^\d{1,15}$/.test(saved) ? Number(saved) : 0;
-      if (prior > 0 && prior < origin && now() - prior < ttl) first = prior;
+      if (saved && /^\d{1,15},\d{1,15}$/.test(saved)) {
+        const [start, launch] = saved.split(',').map(Number);
+        if (start > 0 && start <= launch && launch <= origin && started - start < ttl) {
+          first = start;
+          boot = launch;
+        }
+      }
     }
   } catch { /* Storage is optional in embedded browsers. */ }
-  window.__rf1216EntryTimes = [first, origin, now()];
+  let response = origin;
+  try {
+    const nav = window.performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    if (nav && nav.responseStart > 0 && origin + Math.round(nav.responseStart) <= started) {
+      response += Math.round(nav.responseStart);
+    }
+  } catch { /* Without navigation timing, boot includes time to first byte. */ }
+  // The early SDK entry and React load this module in separate bundles.
+  window.__rf1216EntryTimes = [first, boot, origin, response, started];
 }
 
-export function markEntryClock(stage: 'init' | 'read' | 'paint') {
+export function markEntryClock(stage: keyof typeof stages) {
   const marks = typeof window !== 'undefined' && window.__rf1216EntryTimes;
-  if (!Array.isArray(marks)) return;
+  if (!Array.isArray(marks) || marks.length !== stages[stage]) return;
   if (stage === 'init') {
-    // A redirect leaves init pending. A resolved init no longer needs a marker.
+    // When the SDK redirects, init stays pending and the next document takes the marker.
     try { window.sessionStorage.removeItem(storageKey); } catch { /* optional */ }
   }
-  if (marks.length === { init: 3, read: 4, paint: 5 }[stage]) marks.push(now());
-}
-
-export function entryTimingHeaders(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  const sample = window.__rf1216EntryTimes;
+  marks.push(now());
+  if (stage !== 'paint') return;
   delete window.__rf1216EntryTimes;
-  if (!Array.isArray(sample) || sample.length !== 6 || !Array.from(sample).every(Number.isSafeInteger)) return {};
-  const age = now() - sample[5];
-  if (!Number.isFinite(age) || age < 0 || age >= ttl) return {};
-  const spans = sample.slice(1).map((value, i) => value - sample[i]);
-  const total = sample[5] - sample[0];
-  if (spans.some(ms => ms < 0) || total <= 0 || total > ttl) return {};
-  return { [entryTimingHeader]: spans.join(',') };
+  if (!Array.from(marks).every(Number.isSafeInteger)) return;
+  const spans = marks.slice(1).map((value, i) => value - marks[i]);
+  if (!validSpans(spans)) return;
+  try {
+    void window.fetch('/api/line/liff/entry-timing', {
+      method: 'POST', mode: 'same-origin', redirect: 'error', keepalive: true, referrerPolicy: 'no-referrer',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(spans),
+    }).catch(() => {});
+  } catch { /* No retries. Timing never gates a receipt. */ }
 }
 
-export function entryTimingSummary(value: string | null) {
-  if (typeof value !== 'string' || value.length > 29 || !/^(?:0|[1-9]\d{0,4})(?:,(?:0|[1-9]\d{0,4})){4}$/.test(value)) return null;
-  const [prior, boot, init, ready, receipt] = value.split(',').map(Number);
-  const total = prior + boot + init + ready + receipt;
-  if (!total || total > ttl) return null;
-  return `rf1216-entry prior=${prior} boot=${boot} init=${init} ready=${ready} receipt=${receipt} total=${total}`;
+function validSpans(spans: number[]) {
+  const total = spans.reduce((sum, ms) => sum + ms, 0);
+  return spans.length === 8 && spans.every(ms => Number.isSafeInteger(ms) && ms >= 0) && total > 0 && total <= ttl;
+}
+
+// Eight unsigned relative durations, each at most five digits, with no free text.
+export const maxTimingBytes = 49;
+export function entryTimingSummary(value: string) {
+  if (value.length > maxTimingBytes || !/^\[(?:0|[1-9]\d{0,4})(?:,(?:0|[1-9]\d{0,4})){7}\]$/.test(value)) return null;
+  const spans = value.slice(1, -1).split(',').map(Number);
+  if (!validSpans(spans)) return null;
+  const names = ['firstBoot', 'redirect', 'ttfb', 'boot', 'init', 'ready', 'read', 'paint'];
+  const total = spans.reduce((sum, ms) => sum + ms, 0);
+  return ['rf1216-entry', ...names.map((name, i) => name + '=' + spans[i]), 'total=' + total].join(' ');
 }

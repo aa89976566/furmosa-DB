@@ -200,6 +200,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
           return;
         }
         const current = data.order as OrderView;
+        if (id === orderId && current.status === 'completed') markEntryClock('response');
         const nextStep = orderStep(current);
         setError(nextStep === 'error' ? '暫時無法確認預購款項，請聯絡匠寵。' : (lookup.blocked && nextStep !== 'resume' ? null : lookup.notice ?? null));
         setOrder(current);

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import Module, { createRequire } from 'node:module';
+import { createRequire } from 'node:module';
 import test from 'node:test';
-import { entryTimingHeader, entryTimingHeaders, entryTimingSummary, markEntryClock } from '../preview-entry-clock';
+import { POST } from '../../../app/api/line/liff/entry-timing/route';
+import { entryTimingSummary, markEntryClock } from '../preview-entry-clock';
 
 const load = createRequire(import.meta.url);
-const sample = '700,100,200,40,500';
-const line = 'rf1216-entry prior=700 boot=100 init=200 ready=40 receipt=500 total=1540';
+const sample = '[100,600,75,25,200,40,500,40]';
+const line = 'rf1216-entry firstBoot=100 redirect=600 ttfb=75 boot=25 init=200 ready=40 read=500 paint=40 total=1580';
+const endpoint = '/api/line/liff/entry-timing';
 
-test('兩份文件與兩個獨立模組共用計時，只傳一次相對毫秒', t => {
+test('兩份文件與兩個模組共用計時，畫面完成即送一次純毫秒，不需點會員中心', t => {
   const path = load.resolve('../preview-entry-clock');
   const original = load.cache[path];
   delete load.cache[path];
@@ -23,85 +25,90 @@ test('兩份文件與兩個獨立模組共用計時，只傳一次相對毫秒',
   const sessionStorage = {
     getItem: () => stored, setItem: (_: string, value: string) => { stored = value; }, removeItem: () => { stored = null; },
   };
+  const send = t.mock.fn(async (_: string, _options: RequestInit) => { throw Error('offline'); });
   let elapsed = 0;
-  function start(origin: number, primary: boolean) {
+  function start(origin: number, primary: boolean, ttfb?: number) {
     elapsed = 100;
-    const value = { performance: { timeOrigin: origin, now: () => elapsed }, sessionStorage };
+    const performance = { timeOrigin: origin, now: () => elapsed, getEntriesByType: () => [{ responseStart: ttfb }] };
+    const value = { performance, sessionStorage, fetch: send };
     Object.defineProperty(globalThis, 'window', { configurable: true, value });
     sdk.startEntryClock(primary);
   }
-  function finish() {
+  function finish(paint = 880) {
     elapsed = 300; sdk.markEntryClock('init');
     elapsed = 340; markEntryClock('read');
-    elapsed = 840; markEntryClock('paint');
+    elapsed = 840; markEntryClock('response');
+    elapsed = paint; markEntryClock('paint');
   }
   start(1000, true);
   start(1500, true);
-  assert.equal(stored, '1500');
-  start(2200, false);
+  assert.equal(stored, '1500,1600');
+  start(2200, false, 75);
   assert.equal(stored, null);
   finish();
-  assert.deepEqual(entryTimingHeaders(), { [entryTimingHeader]: sample });
-  assert.deepEqual(entryTimingHeaders(), {});
+  markEntryClock('paint');
+  finish();
+  assert.equal(send.mock.callCount(), 1);
+  assert.deepEqual(send.mock.calls[0].arguments, [endpoint, {
+    method: 'POST', mode: 'same-origin', redirect: 'error', keepalive: true, referrerPolicy: 'no-referrer',
+    headers: { 'Content-Type': 'application/json' }, body: sample,
+  }]);
+  assert.equal(window.__rf1216EntryTimes, undefined);
+
   start(5000, true);
   start(36000, false);
   finish();
-  assert.deepEqual(entryTimingHeaders(), { [entryTimingHeader]: '0,100,200,40,500' });
+  assert.equal(send.mock.calls[1].arguments[1].body, '[0,0,0,100,200,40,500,40]');
   start(38000, false);
   sdk.markEntryClock('init');
+  markEntryClock('read');
   markEntryClock('paint');
-  assert.deepEqual(entryTimingHeaders(), {});
   start(39000, false);
-  finish();
-  elapsed += 30_000;
-  assert.deepEqual(entryTimingHeaders(), {});
+  finish(31_000);
+  start(71000, false);
+  finish(839);
+  assert.equal(send.mock.callCount(), 2);
 });
 
-test('只接受五段有限整數的相對時間', () => {
+test('只接受八段整數相對時間，拒絕多餘內容、超時、非標準數字', () => {
   assert.equal(entryTimingSummary(sample), line);
-  for (const invalid of [null, '', '0,0,0,0,0', '1,2,3,4', '1,2,3,4,5,6', '01,2,3,4,5', '-1,2,3,4,5',
-    '0.5,2,3,4,5', '3e2,2,3,4,5', '30000,1,1,1,1', '1,2,3,4,member', sample + '\npath']) {
+  for (const invalid of ['', '[0,0,0,0,0,0,0,0]', '[1,2,3,4,5,6,7]', '[1,2,3,4,5,6,7,8,9]',
+    ...['01', '-1', '0.5', '3e2', '30000', '"member"', 'null'].map(v => sample.replace('100', v)),
+    sample + '\npath', sample + '\n', '{"id":"private"}']) {
     assert.equal(entryTimingSummary(invalid), null);
   }
 });
 
-test('僅獨立 Preview 已驗證會員查詢輸出計時，其他回應維持原狀', async t => {
-  function stub(name: string, exports: object) {
-    const path = load.resolve(name);
-    const previous = load.cache[path];
-    const fake = new Module(path);
-    fake.exports = exports;
-    fake.loaded = true;
-    load.cache[path] = fake;
-    t.after(() => { if (previous) load.cache[path] = previous; else delete load.cache[path]; });
-  }
-  stub('@/lib/line/liff-customer', {
-    getLineMemberDashboard: async (id: string) => {
-      if (id === 'expired') throw Error('expired');
-      return { registered: id === 'member' };
-    },
-    moreMemberPreorders: async () => ({ orders: [] }),
-  });
-  stub('@/lib/line/reward-menu', { listActiveRewardsForLine: () => assert.fail() });
-  const { POST } = load('@/app/api/line/liff/me/route') as typeof import('@/app/api/line/liff/me/route');
+test('僅指定 Preview 同源與有界純數字內容可記錄，無須登入查詢或原始資料', async t => {
   const log = t.mock.method(console, 'info', () => {});
   const env = process.env;
   t.after(() => { process.env = env; });
   const preview = { ...env, APP_ENV: 'preview', VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/rf1216' };
-  const read = (idToken = 'member', timing = sample, ordersAfter?: string) => POST(new Request('https://offline.test/', {
-    method: 'POST', headers: { [entryTimingHeader]: timing },
-    body: JSON.stringify({ idToken, includeRewards: false, ordersAfter }),
-  }));
+  const origin = 'https://offline.test';
+  const send = (headers: Record<string, string> = { origin }, body = sample, suffix = '') =>
+    POST(new Request(origin + endpoint + suffix, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body,
+    }));
   for (const other of [{ APP_ENV: 'production' }, { VERCEL_ENV: 'production' }, { VERCEL_GIT_COMMIT_REF: 'other' }]) {
     process.env = { ...preview, ...other };
-    assert.equal((await read()).status, 200);
+    assert.equal((await send()).status, 404);
   }
   process.env = preview;
-  assert.equal((await read('expired')).status, 400);
-  await read('guest');
-  await read('member', '1,2,3,4,private');
-  await read('member', sample, 'next');
+  for (const headers of [{}, { origin: 'null' }, { origin: 'https://other.test' },
+    { origin, 'sec-fetch-site': 'same-site' }, { origin, 'sec-fetch-site': 'cross-site' },
+    { origin: 'https://other.test', 'sec-fetch-site': 'same-origin' }]) {
+    assert.equal((await send(headers as Record<string, string>)).status, 403);
+  }
+  assert.equal((await send({ origin, 'content-type': 'text/plain' })).status, 400);
+  assert.equal((await send({ origin, 'content-length': '1' })).status, 400);
+  assert.equal((await send({ origin, 'content-length': '99999' })).status, 400);
+  assert.equal((await send({ origin, 'content-encoding': 'gzip' })).status, 400);
+  assert.equal((await send({ origin }, sample, '?private')).status, 400);
+  assert.equal((await send({ origin }, '1'.repeat(1000))).status, 400);
+  assert.equal((await send({ origin }, '["private"]')).status, 400);
   assert.equal(log.mock.callCount(), 0);
-  assert.deepEqual(await (await read()).json(), { dashboard: { registered: true }, rewards: [] });
-  assert.deepEqual(log.mock.calls.map(call => call.arguments), [[line]]);
+  assert.equal((await send({ origin, 'content-length': String(sample.length) })).status, 204);
+  assert.equal((await send({ 'sec-fetch-site': 'same-origin', origin: 'null' })).status, 204);
+  assert.equal((await send({ 'sec-fetch-site': 'same-origin' })).status, 204);
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [[line], [line], [line]]);
 });

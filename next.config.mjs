@@ -5,6 +5,16 @@ const nextConfig = {
   // would be resolved against the storefront domain and turn the API call into
   // a storefront 404, so the route must accept both forms directly.
   skipTrailingSlashRedirect: true,
+  async headers() {
+    if (process.env.VERCEL_ENV !== 'preview' || process.env.APP_ENV !== 'preview' ||
+        process.env.VERCEL_GIT_COMMIT_REF !== 'codex/rf1216') return [];
+    // Both LIFF documents execute the same versioned, account-independent file.
+    // Never cache the documents or the API response here.
+    return [{
+      source: '/liff/receipt-rf1216-v3.js',
+      headers: [{ key: 'Cache-Control', value: 'private, max-age=600, immutable' }],
+    }];
+  },
   async redirects() {
     return [
       { source: '/supply', destination: '/jar-exchange/manage?tab=codes', permanent: true },

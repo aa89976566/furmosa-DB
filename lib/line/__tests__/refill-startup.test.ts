@@ -2,11 +2,41 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { prepareReceipt, receiptAsset, receiptEntryEnabled, testRefillId } from '../receipt-launch';
+import { previewReceiptLanding } from '../preview-receipt-landing';
 
 const { JSDOM } = createRequire(import.meta.url)('jsdom');
 const path = '/liff/refill?orderId=A';
 const env = { VERCEL_ENV: 'preview', APP_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/rf1216' };
 const init = async (_: { liffId: string; withLoginOnExternalBrowser: boolean }) => {};
+
+test('only the plain first LINE receipt redirect skips full app hydration', async () => {
+  const configured = { ...env, LINE_LIFF_ID_REFILL: testRefillId };
+  const make = (q = 'liff.state=%2F%3ForderId%3DA', headers: Record<string, string> = {}, method = 'GET') =>
+    new Request('https://test.invalid/liff/refill?' + q, { method, headers });
+  const input = make();
+  const response = previewReceiptLanding(input, configured)!;
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.ok(response.headers.get('link')?.includes(receiptAsset));
+  const html = await response.text();
+  assert.equal((html.match(/<script /g) ?? []).length, 1);
+  assert.ok(html.includes('src="' + receiptAsset + '"'));
+  assert.ok(html.includes('href="/liff/refill?orderId=A"'));
+  assert.doesNotMatch(html, /_next|idToken|\/api\/refill|\/payment|已領取/);
+  assert.equal(new URL(input.url).searchParams.get('liff.state'), '/?orderId=A');
+  for (const q of ['orderId=A', 'liff.state=?orderId=A&orderId=B', 'liff.state=?orderId=A&code=x',
+    'liff.state=?view=profile', 'liff.state=%3ForderId%3DA%26paid%3D1', 'liff.state=?orderId=A&liff.state=?orderId=B',
+    'liff.state=?orderId=A%22', 'liff.state=https://other.invalid/?orderId=A', 'liff.state=?orderId=..%2FA']) {
+    assert.equal(previewReceiptLanding(make(q), configured), null);
+  }
+  for (const [k,v] of [['RSC','1'],['Sec-Purpose','prefetch'],['sec-fetch-dest','empty'],['Next-Router-Prefetch','1']]) {
+    assert.equal(previewReceiptLanding(make(undefined, { [k]:v }), configured), null);
+  }
+  assert.equal(previewReceiptLanding(make(undefined, {}, 'POST'), configured), null);
+  for (const change of [{ VERCEL_ENV:'production' },{ APP_ENV:'production' },{ VERCEL_GIT_COMMIT_REF:'other' },{ LINE_LIFF_ID_REFILL:'other' }]) {
+    assert.equal(previewReceiptLanding(make(), { ...configured, ...change }), null);
+  }
+});
 
 test('only the independent test LIFF gets the first-screen script', () => {
   assert.equal(receiptEntryEnabled(env, testRefillId), true);

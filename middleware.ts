@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { previewReceiptLanding } from '@/lib/line/preview-receipt-landing';
 import { SESSION_COOKIE_NAME, verifySessionEdge } from '@/lib/auth-edge';
 import {
   MERCHANT_SESSION_COOKIE_NAME,
@@ -49,6 +50,11 @@ function redirectRetiredStoreRedeem(req: NextRequest): NextResponse {
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const isPosCustomDomain = requestHostname(req) === POS_CUSTOM_HOSTNAME;
+
+  if (!isPosCustomDomain && (pathname === '/liff/refill' || pathname === '/liff/refill/')) {
+    const landing = previewReceiptLanding(req, process.env);
+    if (landing) return landing;
+  }
 
   // Pathname-only. No cookies, session, or DB. Runs before HQ/POS auth.
   if (isRetiredPublicStoreRedeemPath(pathname)) {
