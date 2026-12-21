@@ -18,13 +18,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  dependency_preflight:
+    name: Verify locked dependencies and official PostgreSQL image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      postgres_image: ${{ steps.postgres.outputs.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Pull official PostgreSQL 16 and record immutable digest
+        id: postgres
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          image=public.ecr.aws/docker/library/postgres:16
+          docker pull "$image"
+          digest="$(docker image inspect --format='{{index .RepoDigests 0}}' "$image")"
+          [[ "$digest" =~ ^public\.ecr\.aws/docker/library/postgres@sha256:[a-f0-9]{64}$ ]]
+          printf 'image=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Verified PostgreSQL image: %s\n' "$digest"
+
   verify:
+    needs: dependency_preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # CI-only ephemeral database. Never points at production.
     services:
       postgres:
-        image: postgres:16
+        image: ${{ needs.dependency_preflight.outputs.postgres_image }}
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci
@@ -104,7 +133,7 @@ jobs:
 
   production_probe:
     name: Public production checks (read-only)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
