@@ -152,7 +152,7 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       });
     }
     if (url === '/api/line/liff/me') return Response.json({ dashboard: {
-      registered: true, name: '會員', storeName: '好好寵物美容', pointsBalance: 0,
+      registered: true, name: '會員', storeName: '好好寵物美容', pointsBalance: 0, totalPointsBalance: 1,
       petAgeYears: null, jarsDeposited: 0, rewardProgress: { label: '0/10' },
       recentCodes: [], availableCoupons: [],
       morePreorders: listing === 'recent',
@@ -872,6 +872,34 @@ test('獨立領取頁可從首罐待領取直接更新為已領取，未查付�
   assert.ok(document.querySelector('#jar-serial'));
   assert.doesNotMatch(view.visible(), /更新付款狀態|查看取貨進度|綠界付款/);
   assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('已領取原單點擊點數只讀一次會員，不重開 LINE、預購或付款，返回仍是原單', async t => {
+  const view = await fixture(t, 'completed', { orderId: 'A' }, undefined, undefined, 'credited');
+  const link = document.querySelector<HTMLAnchorElement>('a[href="/liff/refill?view=profile"]')!;
+  assert.equal(link.textContent, '查看我的點數');
+  assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+  const before = window.location.href;
+  const size = window.history.length;
+  await act(async () => {
+    for (let tap = 0; tap < 2; tap++) {
+      const event = new window.MouseEvent('click', { bubbles: true, cancelable: true });
+      link.dispatchEvent(event);
+      assert.ok(event.defaultPrevented);
+    }
+  });
+  assert.equal(window.history.length, size + 1);
+  assert.equal(window.location.search, '?view=profile');
+  assert.match(view.visible(), /本店罐罐點數0\s*點.*全部點數：1 點/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/line/liff/me']);
+  await act(async () => {
+    window.history.replaceState(null, '', before);
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+  });
+  assert.match(view.visible(), /已領取/);
+  assert.doesNotMatch(view.visible(), /前往綠界付款|更新付款狀態/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/line/liff/me', '/api/refill/orders/A']);
   assert.deepEqual(view.submissions, []);
 });
 

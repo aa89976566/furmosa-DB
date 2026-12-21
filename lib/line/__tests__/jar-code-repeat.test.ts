@@ -98,8 +98,9 @@ test('two distinct LINE messages for the same delivered jar credit the member on
       assert.equal(args.length, 2);
       assert.equal(args[1], 'offline-line-user');
       assert.match(query.join(''), /WHERE c\."lineUserId" = /);
-      assert.match(query.join(''), /ORDER BY l\.created_at DESC, l\.id DESC/);
-      assert.match(query.join(''), /j\.redeemed_by_customer_id = c\.id AND j\.status = 'used'/);
+      const fields = (args[0] as { sql: string }).sql;
+      assert.match(fields, /ORDER BY l\.created_at DESC, l\.id DESC/);
+      assert.match(fields, /j\.redeemed_by_customer_id = c\.id AND j\.status = 'used'/);
       pointCards++;
       reads.balance++;
       reads.count++;

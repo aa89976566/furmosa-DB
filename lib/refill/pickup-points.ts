@@ -1,4 +1,4 @@
-import { inspectJarCredit, readJarMember } from '@/lib/jar-exchange/serial-credit';
+import { inspectJarHandoffs, readJarHandoffs, readJarMember } from '@/lib/jar-exchange/serial-credit';
 import { prisma } from '@/lib/prisma';
 
 // Keep the receipt entry point confined to the independent test LIFF.
@@ -14,18 +14,22 @@ type Pickup = {
 
 export async function pickupPointStatus(order: Pickup, customerId: string) {
   if (!pickupEntryEnabled() || order.status !== 'completed') return undefined;
-  return readPickupCredit(order, customerId);
+  return readPickupCredit(order, customerId, true);
 }
 
 // Server-side only. Delivery notifications can be queued before the customer
 // has entered their serial. Check this exact handoff again at delivery time.
-export async function readPickupCredit(order: Pickup, customerId: string) {
+export async function readPickupCredit(order: Pickup, customerId: string, prefetchHandoffs = false) {
   if (order.status !== 'completed' || !order.paidAt || !order.newContainerSerial) return 'review';
-  const [jar, member] = await Promise.all([
+  // The Preview receipt already has the authenticated order's serial. Read
+  // all matching handoffs alongside the jar, before checking the live ledger.
+  const [jar, member, handoffs] = await Promise.all([
     prisma.jarCode.findUnique({ where: { code: order.newContainerSerial } }),
     readJarMember(prisma, customerId),
+    prefetchHandoffs ? readJarHandoffs(prisma, order.newContainerSerial) : undefined,
   ]);
   if (!jar || !member?.merchantId || member.merchantId !== order.merchantId) return 'review';
-  const status = await inspectJarCredit(prisma, jar, customerId, member.merchantId, { refillOrderId: order.id });
+  const status = await inspectJarHandoffs(prisma, jar, customerId, member.merchantId,
+    handoffs ?? await readJarHandoffs(prisma, jar.code), { refillOrderId: order.id });
   return status === 'credited' ? 'credited' : status === 'preorder' ? 'available' : 'review';
 }

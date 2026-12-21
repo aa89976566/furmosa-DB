@@ -37,21 +37,31 @@ export async function canIssueForPickup(db: Db, jar: JarCode, merchantId: string
   return !previous && !credit && !history;
 }
 
-/** Both entry points use the same evidence. For writes, call only after locking the jar. */
-export async function inspectJarCredit(
-  db: Db, jar: JarCode, customerId: string, merchantId: string,
-  scope?: { refillOrderId: string },
-): Promise<Decision> {
+export function readJarHandoffs(db: Db, code: string) {
   // Do not filter by owner, status or receipt here. A mismatch must never turn
   // a preorder into a counter sale. Older data has no unique serial on orders.
-  const orders = await db.refillOrder.findMany({
-    where: { newContainerSerial: jar.code },
+  return db.refillOrder.findMany({
+    where: { newContainerSerial: code },
     select: {
       id: true, customerId: true, merchantId: true, status: true, paidAt: true, completedAt: true,
       newContainerSerial: true, oldContainerSerial: true, deliveredQuantity: true, pointsAwardedAt: true,
     },
     take: 2,
   });
+}
+
+/** Both entry points use the same evidence. For writes, call only after locking the jar. */
+export async function inspectJarCredit(
+  db: Db, jar: JarCode, customerId: string, merchantId: string,
+  scope?: { refillOrderId: string },
+): Promise<Decision> {
+  return inspectJarHandoffs(db, jar, customerId, merchantId, await readJarHandoffs(db, jar.code), scope);
+}
+
+export async function inspectJarHandoffs(
+  db: Db, jar: JarCode, customerId: string, merchantId: string,
+  orders: Awaited<ReturnType<typeof readJarHandoffs>>, scope?: { refillOrderId: string },
+): Promise<Decision> {
   const order = orders[0];
   if (orders.length > 1 || EXCLUDED_JAR_CODES.some(code => code === jar.code)) return 'review';
   if (scope && (!order || order.id !== scope.refillOrderId)) return 'mismatch';

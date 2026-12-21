@@ -29,6 +29,20 @@ test('a concurrent matching order wins, and a reused key cannot silently change 
   replace(prisma.merchantCommercialModule, 'findMany', async () => []);
   replace(prisma.refillFlavour, 'findFirst', async () => ({ id: 'chicken', name: '菜菜雞' }));
   replace(prisma.refillOrder, 'findUnique', async () => keyed);
+  // This fixture has a pending order and no failed or closed orders under review.
+  // Exercise the real review filter without falling through to a live database.
+  replace(prisma.refillOrder, 'findMany', async ({ where }: { where: {
+    OR: { customerId: string; merchantId: string; orderType: string; requestedFlavourId: string }[];
+    status: { in: string[] };
+  } }) => {
+    assert.equal(where.OR.length, 1);
+    const offer = where.OR[0];
+    assert.deepEqual([offer.customerId, offer.merchantId, offer.orderType, offer.requestedFlavourId],
+      ['owner', 'm1', 'first', 'chicken']);
+    assert.ok(where.status.in.includes('payment_failed'));
+    assert.ok(!where.status.in.includes(existing.status));
+    return [];
+  });
   // Before the lock another tab is still committing. The row is visible only once it finishes.
   replace(prisma.refillOrder, 'findFirst', async ({ where }: { where: Record<string, unknown> }) => {
     if (!hasLock) return null;

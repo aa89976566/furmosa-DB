@@ -261,6 +261,41 @@ test('領取頁只在指定的測試 LINE 開放，僅顯示本人、同店、�
   assert.equal(await read(), undefined);
 });
 
+test('已領取預購並行核對原罐、店家和同碼訂單，驗證後才讀當下帳本', async t => {
+  const { order, jar, points } = fixture('first');
+  Object.assign(process.env, { APP_ENV: 'preview', VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/rf1216',
+    LINE_LIFF_ID_REFILL: '2011004252-lFGArUGj' });
+  const detail = { ...order, status: 'completed', completedAt: new Date(), newContainerSerial: jar.code };
+  Object.assign(order, detail);
+  Object.assign(jar, { status: 'issued', issuedAt: new Date(), issuedMerchantId: order.merchantId, redeemedByCustomerId: order.customerId });
+  const source = db as {
+    $queryRaw: (...args: unknown[]) => Promise<unknown>;
+    jarCode: { findUnique: (args: Query) => Promise<Row | null> };
+    refillOrder: { findMany: (args: Query) => Promise<Row[]> };
+    memberPointsLedger: { findMany: (args: Query) => Promise<Row[]> };
+  };
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const readJar = source.jarCode.findUnique;
+  const jars = t.mock.method(source.jarCode, 'findUnique', async (args: Query) => { await wait; return readJar(args); });
+  const members = t.mock.method(source, '$queryRaw');
+  const orders = t.mock.method(source.refillOrder, 'findMany');
+  const ledger = t.mock.method(source.memberPointsLedger, 'findMany');
+  const read = () => pickupPointStatus(detail, order.customerId);
+  const first = read();
+  await Promise.resolve();
+  const started = [jars, members, orders, ledger].map(fn => fn.mock.callCount());
+  release();
+  assert.equal(await first, 'available');
+  assert.deepEqual(started, [1, 1, 1, 0]);
+  assert.deepEqual([jars, members, orders, ledger].map(fn => fn.mock.callCount()), [1, 1, 1, 1]);
+  points.push({ customerId: order.customerId, sourceType: 'refill_completed', sourceRefId: order.id, pointsChange: 1 });
+  assert.equal(await read(), 'credited');
+  orders.mock.mockImplementation(async () => [detail, { ...detail, id: 'another-order', merchantId: 'other-store' }]);
+  assert.equal(await read(), 'review');
+  assert.equal(ledger.mock.callCount(), 2);
+});
+
 test('領取通知延遲時只依原單和入點帳本顯示，已輸碼不要求再輸一次', async () => {
   const { order, jar, points } = fixture('first');
   pushes.length = 0;

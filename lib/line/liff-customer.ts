@@ -3,7 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { createLineCustomerRecord } from '@/lib/customers/create-customer';
 import { validatePetFieldsConsistency, type ParsedPetFields } from '@/lib/customers/pet-fields';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
-import { getJarExchangeStatsForCustomer } from '@/lib/jar-exchange/stats';
+import { readLineDashboardStats } from '@/lib/line/member-context';
+import { previewReadTime } from '@/lib/line/preview-read-time';
 import { resolvePetSpeciesLabel } from '@/lib/customers/pet-fields';
 import { verifyLineIdToken } from '@/lib/line/verify-id-token';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
@@ -186,11 +187,13 @@ export async function moreMemberPreorders(idToken: string, after: string) {
 }
 
 export async function getLineMemberDashboard(idToken: string) {
+  const timer = previewReadTime('profile');
   const customer = await dashboardCustomer(idToken);
   if (!customer) {
     return { registered: false as const };
   }
 
+  timer.mark('member');
   // Start the bound-store check as soon as the profile is confirmed. It does
   // not depend on order history, serials or points, which can take longer.
   const profile = prisma.customer.findUnique({
@@ -224,7 +227,7 @@ export async function getLineMemberDashboard(idToken: string) {
   });
   const [details, stats, recentCodes, recentPreorders, coupons] = await Promise.all([
     profile,
-    getJarExchangeStatsForCustomer(customer.id, customer),
+    readLineDashboardStats(customer),
     prisma.jarCode.findMany({
       where: { redeemedByCustomerId: customer.id, status: 'used' },
       orderBy: { redeemedAt: 'desc' },
@@ -237,6 +240,7 @@ export async function getLineMemberDashboard(idToken: string) {
 
   const { full, storeName, hasStoreBinding, storeReferenceOnly, storeUnavailable } = details;
   const rewardProgress = memberRewardProgress(stats.storePointsBalance);
+  timer.finish();
 
   return {
     registered: true as const,
@@ -253,7 +257,7 @@ export async function getLineMemberDashboard(idToken: string) {
     storeUnavailable,
     pointsBalance: stats.storePointsBalance,
     totalPointsBalance: stats.pointsBalance,
-    jarsDeposited: stats.codesRedeemed,
+    jarsDeposited: stats.jarsDeposited,
     rewardsRedeemed: stats.rewardsRedeemed,
     rewardProgress,
     recentCodes: recentCodes.map((row) => ({

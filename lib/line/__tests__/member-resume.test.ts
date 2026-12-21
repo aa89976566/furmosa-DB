@@ -31,6 +31,9 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
   let member: Customer | null = null;
   let badRead = false;
   let lostProfile = false;
+  let pointsReads = 0;
+  let storePoints = 3;
+  let changedBinding = false;
   let configured = true;
   let writes = 0;
   let creates = 0;
@@ -66,9 +69,20 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
       },
       deleteMany: async () => ({ count: Number(sessions.delete(current)) }),
     },
-    $queryRaw: async () => (await read()) ? [{
-      ...member, pointsBalance: 3, storePointsBalance: member?.storeId ? 3 : 0, jarsDeposited: 2, availableCouponCount: 0, pendingPreorderCount: 0,
-    }] : [],
+    $queryRaw: async (parts: TemplateStringsArray, ...args: unknown[]) => {
+      if (!await read()) return [];
+      if (parts.join('').includes('AS "rewardsRedeemed"')) {
+        pointsReads++;
+        assert.deepEqual(args.slice(1), [member?.id, member?.storeId, member?.signupStore]);
+        assert.match(parts.join(''), /coupon_status <> 'cancelled'/);
+        assert.match(parts.join(''), /g\.points_used > 0/);
+        if (changedBinding) return [];
+      }
+      return [{
+        ...member, pointsBalance: 3, storePointsBalance: member?.storeId ? storePoints : 0,
+        jarsDeposited: 2, rewardsRedeemed: 1, availableCouponCount: 0, pendingPreorderCount: 0,
+      }];
+    },
     $transaction: async (run: (tx: unknown) => Promise<unknown>) => run(db),
   };
   const reply = async (_: string, messages: unknown) => replies.push(JSON.stringify(messages));
@@ -110,9 +124,6 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
   });
   substitute('@/lib/jar-exchange/services', { ensureJarExchangeService: async () => undefined });
   substitute('@/lib/jar-exchange/redeem-code', { redeemJarCode: async () => { credits++; assert.fail('auto-credit'); } });
-  substitute('@/lib/jar-exchange/stats', {
-    getJarExchangeStatsForCustomer: async () => ({ pointsBalance: 3, storePointsBalance: member?.storeId ? 3 : 0, codesRedeemed: 2 }),
-  });
   substitute('@/lib/coupons/service', { listCouponsForCustomer: async () => ({ available: [] }) });
   const { handleLineWebhookEvent } = load('../handle-event') as typeof import('../handle-event');
   let current = 'initial';
@@ -320,8 +331,12 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
       [{ ...registered, storeName: '合成下架店' }, true, false, true],
     ] as const) {
       member = customer;
+      const before = pointsReads;
       const card = await getLineMemberDashboard('offline');
+      assert.equal(pointsReads, before + 1);
       assert.equal(card.registered, true);
+      assert.equal(card.jarsDeposited, 2);
+      assert.equal(card.rewardsRedeemed, 1);
       assert.equal(card.hasStoreBinding, bound);
       assert.equal(card.storeReferenceOnly, referenceOnly);
       assert.equal(card.storeUnavailable, unavailable);
@@ -329,6 +344,16 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
       assert.equal(card.pointsBalance, customer.storeId ? 3 : 0);
       assert.equal(card.storeName, customer.storeName);
     }
+    storePoints = 1;
+    const fresh = await getLineMemberDashboard('offline');
+    assert.ok(fresh.registered);
+    assert.equal(fresh.pointsBalance, 1);
+    assert.equal(fresh.rewardProgress.remaining, 9);
+    assert.equal(fresh.totalPointsBalance, 3);
+    storePoints = 3;
+    changedBinding = true;
+    await assert.rejects(getLineMemberDashboard('offline'), /合作店家資料已更新/);
+    changedBinding = false;
     lostProfile = true;
     await assert.rejects(getLineMemberDashboard('offline'), /稍後再試/);
     lostProfile = false;

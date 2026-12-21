@@ -3,7 +3,8 @@
 import { MemberPreorderList } from './member-preorder-list';
 import type { MemberPreorder } from '@/lib/refill/member-preorders';
 import Image from 'next/image';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEventHandler } from 'react';
+import { ProfileBody } from '../profile/profile-client';
 import { LiffShell } from '@/components/liff/liff-shell';
 import { LiffStatus } from '@/components/liff/liff-status';
 import { Button } from '@/components/ui/button';
@@ -75,14 +76,36 @@ function newCheckoutKey() {
 }
 
 export function LiffRefillClient(props: Props) {
+  // Keep the initialized LIFF shell for a receipt → points tap. The profile
+  // still verifies the token and fetches live balances; nothing is prefetched.
+  const [profile, setProfile] = useState(false);
+  useEffect(() => {
+    if (!props.orderId) return;
+    const onPop = () => setProfile(window.location.pathname + window.location.search === memberEntries.profile.path);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [props.orderId]);
+  const openPoints: MouseEventHandler<HTMLAnchorElement> = event => {
+    if (!props.orderId || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    try {
+      if (window.location.pathname + window.location.search !== memberEntries.profile.path) {
+        window.history.pushState(null, '', memberEntries.profile.path);
+      }
+    } catch { return; } // Leave the normal link usable in a restricted webview.
+    event.preventDefault();
+    setProfile(true);
+    document.documentElement.scrollTop = 0;
+  };
   return (
-    <LiffShell liffId={props.liffId} title="換罐預購" variant="sunny" reconnectPath={props.reconnectPath} restoreRefillOrder>
-      {({ idToken }) => <RefillFlow key={props.reconnectPath} idToken={idToken} {...props} />}
+    <LiffShell liffId={props.liffId} title={profile ? '會員中心' : '換罐預購'} variant="sunny" reconnectPath={props.reconnectPath} restoreRefillOrder>
+      {({ idToken }) => profile ? <ProfileBody idToken={idToken} intent="profile" /> :
+        <RefillFlow key={props.reconnectPath} idToken={idToken} openPoints={openPoints} {...props} />}
     </LiffShell>
   );
 }
 
-function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props & { idToken: string }) {
+function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoints }: Props & { idToken: string; openPoints: MouseEventHandler<HTMLAnchorElement> }) {
   const [step, setStep] = useState<Step>('load');
   const [lookup, setLookup] = useState<Lookup | null>(orderId ? { id: orderId, attempt: 0 } : null);
   const [checking, setChecking] = useState(false);
@@ -614,6 +637,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable }: Props 
       </> : <>
         {completed && order.pickupPoints ?
           <PickupPoints key={order.id} orderId={order.id} idToken={idToken} status={order.pickupPoints} initialBalance={order.pickupBalance}
+            openPoints={order.id === orderId ? openPoints : undefined}
             reconnect={() => setStep('reconnect')} /> :
           <>
             <p className="px-1 text-sm leading-6">{completed ? '' : '領取後，'}回 LINE 聊天室<strong>輸入新罐的 8 位序號</strong>，驗證成功可得 1 點。</p>
@@ -679,7 +703,8 @@ function RefillSummary({ item, store, orderType, amount, pending }: {
 }
 
 function Info({ label, value }: { label: string; value: string }) { return <div className="rounded-2xl bg-[#eef5ff] p-3"><p className="text-xs text-[#5277a8]">{label}</p><p className="mt-1 font-bold">{value}</p></div>; }
-function PickupPoints({ orderId, idToken, status, initialBalance, reconnect }: {
+function PickupPoints({ orderId, idToken, status, initialBalance, reconnect, openPoints }: {
+  openPoints?: MouseEventHandler<HTMLAnchorElement>;
   orderId: string; idToken: string; status: NonNullable<OrderView['pickupPoints']>; initialBalance?: number; reconnect: () => void;
 }) {
   const [balance, setBalance] = useState(initialBalance);
@@ -721,7 +746,7 @@ function PickupPoints({ orderId, idToken, status, initialBalance, reconnect }: {
   }
 
   const profile = <Button asChild className="min-h-12 w-full rounded-2xl border border-[#87b7f4] bg-white text-base font-bold text-[#173f78] hover:bg-[#eef5ff]">
-    <a href="/liff/refill?view=profile">{balance == null ? '回會員中心' : '查看我的點數'}</a>
+    <a href={memberEntries.profile.path} onClick={balance == null ? undefined : openPoints}>{balance == null ? '回會員中心' : '查看我的點數'}</a>
   </Button>;
   if (result) return <>
     <p role="status" className="rounded-2xl bg-[#fff4c4] p-4 font-bold text-[#173f78]">
