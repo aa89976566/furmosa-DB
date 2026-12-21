@@ -87,23 +87,30 @@ export function LiffRefillClient(props: Props) {
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, [props.orderId, props.inlineReceipt]);
-  const openPoints: MouseEventHandler<HTMLAnchorElement> = event => {
+  const openInShell = (target: string): MouseEventHandler<HTMLAnchorElement> => event => {
     if ((!props.orderId && !props.inlineReceipt) || event.defaultPrevented || event.button !== 0 ||
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     try {
-      if (window.location.pathname + window.location.search !== memberEntries.profile.path) {
-        window.history.pushState(null, '', memberEntries.profile.path);
+      if (window.location.pathname + window.location.search !== target) {
+        window.history.pushState(null, '', target);
       }
     } catch { return; } // Leave the normal link usable in a restricted webview.
     event.preventDefault();
-    setProfile(true);
+    setProfile(target === memberEntries.profile.path);
     document.documentElement.scrollTop = 0;
   };
   return (
     <LiffShell liffId={props.liffId} title={profile ? '會員中心' : '換罐預購'} variant="sunny" reconnectPath={props.reconnectPath} restoreRefillOrder={props.inlineReceipt ? 'inline' : true}>
-      {({ idToken, resumedOrderId }) => profile ? <ProfileBody idToken={idToken} intent="profile" /> :
-        <RefillFlow key={props.reconnectPath} idToken={idToken} openPoints={openPoints} {...props}
-          orderId={props.orderId ?? resumedOrderId ?? null} />}
+      {({ idToken, resumedOrderId }) => {
+        const orderId = props.orderId ?? resumedOrderId ?? null;
+        // Remount the existing read flow. No receipt data survives the trip to the profile.
+        if (profile) return <ProfileBody idToken={idToken} intent="profile"
+          inlineReceipt={props.inlineReceipt && orderId ? {
+            id: orderId, onClick: openInShell('/liff/refill?orderId=' + encodeURIComponent(orderId)),
+          } : undefined} />;
+        return <RefillFlow key={props.reconnectPath} idToken={idToken} openPoints={openInShell(memberEntries.profile.path)}
+          {...props} orderId={orderId} />;
+      }}
     </LiffShell>
   );
 }

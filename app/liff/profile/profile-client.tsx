@@ -1,6 +1,6 @@
 'use client';
 
-import { MemberPreorderList, formatMemberDate } from '../refill/member-preorder-list';
+import { MemberPreorderList, formatMemberDate, type InlineReceipt } from '../refill/member-preorder-list';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { LiffShell } from '@/components/liff/liff-shell';
@@ -94,7 +94,9 @@ function MerchantBindBody({
   );
 }
 
-export function ProfileBody({ idToken, intent }: { idToken: string; intent: 'profile' | 'savings' | 'enter_code' }) {
+export function ProfileBody({ idToken, intent, inlineReceipt }: {
+  idToken: string; intent: 'profile' | 'savings' | 'enter_code'; inlineReceipt?: InlineReceipt;
+}) {
   const { dashboard, error, retry, slow } = useMemberDashboard(idToken);
   if (error) return <MemberRetry readOnly reconnectPath={memberEntries[intent].path} expired={error === 'expired'} retry={retry} />;
   if (!dashboard) return <p role="status" className="text-sm text-muted-foreground">
@@ -198,7 +200,8 @@ export function ProfileBody({ idToken, intent }: { idToken: string; intent: 'pro
           {!dashboard.storeUnavailable && !missingStore && <a href="/liff/refill" className="text-sm font-medium text-primary">線上預購</a>}
         </div>
         {dashboard.recentPreorders.length > 0 ? (
-          <MemberPreorderList scope="recent" idToken={idToken} initial={dashboard.recentPreorders} more={dashboard.morePreorders} />
+          <MemberPreorderList scope="recent" idToken={idToken} initial={dashboard.recentPreorders} more={dashboard.morePreorders}
+            inlineReceipt={inlineReceipt} />
         ) : <p className="text-sm text-muted-foreground">目前沒有預購紀錄。</p>}
       </section>}
 

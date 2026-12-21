@@ -16,7 +16,7 @@ const earlyModule =
     ? loadReceiptModule() : null;
 const liffModulePromise = typeof window !== 'undefined' && !earlyModule ? import('@line/liff') : null;
 
-let activeSdk: typeof import('@line/liff').default | undefined;
+let activeSdk: Pick<typeof import('@line/liff').default, 'isLoggedIn' | 'logout'> | undefined;
 export async function sdkForReconnect() {
   return activeSdk ?? (await (liffModulePromise ?? import('@line/liff'))).default;
 }

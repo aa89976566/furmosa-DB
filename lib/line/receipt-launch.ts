@@ -2,7 +2,7 @@ import { markEntryClock, startEntryClock } from './preview-entry-clock';
 import { missingRefillPath, refillReturn } from './refill-return';
 
 export const testRefillId = '2011004252-lFGArUGj';
-export const receiptAsset = '/liff/receipt-rf1216-v1.js';
+export const receiptAsset = '/liff/receipt-rf1216-v2.js';
 
 export function receiptEntryEnabled(env: Readonly<Record<string, string | undefined>>, liffId: string) {
   return env.VERCEL_ENV === 'preview' && env.APP_ENV === 'preview' &&

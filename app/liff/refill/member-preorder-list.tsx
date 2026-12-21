@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useRef, useState, type MouseEventHandler } from 'react';
 import type { MemberPreorder } from '@/lib/refill/member-preorders';
 import { isExpiredLogin, MemberRetry } from '../register/member-query';
 import { memberEntries } from '../register/member-return';
@@ -9,10 +9,13 @@ export function formatMemberDate(value: string) {
   return new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
 }
 
+export type InlineReceipt = { id: string; onClick: MouseEventHandler<HTMLAnchorElement> };
+
 // A link opens exactly one order even across reloads or LINE reauthentication.
 // Loading older pages only reads summaries and never starts checkout.
-export function MemberPreorderList({ idToken, scope, initial, more }: {
+export function MemberPreorderList({ idToken, scope, initial, more, inlineReceipt }: {
   idToken: string; scope: 'open' | 'recent'; initial: MemberPreorder[]; more?: boolean;
+  inlineReceipt?: InlineReceipt;
 }) {
   const [orders, setOrders] = useState(initial);
   const [hasMore, setHasMore] = useState(more);
@@ -56,6 +59,8 @@ export function MemberPreorderList({ idToken, scope, initial, more }: {
   return <div className="divide-y divide-[#dbe8f9]">
     {orders.map(order => (
       <a key={order.id} href={'/liff/refill?orderId=' + encodeURIComponent(order.id)}
+        onClick={scope === 'recent' && order.status === 'completed' && inlineReceipt?.id === order.id
+          ? inlineReceipt.onClick : undefined}
         className="block rounded-lg py-3 first:pt-0 last:pb-0 focus-visible:ring-2 focus-visible:ring-[#2368b5]">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">

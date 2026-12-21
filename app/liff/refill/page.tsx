@@ -1,3 +1,4 @@
+import { preloadModule } from 'react-dom';
 import { isRefillPaymentAvailable } from '@/lib/refill/payment-availability';
 import { getLiffIdIfConfigured } from '@/lib/line/liff-config';
 import { refillReturn } from '@/lib/line/refill-return';
@@ -64,6 +65,7 @@ export default async function LiffRefillPage(
     />
   );
   if (!orderId || !inlineReceipt) return receipt;
+  preloadModule(receiptAsset, { as: 'script' });
   return <>
     <link rel="preconnect" href="https://api.line.me" crossOrigin="anonymous" />
     <script type="module" async fetchPriority="high" src={receiptAsset} data-refill-launch="1" />

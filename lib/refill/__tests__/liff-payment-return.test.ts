@@ -101,7 +101,7 @@ test('manual return and browser result preserve the original order but never ass
   assert.deepEqual(callbacks, ['B']);
 });
 
-async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated', pickupPoints?: 'available' | 'duplicate' | 'credited' | 'review' | 'timeout', listing?: 'many' | 'remaining' | 'recent' | 'prior-with-draft',
+async function fixture(t: TestContext, status: string, searchParams: Record<string, unknown> = { orderId: 'A', paid: '1' }, cardTrial?: { member: string; allowed: boolean; priorOrderId?: string }, createFailure?: 'rolled-back' | 'committed' | 'unrelated', pickupPoints?: 'available' | 'duplicate' | 'credited' | 'review' | 'timeout', listing?: 'many' | 'remaining' | 'recent' | 'prior-with-draft' | 'inline',
   firstEligibility?: (opts: RequestInit) => Response | Promise<Response>,
   readOrder?: (attempt: number, opts: RequestInit) => Response | Promise<Response> | undefined) {
   const calls: string[] = [];
@@ -176,7 +176,9 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       morePreorders: listing === 'recent',
       recentPreorders: listing === 'recent' ? records.slice(0, 5) : ['B', 'A'].map(id => ({
         id, flavourName: '菜菜雞', totalAmount: 129, storeName: '好好寵物美容',
-        status: 'paid_waiting_return', statusLabel: '等待到店領取', createdAt: '2026-12-17T00:10:00Z',
+        ...(order.status === 'completed' ? { status: 'completed', statusLabel: '已領取' }
+          : { status: 'paid_waiting_return', statusLabel: '等待到店領取' }),
+        createdAt: '2026-12-17T00:10:00Z',
       })),
     } });
     if (url === '/api/refill/orders') {
@@ -274,7 +276,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
   const container = document.getElementById('root')!;
   const root = createRoot(container);
   t.after(async () => { await act(async () => root.unmount()); });
-  await act(async () => root.render(await page({ searchParams: Promise.resolve(searchParams) })));
+  const entry = await page({ searchParams: Promise.resolve(searchParams) });
+  await act(async () => root.render(listing === 'inline' ? React.cloneElement(entry, { inlineReceipt: true }) : entry));
   return {
     order, calls, timers, submissions, checkout,
     visible: () => container.textContent!,
@@ -920,6 +923,51 @@ test('已領取原單點擊點數只讀一次會員，不重開 LINE、預購或
   assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/line/liff/me', '/api/refill/orders/A']);
   assert.deepEqual(view.submissions, []);
 });
+
+for (const mode of ['inline', 'pending', 'regular'] as const) {
+  test('會員中心只在獨立 Preview 內重讀同筆已領取原單 ' + mode, async t => {
+    const view = await fixture(t, 'completed', { orderId: 'A' }, undefined, undefined, 'credited',
+      mode === 'regular' ? undefined : 'inline');
+    if (mode === 'pending') view.order.status = 'paid_waiting_return';
+    await act(async () => document.querySelector<HTMLAnchorElement>('a[href="/liff/refill?view=profile"]')!.click());
+    const profileUrl = window.location.href;
+    const size = window.history.length;
+    const tap = (id: string, ctrlKey = false) => {
+      const link = document.querySelector<HTMLAnchorElement>(`a[href="/liff/refill?orderId=${id}"]`)!;
+      let handled = false;
+      document.addEventListener('click', event => {
+        handled = event.defaultPrevented;
+        event.preventDefault(); // Avoid jsdom navigation for ordinary hrefs.
+      }, { once: true });
+      link.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey }));
+      return handled;
+    };
+    assert.equal(tap('B'), false);
+    assert.equal(tap('A', true), false);
+    assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/line/liff/me']);
+    if (mode !== 'inline') {
+      assert.equal(tap('A'), false);
+      assert.equal(window.location.href, profileUrl);
+      return;
+    }
+    view.order.pickupBalance = 3;
+    await act(async () => {
+      assert.equal(tap('A'), true);
+      assert.equal(tap('A'), true);
+    });
+    assert.equal(window.location.search, '?orderId=A');
+    assert.equal(window.history.length, size + 1);
+    assert.match(view.visible(), /已領取.*目前共有 3 點/);
+    assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/line/liff/me', '/api/refill/orders/A']);
+    await act(async () => {
+      window.history.replaceState(null, '', profileUrl);
+      window.dispatchEvent(new window.PopStateEvent('popstate'));
+    });
+    assert.match(view.visible(), /本店罐罐點數/);
+    assert.deepEqual(view.calls, ['/api/refill/orders/A', '/api/line/liff/me', '/api/refill/orders/A', '/api/line/liff/me']);
+    assert.deepEqual(view.submissions, []);
+  });
+}
 
 for (const state of ['available', 'duplicate', 'credited', 'review', 'timeout'] as const) {
   test('collected jar in LINE, ' + state, async t => {
