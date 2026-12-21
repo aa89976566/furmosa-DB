@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PrismaClient } from '@prisma/client';
-import { runCatalogAutoCreate } from '../catalog-auto-create.ts';
+import { runCatalogAutoCreate, reconcileRegisteredCandidate } from '../catalog-auto-create.ts';
 import { planShopifyHqCatalogSync } from '../catalog-sync.ts';
 import type { ShopifyCatalogProduct } from '../catalog-sync.ts';
 
@@ -12,13 +12,13 @@ const product: ShopifyCatalogProduct = { id: '1', title: '雞霸吊飾', status:
   },
 } };
 
-function harness(existing: Array<{ id: string; name: string }> = [], bound = false) {
-  const audit = { shopifyProducts: [product], hqProducts: [], plan: planShopifyHqCatalogSync([product], []), listingChecks: [], fingerprint: 'f' };
+function harness(existing: Array<{ id: string; name: string }> = [], bound = false, source: ShopifyCatalogProduct = product, createdProduct = true) {
+  const audit = { shopifyProducts: [source], hqProducts: [], plan: planShopifyHqCatalogSync([source], []), listingChecks: [], registrations: [], fingerprint: 'f' };
   const writes: Array<{ kind: string; input: unknown }> = [];
-  const candidate = { id: 'c', shopifyProductId: '1', shopifyVariantId: product.variants[0]!.id, productTitle: product.title,
+  const candidate = { id: 'c', shopifyProductId: '1', shopifyVariantId: source.variants[0]!.id, productTitle: source.title,
     variantTitle: '1件', sku: 'AC-01', price: 399, shopifyStatus: 'ACTIVE', resolution: 'pending', lastSeenAt: new Date('2026-11-10') };
   const db = {
-    product: { findMany: async () => existing, update: async (input: unknown) => { writes.push({ kind: 'content', input }); } },
+    product: { findMany: async () => existing, update: async (input: unknown) => { writes.push({ kind: 'content', input }); }, updateMany: async (input: unknown) => { writes.push({ kind: 'activate', input }); return { count: 1 }; } },
     shopifyCatalogCandidate: {
       findMany: async (input: { select?: unknown }) => input.select ? (bound ? [{ shopifyProductId: '1', linkedProductId: existing[0]?.id }] : []) : [candidate],
       findUniqueOrThrow: async () => candidate,
@@ -29,7 +29,7 @@ function harness(existing: Array<{ id: string; name: string }> = [], bound = fal
   };
   const deps = { loadAudit: async () => audit, domain: () => 'store.myshopify.com',
     stage: async (_tx: unknown, input: unknown) => { writes.push({ kind: 'stage', input }); return { runId: '00000000-0000-0000-0000-000000000001' as const, candidateCount: 1, closedCount: 0, reopenedCount: 0 }; },
-    create: async (_tx: unknown, input: unknown) => { writes.push({ kind: 'create', input }); return { ok: true as const, noop: false as const, productId: 'hq1', tierId: 'tier1', createdProduct: true }; },
+    create: async (_tx: unknown, input: unknown) => { writes.push({ kind: 'create', input }); return { ok: true as const, noop: false as const, productId: 'hq1', tierId: 'tier1', createdProduct }; },
   };
   return { db: db as unknown as PrismaClient, deps, writes };
 }
@@ -65,4 +65,67 @@ test('invalid batch size fails before reading or writing', async () => {
   const h = harness();
   await assert.rejects(runCatalogAutoCreate(h.db, 'create', 26, h.deps), /BATCH_LIMIT/);
   assert.deepEqual(h.writes, []);
+});
+
+test('missing profiles are staged for manual review without creating or activating a product', async () => {
+  const source = structuredClone(product);
+  delete source.content!.fields['custom.hq_catalog_profile'];
+  const h = harness([], false, source);
+  const result = await runCatalogAutoCreate(h.db, 'create', 2, h.deps);
+  assert.equal(result.needsAttention[0]?.reason, 'PROFILE_REQUIRED');
+  const staged = h.writes.find(row => row.kind === 'stage')!.input as { plan: { unmatchedShopifyVariants: Array<{ variantId: string }> } };
+  assert.deepEqual(staged.plan.unmatchedShopifyVariants.map(row => row.variantId), [source.variants[0]!.id]);
+  assert.equal(h.writes.some(row => ['create', 'activate', 'content'].includes(row.kind)), false);
+});
+function optedIn() {
+  const source = structuredClone(product);
+  const fields = source.content!.fields;
+  fields['custom.hq_catalog_profile'] = JSON.stringify({ ...JSON.parse(fields['custom.hq_catalog_profile']!), autoActivate: true });
+  source.publishedAt = '2026-01-01T00:00:00Z';
+  return source;
+}
+test('explicitly opted-in new published single-variant product becomes active, without inventory or pricing writes', async () => {
+  const h = harness([], false, optedIn());
+  const result = await runCatalogAutoCreate(h.db, 'create', 2, h.deps);
+  assert.equal(result.rows[0]?.outcome, 'created_active');
+  assert.deepEqual(h.writes.find(row => row.kind === 'activate')?.input, { where: { id: 'hq1', status: 'draft' }, data: { status: 'active' } });
+});
+test('unpublished and existing parents cannot be automatically activated', async () => {
+  const unpublished = optedIn();
+  unpublished.publishedAt = null;
+  for (const h of [harness([], false, unpublished), harness([], false, optedIn(), false)]) {
+    const result = await runCatalogAutoCreate(h.db, 'create', 2, h.deps);
+    assert.equal(result.rows[0]?.outcome, 'created_draft');
+    assert.equal(h.writes.some(row => row.kind === 'activate'), false);
+  }
+});
+test('a multi-variant product remains a draft even with activation opt-in', async () => {
+  const source = optedIn();
+  source.variants.push({ id: 'gid://shopify/ProductVariant/3', title: '2件', sku: 'AC-02', price: 799 });
+  const fields = source.content!.fields;
+  const config = JSON.parse(fields['custom.hq_catalog_profile']!);
+  config.variants['3'] = { mode: 'unit', cost: 600, unit: '件', unitQty: 2 };
+  fields['custom.hq_catalog_profile'] = JSON.stringify(config);
+  const h = harness([], false, source);
+  const result = await runCatalogAutoCreate(h.db, 'create', 2, h.deps);
+  assert.equal(result.rows[0]?.outcome, 'created_draft');
+  assert.equal(h.writes.some(row => row.kind === 'activate'), false);
+});
+
+test('an already bound pending candidate is closed with an audit only; no product/tier writes', async () => {
+  const reg = { productId:'p',variantId:'gid://shopify/ProductVariant/11',hqProductId:'hq',tierId:'tier',sku:'SKU',state:'active' as const };
+  const candidate = { id:'c',resolution:'pending',shopifyProductId:'p',shopifyVariantId:reg.variantId,shopifyStatus:'ACTIVE',sku:'SKU' };
+  const claim = { id:'tier',productId:'hq',status:'active',shopifySku:'SKU',shopifyVariantId:'11',product:{status:'active'} };
+  const writes: unknown[] = [];
+  let claims = [claim];
+  const tx = { shopifyCatalogCandidate:{findUnique:async()=>candidate,updateMany:async (input:unknown)=>{writes.push(input);return {count:1};}},
+    productPriceTier:{findMany:async()=>claims},statusAuditLog:{create:async(input:unknown)=>{writes.push(input);}} };
+  assert.equal(await reconcileRegisteredCandidate(tx as any,'c',reg),true);
+  assert.equal(writes.length,2);
+  writes.length=0;claims=[claim,{...claim,id:'duplicate'}];
+  assert.equal(await reconcileRegisteredCandidate(tx as any,'c',reg),false);
+  assert.equal(writes.length,0);
+  claims=[claim];candidate.resolution='blocked';
+  assert.equal(await reconcileRegisteredCandidate(tx as any,'c',reg),false);
+  assert.equal(writes.length,0);
 });

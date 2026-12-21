@@ -235,7 +235,7 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
   expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe('confirmed');
   await page.goto(`/shipments?status=pending&q=${encodeURIComponent(suffix)}`);
   await expect(page.getByRole('main')).toContainText(suffix);
-  const panel = page.locator('details').filter({ has: page.locator('summary').filter({ hasText: '採購追蹤' }) });
+  const panel = page.locator('summary').filter({ hasText: '採購追蹤' }).locator('..');
   if (reviewer) {
     await expect(panel).toHaveCount(0);
     await page.goto('/inventory/supply?tab=orders');
@@ -371,16 +371,28 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
     test.setTimeout(150_000);
     const line = panel.locator('li').filter({ hasText: suffix });
     async function reveal() {
-      const summary = panel.locator('summary');
+      const summary = panel.locator(':scope > summary');
       await expect(summary).toBeVisible();
       if (await panel.getAttribute('open') === null) await summary.click();
       await expect(line).toBeVisible();
+    }
+    // Procurement is now in the intentional company-wide work view, not the personal Kanban.
+    async function visitCompanyProcurement() {
+      await page.goto('/dashboard?view=operations');
+      const views = page.getByRole('navigation', { name: '任務看板視角' });
+      await expect(views.getByRole('link', { name: /^我的工作/ })).toHaveAttribute('aria-current', 'page');
+      await views.getByRole('link', { name: /^全公司/ }).click();
+      await expect(views.getByRole('link', { name: /^全公司/ })).toHaveAttribute('aria-current', 'page');
+      const details = page.locator('#operations-details');
+      const summary = details.locator(':scope > summary');
+      await expect(summary).toBeVisible();
+      if (await details.getAttribute('open') === null) await summary.click();
     }
     await reveal();
     await expect(line).toContainText('缺商品直連');
     await line.getByRole('button', { name: '標記待採購', exact: true }).click();
     await expect(line.getByRole('button', { name: '標記已採購', exact: true })).toBeVisible();
-    await page.goto('/dashboard?view=operations');
+    await visitCompanyProcurement();
     await reveal();
     await line.getByRole('button', { name: '標記已採購', exact: true }).click();
     await expect(line.getByRole('button', { name: '標記已到貨', exact: true })).toBeVisible();
@@ -392,7 +404,7 @@ test(`${entry} approval adds one pending shipment`, async ({ page }, testInfo) =
       stages: (await db.statusAuditLog.findMany({where: {entityType:'hq_purchase_progress', metadataJson:{contains:order.id}},orderBy:{createdAt:'asc'}})).map(row=>row.newStatus),
     })).toEqual({ text: expect.stringContaining('已到貨'), stages: ['needed','bought','received'] });
     await expect(line.getByText('已到貨', { exact: true })).toBeVisible();
-    await page.goto('/dashboard?view=operations');
+    await visitCompanyProcurement();
     await expect(page.getByRole('heading', { name: '今日工作', exact: true })).toBeVisible();
     await expect(line).toHaveCount(0);
     await page.goto(`/shipments?status=pending&q=${encodeURIComponent(suffix)}`);

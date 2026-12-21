@@ -129,11 +129,20 @@ test('production monitor request boundary works against the isolated application
 
 test('HQ login reaches data workspaces without a rendered error or unavailable counts', async ({ page }) => {
   test.setTimeout(180_000);
+  const actor = await db.user.findUniqueOrThrow({ where: { email: hqEmail }, select: { id: true } });
+  // Disposable CI data only. Compare exact personal and other-role assignments.
+  const key = randomUUID();
+  const personalTitle = 'CI本人任務-' + key;
+  const roleTitle = 'CI跨角色任務-' + key;
+  await db.task.create({ data: {
+    taskId: 'CI-TASK-' + key, title: personalTitle, assigneeId: actor.id, status: 'todo', priority: 'urgent',
+  } });
   await page.goto('/login');
   await page.getByLabel('Email', { exact: true }).fill(hqEmail);
   await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
   await page.getByRole('button', { name: '登入', exact: true }).click();
   await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '我的今日工作' })).toContainText(personalTitle);
   await page.getByRole('link', { name: '工作入口', exact: true }).click();
   const directory = page.getByRole('region', { name: '工作入口', exact: true });
   await expect(directory).toBeVisible();
@@ -143,12 +152,32 @@ test('HQ login reaches data workspaces without a rendered error or unavailable c
   await filter.fill('文章');
   await expect(directory.getByRole('link', { name: /編輯文章/ })).toHaveAttribute('href', /\/content\/articles$/);
   await page.getByRole('navigation', { name: 'Dashboard 顯示模式' }).getByRole('link', { name: '今日工作' }).click();
-  const team = page.getByRole('navigation', { name: '切換工作分工' });
+  const team = page.getByRole('navigation', { name: '任務看板視角' });
+  await expect(team.getByRole('link', { name: /^我的工作/ })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'CI隔離HQ管理員 的工作', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: personalTitle, exact: true })).toBeVisible();
+  // Publish a card to CC through the real form; the personal view must not include it.
+  await page.getByRole('button', { name: '發布任務', exact: true }).click();
+  await page.getByLabel('任務名稱', { exact: true }).fill(roleTitle);
+  await page.getByLabel('發布任務的負責人', { exact: true }).selectOption('role:cc');
+  await page.getByRole('button', { name: '發布', exact: true }).click();
+  await expect.poll(async () => await db.task.count({ where: { title: roleTitle, reference: 'hq:role:cc', assigneeId: null, status: 'todo' } })).toBe(1);
+  await expect(page.getByRole('button', { name: '發布', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: roleTitle, exact: true })).toHaveCount(0);
+  await team.getByRole('link', { name: /^全公司/ }).click();
   await expect(team.getByRole('link', { name: /^全公司/ })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: personalTitle, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: roleTitle, exact: true })).toBeVisible();
   await team.getByRole('link', { name: /^CC/ }).click();
-  await expect(page.getByRole('heading', { name: 'CC｜庫存、食品製作與業務' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'CC｜專案／行政' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: personalTitle, exact: true })).toHaveCount(0);
+  await expect(page.locator('#column-todo').getByRole('heading', { name: roleTitle, exact: true })).toBeVisible();
+  await page.getByLabel(roleTitle + '的工作階段', { exact: true }).selectOption('in_progress');
+  await expect.poll(async () => (await db.task.findFirstOrThrow({ where: { title: roleTitle } })).status).toBe('in_progress');
+  await expect(page.locator('#column-in_progress').getByRole('heading', { name: roleTitle, exact: true })).toBeVisible();
   await team.getByRole('link', { name: /^佳君/ }).click();
-  await expect(page.getByRole('heading', { name: '佳君｜社群活動與客戶關係' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '佳君｜內容與社群' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: roleTitle, exact: true })).toHaveCount(0);
   // A successful HTTP response alone does not prove streamed page content loaded.
   for (const [path, heading] of [
     ['/orders', '訂單'], ['/reviews', '待審核'], ['/products', '商品管理'],

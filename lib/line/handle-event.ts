@@ -19,6 +19,7 @@ import {
   buildPartnerApplyMessages,
   buildPointsCouponsMessages,
   buildRegisterGateMessages,
+  lineAssetUrl,
 } from '@/lib/line/flex-hubs';
 import {
   getRefillPlanSettings,
@@ -42,6 +43,7 @@ import {
   lineBindRequiredText,
 } from '@/lib/line/messages';
 import { getOnboardingPromptFlags } from '@/lib/line/prompt-throttle';
+import { christmasForChat } from '@/lib/line/campaigns/christmas26';
 import { handleLinePostback } from '@/lib/line/postback-actions';
 import { parseLineUserText } from '@/lib/line/parse-message';
 import { handleRegisterFlowMessage, startRegisterFlow } from '@/lib/line/register-from-chat';
@@ -157,6 +159,11 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       return;
     }
 
+    const seasonal = christmasForChat(pb.source.type, 'postback', pb.postback.data, lineAssetUrl);
+    if (seasonal) {
+      await replyLineMessage(pb.replyToken, seasonal);
+      return;
+    }
     await handleLinePostback(pb.replyToken, lineUserId, pb.postback.data);
     return;
   }
@@ -175,6 +182,11 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return;
   }
 
+  const seasonal = christmasForChat(msgEvent.source.type, 'text', msgEvent.message.text, lineAssetUrl);
+  if (seasonal) {
+    await replyLineMessage(replyToken, seasonal);
+    return;
+  }
   const parsed = parseLineUserText(msgEvent.message.text);
 
   if (parsed.kind === 'shop_cart' || parsed.kind === 'shop_home') {

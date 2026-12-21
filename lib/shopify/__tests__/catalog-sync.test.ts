@@ -198,3 +198,10 @@ test('verified legacy HQ aliases bind only their exact dimension to the live Sho
   assert.equal(plan.unmatchedHqTiers.length, 0);
   assert.equal(plan.unmatchedShopifyVariants.length, 0);
 });
+
+test('unlisted Shopify products never change HQ status, identity or archive tiers', () => {
+  const plan = planShopifyHqCatalogSync([shop({ status: 'UNLISTED' })], [hq()]);
+  assert.deepEqual(plan.productUpdates, []);
+  assert.deepEqual(plan.tierUpdates, []);
+  assert.deepEqual(plan.tierArchives, []);
+});

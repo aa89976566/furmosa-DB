@@ -1,3 +1,4 @@
+import { runChristmasSend } from '../lib/automation/christmas26-send';
 import { prisma } from '../lib/prisma';
 import { processDueAutomationJobs } from '../lib/automation/line-jobs';
 import { retryFailedShopifyIntakes } from '../lib/shopify/recovery';
@@ -5,8 +6,10 @@ import { meetpetsAdapter } from '../lib/adoption/meetpets-source.mjs';
 import { runAdoptionSync } from '../lib/adoption/sync-worker.mjs';
 import { InventoryReconciliationRequiredError, runSalmonInventorySync } from '../lib/shopify/salmon-inventory-sync';
 import { runExclusiveStockBatch } from '../lib/shopify/exclusive-stock-batch';
+import { runCatalogAutoCreate } from '../lib/shopify/catalog-auto-create';
+import { runScheduledCatalog } from '../lib/shopify/catalog-scheduled';
 
-async function main() {
+async function runExistingJobs() {
   const [automation, shopify] = await Promise.all([
     processDueAutomationJobs(50),
     retryFailedShopifyIntakes(prisma, 10),
@@ -43,6 +46,33 @@ async function main() {
     console.log(JSON.stringify({ adoption }));
   } catch (error) {
     console.error('[adoption-sync]', error instanceof Error ? error.message : 'Worker failed');
+    process.exitCode = 1;
+  }
+}
+
+async function main() {
+  // Start independently of slow syncs. Never include contact IDs or API errors in logs.
+  const christmas = runChristmasSend(prisma).then(result => {
+    if (result) console.log('[line-xmas26] ' + JSON.stringify(result));
+  }).catch(() => { console.error('[line-xmas26] CHECK_FAILED'); });
+  try {
+    await runExistingJobs();
+  } finally {
+    await Promise.all([processCatalogSchedule(), christmas]);
+  }
+}
+
+async function processCatalogSchedule() {
+  // Existing cron service runs every five minutes; the catalog job claims at most one slot per UTC hour.
+  // Run after existing jobs, with separate failure handling. Do not write inventory or orders.
+  try {
+    const catalogSchedule = await runScheduledCatalog(prisma, (mode, limit) => runCatalogAutoCreate(prisma, mode, limit));
+    if (catalogSchedule.status !== 'disabled' && catalogSchedule.status !== 'already_run') {
+      console.log(JSON.stringify({ catalogSchedule }));
+    }
+    if (catalogSchedule.status === 'failed' || catalogSchedule.status === 'partial') process.exitCode = 1;
+  } catch {
+    console.error('[shopify-catalog-schedule] CATALOG_SCHEDULE_FAILED');
     process.exitCode = 1;
   }
 }
