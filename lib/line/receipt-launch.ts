@@ -4,6 +4,11 @@ import { missingRefillPath, refillReturn } from './refill-return';
 export const testRefillId = '2011004252-lFGArUGj';
 export const receiptAsset = '/liff/receipt-rf1216-v3.js';
 
+export function previewOrdersIntent(action: string | null) {
+  return (action === 'fm_orders' || action === 'fm_refill_orders') &&
+    receiptEntryEnabled(process.env, process.env.LINE_LIFF_ID_REFILL?.trim() ?? '');
+}
+
 export function receiptEntryEnabled(env: Readonly<Record<string, string | undefined>>, liffId: string) {
   return env.VERCEL_ENV === 'preview' && env.APP_ENV === 'preview' &&
     env.VERCEL_GIT_COMMIT_REF === 'codex/rf1216' && liffId === testRefillId;

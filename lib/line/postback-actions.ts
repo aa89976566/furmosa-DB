@@ -33,6 +33,7 @@ import { LINE_BTN } from '@/lib/line/line-copy';
 import { showClubMenu } from './club-switch';
 import { lineShopOrderHistoryMessages, ORDER_SUPPORT_PROMPT } from './shop-order-history';
 import { menuTabReply } from './menu-tabs';
+import { previewChatOrders, previewOrdersIntent } from './refill-chat-orders';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { readLinePointsCard, resolveLineMemberContext } from '@/lib/line/member-context';
 import {
@@ -186,6 +187,10 @@ export async function handleLinePostback(
       quickReply: { items: [{ type: 'action', action: { type: 'postback', label: '結束留言', data: 'jd=staff_done' } }] },
     }]);
     return;
+  }
+  if (previewOrdersIntent(action)) {
+    const messages = await previewChatOrders(lineUserId, params);
+    if (messages) return replyLineMessage(replyToken, messages);
   }
   const legacyEntry = adaptLegacyLineEntry({ type: 'postback', value: data });
   const navigation = postbackNavigation(action);

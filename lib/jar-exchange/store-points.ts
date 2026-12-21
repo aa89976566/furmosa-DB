@@ -94,10 +94,10 @@ export async function recordStorePointsAttribution(
  * Unresolved positives remain in the overall ledger. An unresolved debit can
  * reserve only the points a store already held when that debit was recorded.
  */
-export function storePointsSql(
+export function storePointsLedgerSql(
   customerId: Prisma.Sql, storeKey: Prisma.Sql, signupStore: Prisma.Sql = Prisma.sql`NULL`,
 ): Prisma.Sql {
-  return Prisma.sql`(
+  return Prisma.sql`
     WITH RECURSIVE ${directorySql(storeKey, signupStore)},
     sp_entries AS (
       SELECT l.id, l.created_at, l.balance_after, l.points_change,
@@ -167,13 +167,21 @@ export function storePointsSql(
       UNION ALL
       SELECT u.n, r.held + least(u.debit, greatest(0, u.confirmed - r.held))
       FROM sp_reserves r JOIN sp_unknown u ON u.n = r.n + 1
-    )
-    SELECT greatest(0, least(
-      COALESCE((SELECT balance_after FROM sp_entries ORDER BY created_at DESC, id DESC LIMIT 1), 0),
-      COALESCE((SELECT confirmed FROM sp_history ORDER BY first_seq DESC LIMIT 1), 0)
-        - (SELECT max(held) FROM sp_reserves)
-    ))::int
-  )`;
+    ),
+    sp_totals AS (
+      SELECT COALESCE((SELECT balance_after FROM sp_entries ORDER BY created_at DESC, id DESC LIMIT 1), 0) AS total,
+             COALESCE((SELECT confirmed FROM sp_history ORDER BY first_seq DESC LIMIT 1), 0) AS net,
+             (SELECT max(held) FROM sp_reserves) AS held
+    ),
+    sp_balance AS (
+      SELECT total, net, held, greatest(0, least(total, net - held))::int AS available FROM sp_totals
+    )`;
+}
+
+export function storePointsSql(
+  customerId: Prisma.Sql, storeKey: Prisma.Sql, signupStore: Prisma.Sql = Prisma.sql`NULL`,
+): Prisma.Sql {
+  return Prisma.sql`(${storePointsLedgerSql(customerId, storeKey, signupStore)} SELECT available FROM sp_balance)`;
 }
 
 function readBalance(rows: { pointsBalance: number }[]) {

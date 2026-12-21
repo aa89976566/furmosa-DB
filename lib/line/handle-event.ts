@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { getLineChatSession } from '@/lib/line/chat-session';
 import { timeLineRead } from '@/lib/line/webhook-timing';
+import { previewOrdersIntent } from './receipt-launch';
 import { getStorePointsBalance } from '@/lib/jar-exchange/store-points';
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
 import { memberEntryMessages, memberReadRetry, registrationGate } from '@/lib/line/member-entry';
@@ -92,6 +93,7 @@ const PERSONAL_MENU_ACTIONS = new Set([
   'store', 'sp', 'reg_ok', 'reg_no', 'bind_help', 'bind', 'balance',
 ]);
 const PRIVATE_MENU_HINT = '請在匠寵的一對一聊天室查詢會員、訂單或購物車。';
+const privateMenu = (action: string) => PERSONAL_MENU_ACTIONS.has(action) || previewOrdersIntent(action);
 
 async function replyPoints(replyToken: string, lineUserId: string) {
   const [snapshot] = await Promise.all([
@@ -138,7 +140,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
     const params = parseLinePostbackData(pb.postback.data);
     const action = params.getAll('jd').length === 1 ? params.get('jd') : null;
-    if (action && PERSONAL_MENU_ACTIONS.has(action) && pb.source.type !== 'user') {
+    if (action && privateMenu(action) && pb.source.type !== 'user') {
       await replyLineText(pb.replyToken, PRIVATE_MENU_HINT);
       return;
     }
@@ -211,7 +213,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     });
   }
   if (msgEvent.source.type !== 'user' && (parsed.kind === 'status' || parsed.kind === 'jar_code' ||
-      PERSONAL_MENU_ACTIONS.has(parsed.kind === 'menu_action' ? parsed.action.split('&')[0] : parsed.kind))) {
+      privateMenu(parsed.kind === 'menu_action' ? parsed.action.split('&')[0] : parsed.kind))) {
     await replyLineText(replyToken, PRIVATE_MENU_HINT);
     return;
   }

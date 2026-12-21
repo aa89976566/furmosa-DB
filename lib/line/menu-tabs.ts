@@ -1,5 +1,6 @@
 import type { LineReplyMessage } from './reply';
 import { getMemberCenterLiffUrlIfConfigured } from './liff-config';
+import { previewOrdersIntent } from './receipt-launch';
 import { memberLinkPrompt } from './member-link';
 
 const EVENT_START = Date.parse('2026-12-27T14:00:00+08:00');
@@ -19,7 +20,7 @@ function orderReply(action: string): LineReplyMessage[] {
     quickReply: { items: [
       { type: 'action', action: { type: 'uri', label: '官網訂單', uri: WEB_ORDERS } },
       { type: 'action', action: { type: 'postback', label: 'LINE 購物訂單', data: 'jd=fm_line_orders' } },
-      { type: 'action', action: memberUrl
+      { type: 'action', action: memberUrl && !previewOrdersIntent('fm_refill_orders')
         ? { type: 'uri', label: '換罐訂單', uri: memberUrl }
         : { type: 'postback', label: '換罐訂單', data: 'jd=fm_refill_orders' } },
     ] },

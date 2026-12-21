@@ -9,7 +9,7 @@ const pageSize = 5;
 
 // The cursor may have closed since page one. Verify ownership independently
 // of the current status, then use a stable timestamp + id order for ties.
-export async function memberPreorders(customerId: string, scope: 'open' | 'recent', after?: string) {
+export async function memberPreorders(customerId: string, scope: 'open' | 'recent', after?: string, onlyId?: string) {
   let before: { createdAt: Date; id: string } | null = null;
   if (after !== undefined) {
     before = typeof after === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(after)
@@ -21,6 +21,7 @@ export async function memberPreorders(customerId: string, scope: 'open' | 'recen
   const loadPage = (cursor: { createdAt: Date; id: string } | null) => prisma.refillOrder.findMany({
     where: {
       customerId,
+      ...(onlyId !== undefined ? { id: onlyId } : {}),
       ...(scope === 'open' ? { AND: { OR: [
         { status: { in: [...REFILL_ACTIVE_STATUSES, 'payment_failed'] } },
         { status: { in: CLOSED_PREORDER_STATUSES }, auditLogs: { some: gatewayReviewWhere } },

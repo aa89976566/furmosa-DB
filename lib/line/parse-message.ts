@@ -2,6 +2,7 @@ import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes
 import { isJibaUnboxEntryIntent } from '@/lib/line/campaigns/jiba-unbox/intent';
 import { LINE_ENTRIES, parseCanonicalLineIntent } from '@/lib/line/canonical-intents';
 import { MEMBER_LINK_PHRASES } from '@/lib/line/member-link';
+import { previewOrdersIntent } from './receipt-launch';
 
 // 只接受已知按鈕標題，絕不將來訊或舊交易參數拼進 postback。
 const TAB_TEXT = new Map<string, string>([
@@ -114,6 +115,10 @@ export function parseLineUserText(raw: string): ParsedLineText {
   }
   const action = TAB_TEXT.get(text);
   if (action) return { kind: 'menu_action', action };
+  const receipt = /^換罐訂單\s+([a-zA-Z0-9]{4})$/.exec(text);
+  if (receipt && previewOrdersIntent('fm_refill_orders')) {
+    return { kind: 'menu_action', action: 'fm_refill_orders&tail=' + receipt[1] };
+  }
   if (/^12[／/]27\s*活動報名(?:[＋+\s]|$)/.test(text)) {
     return { kind: 'menu_action', action: 'fm_signup_note' };
   }
