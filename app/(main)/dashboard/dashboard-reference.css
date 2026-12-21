@@ -208,3 +208,11 @@
   .hq-card-controls .hq-task-remove { grid-column:auto; height:44px; }
   .hq-kanban-select { min-height:44px; }
 }
+
+/* Collapse the entire dashboard action area when every known event count is zero. */
+.hq-home-grid:not(:has(> .hq-home-actions)) { grid-template-areas:"summary" "team"; }
+@media(min-width:1050px) {
+  .hq-home-grid:not(:has(> .hq-home-actions)) { grid-template-areas:"summary team"; }
+  .hq-home-grid:not(:has(> .hq-home-actions)) .hq-summary-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .hq-home-grid:not(:has(> .hq-home-actions)) .hq-summary-item:nth-child(odd) { border-left:0; }
+}

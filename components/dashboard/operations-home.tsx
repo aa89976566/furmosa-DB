@@ -19,6 +19,7 @@ import { countReviewInbox, reviewInboxTotal } from '@/lib/reviews/inbox';
 import { pendingQueueCounts } from '@/lib/orders/pending-queue-counts';
 import { taipeiDateInput, taipeiTodayRange } from '@/lib/taipei-date';
 import { formatCurrency } from '@/lib/format';
+import { visibleDashboardActions, type DashboardAction } from '@/lib/dashboard-action-visibility';
 
 const shortcuts = [
   ['新增訂單', '/orders/new', FilePlus],
@@ -94,9 +95,7 @@ export function OperationsHome() {
     <div className="hq-dashboard-shell">
       <DashboardHeader active="home" title="今日營運" action />
       <div className="hq-home-grid">
-        <div className="hq-home-actions">
-          <Suspense fallback={<Loading title="需要處理" />}><Tasks metrics={metrics} /></Suspense>
-        </div>
+        <Suspense fallback={<div className="hq-home-actions"><Loading title="需要處理" /></div>}><Tasks metrics={metrics} /></Suspense>
         <div className="hq-home-team">
           <section className="hq-dashboard-panel">
             <h2>今日工作</h2>
@@ -170,102 +169,66 @@ async function Summary({ metrics }: { metrics: Metrics }) {
   );
 }
 async function Tasks({ metrics }: { metrics: Metrics }) {
-  const [reviews, queue] = await Promise.all([
+  // Let reporting release its connections before starting the inventory snapshot.
+  const [reviews, queue, stock] = await Promise.all([
     readPanel('reviews', countReviewInbox),
     readPanel('queue', pendingQueueCounts),
+    metrics.then(() => readPanel('inventory', loadDashboardProcurement)),
   ]);
-  return (
-    <section className="hq-dashboard-panel hq-today-action-panel">
-      <h2>需要處理</h2>
-      <div className="divide-y">
-        <TaskRows
-          tasks={[
-            ['今日', '待審核', reviews ? reviewInboxTotal(reviews) : undefined, '筆', '/reviews'],
-            ['緊急', '待出貨', queue?.pendingCount, '筆', '/shipments?status=pending'],
-          ]}
-        />
-        <Suspense
-          fallback={
-            <p role="status" className="py-4 text-sm">
-              製作與庫存載入中…
-            </p>
-          }
-        >
-          <StockTasks metrics={metrics} />
-        </Suspense>
-      </div>
-    </section>
-  );
-}
-async function StockTasks({ metrics }: { metrics: Metrics }) {
-  // Let the reporting batch release its connections before the inventory snapshot transaction.
-  await metrics;
-  const stock = await readPanel('inventory', loadDashboardProcurement);
-  if (!stock)
-    return (
-      <p className="py-4 text-sm">
-        製作與庫存暫時無法載入。
-        <a className="underline" href="/dashboard">
-          重試
-        </a>
-      </p>
-    );
-  const { end } = taipeiTodayRange();
-  const tasks = [
-    [
-      '緊急',
-      '採購到期提醒',
-      stock.purchases.filter((p) => p.remindFromDate <= end).length,
-      '張',
-      detail + 'purchase-incoming',
-    ],
-
-    ['今日', '現做需求（含待確認）', stock.production.rows.length, '筆', detail + 'production-demand'],
-    ['本週', '主倉盤點', stock.reorderAlerts.stocktake.length, '項', detail + 'purchase-count'],
-    ['本週', '店家補貨提醒', stock.merchantStockCount, '項', detail + 'purchase-merchant'],
-  ] as const;
-
-  return <>
-    <TaskRows tasks={[
+  const primary: DashboardAction[] = [
+    ['今日', '待審核', reviews ? reviewInboxTotal(reviews) : undefined, '筆', '/reviews'],
+    ['緊急', '待出貨', queue?.pendingCount, '筆', '/shipments?status=pending'],
+  ];
+  const extra: DashboardAction[] = [];
+  if (stock) {
+    const { end } = taipeiTodayRange();
+    primary.push(
       ['今日', '待收貨', stock.purchases.length, '張', '/inventory/purchases?view=pending'],
       ['緊急', '需補貨', stock.reorderAlerts.orderNow.length, '項', detail + 'purchase-now'],
-    ]} />
-    <details className="hq-more-actions">
-      <summary>查看製作、盤點及其他提醒</summary>
-      <div className="divide-y"><TaskRows tasks={tasks} /></div>
-    </details>
-  </>;
+    );
+    extra.push(
+      ['緊急', '採購到期提醒', stock.purchases.filter(p => p.remindFromDate <= end).length, '張', detail + 'purchase-incoming'],
+      ['今日', '現做需求（含待確認）', stock.production.complete || stock.production.rows.length > 0 ? stock.production.rows.length : undefined, '筆', detail + 'production-demand'],
+      ['本週', '主倉盤點', stock.reorderAlerts.stocktake.length, '項', detail + 'purchase-count'],
+      ['本週', '店家補貨提醒', stock.merchantStockCount, '項', detail + 'purchase-merchant'],
+    );
+  }
+  const visible = visibleDashboardActions(primary, extra, !stock);
+  if (!visible.showPanel) return null;
+  return (
+    <div className="hq-home-actions">
+      <section className="hq-dashboard-panel hq-today-action-panel">
+        <h2>需要處理</h2>
+        <div className="divide-y">
+          <TaskRows tasks={visible.primary} />
+          {!stock && <p role="status" className="py-4 text-sm">
+            製作與庫存暫時無法載入。 <a className="underline" href="/dashboard">重試</a>
+          </p>}
+          {visible.extra.length > 0 && <details className="hq-more-actions" open={visible.primary.length === 0}>
+            <summary>查看製作、盤點及其他提醒</summary>
+            <div className="divide-y"><TaskRows tasks={visible.extra} /></div>
+          </details>}
+        </div>
+      </section>
+    </div>
+  );
 }
-function TaskRows({
-  tasks,
-}: {
-  tasks: readonly (readonly [string, string, number | undefined, string, string])[];
-}) {
+
+function TaskRows({ tasks }: { tasks: readonly DashboardAction[] }) {
   return (
     <>
-      {' '}
       {tasks.map(([tag, title, count, unit, href]) => (
-        <Link
-          prefetch={false}
-          key={title}
-          href={href}
-          className="hq-action-row"
-        >
-          <span
-            className={
-              'hq-action-status rounded px-2 py-1 text-xs ' +
-              (!count || tag === '本週'
-                ? 'bg-muted'
-                : tag === '緊急'
-                  ? 'bg-red-100 text-red-800'
-                  : 'bg-amber-100 text-amber-900')
-            }
-          >
-            {count === undefined ? '待查' : count ? tag : '無待辦'}
+        <Link prefetch={false} key={title} href={href} className="hq-action-row">
+          <span className={
+            'hq-action-status rounded px-2 py-1 text-xs ' +
+            (count === undefined || tag === '本週' ? 'bg-muted'
+              : tag === '緊急' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900')
+          }>
+            {count === undefined ? '待查' : tag}
           </span>
           <span className="hq-action-title">{title}</span>
           <span className="hq-action-count">{count === undefined ? '暫無資料' : count + ' ' + unit}</span>
-          <ChevronRight size={16} />
+          <ChevronRight size={16} aria-hidden />
         </Link>
       ))}
     </>
