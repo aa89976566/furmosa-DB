@@ -896,7 +896,7 @@ test('獨立領取頁可從首罐待領取直接更新為已領取，未查付�
   assert.deepEqual(view.submissions, []);
 });
 
-test('原單顯示後自動計時一次，計時失敗不影響內容且不用按點數', async t => {
+for (const online of [true, false]) test('原單只計時一次，免按點數即可確認' + (online ? '送達' : '未送達'), async t => {
   const frames: FrameRequestCallback[] = [];
   const timings: string[] = [];
   const now = Math.round(window.performance.timeOrigin);
@@ -907,11 +907,12 @@ test('原單顯示後自動計時一次，計時失敗不影響內容且不用�
     __rf1216EntryTimes: [now, now, now, now, now, now],
     fetch: async (url: string) => {
       timings.push(url);
+      if (online) return new Response(null, { status: 204 });
       throw new Error('test telemetry offline');
     },
   };
   Object.assign(window, extras);
-  const view = await fixture(t, 'completed', { orderId: 'A' }, undefined, undefined, 'credited');
+  const view = await fixture(t, 'completed', { orderId: 'A' }, undefined, undefined, 'credited', 'inline');
   // Keep the frame API until React has run the receipt effect's cleanup.
   t.after(() => {
     for (const name of Object.keys(extras)) {
@@ -923,7 +924,8 @@ test('原單顯示後自動計時一次，計時失敗不影響內容且不用�
   assert.deepEqual(timings, []);
   frames.shift()!(0);
   assert.deepEqual(timings, []);
-  frames.shift()!(16);
+  await act(async () => { frames.shift()!(16); });
+  assert.match(view.visible(), online ? /秒 · 已記錄/ : /秒 · 未收到確認/);
   assert.deepEqual(timings, ['/api/line/liff/entry-timing']);
   assert.deepEqual(view.calls, ['/api/refill/orders/A']);
   assert.deepEqual(view.submissions, []);

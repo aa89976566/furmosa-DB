@@ -54,11 +54,14 @@ export default async function LiffRefillPage(
   const reconnectPath = path ?? (store ? '/liff/refill?' + new URLSearchParams({ storeId: store }) : '/liff/refill');
 
   const inlineReceipt = receiptEntryEnabled(process.env, liffId);
+  const build = inlineReceipt ? process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) : undefined;
+  if (inlineReceipt && orderId) console.info('rf1216-entry document');
   const receipt = (
     <LiffRefillClient
       liffId={liffId}
       orderId={orderId}
       inlineReceipt={inlineReceipt}
+      previewBuild={build && /^[0-9a-f]{7}$/.test(build) ? build : undefined}
       missingOrder={!orderId && !!path}
       reconnectPath={reconnectPath}
       paymentAvailable={isRefillPaymentAvailable()}

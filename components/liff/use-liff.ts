@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { isLineIdTokenUsable } from '@/lib/line/id-token-client';
+import { markEntryClock, startEntryClock } from '@/lib/line/preview-entry-clock';
 import { reconcileRefillPath, refillReturn } from '@/lib/line/refill-return';
 import { clearPath, orderPath, receiptAsset, rememberPath, takePath, testRefillId } from '@/lib/line/receipt-launch';
 
@@ -67,6 +68,10 @@ export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrd
 
         const liff = launch ? await launch.ready : (await (liffModulePromise ?? import('@line/liff'))).default;
         if (cancelled) return;
+        // A bare shell may only learn the order after init. The early launcher
+        // owns its own marks, so only instrument the independent Preview fallback.
+        const timeFallback = !launch && restoreRefillOrder === 'inline' && liffId === testRefillId;
+        if (timeFallback) startEntryClock(!!restoredOrder.current && currentUrl.searchParams.has('liff.state'));
         if (!launch) await liff.init({ liffId, withLoginOnExternalBrowser: true });
         if (cancelled) return;
         activeSdk = liff;
@@ -75,6 +80,10 @@ export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrd
           const resolved = reconcileRefillPath(explicit, after.searchParams);
           expectedPath = resume && resolved === '/liff/refill' ? saved : resolved;
           restoredOrder.current = orderPath.test(expectedPath) ? expectedPath : null;
+        }
+        if (timeFallback) {
+          markEntryClock('init');
+          if (!restoredOrder.current?.startsWith('/liff/refill?orderId=')) delete window.__rf1216EntryTimes;
         }
         const reconnectUrl = new URL(expectedPath, window.location.origin).toString();
 

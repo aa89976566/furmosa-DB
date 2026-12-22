@@ -50,7 +50,7 @@ test('兩份文件與兩個模組共用計時，畫面完成即送一次純毫�
   finish();
   assert.equal(send.mock.callCount(), 1);
   assert.deepEqual(send.mock.calls[0].arguments, [endpoint, {
-    method: 'POST', mode: 'same-origin', redirect: 'error', keepalive: true, referrerPolicy: 'no-referrer',
+    method: 'POST', mode: 'same-origin', redirect: 'error', keepalive: true, referrerPolicy: 'origin',
     headers: { 'Content-Type': 'application/json' }, body: sample,
   }]);
   assert.equal(window.__rf1216EntryTimes, undefined);
@@ -68,6 +68,35 @@ test('兩份文件與兩個模組共用計時，畫面完成即送一次純毫�
   start(71000, false);
   finish(839);
   assert.equal(send.mock.callCount(), 2);
+});
+
+test('手機缺 timeOrigin 仍可計時，只有 204 回覆算送達，失敗不重送', async t => {
+  const { startEntryClock } = await import('../preview-entry-clock');
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  let ms = 0;
+  for (const status of [204, 403, 200, 0]) {
+    ms = 110;
+    const send = t.mock.fn(async () => {
+      if (!status) throw Error('offline');
+      return new Response(null, { status });
+    });
+    const performance = { now: () => ms, timing: { navigationStart: status ? 5000 : 0 } };
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { performance, fetch: send } });
+    startEntryClock(false);
+    ms = 200; markEntryClock('init');
+    ms = 240; markEntryClock('read');
+    ms = 770; markEntryClock('response');
+    const reports: unknown[] = [];
+    ms = 800; markEntryClock('paint', result => reports.push(result));
+    markEntryClock('paint');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(send.mock.callCount(), 1);
+    assert.deepEqual(reports, [{ total: 800, status }]);
+  }
 });
 
 test('只接受八段整數相對時間，拒絕多餘內容、超時、非標準數字', () => {

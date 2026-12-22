@@ -17,7 +17,7 @@ export function previewReceiptLanding(req: Request, env: Readonly<Record<string,
   // Leave login callbacks, ambiguous orders, store and payment links to the
   // existing handler. Only a plain, single receipt state takes this path.
   if (Array.from(query.keys()).length !== 1 ||
-      !/^(?:\/?\?)?orderId=[a-zA-Z0-9_-]{1,128}$/.test(query.get('liff.state') ?? '')) return null;
+      !/^(?:\/?\?)?orderId=[a-zA-Z0-9_-]{1,128}(?:&previewRun=[a-f0-9]{8})?$/.test(query.get('liff.state') ?? '')) return null;
   const { orderId } = refillReturn(query);
   if (!orderId) return null;
   const retry = '/liff/refill?orderId=' + encodeURIComponent(orderId);

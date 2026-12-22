@@ -24,6 +24,13 @@ test('only the plain first LINE receipt redirect skips full app hydration', asyn
   assert.ok(html.includes('href="/liff/refill?orderId=A"'));
   assert.doesNotMatch(html, /_next|idToken|\/api\/refill|\/payment|已領取/);
   assert.equal(new URL(input.url).searchParams.get('liff.state'), '/?orderId=A');
+  const round = 'liff.state=%2F%3ForderId%3DA%26previewRun%3D';
+  const tagged = previewReceiptLanding(make(round + 'f1760004'), configured)!;
+  assert.equal(tagged.status, 200);
+  assert.ok((await tagged.text()).includes('href="/liff/refill?orderId=A"'));
+  for (const val of ['abc', 'ZZZZZZZZ', 'f1760004%26paid%3D1', '12345678%26orderId%3DB']) {
+    assert.equal(previewReceiptLanding(make(round + val), configured), null);
+  }
   for (const q of ['orderId=A', 'liff.state=?orderId=A&orderId=B', 'liff.state=?orderId=A&code=x',
     'liff.state=?view=profile', 'liff.state=%3ForderId%3DA%26paid%3D1', 'liff.state=?orderId=A&liff.state=?orderId=B',
     'liff.state=?orderId=A%22', 'liff.state=https://other.invalid/?orderId=A', 'liff.state=?orderId=..%2FA']) {
@@ -36,6 +43,22 @@ test('only the plain first LINE receipt redirect skips full app hydration', asyn
   for (const change of [{ VERCEL_ENV:'production' },{ APP_ENV:'production' },{ VERCEL_GIT_COMMIT_REF:'other' },{ LINE_LIFF_ID_REFILL:'other' }]) {
     assert.equal(previewReceiptLanding(make(), { ...configured, ...change }), null);
   }
+});
+
+test('獨立首段頁即使在原地完成初始化，仍保留轉址前的起點', async t => {
+  const dom = new JSDOM('<script data-refill-primary></script>', {
+    url: 'https://test.example/liff/refill?liff.state=%2F%3ForderId%3DA%26previewRun%3Df1760004',
+  });
+  Object.assign(globalThis, { window: dom.window });
+  t.after(() => { dom.window.close(); Reflect.deleteProperty(globalThis, 'window'); });
+  const first = prepareReceipt({ init })!;
+  await first.ready;
+  assert.equal(first.path, path);
+  assert.ok(window.sessionStorage.getItem('rf1216:entry-start'));
+  window.history.replaceState(null, '', path);
+  await prepareReceipt({ init })!.ready;
+  assert.equal(window.sessionStorage.getItem('rf1216:entry-start'), null);
+  assert.equal(window.__rf1216EntryTimes?.length, 6);
 });
 
 test('only the independent test LIFF gets the first-screen script', () => {

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test, type TestContext } from 'node:test';
+import { markEntryClock } from '../preview-entry-clock';
+import { testRefillId } from '../receipt-launch';
 import { refillReturn } from '../refill-return';
 
 // Use the real React hook and a simulated LINE browser. Keep network and
@@ -39,8 +41,9 @@ test('LINE 轉址接受直接或包在 state 的原單，重複或矛盾時回�
   assert.equal(refillReturn(new URLSearchParams('storeId=A')).path, null);
 });
 
-async function load(t: TestContext) {
+async function load(t: TestContext, liffId = 'test-liff') {
   sessionStorage.clear();
+  delete window.__rf1216EntryTimes;
   const liff = (await import('@line/liff')).default;
   const { useLiff } = await import('@/components/liff/use-liff');
   const redirects: string[] = [];
@@ -62,7 +65,7 @@ async function load(t: TestContext) {
     const root = createRoot(document.getElementById('root'));
     let result!: ReturnType<typeof useLiff>;
     function Probe() {
-      result = useLiff('test-liff', serverPath, refill);
+      result = useLiff(liffId, serverPath, refill);
       return null;
     }
     await act(async () => { root.render(React.createElement(Probe)); });
@@ -79,6 +82,40 @@ test('LINE 初始化後才出現的訂單必須先回原單，不掛載一般預
   assert.notEqual(first.state, 'ready');
   assert.equal((await run(order, order)).state, 'ready');
   assert.deepEqual(redirects, []);
+});
+
+test('獨立 Preview 無預載腳本時，初始化後才出現及暫存還原的原單各回報一次', async t => {
+  const { run, navigate } = await load(t, testRefillId);
+  let ms = 100;
+  t.mock.method(window.performance, 'now', () => ++ms);
+  const send = t.mock.fn(async () => new Response(null, { status: 204 }));
+  window.fetch = send;
+  t.after(() => { Reflect.deleteProperty(window, 'fetch'); });
+  const finish = () => {
+    markEntryClock('read');
+    markEntryClock('response');
+    markEntryClock('paint');
+    markEntryClock('paint');
+  };
+  const late = await run(entry, entry, () => navigate(order), 'inline');
+  assert.equal(late.resumedOrderId, 'order-A');
+  assert.equal(window.__rf1216EntryTimes?.length, 6);
+  finish();
+  assert.equal(send.mock.callCount(), 1);
+
+  await run(order, primary, () => { throw Error('Fetch is aborted'); }, 'inline');
+  const resumed = await run(entry, entry, undefined, 'inline');
+  assert.equal(resumed.resumedOrderId, 'order-A');
+  assert.equal(window.__rf1216EntryTimes?.length, 6);
+  finish();
+  assert.equal(send.mock.callCount(), 2);
+
+  await run(entry, entry, undefined, 'inline');
+  assert.equal(window.__rf1216EntryTimes, undefined);
+  finish();
+  await run(order, order, undefined, true);
+  finish();
+  assert.equal(send.mock.callCount(), 2);
 });
 
 test('獨立 Preview 直接接住初始化後的原單，矛盾編號不能略過檢查', async t => {

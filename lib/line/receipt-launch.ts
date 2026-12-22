@@ -2,7 +2,7 @@ import { markEntryClock, startEntryClock } from './preview-entry-clock';
 import { missingRefillPath, refillReturn } from './refill-return';
 
 export const testRefillId = '2011004252-lFGArUGj';
-export const receiptAsset = '/liff/receipt-rf1216-v3.js';
+export const receiptAsset = '/liff/receipt-rf1216-v4.js';
 
 export function previewOrdersIntent(action: string | null) {
   return (action === 'fm_orders' || action === 'fm_refill_orders') &&
@@ -61,7 +61,9 @@ export function prepareReceipt<T extends { init: (options: { liffId: string; wit
   rememberPath(path, testRefillId, primary);
   const ready = (async () => {
     await sdk.init({ liffId: testRefillId, withLoginOnExternalBrowser: true });
-    markEntryClock('init');
+    // A standalone primary page replaces itself even if init resolves
+    // in place. Leave its start marker for the final receipt document.
+    if (!primary || !window.document?.querySelector('script[data-refill-primary]')) markEntryClock('init');
     return sdk;
   })();
   // The hook can attach after a fast rejection. Retain the original promise

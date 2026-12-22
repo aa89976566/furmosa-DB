@@ -8,16 +8,18 @@ declare global {
   interface Window { __rf1216EntryTimes?: number[] }
 }
 
-function now() {
-  return Math.round(window.performance.timeOrigin + window.performance.now());
-}
+export type EntryReport = { total: number; status: number } | null;
 
 export function startEntryClock(primary: boolean) {
   if (typeof window === 'undefined') return;
   delete window.__rf1216EntryTimes;
   if (typeof window.performance?.now !== 'function') return;
-  const origin = Math.round(window.performance.timeOrigin);
-  const started = now();
+  // Use one fixed document origin across the SDK and React bundles, even
+  // on WebViews that expose only navigationStart or the monotonic clock.
+  const elapsed = window.performance.now();
+  const origin = Math.round(window.performance.timeOrigin || window.performance.timing?.navigationStart ||
+    (Date.now() - elapsed));
+  const started = origin + Math.round(elapsed);
   if (!Number.isSafeInteger(origin) || origin <= 0 || !Number.isSafeInteger(started)) return;
   let first = origin;
   let boot = origin;
@@ -47,25 +49,32 @@ export function startEntryClock(primary: boolean) {
   window.__rf1216EntryTimes = [first, boot, origin, response, started];
 }
 
-export function markEntryClock(stage: keyof typeof stages) {
+export function markEntryClock(stage: keyof typeof stages, report?: (result: EntryReport) => void) {
   const marks = typeof window !== 'undefined' && window.__rf1216EntryTimes;
-  if (!Array.isArray(marks) || marks.length !== stages[stage]) return;
+  if (!Array.isArray(marks) || marks.length !== stages[stage]) {
+    if (stage === 'paint') report?.(null);
+    return;
+  }
   if (stage === 'init') {
     // When the SDK redirects, init stays pending and the next document takes the marker.
     try { window.sessionStorage.removeItem(storageKey); } catch { /* optional */ }
   }
-  marks.push(now());
+  marks.push(marks[2] + Math.round(window.performance.now()));
   if (stage !== 'paint') return;
   delete window.__rf1216EntryTimes;
-  if (!Array.from(marks).every(Number.isSafeInteger)) return;
+  if (!Array.from(marks).every(Number.isSafeInteger)) return report?.(null);
   const spans = marks.slice(1).map((value, i) => value - marks[i]);
-  if (!validSpans(spans)) return;
+  if (!validSpans(spans)) return report?.(null);
+  const total = marks[8] - marks[0];
+  const failed = () => report?.({ total, status: 0 });
   try {
+    // Send only the origin so older WebViews can prove same-origin even
+    // without Sec-Fetch-Site. Never include a path, order or login query.
     void window.fetch('/api/line/liff/entry-timing', {
-      method: 'POST', mode: 'same-origin', redirect: 'error', keepalive: true, referrerPolicy: 'no-referrer',
+      method: 'POST', mode: 'same-origin', redirect: 'error', keepalive: true, referrerPolicy: 'origin',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(spans),
-    }).catch(() => {});
-  } catch { /* No retries. Timing never gates a receipt. */ }
+    }).then(response => report?.({ total, status: response.status }), failed);
+  } catch { failed(); } // No retries. Timing never gates a receipt.
 }
 
 function validSpans(spans: number[]) {

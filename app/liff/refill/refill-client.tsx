@@ -5,7 +5,7 @@ import type { MemberPreorder } from '@/lib/refill/member-preorders';
 import Image from 'next/image';
 import { useCallback, useEffect, useRef, useState, type MouseEventHandler } from 'react';
 import { ProfileBody } from '../profile/profile-client';
-import { markEntryClock } from '@/lib/line/preview-entry-clock';
+import { markEntryClock, type EntryReport } from '@/lib/line/preview-entry-clock';
 import { LiffShell } from '@/components/liff/liff-shell';
 import { LiffStatus } from '@/components/liff/liff-status';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,7 @@ import { memberEntries } from '../register/member-return';
 type Props = {
   liffId: string; reconnectPath: string; orderId: string | null;
   inlineReceipt?: boolean;
+  previewBuild?: string;
   missingOrder: boolean; paymentAvailable: boolean;
 };
 type Flavour = { id: string; available: boolean; code: string; name: string; imageUrl: string | null; size: string; description: string; fulfillmentNote: string };
@@ -115,7 +116,7 @@ export function LiffRefillClient(props: Props) {
   );
 }
 
-function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoints }: Props & { idToken: string; openPoints: MouseEventHandler<HTMLAnchorElement> }) {
+function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoints, inlineReceipt, previewBuild }: Props & { idToken: string; openPoints: MouseEventHandler<HTMLAnchorElement> }) {
   const [step, setStep] = useState<Step>('load');
   const [lookup, setLookup] = useState<Lookup | null>(orderId ? { id: orderId, attempt: 0 } : null);
   const [checking, setChecking] = useState(false);
@@ -132,16 +133,20 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
   const paymentInFlight = useRef(false);
   const [idempotencyKey, setIdempotencyKey] = useState(newCheckoutKey);
   const [previewPriorOrderId, setPreviewPriorOrderId] = useState<string>();
+  const [timing, setTiming] = useState<EntryReport>();
 
   useEffect(() => {
     if (!orderId || order?.id !== orderId || order.status !== 'completed' || step !== 'view' ||
         typeof window.requestAnimationFrame !== 'function') return;
     // Measure after the completed receipt gets a frame, not at a loading screen.
+    let active = true;
     let frame = window.requestAnimationFrame(() => {
-      frame = window.requestAnimationFrame(() => markEntryClock('paint'));
+      frame = window.requestAnimationFrame(() => markEntryClock('paint', inlineReceipt ? result => {
+        if (active) setTiming(result);
+      } : undefined));
     });
-    return () => window.cancelAnimationFrame(frame);
-  }, [orderId, order, step]);
+    return () => { active = false; window.cancelAnimationFrame(frame); };
+  }, [orderId, order?.id, order?.status, step, inlineReceipt]);
 
   const loadEligibility = useCallback(async (checkoutKey?: string, signal?: AbortSignal) => {
     setError(null);
@@ -639,6 +644,12 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
           {topup && !restricted && <Row label={order.paymentPending ? '確認中金額' : '待補差額'} value={`NT$${order.extraDueAmount}`} />}
           <Row label="預購編號" value={order.id} />
         </dl>
+        {inlineReceipt && completed && order.id === orderId &&
+          <p role="status" className="mt-2 text-xs text-[#536c92]">
+            測試版 {previewBuild ?? 'v4'} · {timing === undefined ? '計時確認中' : timing === null ? '計時資料不完整' :
+              ((timing.total / 1000).toFixed(2) + ' 秒 · ' + (timing.status === 204 ? '已記錄' :
+                timing.status ? '未記錄（' + timing.status + '）' : '未收到確認'))}
+          </p>}
       </section>
       {restricted ? <>
         <LiffStatus message="請聯絡匠寵核對原預購，請勿重複付款。" />
