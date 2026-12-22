@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test, type TestContext } from 'node:test';
 import { markEntryClock } from '../preview-entry-clock';
-import { testRefillId } from '../receipt-launch';
+import { prepareReceipt, testRefillId } from '../receipt-launch';
 import { refillReturn } from '../refill-return';
 
 // Use the real React hook and a simulated LINE browser. Keep network and
@@ -74,6 +74,24 @@ async function load(t: TestContext, liffId = 'test-liff') {
   };
   return { run, navigate, redirects };
 }
+
+test('獨立 Preview 直接開啟時接住已在執行的初始化，不再跳轉或載入第二份 SDK', async t => {
+  const { run, navigate, redirects } = await load(t, testRefillId);
+  const direct = order + '&previewRun=010de420';
+  navigate(direct);
+  const sdk = (await import('@line/liff')).default;
+  const launch = prepareReceipt(sdk);
+  const takeReceiptLaunch = t.mock.fn(() => launch);
+  Object.assign(window, { __rf1216Boot: { takeReceiptLaunch } });
+  t.after(() => { Reflect.deleteProperty(window, '__rf1216Boot'); });
+  const result = await run(order, direct, () => assert.fail('second init'), 'inline');
+  assert.equal(result.state, 'ready');
+  assert.equal(takeReceiptLaunch.mock.callCount(), 1);
+  assert.equal('__rf1216Boot' in window, false);
+  assert.deepEqual(redirects, []);
+  assert.equal(window.__rf1216EntryTimes?.length, 6);
+  assert.equal(window.__rf1216EntryTimes?.[0], window.__rf1216EntryTimes?.[2]);
+});
 
 test('LINE 初始化後才出現的訂單必須先回原單，不掛載一般預購', async t => {
   const { run, navigate, redirects } = await load(t);

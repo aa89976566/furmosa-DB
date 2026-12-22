@@ -15,7 +15,10 @@ function loadReceiptModule(): Promise<typeof import('./receipt-entry') | null> {
 const earlyModule =
   typeof document !== 'undefined' && document.querySelector('script[data-refill-launch="1"][src="' + receiptAsset + '"]')
     ? loadReceiptModule() : null;
-const liffModulePromise = typeof window !== 'undefined' && !earlyModule ? import('@line/liff') : null;
+declare global {
+  interface Window { __rf1216Boot?: typeof import('./receipt-entry') }
+}
+const liffModulePromise = typeof window !== 'undefined' && !earlyModule && !window.__rf1216Boot ? import('@line/liff') : null;
 
 let activeSdk: Pick<typeof import('@line/liff').default, 'isLoggedIn' | 'logout'> | undefined;
 export async function sdkForReconnect() {
@@ -41,9 +44,12 @@ export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrd
       try {
         // The script tag can arrive after this chunk on a streamed response.
         // Use the server's receipt flag to join the same module even then.
-        const early = await (earlyModule ?? (restoreRefillOrder === 'inline' && liffId === testRefillId &&
-          reconnectPath?.startsWith('/liff/refill?orderId=') ? loadReceiptModule() : null));
+        const isReceipt = restoreRefillOrder === 'inline' && liffId === testRefillId &&
+          reconnectPath?.startsWith('/liff/refill?orderId=');
+        const direct = isReceipt && window.__rf1216Boot;
+        const early = await (direct || earlyModule || (isReceipt ? loadReceiptModule() : null));
         if (cancelled) return;
+        if (direct) delete window.__rf1216Boot;
         const launch = restoreRefillOrder && liffId === testRefillId ? early?.takeReceiptLaunch() : null;
         const currentUrl = new URL(window.location.href);
         const oauth = currentUrl.searchParams.has('code');

@@ -2,17 +2,19 @@ import { preloadModule } from 'react-dom';
 import { isRefillPaymentAvailable } from '@/lib/refill/payment-availability';
 import { getLiffIdIfConfigured } from '@/lib/line/liff-config';
 import { refillReturn } from '@/lib/line/refill-return';
-import { receiptAsset, receiptEntryEnabled } from '@/lib/line/receipt-launch';
+import { directReceipt, receiptAsset, receiptEntryEnabled } from '@/lib/line/receipt-launch';
 import { LiffProfileClient } from '../profile/profile-client';
 import { LiffRefillClient } from './refill-client';
 
 export const dynamic = 'force-dynamic';
+declare const __RF_DIRECT_STARTER__: string | undefined;
 
 export default async function LiffRefillPage(
   props: {
     searchParams?: Promise<{
       storeId?: string;
       orderId?: string | string[];
+      previewRun?: string;
       returnType?: string;
       'liff.state'?: string | string[];
       paid?: string;
@@ -55,7 +57,8 @@ export default async function LiffRefillPage(
 
   const inlineReceipt = receiptEntryEnabled(process.env, liffId);
   const build = inlineReceipt ? process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) : undefined;
-  if (inlineReceipt && orderId) console.info('rf1216-entry document');
+  const direct = inlineReceipt && orderId && directReceipt(query) && typeof __RF_DIRECT_STARTER__ === 'string';
+  if (inlineReceipt && orderId) console.info(direct ? 'rf1216-entry direct' : 'rf1216-entry document');
   const receipt = (
     <LiffRefillClient
       liffId={liffId}
@@ -68,6 +71,12 @@ export default async function LiffRefillPage(
     />
   );
   if (!orderId || !inlineReceipt) return receipt;
+  if (direct) return <>
+    <link rel="preconnect" href="https://api.line.me" crossOrigin="anonymous" />
+    {/* Only the build-time bundle, never request parameters or customer data. */}
+    <script data-receipt-direct="1" dangerouslySetInnerHTML={{ __html: __RF_DIRECT_STARTER__! }} />
+    {receipt}
+  </>;
   preloadModule(receiptAsset, { as: 'script' });
   return <>
     <link rel="preconnect" href="https://api.line.me" crossOrigin="anonymous" />

@@ -1,3 +1,17 @@
+import { createRequire } from 'node:module';
+
+// Only the isolated Preview compiles a self-contained, account-independent
+// starter. It runs while the existing order page is loading, not after it.
+function directReceiptStarter() {
+  const { buildSync } = createRequire(import.meta.url)('esbuild');
+  const bundle = buildSync({
+    entryPoints: ['components/liff/receipt-entry.ts'], platform: 'browser', target: 'es2020',
+    write: false, format: 'iife', bundle: true, minify: true, globalName: 'starter',
+  }).outputFiles[0].text;
+  if (!bundle.includes('takeReceiptLaunch') || /<\/script|<!--/i.test(bundle)) throw Error('Invalid receipt starter');
+  return '(()=>{' + bundle + '\nwindow.__rf1216Boot=starter;})();';
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -5,6 +19,15 @@ const nextConfig = {
   // would be resolved against the storefront domain and turn the API call into
   // a storefront 404, so the route must accept both forms directly.
   skipTrailingSlashRedirect: true,
+  webpack(config, { nextRuntime, webpack }) {
+    if (nextRuntime === 'nodejs' && process.env.VERCEL_ENV === 'preview' &&
+        process.env.APP_ENV === 'preview' && process.env.VERCEL_GIT_COMMIT_REF === 'codex/rf1216') {
+      config.plugins.push(new webpack.DefinePlugin({
+        __RF_DIRECT_STARTER__: JSON.stringify(directReceiptStarter()),
+      }));
+    }
+    return config;
+  },
   async headers() {
     if (process.env.VERCEL_ENV !== 'preview' || process.env.APP_ENV !== 'preview' ||
         process.env.VERCEL_GIT_COMMIT_REF !== 'codex/rf1216') return [];

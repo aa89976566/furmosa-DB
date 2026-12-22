@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { prepareReceipt, receiptAsset, receiptEntryEnabled, testRefillId } from '../receipt-launch';
+import { prepareReceipt, receiptAsset, receiptEntryEnabled, testRefillId, directReceipt } from '../receipt-launch';
 import { previewReceiptLanding } from '../preview-receipt-landing';
 
 const { JSDOM } = createRequire(import.meta.url)('jsdom');
@@ -59,6 +59,16 @@ test('獨立首段頁即使在原地完成初始化，仍保留轉址前的起�
   await prepareReceipt({ init })!.ready;
   assert.equal(window.sessionStorage.getItem('rf1216:entry-start'), null);
   assert.equal(window.__rf1216EntryTimes?.length, 6);
+});
+
+test('單頁啟動只接受明確的原單與測試輪次，正常轉址、登入及付款仍由原流程處理', () => {
+  const direct = 'orderId=A&previewRun=0123abcd';
+  assert.equal(directReceipt(new URLSearchParams(direct)), true);
+  for (const q of ['', 'orderId=A', 'orderId=..%2FB&previewRun=0123abcd', 'previewRun=0123abcd',
+    'orderId=A&previewRun=123', ...['paid=1','returnType=result','liff.state=','liff.state=?orderId=B',
+      'view=profile','storeId=x','orderId=A','code=test','previewRun=12345678'].map(q => direct + '&' + q)]) {
+    assert.equal(directReceipt(new URLSearchParams(q)), false);
+  }
 });
 
 test('only the independent test LIFF gets the first-screen script', () => {

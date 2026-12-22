@@ -4,6 +4,13 @@ import { missingRefillPath, refillReturn } from './refill-return';
 export const testRefillId = '2011004252-lFGArUGj';
 export const receiptAsset = '/liff/receipt-rf1216-v4.js';
 
+// Keep redirects, OAuth, payment returns and all ambiguous parameters on
+// the standard launcher. A test tag is never used for authorization.
+export function directReceipt(query: URLSearchParams) {
+  return Array.from(query).length === 2 && /^[a-zA-Z0-9_-]{1,128}$/.test(query.get('orderId') ?? '') &&
+    /^[a-f0-9]{8}$/.test(query.get('previewRun') ?? '');
+}
+
 export function previewOrdersIntent(action: string | null) {
   return (action === 'fm_orders' || action === 'fm_refill_orders') &&
     receiptEntryEnabled(process.env, process.env.LINE_LIFF_ID_REFILL?.trim() ?? '');
