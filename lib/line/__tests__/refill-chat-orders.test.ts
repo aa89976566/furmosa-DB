@@ -84,6 +84,7 @@ test('private order lookup is scoped to the caller, including a suffix, without 
   assert.match(reply,/已領取/);
   assert.match(reply,/NT\$129/);
   assert.match(reply,/查看詳情/);
+  assert.match(reply,/查看換罐明細 · 4so6/);
   const tap = 'jd=fm_refill_orders&receipt=receipt4so6';
   assert.ok(reply.includes(tap));
   assert.doesNotMatch(reply,/付款|private-error|line-user|points/);

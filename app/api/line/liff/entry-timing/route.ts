@@ -34,7 +34,7 @@ export async function POST(request: Request) {
   if (url.search || request.headers.get('content-type') !== 'application/json' || request.headers.has('content-encoding')) {
     return new Response(null, { status: 400 });
   }
-  const summary = entryTimingSummary(await timingBody(request).catch(() => ''));
+  const summary = entryTimingSummary(await timingBody(request).catch(() => ''), request.headers.get('x-receipt-stop'));
   if (!summary) return new Response(null, { status: 400 });
   console.info(summary);
   return new Response(null, { status: 204 });

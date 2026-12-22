@@ -1,8 +1,18 @@
 import { markEntryClock, startEntryClock } from './preview-entry-clock';
-import { missingRefillPath, refillReturn } from './refill-return';
+import { missingRefillPath, reconcileRefillPath, refillReturn } from './refill-return';
 
 export const testRefillId = '2011004252-lFGArUGj';
-export const receiptAsset = '/liff/receipt-rf1216-v4.js';
+export const receiptAsset = '/liff/receipt-rf1216-v5.js';
+
+// If the SDK finishes in the first document, retain the light receipt
+// selector only for the same order. No login or payment fields are copied.
+export function primaryReceiptTarget(path: string, query: URLSearchParams, build?: string) {
+  const target = reconcileRefillPath(path, query);
+  if (!build || !/^[a-f0-9]{8}$/.test(build) || target !== path ||
+      !/^\/liff\/refill\?orderId=[a-zA-Z0-9_-]{1,128}$/.test(path) ||
+      refillReturn(query).path !== path) return target;
+  return target + '&previewRun=' + build;
+}
 
 // Keep redirects, OAuth, payment returns and all ambiguous parameters on
 // the standard launcher. A test tag is never used for authorization.

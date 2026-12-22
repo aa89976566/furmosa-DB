@@ -27,7 +27,19 @@ test('only the plain first LINE receipt redirect skips full app hydration', asyn
   const round = 'liff.state=%2F%3ForderId%3DA%26previewRun%3D';
   const tagged = previewReceiptLanding(make(round + 'f1760004'), configured)!;
   assert.equal(tagged.status, 200);
-  assert.ok((await tagged.text()).includes('href="/liff/refill?orderId=A"'));
+  const taggedHtml = await tagged.text();
+  assert.ok(taggedHtml.includes('href="/liff/refill?orderId=A"'));
+  assert.ok(taggedHtml.includes('data-refill-primary="f1760004"'));
+  assert.doesNotMatch(taggedHtml, /_next|idToken|\/api\/refill|\/payment|已領取/);
+  const { primaryReceiptTarget } = await import('../receipt-launch');
+  const state = new URLSearchParams(round + 'f1760004');
+  const taggedTarget = path + '&previewRun=f1760004';
+  assert.equal(primaryReceiptTarget(path,state,'f1760004'),taggedTarget);
+  assert.equal(primaryReceiptTarget(path,new URLSearchParams('orderId=A'),'f1760004'),taggedTarget);
+  assert.equal(primaryReceiptTarget(path,state,'bad'),path);
+  assert.equal(primaryReceiptTarget(path,state,undefined),path);
+  assert.equal(primaryReceiptTarget(path,new URLSearchParams('orderId=B'),'f1760004'),'/liff/refill?returnType=back');
+  assert.equal(primaryReceiptTarget(path,new URLSearchParams('orderId=A&paid=1'),'f1760004'),path);
   for (const val of ['abc', 'ZZZZZZZZ', 'f1760004%26paid%3D1', '12345678%26orderId%3DB']) {
     assert.equal(previewReceiptLanding(make(round + val), configured), null);
   }

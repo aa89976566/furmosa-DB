@@ -39,7 +39,8 @@ export function refillOrderCard(order: MemberPreorder, detailUrl: string, native
           {
             type: 'button', style: 'primary', color: theme.accent, margin: 'lg',
             action: nativeDetail && order.status === 'completed'
-              ? { type: 'postback', label: '查看詳情', data: 'jd=fm_refill_orders&receipt=' + encodeURIComponent(order.id) }
+              ? { type: 'postback', label: '查看詳情', displayText: '查看換罐明細 · ' + order.id.slice(-4),
+                  data: 'jd=fm_refill_orders&receipt=' + encodeURIComponent(order.id) }
               : { type: 'uri', label: '查看詳情', uri: detailUrl },
           },
         ],

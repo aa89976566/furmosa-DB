@@ -16,6 +16,7 @@ export function previewReceiptLanding(req: Request, env: Readonly<Record<string,
   if (url.pathname !== '/liff/refill' && url.pathname !== '/liff/refill/') return null;
   const query = url.searchParams;
   if (directReceipt(query) && typeof __RF_EDGE_STARTER__ === 'string') {
+    console.info('rf1216-document receipt');
     return collectedDocument(__RF_EDGE_STARTER__, env.VERCEL_GIT_COMMIT_SHA?.slice(0,7));
   }
   // Leave login callbacks, ambiguous orders, store and payment links to the
@@ -25,17 +26,19 @@ export function previewReceiptLanding(req: Request, env: Readonly<Record<string,
   const { orderId } = refillReturn(query);
   if (!orderId) return null;
   const retry = '/liff/refill?orderId=' + encodeURIComponent(orderId);
+  const build = /&previewRun=([a-f0-9]{8})$/.exec(query.get('liff.state') ?? '')?.[1] ?? '';
+  console.info('rf1216-document redirect');
   return new Response(`<!doctype html><html lang="zh-Hant"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>匠寵換罐預購</title>
 <link rel="preconnect" href="https://api.line.me" crossorigin>
-<script type="module" async fetchpriority="high" src="${receiptAsset}" data-refill-primary></script>
+<script type="module" async fetchpriority="high" src="${receiptAsset}" data-refill-primary="${build}"></script>
 <style>body{margin:0;background:#fffaf0;color:#17345f;font:16px/1.6 system-ui,sans-serif}
 main{max-width:26rem;margin:auto;padding:24px 16px}b{color:#2368b5;font-size:12px;letter-spacing:2px}
 h1{font-size:24px;margin:6px 0 24px}h1:after{content:"";display:block;width:96px;height:8px;background:#ffd84d;border-radius:4px;margin-top:12px}
-a{color:#2368b5;font-weight:bold;animation:wait 7s step-end} @keyframes wait{from{visibility:hidden}to{visibility:visible}}</style>
+a{color:#2368b5;font-weight:bold;animation:wait 15s step-end} @keyframes wait{from{visibility:hidden}to{visibility:visible}}</style>
 </head><body><main><b>FURMOSA 匠寵</b><h1>換罐預購</h1>
-<p role="status">正在開啟領取紀錄…</p><a href="${retry}">重新開啟原單</a></main></body></html>`, {
+<p role="status">正在連接 LINE，請稍候，不用再點。</p><a href="${retry}">重新開啟原單</a></main></body></html>`, {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'private, no-store',
@@ -65,17 +68,22 @@ strong{display:block;font-size:18px;margin-top:4px}dl div{display:flex;gap:12px;
 padding:10px 0;border-bottom:1px solid #d5e6fc;font-size:14px}
 dt{flex:none;color:#466fa5}dd{text-align:right;font-weight:700;overflow-wrap:anywhere}
 small{display:block;color:#536c92;font-size:12px;margin-top:8px}#points{margin-top:24px;font-weight:bold}
+#status[data-loading]::before{content:"";display:inline-block;width:14px;height:14px;vertical-align:-3px;
+margin-right:10px;border:3px solid #d5e6fc;border-top-color:#2368b5;border-radius:50%}
+@media(prefers-reduced-motion:no-preference){#status[data-loading]::before{animation:spin 1s linear infinite}}
+@keyframes spin{to{transform:rotate(360deg)}}
 a:not([hidden]){display:block;margin:18px 0;padding:13px;border:1px solid #87b7f4;
 border-radius:16px;background:white;font-weight:bold;text-align:center;text-decoration:none;color:#173f78}
 </style></head><body><main>
 <header>FURMOSA 匠寵</header><h1>換罐預購</h1>
-<p id="status" role="status">正在開啟領取紀錄…</p>
+<p id="status" role="status" data-loading>正在確認 LINE 身分…</p>
 <section id="receipt" hidden><h2></h2><p>取貨店家<strong></strong></p><dl></dl><small id="clock" role="status" data-build="${build}"></small></section>
 <p id="points" hidden></p><a id="profile" hidden></a>
 <a id="retry" hidden>重新開啟原單</a>
 <noscript>請回到 LINE，使用支援 JavaScript 的瀏覽器開啟。</noscript>
 </main><script data-receipt-document="1">${starter}</script></body></html>`, {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control':'private, no-store',
+      'Link':'<https://api.line.me>; rel=preconnect; crossorigin',
       'Referrer-Policy':'no-referrer', 'X-Robots-Tag':'noindex, nofollow' },
   });
 }

@@ -1,7 +1,7 @@
 import { isLineIdTokenUsable } from '../../lib/line/id-token-client';
 import { clearPath, directReceipt } from '../../lib/line/receipt-launch';
 import { refillReturn } from '../../lib/line/refill-return';
-import { markEntryClock } from '../../lib/line/preview-entry-clock';
+import { markEntryClock, stopEntryClock } from '../../lib/line/preview-entry-clock';
 import { memberEntries } from '../../app/liff/register/member-return';
 import type { serializeOrder } from '../../lib/refill/service';
 
@@ -74,10 +74,11 @@ export async function openCollectedReceipt(launch: Launch) {
   const retry = document.getElementById('retry') as HTMLAnchorElement;
   const status = document.getElementById('status')!;
   retry.href = path;
+  let reading = false;
+  let left = false;
   const slow = window.setTimeout(() => {
-    status.textContent = '仍在讀取原單，請稍候。';
-    retry.hidden = false;
-  }, 6500);
+    if (!reading) status.textContent = '正在確認 LINE 身分，請稍候，不用再點。';
+  }, 2000);
   const request = new AbortController();
   const deadline = window.setTimeout(() => request.abort(), 15000);
   const validPath = () => {
@@ -86,11 +87,14 @@ export async function openCollectedReceipt(launch: Launch) {
       refillReturn(now.searchParams).path === path && !request.signal.aborted;
   };
   window.addEventListener('pagehide', () => {
+    left = true;
+    stopEntryClock('left');
     request.abort();
     document.getElementById('receipt')!.hidden = true;
     document.getElementById('points')!.hidden = true;
     document.getElementById('profile')!.hidden = true;
     status.hidden = false;
+    status.removeAttribute('data-loading');
     status.textContent = '請重新開啟原單。';
     retry.hidden = false;
   }, {once:true});
@@ -98,16 +102,22 @@ export async function openCollectedReceipt(launch: Launch) {
     // Wake the same function without a customer, an order ID or a DB read.
     void window.fetch('/api/refill/orders/preview-warm', {
       method:'HEAD', cache:'no-store', mode:'same-origin', redirect:'error', referrerPolicy:'no-referrer',
-      signal:request.signal,
+      signal:request.signal, priority:'low',
     }).catch(() => {});
-    const sdk = await launch.ready;
+    // Aborting fetch alone cannot interrupt a hung LINE initialization.
+    const interrupted = new Promise<never>((_, reject) => {
+      request.signal.addEventListener('abort', () => reject(Error('stopped')), {once:true});
+    });
+    const sdk = await Promise.race([launch.ready, interrupted]);
     const idToken = sdk.isLoggedIn() && sdk.getIDToken();
     if (!idToken || !isLineIdTokenUsable(idToken) || !validPath()) throw Error();
     clearPath();
+    reading = true;
+    status.textContent = '正在讀取原單…';
     markEntryClock('read');
     const response = await window.fetch('/api/refill/orders/' + encodeURIComponent(orderId), {
       method:'POST', cache:'no-store', mode:'same-origin', redirect:'error', referrerPolicy:'origin',
-      signal:request.signal, headers:{'Content-Type':'application/json'},
+      signal:request.signal, priority:'high', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({idToken, view:'collected'}),
     });
     if (!response.ok) throw Error();
@@ -118,7 +128,15 @@ export async function openCollectedReceipt(launch: Launch) {
     retry.hidden = true;
     showOrder(order, path);
   } catch {
-    status.textContent = '暫時無法確認這筆領取紀錄，請重新開啟原單。';
+    if (left) return;
+    status.removeAttribute('data-loading');
+    if (request.signal.aborted) {
+      stopEntryClock(reading ? 'read-timeout' : 'init-timeout');
+      status.textContent = reading ? '讀取原單逾時，請重新開啟原單。' : 'LINE 身分確認逾時，請重新開啟原單。';
+    } else {
+      stopEntryClock(reading ? 'read-failed' : 'init-failed');
+      status.textContent = '暫時無法確認這筆領取紀錄，請重新開啟原單。';
+    }
     retry.hidden = false;
   } finally {
     window.clearTimeout(slow);

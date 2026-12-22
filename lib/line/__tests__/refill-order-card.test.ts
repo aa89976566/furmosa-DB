@@ -66,7 +66,7 @@ function inspect(message: ReturnType<typeof refillOrderCard>) {
 
 test('only opted-in collected summaries use the full ID in one native button', () => {
   assert.deepEqual(inspect(refillOrderCard(order, detailUrl, true)).actions, [
-    { type: 'postback', label: '查看詳情', data: 'jd=fm_refill_orders&receipt=' + order.id },
+    { type: 'postback', label: '查看詳情', displayText:'查看換罐明細 · 2xy9', data: 'jd=fm_refill_orders&receipt=' + order.id },
   ]);
   const pending = { ...order, status: 'paid_waiting_return', statusLabel: '已付款，待領取' };
   assert.deepEqual(refillOrderCard(pending, detailUrl, true), refillOrderCard(pending, detailUrl));

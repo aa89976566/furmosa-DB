@@ -61,6 +61,23 @@ export function markEntryClock(stage: keyof typeof stages, report?: (result: Ent
   }
   marks.push(marks[2] + Math.round(window.performance.now()));
   if (stage !== 'paint') return;
+  submitEntryClock(marks, report);
+}
+
+const stops = ['init-timeout','read-timeout','init-failed','read-failed','left'] as const;
+type StopReason = typeof stops[number];
+
+// Keep the interrupted span's elapsed time and leave unvisited spans at zero.
+// The server separates these events from completed paints. Never send error text.
+export function stopEntryClock(reason: StopReason) {
+  const marks = window.__rf1216EntryTimes;
+  if (!Array.isArray(marks) || marks.length < 5 || marks.length > 8) return;
+  const end = marks[2] + Math.round(window.performance.now());
+  while (marks.length < 9) marks.push(end);
+  submitEntryClock(marks, undefined, reason);
+}
+
+function submitEntryClock(marks: number[], report?: (result: EntryReport) => void, reason?: StopReason) {
   delete window.__rf1216EntryTimes;
   if (!Array.from(marks).every(Number.isSafeInteger)) return report?.(null);
   const spans = marks.slice(1).map((value, i) => value - marks[i]);
@@ -72,7 +89,8 @@ export function markEntryClock(stage: keyof typeof stages, report?: (result: Ent
     // without Sec-Fetch-Site. Never include a path, order or login query.
     void window.fetch('/api/line/liff/entry-timing', {
       method: 'POST', mode: 'same-origin', redirect: 'error', keepalive: true, referrerPolicy: 'origin',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(spans),
+      headers: { 'Content-Type': 'application/json', ...(reason ? { 'X-Receipt-Stop':reason } : {}) },
+      body: JSON.stringify(spans),
     }).then(response => report?.({ total, status: response.status }), failed);
   } catch { failed(); } // No retries. Timing never gates a receipt.
 }
@@ -84,11 +102,13 @@ function validSpans(spans: number[]) {
 
 // Eight unsigned relative durations, each at most five digits, with no free text.
 export const maxTimingBytes = 49;
-export function entryTimingSummary(value: string) {
+export function entryTimingSummary(value: string, reason: string | null = null) {
+  if (reason !== null && !stops.some(r => r === reason)) return null;
   if (value.length > maxTimingBytes || !/^\[(?:0|[1-9]\d{0,4})(?:,(?:0|[1-9]\d{0,4})){7}\]$/.test(value)) return null;
   const spans = value.slice(1, -1).split(',').map(Number);
   if (!validSpans(spans)) return null;
   const names = ['firstBoot', 'redirect', 'ttfb', 'boot', 'init', 'ready', 'read', 'paint'];
   const total = spans.reduce((sum, ms) => sum + ms, 0);
-  return ['rf1216-entry', ...names.map((name, i) => name + '=' + spans[i]), 'total=' + total].join(' ');
+  const label = reason ? 'rf1216-stop reason=' + reason : 'rf1216-entry';
+  return [label, ...names.map((name, i) => name + '=' + spans[i]), 'total=' + total].join(' ');
 }

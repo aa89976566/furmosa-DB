@@ -140,4 +140,8 @@ test('僅指定 Preview 同源與有界純數字內容可記錄，無須登入�
   assert.equal((await send({ 'sec-fetch-site': 'same-origin', origin: 'null' })).status, 204);
   assert.equal((await send({ 'sec-fetch-site': 'same-origin' })).status, 204);
   assert.deepEqual(log.mock.calls.map(call => call.arguments), [[line], [line], [line]]);
+  assert.equal((await send({origin,'x-receipt-stop':'customer'})).status,400);
+  assert.equal((await send({origin,'x-receipt-stop':'init-timeout'},'[0,0,50,50,15000,0,0,0]')).status,204);
+  assert.equal(log.mock.callCount(),4);
+  assert.match(String(log.mock.calls[3].arguments[0]),/^rf1216-stop reason=init-timeout .*init=15000.*total=15100$/);
 });

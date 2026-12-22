@@ -36,7 +36,7 @@ export function runPreviewBuild(env = process.env) {
     // Same-origin, pinned SDK. No account data or environment substitutions.
     require('esbuild').buildSync({
       entryPoints: ['components/liff/receipt-entry.ts'],
-      outfile: 'public/liff/receipt-rf1216-v4.js',
+      outfile: 'public/liff/receipt-rf1216-v5.js',
       platform: 'browser', target: 'es2020', format: 'esm', bundle: true, minify: true,
     });
   }

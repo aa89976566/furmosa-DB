@@ -38,7 +38,7 @@ const nextConfig = {
     // Both LIFF documents execute the same versioned, account-independent file.
     // Never cache the documents or the API response here.
     return [{
-      source: '/liff/receipt-rf1216-v4.js',
+      source: '/liff/receipt-rf1216-v5.js',
       headers: [{ key: 'Cache-Control', value: 'private, max-age=600, immutable' }],
     }];
   },
