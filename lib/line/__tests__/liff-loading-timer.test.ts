@@ -24,7 +24,9 @@ test('LIFF slow-loading timer stops after initialization fails', () => {
 
 test('browser preloads one SDK before effects, then shares receipt init or falls back to npm', () => {
   const firstRender = source.split('export function useLiff')[0];
-  assert.match(firstRender, /typeof window !== 'undefined' && !earlyModule \? import\('@line\/liff'\)/);
+  assert.match(firstRender, /typeof window !== 'undefined' && !earlyModule && !window\.__rf1216Boot \? import\('@line\/liff'\)/);
+  assert.match(source, /const direct = isReceipt && window\.__rf1216Boot;/);
+  assert.match(source, /await \(direct \|\| earlyModule \|\| \(isReceipt \? loadReceiptModule\(\) : null\)\)/);
   assert.match(firstRender, /webpackIgnore: true/);
   assert.match(source, /launch \? await launch\.ready/);
   assert.match(source, /if \(!launch\) await liff\.init/);
