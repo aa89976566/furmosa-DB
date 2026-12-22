@@ -3,7 +3,7 @@ import { memberPreorders } from '@/lib/refill/member-preorders';
 import { getLiffUrl } from './liff-config';
 import { previewOrdersIntent } from './receipt-launch';
 import { menuTabReply } from './menu-tabs';
-import { refillOrderCard } from './refill-order-card';
+import { refillOrderCard, refillReceiptCard } from './refill-order-card';
 import type { LineQuickReplyItem, LineReplyMessage } from './reply';
 import { timeLineRead } from './webhook-timing';
 
@@ -11,6 +11,7 @@ export { previewOrdersIntent };
 const info = (text: string): LineReplyMessage[] => [{ type: 'text', text }];
 const retry = () => info('暫時無法查詢，請稍後再傳「換罐訂單」。');
 const noMatch = () => info('找不到這筆訂單。傳「換罐訂單」就能查看你的預購紀錄。');
+const detailUrl = (id: string) => getLiffUrl('refill') + '?orderId=' + encodeURIComponent(id);
 
 // Only called from a private chat or the authenticated Preview receipt check.
 // Keep the customer scope on both the suffix lookup and the final full-ID read.
@@ -19,9 +20,12 @@ export async function previewChatOrders(lineUserId: string, params: URLSearchPar
   if (!previewOrdersIntent(action)) return null;
   const tail = params.get('tail');
   const after = params.get('after');
+  const receipt = params.get('receipt');
+  const hasOption = tail !== null || after !== null || receipt !== null;
   if (!lineUserId.trim() || params.getAll('jd').length !== 1 ||
-      Array.from(params.keys()).length !== (tail !== null || after !== null ? 2 : 1) ||
-      (action === 'fm_orders' && (tail !== null || after !== null)) ||
+      Array.from(params.keys()).length !== (hasOption ? 2 : 1) ||
+      (action === 'fm_orders' && hasOption) ||
+      (receipt !== null && !/^[a-zA-Z0-9_-]{1,128}$/.test(receipt)) ||
       (tail !== null && !/^[a-zA-Z0-9]{4}$/.test(tail)) ||
       (after !== null && !/^[a-zA-Z0-9_-]{1,128}$/.test(after))) return noMatch();
   const options = action === 'fm_orders' ? menuTabReply('fm_orders') : null;
@@ -33,7 +37,7 @@ export async function previewChatOrders(lineUserId: string, params: URLSearchPar
       if (!owners.length) return options ?? info('請先到「我的會員」完成會員連結，再查換罐訂單。');
       if (owners.length !== 1) return info('請聯絡匠寵核對會員資料，再查詢訂單。');
       const customerId = owners[0].id;
-      let onlyId: string | undefined;
+      let onlyId: string | undefined = receipt ?? undefined;
       if (tail) {
         const matches = await prisma.refillOrder.findMany({
           where: { customerId, id: { endsWith: tail } }, select: { id: true }, take: 2,
@@ -43,9 +47,20 @@ export async function previewChatOrders(lineUserId: string, params: URLSearchPar
         onlyId = matches[0].id;
       }
       const page = await memberPreorders(customerId, 'recent', after ?? undefined, onlyId);
+      if (receipt) {
+        const order = page.orders[0];
+        if (page.orders.length !== 1 || order.id !== receipt ||
+            order.status !== 'completed' || order.statusLabel !== '已領取') return noMatch();
+        const details = await prisma.refillOrder.findUnique({
+          where: { id: receipt, customerId, status: 'completed', paidAt: { not: null }, totalAmount: order.totalAmount },
+          select: { completedAt: true, paidAt: true, deliveryMode: true, deliveredQuantity: true,
+            deliveredFlavour: { select: { name: true } } },
+        });
+        if (!details?.paidAt) return noMatch();
+        return [refillReceiptCard(order, { ...details, paidAt: details.paidAt }, detailUrl(order.id))];
+      }
       if (!page.orders.length) return options ?? (tail ? noMatch() : info('目前沒有換罐訂單。'));
-      const cards = page.orders.map(order => refillOrderCard(order,
-        getLiffUrl('refill') + '?orderId=' + encodeURIComponent(order.id)));
+      const cards = page.orders.map(order => refillOrderCard(order, detailUrl(order.id), order.statusLabel === '已領取'));
       const reply: LineReplyMessage = cards.length === 1 ? cards[0] : {
         type: 'flex', altText: '換罐訂單 · ' + page.orders.length + ' 筆',
         contents: { type:'carousel', contents: cards.map(c => {

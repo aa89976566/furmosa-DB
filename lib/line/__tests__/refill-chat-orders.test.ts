@@ -27,6 +27,7 @@ test('private order lookup is scoped to the caller, including a suffix, without 
     payments:[], auditLogs:[] };
   const orders = async (arg: any) => {
     orderLookups.push(arg);
+    if (arg.include && arg.where.OR) return [];
     if (mode === 'none') return [];
     if (mode === 'collision') return [{id:'a4so6'}, {id:'b4so6'}];
     return arg.select.status ? [row] : [{id:row.id}];
@@ -35,7 +36,14 @@ test('private order lookup is scoped to the caller, including a suffix, without 
   const path = load.resolve('@/lib/prisma');
   const previous = load.cache[path];
   const mock = new Module(path);
-  mock.exports = {prisma:{customer:{findMany:customers},refillOrder:{findMany:orders}}};
+  const detailLookups: any[] = [];
+  const details = async (arg: any) => {
+    detailLookups.push(arg.where);
+    if (mode === 'stale') return null;
+    return { paidAt: mode === 'unpaid' ? null : row.paidAt, completedAt: new Date(), deliveryMode: row.deliveryMode,
+      deliveredQuantity: 1, deliveredFlavour: {name:'菜菜雞'} };
+  };
+  mock.exports = {prisma:{customer:{findMany:customers},refillOrder:{findMany:orders,findUnique:details}}};
   mock.loaded = true;
   load.cache[path] = mock;
   t.after(() => { if (previous) load.cache[path] = previous; else delete load.cache[path]; });
@@ -75,20 +83,37 @@ test('private order lookup is scoped to the caller, including a suffix, without 
   assert.match(reply,/已領取/);
   assert.match(reply,/NT\$129/);
   assert.match(reply,/查看詳情/);
-  assert.match(reply,/2011004252-lFGArUGj\?orderId=receipt4so6/);
+  const tap = 'jd=fm_refill_orders&receipt=receipt4so6';
+  assert.ok(reply.includes(tap));
   assert.doesNotMatch(reply,/付款|private-error|line-user|points/);
   assert.deepEqual(ownerLookups[0].where,{lineUserId:'line-user'});
   assert.equal(ownerLookups[0].take,2);
   assert.deepEqual(orderLookups[0].where,{customerId:'own', id:{endsWith:'4so6'}});
   assert.equal(orderLookups[0].take,2);
   assert.equal(orderLookups[1].where.id,row.id);
+  assert.match(await event('group',tap),/一對一/);
+  assert.equal(detailLookups.length,0);
+  const card = await event('user',tap);
+  assert.match(card,/已領取｜換罐明細.*NT\$129.*菜菜雞.*領取時間.*4so6.*開啟原單頁/);
+  assert.match(card,/2011004252-lFGArUGj\?orderId=receipt4so6/);
+  assert.deepEqual(detailLookups,[{id:row.id,customerId:'own',status:'completed',paidAt:{not:null},totalAmount:129}]);
+  assert.doesNotMatch(await read('jd=fm_refill_orders&receipt=another'),/菜菜雞/);
+  row.status='draft';
+  assert.doesNotMatch(await read(tap),/菜菜雞/);
+  assert.equal(detailLookups.length,1);
+  row.status='completed';
+  for (mode of ['unpaid','stale','none','collision','guest','ambiguous']) assert.doesNotMatch(await read(tap),/菜菜雞/);
+  mode='match';
   for (const value of ['我的訂單','換罐訂單','換罐訂單 4so6','jd=fm_refill_orders','jd=fm_orders']) {
     assert.match(await event('user',value),/已領取.*查看詳情/);
   }
   for (const q of ['jd=fm_orders','jd=fm_refill_orders']) assert.match(await read(q),/查看詳情/);
-  for (const q of orderLookups) assert.equal(q.where.customerId,'own');
+  for (const q of orderLookups) {
+    for (const filter of q.where.OR ?? [q.where]) assert.equal(filter.customerId,'own');
+  }
   const before=orderLookups.length;
   for (const q of ['jd=fm_refill_orders&tail=0%25__','jd=fm_refill_orders&tail=4so6&tail=abcd',
+    tap+'&tail=4so6',tap+'&receipt=b',tap+'&after=a','jd=fm_orders&receipt=receipt4so6','jd=fm_refill_orders&receipt=..',
     'jd=fm_refill_orders&customerId=other','jd=fm_orders&after=abc','jd=fm_refill_orders&after=..']) {
     assert.doesNotMatch(await read(q),/菜菜雞/);
   }
