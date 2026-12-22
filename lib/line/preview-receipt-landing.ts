@@ -1,8 +1,9 @@
-import { receiptAsset, receiptEntryEnabled } from './receipt-launch';
+import { directReceipt, receiptAsset, receiptEntryEnabled } from './receipt-launch';
 import { refillReturn } from './refill-return';
 
-// Only LINE's first document. The SDK reads the untouched URL and performs
-// the redirect. Neither this page nor its retry link contains identity data.
+declare const __RF_EDGE_STARTER__: string | undefined;
+
+// Neither the regular redirect nor the direct document includes personal data.
 export function previewReceiptLanding(req: Request, env: Readonly<Record<string, string | undefined>>) {
   const liffId = env.LINE_LIFF_ID_REFILL?.trim() || env.LINE_LIFF_ID?.trim() || '';
   if (!receiptEntryEnabled(env, liffId) || req.method !== 'GET') return null;
@@ -14,6 +15,9 @@ export function previewReceiptLanding(req: Request, env: Readonly<Record<string,
   const url = new URL(req.url);
   if (url.pathname !== '/liff/refill' && url.pathname !== '/liff/refill/') return null;
   const query = url.searchParams;
+  if (directReceipt(query) && typeof __RF_EDGE_STARTER__ === 'string') {
+    return collectedDocument(__RF_EDGE_STARTER__, env.VERCEL_GIT_COMMIT_SHA?.slice(0,7));
+  }
   // Leave login callbacks, ambiguous orders, store and payment links to the
   // existing handler. Only a plain, single receipt state takes this path.
   if (Array.from(query.keys()).length !== 1 ||
@@ -38,5 +42,40 @@ a{color:#2368b5;font-weight:bold;animation:wait 7s step-end} @keyframes wait{fro
       'Referrer-Policy': 'no-referrer',
       'Link': '<' + receiptAsset + '>; rel=modulepreload; as=script',
     },
+  });
+}
+
+// Serve the existing receipt URL without the rest of the checkout application.
+// The only executable content is a public build artifact. No request values
+// enter the markup. Data stays behind the member-authenticated order read.
+function collectedDocument(starter: string, version?: string) {
+  const build = version && /^[a-f0-9]{7}$/.test(version) ? version : 'preview';
+  return new Response(`<!doctype html><html lang="zh-Hant"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>匠寵換罐預購</title><link rel="preconnect" href="https://api.line.me" crossorigin>
+<style>
+body{margin:0;color:#173f78;background:#faf9f7;font:16px/1.5 system-ui,sans-serif}
+main{max-width:26rem;margin:auto;background:#fffaf0;min-height:100vh;padding:24px 16px}
+header{color:#2368b5;font-size:12px;letter-spacing:2px;font-weight:600}
+h1,h2,p,dl,dd{margin:0}h1,h2{font-size:24px}h1{margin:8px 0 24px;color:#17345f}
+h1:after{content:"";display:block;width:96px;height:8px;background:#ffd84d;border-radius:4px;margin-top:12px}
+section{padding:20px;border:2px solid #87b7f4;border-radius:24px;background:white;box-shadow:6px 6px #ffd447}
+section p,#points{background:#fff4c4;padding:16px;border-radius:16px;margin:16px 0;font-size:14px}
+strong{display:block;font-size:18px;margin-top:4px}dl div{display:flex;gap:12px;justify-content:space-between;
+padding:10px 0;border-bottom:1px solid #d5e6fc;font-size:14px}
+dt{flex:none;color:#466fa5}dd{text-align:right;font-weight:700;overflow-wrap:anywhere}
+small{display:block;color:#536c92;font-size:12px;margin-top:8px}#points{margin-top:24px;font-weight:bold}
+a:not([hidden]){display:block;margin:18px 0;padding:13px;border:1px solid #87b7f4;
+border-radius:16px;background:white;font-weight:bold;text-align:center;text-decoration:none;color:#173f78}
+</style></head><body><main>
+<header>FURMOSA 匠寵</header><h1>換罐預購</h1>
+<p id="status" role="status">正在開啟領取紀錄…</p>
+<section id="receipt" hidden><h2></h2><p>取貨店家<strong></strong></p><dl></dl><small id="clock" role="status" data-build="${build}"></small></section>
+<p id="points" hidden></p><a id="profile" hidden></a>
+<a id="retry" hidden>重新開啟原單</a>
+<noscript>請回到 LINE，使用支援 JavaScript 的瀏覽器開啟。</noscript>
+</main><script data-receipt-document="1">${starter}</script></body></html>`, {
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control':'private, no-store',
+      'Referrer-Policy':'no-referrer', 'X-Robots-Tag':'noindex, nofollow' },
   });
 }

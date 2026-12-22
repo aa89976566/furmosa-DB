@@ -652,6 +652,17 @@ async function loadCustomerOrder(orderId: string, customerId: string) {
   return order;
 }
 
+// Read-only receipt view. Never fall through to the normal order lookup:
+// it can initiate reconciliation for an unresolved payment.
+export async function getCollectedRefillOrderForCustomer(orderId: string, customerId: string) {
+  const order = await loadCustomerOrder(orderId, customerId);
+  if (order.status !== 'completed' || !order.paidAt || hasPaymentReview(order) ||
+      order.payments.some(isUnresolvedRefillPayment)) {
+    throw new RefillError('找不到這筆換罐訂單。', 'ORDER_NOT_FOUND', 404);
+  }
+  return serializeOrder(order);
+}
+
 export async function getRefillOrderForCustomer(orderId: string, customerId: string) {
   const order = await loadCustomerOrder(orderId, customerId);
   const state = refillPaymentState(order);

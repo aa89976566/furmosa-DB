@@ -8,6 +8,7 @@ test('private order lookup is scoped to the caller, including a suffix, without 
   const values = {
     APP_ENV: 'preview', VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/rf1216',
     LINE_LIFF_ID_REFILL: '2011004252-lFGArUGj',
+    VERCEL_GIT_COMMIT_SHA: '0d93babc'.repeat(5),
   };
   const old = { ...process.env };
   t.after(() => { for (const k of Object.keys(values)) { if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; } });
@@ -95,10 +96,11 @@ test('private order lookup is scoped to the caller, including a suffix, without 
   assert.equal(detailLookups.length,0);
   const card = await event('user',tap);
   assert.match(card,/已領取｜換罐明細.*NT\$129.*菜菜雞.*領取時間.*4so6.*開啟原單頁/);
-  assert.match(card,/2011004252-lFGArUGj\?orderId=receipt4so6/);
+  assert.match(card,/2011004252-lFGArUGj\?orderId=receipt4so6&previewRun=0d93babc/);
   assert.deepEqual(detailLookups,[{id:row.id,customerId:'own',status:'completed',paidAt:{not:null},totalAmount:129}]);
   assert.doesNotMatch(await read('jd=fm_refill_orders&receipt=another'),/菜菜雞/);
   row.status='draft';
+  assert.doesNotMatch(await read(),/previewRun=/);
   assert.doesNotMatch(await read(tap),/菜菜雞/);
   assert.equal(detailLookups.length,1);
   row.status='completed';
@@ -120,8 +122,13 @@ test('private order lookup is scoped to the caller, including a suffix, without 
   for (mode of ['ambiguous','error','guest']) assert.doesNotMatch(await read(),/菜菜雞|private-error/);
   assert.equal(orderLookups.length,before);
   for (mode of ['none','collision']) assert.doesNotMatch(await read(),/菜菜雞|查看詳情/);
+  mode='match';
+  const { VERCEL_GIT_COMMIT_SHA, ...guards } = values;
+  process.env.VERCEL_GIT_COMMIT_SHA='other';
+  assert.match(await read(tap), /orderId=receipt4so6"/);
+  process.env.VERCEL_GIT_COMMIT_SHA=VERCEL_GIT_COMMIT_SHA;
   const n=ownerLookups.length;
-  for (const [k,v] of Object.entries(values)) {
+  for (const [k,v] of Object.entries(guards)) {
     process.env[k]='other';
     assert.equal(previewOrdersIntent('fm_refill_orders'),false);
     assert.equal(await read(),'null');

@@ -57,7 +57,11 @@ export async function previewChatOrders(lineUserId: string, params: URLSearchPar
             deliveredFlavour: { select: { name: true } } },
         });
         if (!details?.paidAt) return noMatch();
-        return [refillReceiptCard(order, { ...details, paidAt: details.paidAt }, detailUrl(order.id))];
+        // Only a collected receipt from this isolated Preview takes the
+        // lightweight path. Keep the exact, immutable order ID in every link.
+        const build = process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 8);
+        const tag = build && /^[a-f0-9]{8}$/.test(build) ? '&previewRun=' + build : '';
+        return [refillReceiptCard(order, { ...details, paidAt: details.paidAt }, detailUrl(order.id) + tag)];
       }
       if (!page.orders.length) return options ?? (tail ? noMatch() : info('目前沒有換罐訂單。'));
       const cards = page.orders.map(order => refillOrderCard(order, detailUrl(order.id), order.statusLabel === '已領取'));

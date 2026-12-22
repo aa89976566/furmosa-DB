@@ -2,13 +2,15 @@ import { createRequire } from 'node:module';
 
 // Only the isolated Preview compiles a self-contained, account-independent
 // starter. It runs while the existing order page is loading, not after it.
-function directReceiptStarter() {
+function directReceiptStarter(edge = false) {
   const { buildSync } = createRequire(import.meta.url)('esbuild');
   const bundle = buildSync({
-    entryPoints: ['components/liff/receipt-entry.ts'], platform: 'browser', target: 'es2020',
+    entryPoints: edge ? ['components/liff/receipt-direct.ts'] : ['components/liff/receipt-entry.ts'],
+    platform: 'browser', target: 'es2020',
     write: false, format: 'iife', bundle: true, minify: true, globalName: 'starter',
   }).outputFiles[0].text;
-  if (!bundle.includes('takeReceiptLaunch') || /<\/script|<!--/i.test(bundle)) throw Error('Invalid receipt starter');
+  if (!bundle.includes(edge ? 'preview-warm' : 'takeReceiptLaunch') || /<\/script|<!--/i.test(bundle)) throw Error('Invalid receipt starter');
+  if (edge) return '(()=>{' + bundle + '\n})();';
   return '(()=>{' + bundle + '\nwindow.__rf1216Boot=starter;})();';
 }
 
@@ -20,9 +22,11 @@ const nextConfig = {
   // a storefront 404, so the route must accept both forms directly.
   skipTrailingSlashRedirect: true,
   webpack(config, { nextRuntime, webpack }) {
-    if (nextRuntime === 'nodejs' && process.env.VERCEL_ENV === 'preview' &&
+    if ((nextRuntime === 'nodejs' || nextRuntime === 'edge') && process.env.VERCEL_ENV === 'preview' &&
         process.env.APP_ENV === 'preview' && process.env.VERCEL_GIT_COMMIT_REF === 'codex/rf1216') {
-      config.plugins.push(new webpack.DefinePlugin({
+      config.plugins.push(new webpack.DefinePlugin(nextRuntime === 'edge' ? {
+        __RF_EDGE_STARTER__: JSON.stringify(directReceiptStarter(true)),
+      } : {
         __RF_DIRECT_STARTER__: JSON.stringify(directReceiptStarter()),
       }));
     }
