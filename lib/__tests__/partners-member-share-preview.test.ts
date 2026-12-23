@@ -222,7 +222,7 @@ test('invalid template or directory never falls back to unsigned static link',as
     [template,async()=>({...dir,tenant:'else'}),409],
     [template,async()=>{throw new Error('test unavailable')},503],
   ] as const) {
-    const res=await readMemberSharePreview(grant,tenant,at,at+day,load,signer,html)
+    const res=await readMemberSharePreview(grant,tenant,()=>at,at+day,load,signer,html)
     assert.equal(res.status,expected)
     assert.doesNotMatch(await res.text(),/sig=|DEMO26|PARTNER1|分享給朋友/)
   }
