@@ -736,6 +736,8 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
   const fee = resolveShipmentFulfillmentFee({
     orderStatus: shipment.order?.status,
     shippingFeeType: shipment.order?.shippingFeeType,
+    orderSource: shipment.order?.source,
+    shippingFee: shipment.order?.shippingFee,
     jiba: shipment.orderId ? jibaSources.get(shipment.orderId) ?? null : null,
   });
   const orderEditable = shipment.order ? isOrderEditable(shipment.order) : null;
