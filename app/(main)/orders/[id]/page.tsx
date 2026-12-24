@@ -190,6 +190,8 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
   const fulfillmentFee = resolveShipmentFulfillmentFee({
     orderStatus: order.status,
     shippingFeeType: order.shippingFeeType,
+    orderSource: order.source,
+    shippingFee: order.shippingFee,
     jiba: jibaSources.get(order.id) ?? null,
   });
   const isMerchantRestock = Boolean(order.merchantId && !order.customerId);
@@ -378,7 +380,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
               <summary className="cursor-pointer text-lg font-semibold">收件與配送</summary><div className="mt-3 flex justify-end"><CopyDeliveryButton value={`${customerName} ${customerPhone}\n${shippingMethodLabel(order)}\n${deliveryAddress}`} /></div>
               <dl className="mt-7 grid grid-cols-[76px_minmax(0,1fr)] gap-x-3 gap-y-5 text-sm">
                 <dt className="text-muted-foreground">收件人</dt><dd className="font-semibold">{customerName} · <span className="font-mono">{customerPhone}</span></dd>
-                <dt className="text-muted-foreground">配送</dt><dd className="font-semibold">{shippingMethodLabel(order)}</dd>
+                <dt className="text-muted-foreground">配送</dt><dd className="font-semibold">{order.source === 'shopify' ? `${shippingMethodLabel(order).split(' · ')[0]} · 結帳運費 NT${order.shippingFee}` : shippingMethodLabel(order)}</dd>
                 <dt className="text-muted-foreground">地址</dt><dd className="break-words font-medium leading-7">{deliveryAddress}</dd>
               </dl>
               <div className="mt-5 border-t pt-4">
