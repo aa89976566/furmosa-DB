@@ -11,6 +11,8 @@ export type TodayTaskRow = {
   title: string;
   status: string;
   completedAt: string | null;
+  /** Persisted revision for the Kanban board's confirmed-stage reconciliation. */
+  updatedAt?: string;
   assignee: TaskAssignee | null;
   description?: string | null;
   dueDate?: string | null;
@@ -59,14 +61,15 @@ export async function getKanbanTasks(history = false): Promise<TodayTaskRow[]> {
   const { start, end } = todayRange();
   const rows = await prisma.task.findMany({
     where: kanbanTaskWhere(start, end, history),
-    select: { id: true, taskId: true, type: true, priority: true, description: true, dueDate: true, reference: true, title: true, status: true, completedAt: true, assignee: { select: { id: true, name: true } } },
+    select: { id: true, taskId: true, type: true, priority: true, description: true, dueDate: true, reference: true, title: true, status: true, completedAt: true, updatedAt: true, assignee: { select: { id: true, name: true } } },
     orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
   });
   const rank: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
-  return rows.sort((a, b) => (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9)).map(({ dueDate, reference, type, ...row }) => {
+  return rows.sort((a, b) => (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9)).map(({ dueDate, reference, type, updatedAt, ...row }) => {
     const canReassign = type === 'general' && (reference === null || !!referenceRole(reference));
     return {
       ...row, type, reference: roleReference(referenceRole(reference)), canReassign,
+      updatedAt: updatedAt.toISOString(),
       assignable: canReassign && !row.assignee,
       overdue: !!dueDate && dueDate < start && row.status !== 'done',
       dueDate: dueDate?.toISOString() ?? null,
