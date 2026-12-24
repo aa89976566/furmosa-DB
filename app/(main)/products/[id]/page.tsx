@@ -1,3 +1,5 @@
+import { Suspense } from 'react';
+import { ShopifyPimPanel } from './shopify-pim-panel';
 import { refillPriceLabel } from '@/lib/refill/constants';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -238,6 +240,9 @@ export default async function ProductDetailPage(props: { params: Promise<{ id: s
         </details>
         </div>}
         information={<>
+        <Suspense fallback={<p className="text-sm text-muted-foreground">讀取 Shopify 商品分類…</p>}>
+          <ShopifyPimPanel productId={product.id} tiers={product.priceTiers.map(tier=>({status:tier.status,shopifyVariantId:tier.shopifyVariantId}))} />
+        </Suspense>
         <section aria-label="基本資料" className="rounded-lg border border-border bg-card p-4 sm:p-5">
           <ProductForm
             key={`${product.id}:${product.updatedAt.toISOString()}:${product.commercialTermsVersion ?? 0}`}

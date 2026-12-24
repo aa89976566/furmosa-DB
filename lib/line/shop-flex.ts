@@ -296,6 +296,9 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
           type: 'text', text: product.title, size: 'md', color: BLUE,
           weight: 'bold', wrap: true, maxLines: 2,
         },
+        ...(product.pimSummary ? [{
+          type: 'text', text: product.pimSummary, size: 'xs', color: SITE_MUTED, wrap: true, maxLines: 2,
+        }] : []),
         ...(product.description ? [{
           type: 'text', text: product.description, size: 'sm', color: SITE_MUTED, wrap: true, maxLines: 3,
         }] : []),
@@ -429,7 +432,7 @@ export function buildShopProductDetailMessages(
     paddingAll: '16px',
     flex: 3,
     contents: [
-      { type: 'text', text: product.productType || '匠寵選物', size: 'xs', color: SITE_MUTED, wrap: true },
+      { type: 'text', text: product.pimSummary || product.productType || '匠寵選物', size: 'xs', color: SITE_MUTED, wrap: true },
       { type: 'text', text: product.title, size: 'lg', color: SITE_BLUE, weight: 'bold', wrap: true, maxLines: 2 },
       { type: 'text', text: formatPrice(product.price), size: 'xl', color: SITE_BLUE, weight: 'bold' },
     ],
