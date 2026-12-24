@@ -92,6 +92,8 @@ export default async function ShipmentDetailPage(
   const fee = resolveShipmentFulfillmentFee({
     orderStatus: shipment.order?.status,
     shippingFeeType: shipment.order?.shippingFeeType,
+    orderSource: shipment.order?.source,
+    shippingFee: shipment.order?.shippingFee,
     jiba: shipment.orderId ? jibaSources.get(shipment.orderId) ?? null : null,
   });
   const paymentReviewHold = fee.paymentReviewHold;
