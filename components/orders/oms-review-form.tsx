@@ -181,7 +181,7 @@ export function OmsReviewForm({ orderId, sourceHash, status, draft, sourceSummar
         </div>
       </section>
     </> : <details className="space-y-3 rounded-xl border bg-background p-4" open={deliveryOpen} onToggle={event => setDeliveryOpen(event.currentTarget.open)} onInvalidCapture={event => { event.currentTarget.open = true; setDeliveryOpen(true); }}><summary className="cursor-pointer"><span className="font-semibold">收件與配送</span><span className="mt-1 block text-sm text-muted-foreground">{draft.recipient || '收件人待補'} · {method === 'convenience' ? `7-11 ${draft.storeName || '門市待補'}` : method === 'home' ? '黑貓宅配' : '配送待確認'}　修改</span></summary>
-      <div><h3 className="font-semibold">HQ 履約資料</h3><p className="mt-1 text-sm text-muted-foreground">可修改配送方式、地址或門市。切換配送方式後，請填寫對應的地址再儲存。HQ 配送可獨立調整，Shopify 原始配送及實收運費不會因此變更。</p></div>
+      <div><h3 className="font-semibold">HQ 履約資料</h3><p className="mt-1 text-sm text-muted-foreground">可修改配送方式、地址或門市。切換配送方式後，請填寫對應的地址再儲存。HQ 可補正履約資料，Shopify 原始資料保留供比對。配送修改不會變更實收運費。</p></div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm"><span className="text-muted-foreground">配送方式</span><select className="h-10 w-full rounded-md border bg-background px-3" name="method" value={method} onChange={event => {
           const nextMethod = event.target.value;
