@@ -174,6 +174,18 @@ describe('Shopify tier matcher', () => {
     assert.equal(carrotTitle.outcome, 'review');
   });
 
+  it('keeps separately bound limited chicken-fillet variants distinct despite the same source title', () => {
+    const original = product({ sourceSku: 'CK-05', sku: 'FUR-0002', priceTiers: [tier({ id: 'legacy', sku: 'CK-05', shopifyVariantId: '56882074452345' })] });
+    const duoChicken = product({ id: 'duo-chicken', sku: 'FUR-0562', sourceSku: null, priceTiers: [tier({ id: 'duo-chicken-tier', sku: 'FUR-0562', shopifyVariantId: '68540528296313' })] });
+    const duoBeef = product({ id: 'duo-beef', sku: 'FUR-0563', sourceSku: null, priceTiers: [tier({ id: 'duo-beef-tier', sku: 'FUR-0563', shopifyVariantId: '68540528329081' })] });
+    const result = classifyShopifyLines([
+      { sku: 'FUR-0563', variant_id: '68540528329081', title: '◈嚎大大◈雞霸' },
+      { sku: 'FUR-0562', variant_id: '68540528296313', title: '◈嚎大大◈雞霸' },
+    ], [original, duoChicken, duoBeef]);
+    assert.equal(result.status, 'resolved');
+    assert.deepEqual(result.matches.map(match => [match.productId, match.tier.id]), [['duo-beef', 'duo-beef-tier'], ['duo-chicken', 'duo-chicken-tier']]);
+  });
+
   it('case-folds a unique SKU only when no variant id exists, and keeps FD-01 distinct from FD01', () => {
     assert.equal(foldSku(' FD-01 '), 'fd-01');
     assert.notEqual(foldSku('FD-01'), foldSku('FD01'));
