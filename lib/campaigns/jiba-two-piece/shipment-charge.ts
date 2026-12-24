@@ -47,6 +47,8 @@ export async function loadJibaChargeSourcesByOrderIds(
 export function resolveShipmentFulfillmentFee(input: {
   orderStatus?: string | null;
   shippingFeeType?: string | null;
+  orderSource?: string | null;
+  shippingFee?: number | null;
   jiba?: JibaChargeSource | null;
 }): ShipmentFulfillmentFeeView {
   if (input.jiba) {
@@ -66,11 +68,16 @@ export function resolveShipmentFulfillmentFee(input: {
     };
   }
 
+  // Shopify checkout is authoritative; legacy fee type may still be unpaid even at NT$0.
+  const checkoutFee = input.shippingFee;
+  const shopifyLabel = input.orderSource === 'shopify' && typeof checkoutFee === 'number' && Number.isFinite(checkoutFee) && checkoutFee >= 0
+    ? (checkoutFee === 0 ? '免運' : `運費 NT${checkoutFee}`)
+    : null;
   return {
     isJiba: false,
-    fulfillmentFeeLabel: input.shippingFeeType
+    fulfillmentFeeLabel: shopifyLabel ?? (input.shippingFeeType
       ? (shippingFeeTypeLabel[input.shippingFeeType] ?? input.shippingFeeType)
-      : null,
+      : null),
     paymentReviewHold: isJibaPaymentReviewHold({ status: input.orderStatus }),
   };
 }
