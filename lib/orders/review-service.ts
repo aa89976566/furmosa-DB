@@ -142,10 +142,16 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
     if (quickApprove && command.reviewRevision !== undefined && command.reviewRevision !== (audit?.id ?? '')) throw new ReviewError('審核資料已修改，請重新整理後再通過', { kind: 'blocked' });
     let saved: Record<string, unknown> = {};
     try { saved = JSON.parse(audit?.metadataJson ?? '{}'); } catch { /* fail closed below */ }
+    // A checked HQ correction is authoritative for fulfillment only while it belongs
+    // to the current source revision and review policy. A later Shopify revision
+    // must not inherit the previous pickup/home address or delivery choice.
+    const currentSavedSourceReview = saved.schemaVersion === 1 &&
+      saved.sourceHash === command.sourceHash && saved.reviewMode === SOURCE_REVIEW_VERSION;
+    const preferSourceMethod = quickApprove && !currentSavedSourceReview;
     let draft = command.action === 'check' ? reviewDraft(command.draft) : reviewDraft(saved.draft);
     if (command.sourceOnly) {
-      const override = quickApprove ? reviewDraft(saved.sourceHash === command.sourceHash ? saved.draft : undefined) : command.action === 'check' ? reviewDraft(command.draft) : reviewDraft(saved.draft);
-      draft = mergeShopifyFulfillmentDraft(shopifySourceDraft(snapshot), override, { preferSourceMethod: quickApprove });
+      const override = quickApprove ? reviewDraft(currentSavedSourceReview ? saved.draft : undefined) : command.action === 'check' ? reviewDraft(command.draft) : reviewDraft(saved.draft);
+      draft = mergeShopifyFulfillmentDraft(shopifySourceDraft(snapshot), override, { preferSourceMethod });
       if (!quickApprove && command.action !== 'check' && saved.reviewMode !== SOURCE_REVIEW_VERSION) throw new ReviewError('審核規則已更新，請先儲存並檢查', { kind: 'blocked' });
     }
     if (!quickApprove && command.action !== 'check' && saved.sourceHash !== command.sourceHash) throw new ReviewError('請先儲存並檢查目前版本', { kind: 'blocked' });
@@ -183,7 +189,7 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
         products.map(p => ({ ...p, available: null })),
         draft.duplicateConfirmed,
       );
-      draft = mergeShopifyFulfillmentDraft(sourceWithProducts, draft, { preferSourceMethod: quickApprove });
+      draft = mergeShopifyFulfillmentDraft(sourceWithProducts, draft, { preferSourceMethod });
 
       if (command.action !== 'check' && !quickApprove) {
         const submitted = mergeShopifyFulfillmentDraft(
