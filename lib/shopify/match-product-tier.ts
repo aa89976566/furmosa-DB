@@ -36,6 +36,7 @@ export type ShopifyLineIdentity = {
   variant_id?: unknown;
   sku?: string | null;
   title?: string | null;
+  variant_title?: string | null;
 };
 
 export type TierMatch =
@@ -152,6 +153,8 @@ function aliasFallback(line: ShopifyLineIdentity, products: TierCatalogProduct[]
   // A nonblank source SKU is explicit identity, not permission to guess by title.
   // New variants can share the original product title while using a different SKU.
   if (foldSku(line.sku)) return null;
+  const variantTitle = line.variant_title?.trim();
+  if (variantTitle && variantTitle !== '雞肉原味' && variantTitle !== 'Default Title') return null;
   const hits = titleAliasHits(line.title, products);
   if (hits.length === 1) {
     return { outcome: 'match', reason: 'title_alias', tier: hits[0]!, productId: hits[0]!.productId };
@@ -168,7 +171,7 @@ export function matchShopifyLineToTier(line: ShopifyLineIdentity, products: Tier
     const active = bound.filter(isActive);
     if (active.length === 1) {
       const skuMatch = skuHits(line.sku, products);
-      if (skuMatch.length === 1 && skuMatch[0]!.productId !== active[0]!.productId) {
+      if (skuMatch.length === 1 && (skuMatch[0]!.productId !== active[0]!.productId || skuMatch[0]!.id !== active[0]!.id)) {
         return { outcome: 'review', reason: 'other_product' };
       }
       return { outcome: 'match', reason: 'variant_id', tier: active[0]!, productId: active[0]!.productId };
