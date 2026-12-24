@@ -149,6 +149,9 @@ function titleAliasHits(title: string | null | undefined, products: TierCatalogP
 }
 
 function aliasFallback(line: ShopifyLineIdentity, products: TierCatalogProduct[]): TierMatch | null {
+  // A nonblank source SKU is explicit identity, not permission to guess by title.
+  // New variants can share the original product title while using a different SKU.
+  if (foldSku(line.sku)) return null;
   const hits = titleAliasHits(line.title, products);
   if (hits.length === 1) {
     return { outcome: 'match', reason: 'title_alias', tier: hits[0]!, productId: hits[0]!.productId };
