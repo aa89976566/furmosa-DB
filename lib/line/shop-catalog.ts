@@ -82,6 +82,53 @@ function plainDescription(value?: string) {
     .slice(0, 180);
 }
 
+// These partner pages use the first h3 as a section delimiter in Liquid.
+// Keep the copy but omit the layout label from LINE text.
+const JOLLEY_PRODUCT_IDS = new Set([
+  '16086566371705', '16086566535545', '16086566699385', '16086570172793', '16086570533241',
+  '16086570729849', '16086570828153', '16086571057529', '16086571221369', '16086571385209',
+  '16086571516281', '16086572007801', '16086572237177', '16086572368249', '16086572564857',
+  '16086572695929', '16086572892537', '16086573056377', '16086573252985', '16086573777273',
+  '16086573941113', '16086574072185', '16086574236025', '16086574432633', '16086574530937',
+  '16086574662009', '16086574825849', '16086575481209', '16086575513977', '16086575579513',
+  '16086575612281', '16086575645049', '16086575743353', '16086575776121', '16086575808889',
+  '16086575841657', '16086575874425', '16086575907193', '16086575939961', '16086575972729',
+  '16086576005497', '16086576038265', '16086576071033', '16086576136569', '16086576169337',
+  '16086576202105', '16086576234873', '16086576267641', '16086576300409', '16086576333177',
+  '16086576365945', '16086576497017', '16086576595321', '16086576660857', '16086576726393',
+  '16086576759161', '16086576791929', '16086576824697', '16086576857465', '16086576923001',
+  '16086576955769', '16086576988537', '16086577021305', '16086577054073', '16086577086841',
+  '16086577119609', '16086577152377', '16086577185145', '16086577217913', '16086577250681',
+  '16086577283449', '16086577316217', '16086577348985', '16086577381753', '16086577414521',
+  '16086587539833', '16086587736441', '16086587965817', '16086588162425', '16086588359033',
+  '16086588621177', '16086588850553', '16086589112697', '16086589702521', '16086589931897',
+  '16086590128505', '16086590325113', '16086590587257', '16086590783865', '16086590947705',
+  '16086591144313', '16086591701369', '16086591963513', '16086592127353', '16086592291193',
+  '16086592487801', '16086592586105', '16086592782713', '16086592979321', '16086593372537',
+  '16086593536377', '16086593700217', '16086593896825', '16086593995129', '16086594158969',
+  '16086594322809', '16086594519417', '16086595305849', '16086595502457', '16086595633529',
+  '16086595895673', '16086596026745', '16086596157817', '16086596256121',
+  '16086596649337', '16086596813177', '16086596845945', '16086596944249', '16086597042553',
+  '16086597108089', '16086597173625', '16086597271929', '16086597435769', '16086597501305',
+  '16086597566841', '16086597632377', '16086540190073', '16086597665145',
+  '16086597730681', '16086597763449', '16086597796217', '16086597861753', '16086597894521',
+  '16086597927289', '16086597960057', '16086539960697', '16086597992825', '16086598025593',
+  '16086598156665',
+]);
+
+function isJolleyProduct(product: { id: string | number; tags?: string[] }) {
+  return JOLLEY_PRODUCT_IDS.has(String(product.id)) &&
+    Array.isArray(product.tags) && product.tags.includes('fm-partner-v2');
+}
+
+function lineProductDescription(product: ShopifyProductJson) {
+  if (!isJolleyProduct(product)) return plainDescription(product.body_html);
+  const copy = product.body_html
+    ?.replace(/<h3>\s*為什麼選這款[？?]\s*<\/h3>/gu, ' ')
+    .split(/<h3>\s*關於品牌[｜|]/u, 1)[0];
+  return plainDescription(copy);
+}
+
 const SHOP_ORIGIN = (process.env.LINE_SHOP_URL?.trim() || 'https://furmosa.com')
   .replace(/\/collections\/.*$/, '')
   .replace(/\/$/, '');
@@ -122,7 +169,7 @@ export function normalizeShopifyProducts(
         variantTitle: variant.title?.trim() || '單一規格',
         price,
         available: variant.available !== false,
-        description: plainDescription(product.body_html),
+        description: lineProductDescription(product),
         variants,
       } satisfies LineShopProduct,
     ];
@@ -162,6 +209,14 @@ export function productMatchesCategory(
   if (category === 'all') return !isService;
   if (category === 'budget') return !isService && product.price > 0 && product.price <= 100;
   if (category === 'gifts') return !isService && isGift;
+  if (isJolleyProduct(product)) {
+    if (category === 'toys') return !isService && product.tags.includes('fm-kind-toy');
+    if (category === 'lifestyle') {
+      return !isService && !isGift &&
+        product.tags.some(t => /^fm-kind-(feeding|habitat|travel|apparel|care)$/.test(t));
+    }
+    if (category === 'treats') return false;
+  }
   if (category === 'toys') return !isService && isToy;
   if (category === 'lifestyle') {
     return !isService && !isGift && !isToy && isLifestyle;
@@ -384,5 +439,11 @@ export async function findLineShopProduct(
 ) {
   if (!/^\d+$/.test(variantId)) return undefined;
   const products = await listLineShopListing(category, { forceRefresh });
-  return products.find(product => product.available && product.variantId === variantId);
+  const match = products.find(product => product.available && product.variantId === variantId);
+  if (match || !['all', 'toys', 'lifestyle'].includes(category)) return match;
+  const parent = products.find(product => product.available && isJolleyProduct(product) &&
+    product.variants?.some(variant => variant.id === variantId && variant.available));
+  if (!parent) return undefined;
+  const selected = selectLineShopVariant(parent, variantId);
+  return selected?.available ? selected : undefined;
 }
