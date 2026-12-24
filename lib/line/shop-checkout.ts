@@ -28,6 +28,7 @@ import {
   findLineShopProduct,
   listLineShopListing,
   listLineShopProducts,
+  withLinePimSummaries,
   selectLineShopVariant,
   type LineShopListing,
   type LineShopProduct,
@@ -452,7 +453,9 @@ export async function listCheckoutReadyLineShopProducts(category: LineShopListin
   if (category === 'weekly' || category === 'budget') return products.map(product => ({
     ...product, websiteOnly: !product.available || !ready.has(product.variantId),
   }));
-  return products.filter(product => ready.has(product.variantId));
+  const readyProducts = products.filter(product => ready.has(product.variantId));
+  return ['all','treats','toys','gifts','lifestyle'].includes(category)
+    ? withLinePimSummaries(readyProducts) : readyProducts;
 }
 
 export async function currentShopHomeMessages(load = listCheckoutReadyLineShopProducts) {

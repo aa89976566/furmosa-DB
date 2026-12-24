@@ -1,3 +1,5 @@
+import { canonicalPimNodeId, linePimSummary, readProductionPim } from '../shopify/pim-read.ts';
+
 export type LineShopCategory = 'treats' | 'toys' | 'gifts' | 'lifestyle' | 'budget' | 'all';
 
 const STORE_COLLECTIONS = {
@@ -29,6 +31,7 @@ export type LineShopProduct = {
   title: string;
   handle: string;
   productType: string;
+  pimSummary?: string;
   tags: string[];
   imageUrl: string | null;
   variantId: string;
@@ -206,6 +209,24 @@ export function productMatchesCategory(
     /玩具|飛盤|拉扯|嗅聞/.test(haystack);
   const isLifestyle =
     /生活用品|清潔用品|洗澡用品|美容用品|外出用品|居家用品|清潔|洗澡|美容|梳|刷|碗|餐具|牽繩|胸背|外出|收納|居家/.test(haystack);
+  // Shopify is now the source of truth for products with a single canonical kind.
+  // Keep the legacy fallback only for genuinely unclassified products; do not
+  // infer food from words like 藏食 or use product names to override the kind.
+  const kinds = [...new Set(product.tags.filter(t => /^fm-kind-(food|health|care|toy|apparel|travel|feeding|habitat|home|gift|custom|service|bundle|charity)$/.test(t)))];
+  if (kinds.length > 1) return category === 'all' && !isService;
+  if (kinds.length === 1) {
+    const kind = kinds[0]!.slice('fm-kind-'.length);
+    if (kind === 'service') return false;
+    if (category === 'all') return true;
+    if (category === 'budget') return product.price > 0 && product.price <= 100;
+    const human = product.tags.includes('fm-audience-human');
+    if (category === 'toys') return !human && kind === 'toy';
+    if (category === 'treats') return !human && kind === 'food' &&
+      !product.tags.some(t => ['fm-food-main','fm-food-hay','fm-food-side','fm-food-topper','fm-food-review'].includes(t)) &&
+      product.tags.some(t => ['fm-food-treat','fm-food-dried'].includes(t));
+    if (category === 'gifts') return ['gift','custom'].includes(kind) || (kind === 'bundle' || kind === 'charity') && isGift;
+    return ['care','apparel','travel','feeding','habitat','home'].includes(kind);
+  }
   if (category === 'all') return !isService;
   if (category === 'budget') return !isService && product.price > 0 && product.price <= 100;
   if (category === 'gifts') return !isService && isGift;
@@ -446,4 +467,16 @@ export async function findLineShopProduct(
   if (!parent) return undefined;
   const selected = selectLineShopVariant(parent, variantId);
   return selected?.available ? selected : undefined;
+}
+
+// Classification is display-only, so a failed PIM request never changes
+// availability, variant identity, pricing, discount or checkout validation.
+export async function withLinePimSummaries(products: LineShopProduct[]): Promise<LineShopProduct[]> {
+  const ids = products.map(p => canonicalPimNodeId(p.id, 'Product')).filter((id): id is string => !!id);
+  const data = await readProductionPim(ids);
+  return products.map(product => {
+    const id = canonicalPimNodeId(product.id, 'Product');
+    const pim = id && data.get(id);
+    return pim ? { ...product, pimSummary: linePimSummary(pim.pim) } : product;
+  });
 }
