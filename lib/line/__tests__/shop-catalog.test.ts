@@ -162,3 +162,20 @@ describe('Christmas LINE listing', () => {
     await assert.rejects(listLineShopListing('christmas'), /主打商品/);
   });
 });
+
+describe('Shopify PIM category precedence', () => {
+  it('uses the single canonical kind, not misleading product names', () => {
+    const toy = { ...products[0]!, title:'藏食餅乾娃娃', tags:['fm-kind-toy','fm-pet-dog'] };
+    assert.equal(productMatchesCategory(toy,'toys'),true);
+    assert.equal(productMatchesCategory(toy,'treats'),false);
+    const human = { ...toy, tags:['fm-kind-home','fm-audience-human'] };
+    assert.equal(productMatchesCategory(human,'toys'),false);
+    assert.equal(productMatchesCategory(human,'lifestyle'),true);
+    const food = { ...toy, tags:['fm-kind-food','fm-food-treat'] };
+    assert.equal(productMatchesCategory(food,'treats'),true);
+    assert.equal(productMatchesCategory({...food,tags:['fm-kind-food','fm-food-main']},'treats'),false);
+    assert.equal(productMatchesCategory({...food,tags:['fm-kind-health','fm-food-treat']},'treats'),false);
+    assert.equal(productMatchesCategory({...toy,tags:['fm-kind-service']},'all'),false);
+    assert.equal(productMatchesCategory({...toy,tags:['fm-kind-toy','fm-kind-food']},'toys'),false);
+  });
+});

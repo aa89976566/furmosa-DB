@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import { Component, type ReactNode, useState } from 'react';
-import { Check, ClipboardList, Factory, ImagePlus, Lightbulb, PackageCheck, Store, Truck, Users, X } from 'lucide-react';
+import { Check, ClipboardList, Factory, ImagePlus, Lightbulb, PackageCheck, Store, Users, X } from 'lucide-react';
 import { addTaskAttachment, assignTodayTask, createTodayTask, getTaskDetails, toggleTodayTask, updateTaskDescription, type TaskDetails } from '@/app/(main)/dashboard/task-actions';
 import type { TaskAssignee, TodayTaskRow } from '@/lib/dashboard-tasks';
 
-type RoleKey = 'ming' | 'cc' | 'chang-jun' | 'jia-jun' | 'jie-xin';
+import { roles, team, inScope, type RoleKey } from '@/lib/team-work';
 type RolePlan = { title: string; intro: string; priorities: { title: string; href: string; icon: typeof ClipboardList }[] };
 type DashboardKpis = { todayOrderCount: number; lowStockCount: number; merchantsCount: number; activeSubscriptionsCount: number; weekJarRedeemCount: number };
 type BoundaryProps = { children: ReactNode };
@@ -22,19 +22,78 @@ export class WorkbenchErrorBoundary extends Component<BoundaryProps, BoundarySta
 }
 
 const plans: Record<RoleKey, RolePlan> = {
-  ming: { title: 'Ming｜公司負責人', intro: '今天先做一個能讓團隊往前的決定。', priorities: [{ title: '看公司進度與瓶頸', href: '/mission', icon: Factory }, { title: '看通路成長', href: '/merchants', icon: Store }, { title: '看產品進度', href: '/products', icon: Lightbulb }] },
-  cc: { title: 'cc｜營運協調', intro: '先把今天會卡住出貨的事情清掉。', priorities: [{ title: '處理訂單與出貨', href: '/orders', icon: ClipboardList }, { title: '確認低庫存', href: '/inventory', icon: PackageCheck }, { title: '看出貨狀態', href: '/shipments?status=pending', icon: Truck }] },
-  'chang-jun': { title: '常峻｜通路成長', intro: '先追最有機會產生首購或補貨的店家。', priorities: [{ title: '追蹤店家', href: '/merchants', icon: Store }, { title: '看首購訂單', href: '/orders', icon: PackageCheck }, { title: '看補貨需求', href: '/restock-requests', icon: ClipboardList }] },
-  'jia-jun': { title: '佳君｜內容與研究', intro: '先整理一個能幫團隊做決定的洞察。', priorities: [{ title: '整理消費者回饋', href: '/customers', icon: Users }, { title: '看本週任務', href: '/tasks', icon: ClipboardList }, { title: '送往產品的洞察', href: '/products', icon: Lightbulb }] },
-  'jie-xin': { title: '潔心｜產品專案', intro: '先把一個洞察變成下一個可測試的動作。', priorities: [{ title: '看產品專案', href: '/products', icon: Lightbulb }, { title: '看來源洞察', href: '/customers', icon: Users }, { title: '看生產與庫存', href: '/inventory', icon: PackageCheck }] },
+  ming: { title: 'Ming｜公司負責人', intro: '今天先做一個能讓團隊往前的決定。', priorities: [{ title: '全公司進度', href: '/dashboard?view=operations&role=all', icon: Factory }, { title: '看通路成長', href: '/merchants', icon: Store }, { title: '看產品進度', href: '/products', icon: Lightbulb }] },
+  cc: {
+    title: 'CC｜專案／行政',
+    intro: '核對庫存與今天要製作的品項，再跟進店家開發與補貨。',
+    priorities: [
+      { title: '查貨源與備貨', href: '/inventory/supply', icon: ClipboardList },
+      { title: '庫存與盤點', href: '/inventory', icon: PackageCheck },
+      { title: '待收貨', href: '/inventory/purchases?view=pending', icon: PackageCheck },
+      { title: '食品製作需求', href: '/dashboard?view=operations&detail=1#production-demand', icon: Factory },
+      { title: '業務與店家追蹤', href: '/merchants', icon: Store },
+    ],
+  },
+  'jia-jun': {
+    title: '佳君｜內容與社群',
+    intro: '安排社群發文與活動，追蹤客戶回饋及後續聯繫。',
+    priorities: [
+      { title: '社群與活動任務', href: '/tasks', icon: ClipboardList },
+      { title: '官網文章與活動', href: '/dashboard?view=directory#content', icon: Lightbulb },
+      { title: '客戶關係與回訪', href: '/customers', icon: Users },
+    ],
+  },
+  'jie-xin': { title: '潔心｜產品與視覺', intro: '先把一個洞察變成下一個可測試的動作。', priorities: [{ title: '看產品專案', href: '/products', icon: Lightbulb }, { title: '商品健檢', href: '/products/health', icon: Users }, { title: '看生產與庫存', href: '/inventory', icon: PackageCheck }] },
 };
 
 function today(value: string | null) {
   return value ? new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei' }).format(new Date(value)) === new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei' }).format(new Date()) : false;
 }
 
+export function TeamShortcuts({ selected, tasks, navigationOnly = false }: { selected: RoleKey | null; tasks: TodayTaskRow[]; navigationOnly?: boolean }) {
+  const plan = selected && plans[selected];
+  const open = tasks.filter(task => task.status !== 'done');
+  return <section aria-label="工作分工" className="space-y-3">
+    <nav aria-label="切換工作分工" className="hq-role-tabs">
+      {[null, ...roles].map(key => (
+        <Link key={key ?? 'all'} prefetch={false}
+          href={key ? '/dashboard?view=operations&role=' + key : '/dashboard?view=operations&role=all'}
+          aria-current={selected === key ? 'page' : undefined}
+          className="hq-role-tab">
+          {key ? team[key] : '全公司'}
+          {open.filter(task => inScope(task, key)).length > 0 && <span className="hq-role-count" aria-label="HQ 待辦數">{open.filter(task => inScope(task, key)).length}</span>}
+        </Link>
+      ))}
+    </nav>
+    {!navigationOnly && plan && <div className="flex flex-wrap items-center gap-2">
+      <h2 className="mr-auto text-base font-semibold">{plan.title}</h2>
+      {plan.priorities.map(({title,href,icon:Icon}) =>
+        <Link key={href} href={href} prefetch={false} className="flex min-h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm hover:border-amber-400"><Icon size={16} aria-hidden />{title}</Link>)}
+    </div>}
+  </section>;
+}
+
+export function TeamRoleTitle({ selected }: { selected: RoleKey | null }) {
+  return <h2 className="hq-role-title">{selected ? plans[selected].title : '全公司進度'}</h2>;
+}
+
+export function TeamWorkLinks({ selected }: { selected: RoleKey | null }) {
+  const links = selected ? plans[selected].priorities : [
+    { title: '今日營運', href: '/dashboard', icon: Factory },
+    { title: '查看完整任務看板', href: '/tasks', icon: ClipboardList },
+    { title: '全部工作入口', href: '/dashboard?view=directory', icon: Lightbulb },
+  ];
+  return <section aria-label="角色工作入口" className="hq-dashboard-panel hq-role-worklinks">
+    <h3>工作入口</h3>
+    {links.map(({ title, href, icon: Icon }) =>
+      <Link key={href} href={href} prefetch={false} className="hq-quick-link">
+        <Icon size={18} aria-hidden /> <span className="min-w-0 flex-1">{title}</span><span aria-hidden>→</span>
+      </Link>)}
+  </section>;
+}
+
 export function FriendlyRoleDashboard({ initialRole = 'ming', initialTasks = [], assignees = [], kpis = null }: { initialRole?: string; initialTasks?: TodayTaskRow[]; assignees?: TaskAssignee[]; kpis?: DashboardKpis | null }) {
-  const role = (initialRole in plans ? initialRole : 'ming') as RoleKey;
+  const role = (Object.prototype.hasOwnProperty.call(plans, initialRole) ? initialRole : 'ming') as RoleKey;
   const plan = plans[role];
   const [tasks, setTasks] = useState(initialTasks);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -46,8 +105,8 @@ export function FriendlyRoleDashboard({ initialRole = 'ming', initialTasks = [],
   const [detailsBusy, setDetailsBusy] = useState(false);
   const [detailsText, setDetailsText] = useState('');
 
-  const activeTasks = tasks.filter((task) => task.status !== 'done');
-  const archivedTasks = tasks.filter((task) => task.status === 'done' && today(task.completedAt));
+  const activeTasks = tasks.filter((task) => inScope(task, role) && task.status !== 'done');
+  const archivedTasks = tasks.filter((task) => inScope(task, role) && task.status === 'done' && today(task.completedAt));
 
   async function openDetails(task: TodayTaskRow) {
     setDetailsBusy(true); setError(null);
@@ -93,9 +152,9 @@ export function FriendlyRoleDashboard({ initialRole = 'ming', initialTasks = [],
     const title = draftTitle.trim(); if (!title) return;
     setBusyId('new'); setError(null);
     try {
-      const created = await createTodayTask(title);
+      const created = await createTodayTask(title, undefined, role);
       setTasks((current) => [...current, created]);
-      setDraftTitle(''); setAdding(false); setMessage('已新增到 HQ，共用的工作清單。');
+      setDraftTitle(''); setAdding(false); setMessage(`已新增到 ${team[role]} 的工作清單。`);
     } catch (e) { setError(e instanceof Error ? e.message : '新增工作失敗'); } finally { setBusyId(null); }
   }
 
@@ -104,7 +163,7 @@ export function FriendlyRoleDashboard({ initialRole = 'ming', initialTasks = [],
     try {
       await assignTodayTask(task.id, assigneeId || null);
       const assignee = assignees.find((item) => item.id === assigneeId) ?? null;
-      setTasks((current) => current.map((item) => item.id === task.id ? { ...item, assignee } : item));
+      setTasks((current) => current.map((item) => item.id === task.id ? { ...item, assignee, reference: null } : item));
       setMessage(assignee ? `已將「${task.title}」轉交給 ${assignee.name}。` : '已取消指派，這筆工作回到共用清單。');
     } catch (e) { setError(e instanceof Error ? e.message : '轉交工作失敗'); } finally { setBusyId(null); }
   }
@@ -118,7 +177,7 @@ export function FriendlyRoleDashboard({ initialRole = 'ming', initialTasks = [],
     <header className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
       <div>
         <p className="text-sm font-medium text-muted-foreground">工作台</p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight text-navy sm:text-4xl">{plan.title.split('｜')[0]} 的工作台</h1>
+        <h1 className="mt-1 text-3xl font-semibold tracking-tight text-navy sm:text-4xl">{plan.title}</h1>
         <p className="mt-2 text-base text-muted-foreground">{role === 'ming' ? '今天先處理真正需要你決定的事' : plan.intro}</p>
       </div>
       <button type="button" onClick={() => setAdding((value) => !value)} className="rounded-xl bg-foreground px-4 py-3 text-sm font-medium text-background hover:opacity-90">新增工作</button>
@@ -136,7 +195,7 @@ export function FriendlyRoleDashboard({ initialRole = 'ming', initialTasks = [],
     <section>
       <div className="mb-3"><p className="text-sm font-medium text-muted-foreground">需要你注意</p><h2 className="mt-1 text-xl font-semibold text-navy">只看會影響今天的事</h2></div>
       <div className="grid gap-3 md:grid-cols-3">
-        {[['待處理', activeTasks.length], ['已指派', activeTasks.filter((task) => task.assignee).length], ['今日完成', archivedTasks.length]].map(([label, value]) => <div key={label} className="rounded-2xl border border-border/70 bg-card p-5 shadow-card"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-2 text-3xl font-semibold text-navy">{value}</p><p className="mt-1 text-sm text-muted-foreground">筆工作</p></div>)}
+        {[['待處理', activeTasks.length], ['已指派', activeTasks.filter((task) => task.assignee || task.reference).length], ['今日完成', archivedTasks.length]].map(([label, value]) => <div key={label} className="rounded-2xl border border-border/70 bg-card p-5 shadow-card"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-2 text-3xl font-semibold text-navy">{value}</p><p className="mt-1 text-sm text-muted-foreground">筆工作</p></div>)}
       </div>
     </section>
 

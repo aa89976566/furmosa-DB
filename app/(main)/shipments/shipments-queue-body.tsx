@@ -1,5 +1,8 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import Link from 'next/link';
 import { headers } from 'next/headers';
+import { Suspense } from 'react';
+import { PurchaseWork } from '@/components/orders/purchase-work';
 import { prisma } from '@/lib/prisma';
 import { ShipmentQueueWorkspace } from '@/components/shipments/shipment-queue-workspace';
 import type { ShipmentQueueRow } from '@/components/shipments/shipment-queue-table';
@@ -247,6 +250,7 @@ function toQueueRow(
     order: s.order
       ? {
           id: s.order.id,
+          source: s.order.source,
           orderNumber: s.order.orderNumber,
           total: Number(s.order.total),
           orderedAt: s.order.orderedAt.toISOString(),
@@ -331,7 +335,7 @@ export async function ShipmentsQueueBody({
           status: { in: ['pending', 'packed'] },
           OR: [
             { orderId: null },
-            { order: { status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
+            { order: { ...operationalOrderWhere, status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
           ],
         }
       : status && SHIPMENT_STATUSES.includes(status as never)
@@ -339,7 +343,7 @@ export async function ShipmentsQueueBody({
             status,
             OR: [
               { orderId: null },
-              { order: { status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
+              { order: { ...operationalOrderWhere, status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
             ],
           }
         : activeShipmentQueueWhere;
@@ -357,7 +361,7 @@ export async function ShipmentsQueueBody({
       status: { in: ['pending', 'packed', 'shipped', 'delivered', 'received'] },
       OR: [
         { orderId: null },
-        { order: { status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
+        { order: { ...operationalOrderWhere, status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
       ],
     },
     kindFilter,
@@ -541,6 +545,7 @@ export async function ShipmentsQueueBody({
         </p>
       ) : null}
 
+      {status === 'pending' && <Suspense fallback={null}><PurchaseWork orderIds={[...new Set(rawShipments.flatMap(s => s.orderId ? [s.orderId] : []))]} /></Suspense>}
       <ShipmentQueueWorkspace
         sections={workspaceSections}
         statusFilter={status}

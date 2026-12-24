@@ -1,3 +1,5 @@
+import { navGroups } from '@/lib/nav';
+import { OperationTabs } from '@/components/layout/operation-tabs';
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { prisma } from '@/lib/prisma';
@@ -19,6 +21,11 @@ import { customerSearchWhere, mergeSearchWhere } from '@/lib/site-search';
 import { Plus, Repeat } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
+
+const jarLinkLabels: Record<string, string> = {
+  '/jar-exchange/members': '換罐會員',
+  '/jar-exchange/stores': '換罐據點',
+};
 
 export default async function CustomersPage(
   props: {
@@ -85,7 +92,14 @@ export default async function CustomersPage(
     <>
       <PageHeader
         title="客戶"
-        description="集中查看聯絡方式、訂閱身份、訂單與累計消費。"
+        description={
+          <>
+            查看 HQ 客戶資料、訂閱、訂單與累計消費。{' '}
+            <Link href="/dashboard?view=directory" prefetch={false} className="font-medium text-foreground underline underline-offset-4">
+              前往工作入口管理官網顧客名單與文章
+            </Link>
+          </>
+        }
         actions={
           <Button size="sm" asChild>
             <Link href="/customers/new">
@@ -95,6 +109,15 @@ export default async function CustomersPage(
           </Button>
         }
       />
+      <OperationTabs section="customers" active="客戶總覽" />
+      <nav aria-label="換罐計畫" className="mx-4 mt-4 flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3 text-sm sm:mx-6">
+        <strong className="mr-2">換罐計畫</strong>
+        {navGroups.flatMap(group => group.items).filter(item => item.href.startsWith('/jar-exchange/')).map(item => (
+          <Link key={item.href} href={item.href} prefetch={false} className="rounded-lg bg-muted px-3 py-2 hover:bg-amber-100 hover:text-black">
+            {jarLinkLabels[item.href] ?? item.label}
+          </Link>
+        ))}
+      </nav>
       <div className="space-y-4 p-6">
         <nav aria-label="客戶分類" className="overflow-x-auto pb-1">
           <div className="inline-flex min-w-full gap-1 rounded-xl border border-border/70 bg-card p-1.5 sm:min-w-0">

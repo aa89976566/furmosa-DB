@@ -1,3 +1,4 @@
+import { merchantCommercialPeriodStatus } from '@/lib/merchants/commercial-module-input';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import {
@@ -327,6 +328,33 @@ export async function listRefillBookings(input: {
   });
 }
 
+function unavailableRefillStore() {
+  return new RefillError(
+    '原綁定店家目前無法提供換罐預購，請聯絡匠寵協助更換合作店家。',
+    'STORE_NOT_READY',
+    409,
+  );
+}
+
+async function requireRefillPreorderStore(
+  merchantId: string,
+  db: Prisma.TransactionClient = prisma,
+) {
+  const store = await resolveCouponStoreForMerchant(merchantId, db);
+  if (!store) throw unavailableRefillStore();
+
+  const periods = await db.merchantCommercialModule.findMany({
+    where: { merchantId, mode: 'jar_exchange' },
+    select: { effectiveFrom: true, effectiveUntil: true },
+  });
+  const now = new Date();
+  // Existing stores without an explicit refill period still use their legacy configuration.
+  if (periods.length && !periods.some((period) => merchantCommercialPeriodStatus(period, now) === 'active')) {
+    throw unavailableRefillStore();
+  }
+  return store;
+}
+
 export async function getRefillEligibility(input: {
   customerId: string;
   customerName: string;
@@ -367,34 +395,28 @@ export async function getRefillEligibility(input: {
   }
   const merchantId = await resolveCustomerJarMerchantId(customer);
   if (!merchantId) {
+    if (customer.storeId || customer.signupStore?.trim() || customer.storeName?.trim()) {
+      throw unavailableRefillStore();
+    }
     throw new RefillError(
       '會員尚未綁定合作店家，請聯絡匠寵協助設定。',
       'STORE_NOT_BOUND',
       409,
     );
   }
-  const merchant = await prisma.merchant.findUnique({
-    where: { id: merchantId },
-    select: { id: true, name: true, merchantId: true },
-  });
-  if (!merchant) {
-    throw new RefillError('綁定店家目前無法使用。', 'STORE_NOT_READY', 409);
-  }
+  const storeAccess = await requireRefillPreorderStore(merchantId);
   const hasIssuedJar = issuedCount > 0;
   const orderType: RefillOrderType = hasIssuedJar ? 'exchange' : 'first';
   const amounts = amountsForOrderType(orderType);
 
-  const storeAccess = await resolveCouponStoreForMerchant(merchantId);
-  const stockedFlavours = storeAccess
-    ? await prisma.merchantRefillStock.findMany({
-        where: {
-          store: { slug: storeAccess.storeSlug },
-          isAvailable: true,
-          quantity: { gt: 0 },
-        },
-        select: { flavourId: true },
-      })
-    : [];
+  const stockedFlavours = await prisma.merchantRefillStock.findMany({
+    where: {
+      store: { slug: storeAccess.storeSlug },
+      isAvailable: true,
+      quantity: { gt: 0 },
+    },
+    select: { flavourId: true },
+  });
   const availableFlavourIds = new Set(stockedFlavours.map(({ flavourId }) => flavourId));
 
   const productDetails = new Map<string, (typeof REFILL_INTRO_PRODUCTS)[number]>(
@@ -425,9 +447,9 @@ export async function getRefillEligibility(input: {
       ? null
       : '目前沒有可使用的空罐紀錄，這次請選首罐 NT$129。',
     store: {
-      merchantId: merchant.id,
-      merchantCode: merchant.merchantId,
-      name: customer.storeName ?? merchant.name,
+      merchantId: storeAccess.merchantId,
+      merchantCode: storeAccess.merchantCode,
+      name: customer.storeName ?? storeAccess.merchantName,
     },
     flavours,
     openOrders: openPaid,
@@ -457,8 +479,12 @@ export async function createRefillOrder(input: {
   }
   const merchantId = await resolveCustomerJarMerchantId(customer);
   if (!merchantId) {
+    if (customer.storeId || customer.signupStore?.trim() || customer.storeName?.trim()) {
+      throw unavailableRefillStore();
+    }
     throw new RefillError('會員尚未綁定合作店家。', 'STORE_NOT_BOUND', 409);
   }
+  await requireRefillPreorderStore(merchantId);
   const flavour = await prisma.refillFlavour.findFirst({
     where: {
       id: input.requestedFlavourId,
@@ -497,8 +523,8 @@ export async function createRefillOrder(input: {
 
   try {
     const order = await prisma.$transaction(async (tx) => {
-      const storeAccess = await resolveCouponStoreForMerchant(merchantId, tx);
-      const stock = storeAccess && await tx.merchantRefillStock.findFirst({
+      const storeAccess = await requireRefillPreorderStore(merchantId, tx);
+      const stock = await tx.merchantRefillStock.findFirst({
         where: {
           store: { slug: storeAccess.storeSlug },
           flavourId: flavour.id,

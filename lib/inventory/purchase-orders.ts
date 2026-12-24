@@ -2,6 +2,9 @@ import { cumulativeShare, normalizeReceiptLines, type PartialReceiptLine } from 
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { postPurchaseReceiptInTransaction, type PurchaseAttachmentInput } from './post-purchase-receipt';
+import { loadBatchReceipt, verifyBatchSubmission } from './vendor-batch-receipt';
+import { purchaseLineReceived } from './purchase-presentation';
+import { inventoryUnit } from './workbench';
 
 export function isPurchaseOrderUnit(unit: string | null): unit is 'g' | '隻' {
   return unit === 'g' || unit === '隻';
@@ -9,6 +12,7 @@ export function isPurchaseOrderUnit(unit: string | null): unit is 'g' | '隻' {
 
 export type PurchaseOrderLineInput = { productId: string; quantityGrams: number; rawAmountCents: number };
 export type CreatePurchaseOrderInput = {
+  vendorBatchId?: string;
   vendorId: string | null;
   warehouseId: string;
   supplierDocumentNumber: string | null;
@@ -53,52 +57,59 @@ function validate(input: CreatePurchaseOrderInput) {
 
 export async function createPurchaseOrder(db: PrismaClient, input: CreatePurchaseOrderInput) {
   const { subtotalCents, totalCents } = validate(input);
-  const products = await db.product.findMany({
-    where: { id: { in: input.items.map((item) => item.productId) }, status: { not: 'inactive' } },
-    select: { id: true, name: true, sku: true, unit: true },
-  });
-  if (products.length !== input.items.length) throw new Error('部分商品不存在或已停用');
-  const unsupported = products.find(product => !isPurchaseOrderUnit(product.unit));
-  if (unsupported) throw new Error(`${unsupported.name} 的商品單位須為 g 或隻`);
   const stamp = formatTaipeiCalendarDate(input.remindFromDate).replaceAll('-', '');
   const orderNumber = `PO-${stamp}-${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
-  return db.$transaction(async (tx) => tx.purchaseOrder.create({
-    data: {
-      orderNumber,
-      vendorId: input.vendorId,
-      warehouseId: input.warehouseId,
-      supplierDocumentNumber: input.supplierDocumentNumber,
-      remindFromDate: input.remindFromDate,
-      subtotal: money(subtotalCents),
-      shippingCost: money(input.shippingCostCents),
-      packagingCost: money(input.packagingCostCents),
-      processingCost: money(input.processingCostCents),
-      taxAmount: money(input.taxAmountCents),
-      discountAmount: money(input.discountAmountCents),
-      totalAmount: money(totalCents),
-      note: input.note,
-      createdById: input.createdById,
-      items: { create: input.items.map((item, index) => {
-        const product = products.find((row) => row.id === item.productId)!;
-        return {
-          lineNumber: index + 1,
-          productId: item.productId,
-          productName: product.name,
-          sku: product.sku,
-          unit: product.unit,
-          quantityGrams: item.quantityGrams,
-          rawAmount: money(item.rawAmountCents),
-        };
-      }) },
-      attachments: { create: input.attachments.map((file) => ({
-        fileName: file.fileName,
-        mimeType: file.mimeType,
-        sizeBytes: file.data.byteLength,
-        sha256: createHash('sha256').update(file.data).digest('hex'),
-        data: file.data,
-      })) },
-    },
-  }), { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  return db.$transaction(async (tx) => {
+    const products = await tx.product.findMany({
+      where: { id: { in: input.items.map((item) => item.productId) }, status: { not: 'inactive' } },
+      select: { id: true, name: true, sku: true, unit: true },
+    });
+    if (products.length !== input.items.length) throw new Error('部分商品不存在或已停用');
+    const unsupported = products.find(product => input.vendorBatchId
+      ? inventoryUnit(product.unit) !== product.unit : !isPurchaseOrderUnit(product.unit));
+    if (unsupported && input.vendorBatchId) throw new Error('批次商品的庫存單位未確認，請先核對商品。');
+    if (unsupported) throw new Error(`${unsupported.name} 的商品單位須為 g 或隻`);
+    const order = await tx.purchaseOrder.create({
+      include: { items: { orderBy: { lineNumber: 'asc' } } },
+      data: {
+        orderNumber,
+        vendorId: input.vendorId,
+        warehouseId: input.warehouseId,
+        supplierDocumentNumber: input.supplierDocumentNumber,
+        remindFromDate: input.remindFromDate,
+        subtotal: money(subtotalCents),
+        shippingCost: money(input.shippingCostCents),
+        packagingCost: money(input.packagingCostCents),
+        processingCost: money(input.processingCostCents),
+        taxAmount: money(input.taxAmountCents),
+        discountAmount: money(input.discountAmountCents),
+        totalAmount: money(totalCents),
+        note: input.note,
+        createdById: input.createdById,
+        items: { create: input.items.map((item, index) => {
+          const product = products.find((row) => row.id === item.productId)!;
+          return {
+            lineNumber: index + 1,
+            productId: item.productId,
+            productName: product.name,
+            sku: product.sku,
+            unit: product.unit,
+            quantityGrams: item.quantityGrams,
+            rawAmount: money(item.rawAmountCents),
+          };
+        }) },
+        attachments: { create: input.attachments.map((file) => ({
+          fileName: file.fileName,
+          mimeType: file.mimeType,
+          sizeBytes: file.data.byteLength,
+          sha256: createHash('sha256').update(file.data).digest('hex'),
+          data: file.data,
+        })) },
+      },
+    });
+    await loadBatchReceipt(tx, { ...order, receipt: null, receipts: [] }, input.createdById, { batchId: input.vendorBatchId });
+    return order;
+  }, receiptTransactionOptions);
 }
 
 const receiptTransactionOptions = {
@@ -117,10 +128,10 @@ function retryPause(attempt: number) {
 }
 
 export async function receivePurchaseOrder(db: PrismaClient, purchaseOrderId: string, receivedById: string,
-  submission?: { key: string; lines: PartialReceiptLine[] }) {
+  submission?: { key: string; lines: PartialReceiptLine[]; batchVersion?: string }) {
   if (!submission || !/^[0-9a-f-]{36}$/i.test(submission.key)) throw new Error('請重新開啟進貨單再收貨');
-  const lines = normalizeReceiptLines(submission.lines);
-  const hash = createHash('sha256').update(JSON.stringify({ purchaseOrderId, receivedById, lines })).digest('hex');
+  const lines = normalizeReceiptLines(submission.lines).map(({ lineId, quantityGrams }) => ({ lineId, quantityGrams }));
+  const hash = createHash('sha256').update(JSON.stringify({ purchaseOrderId, receivedById, lines, batchVersion: submission.batchVersion })).digest('hex');
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
       return await db.$transaction(async (tx) => {
@@ -137,10 +148,13 @@ export async function receivePurchaseOrder(db: PrismaClient, purchaseOrderId: st
         if (!order) throw new Error('找不到採購單');
         if (order.status !== 'pending_receipt') throw new Error('這張採購單已結案或作廢');
         if (lines.some(x => !order.items.some(i => i.id === x.lineId))) throw new Error('收貨品項不屬於此進貨單');
+        // Resolve from the locked order even when the submitted form omits the version.
+        const plan = await loadBatchReceipt(tx, order, receivedById);
+        verifyBatchSubmission(plan, submission.batchVersion, lines);
         const receipts = [...new Map([...(order.receipt ? [order.receipt] : []), ...order.receipts].map(x => [x.id,x])).values()];
         const states = order.items.map(item => {
-          if (!isPurchaseOrderUnit(item.unit)) throw new Error('目前收貨支援已確認的 g 或隻');
-          const before = receipts.reduce((sum,r) => sum + r.items.filter(x => x.sourceOrderItemId === item.id || (!x.sourceOrderItemId && r.purchaseOrderId === order.id && x.productId === item.productId)).reduce((n,x) => n+x.quantityGrams,0),0);
+          if (!plan && !isPurchaseOrderUnit(item.unit)) throw new Error('目前收貨支援已確認的 g 或隻');
+          const before = purchaseLineReceived(order.id, item, receipts);
           const quantity = lines.find(x => x.lineId === item.id)?.quantityGrams ?? 0;
           const after = before + quantity;
           if (after > item.quantityGrams) throw new Error(`${item.productName} 本次實收超過剩餘數量`);
@@ -158,7 +172,7 @@ export async function receivePurchaseOrder(db: PrismaClient, purchaseOrderId: st
           receiptDate: new Date(), shippingCostCents: common(order.shippingCost), packagingCostCents: common(order.packagingCost),
           processingCostCents: common(order.processingCost), taxAmountCents: common(order.taxAmount), discountAmountCents: common(order.discountAmount),
           note: order.note, createdById: receivedById, sourceOrderId: order.id,
-          submissionKey: submission.key, submissionHash: hash, allowCountedUnits: true,
+          submissionKey: submission.key, submissionHash: hash, allowCountedUnits: true, checkedVendorBatch: Boolean(plan),
           items: states.filter(x => x.quantity > 0).map(x => ({ productId: x.item.productId, quantityGrams: x.quantity,
             rawAmountCents: x.newAmount-x.oldAmount, openingAverageCostPerGram: null, sourceLineId: x.item.id, expectedUnit: x.item.unit })), attachments: [],
         });

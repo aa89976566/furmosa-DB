@@ -4,6 +4,7 @@ import { fetchShopifyCatalog } from './catalog-source';
 import { planShopifyHqCatalogSync, type CatalogSyncPlan } from './catalog-sync';
 import { getShopifyAdminAccessToken, shopifyAdminAuthConfigFromEnv } from './admin-access-token';
 import { checkListingRules } from './listing-rules';
+import { existingCatalogRegistrations } from './catalog-registration';
 
 export function catalogSyncFingerprint(plan: CatalogSyncPlan) {
   return createHash('sha256').update(JSON.stringify(plan)).digest('hex');
@@ -12,16 +13,19 @@ export function catalogSyncFingerprint(plan: CatalogSyncPlan) {
 export async function loadShopifyCatalogAudit(db: Pick<PrismaClient, 'product'>) {
   const auth = shopifyAdminAuthConfigFromEnv();
   const token = await getShopifyAdminAccessToken(auth);
-  const [allShopifyProducts, hqProducts] = await Promise.all([
+  const [allShopifyProducts, allHqProducts] = await Promise.all([
     fetchShopifyCatalog({ domain: auth.domain, token }),
     db.product.findMany({
       // The storefront audit is an action queue for products HQ still intends to sell.
       // Draft/inactive products keep their historical tiers, but must not block the
       // active-catalog reconciliation after an operator has deliberately retired them.
-      where: { productCategory: 'STANDARD', status: 'active' },
+      where: { OR: [
+        { productCategory: 'STANDARD', status: 'active' },
+        { priceTiers: { some: { shopifyVariantId: { not: null } } } },
+      ] },
       orderBy: [{ productId: 'asc' }, { id: 'asc' }],
       select: {
-        id: true, productId: true, name: true, status: true, price: true, sourceSku: true, description: true, imageUrl: true,
+        id: true, productId: true, name: true, status: true, productCategory: true, price: true, sourceSku: true, description: true, imageUrl: true,
         priceTiers: {
           orderBy: [{ weightGrams: 'asc' }, { unitQty: 'asc' }, { id: 'asc' }],
           select: {
@@ -33,9 +37,20 @@ export async function loadShopifyCatalogAudit(db: Pick<PrismaClient, 'product'>)
     }),
   ]);
   const shopifyProducts = allShopifyProducts.filter((product) => product.status === 'ACTIVE');
+  const hqProducts = allHqProducts.filter(product => product.productCategory === 'STANDARD' && product.status === 'active');
   const plan = planShopifyHqCatalogSync(shopifyProducts, hqProducts);
+  const registrations = existingCatalogRegistrations(shopifyProducts, allHqProducts);
+  const registeredIds = new Set(registrations.map(row => row.variantId));
+  // The sync plan itself retains standard active-only mutation rules. Registration
+  // coverage must consider every existing exact claim before offering creation.
+  plan.unmatchedShopifyVariants = plan.unmatchedShopifyVariants.filter(row => !registeredIds.has(row.variantId));
+  for (const row of registrations) if (row.state !== 'active') plan.conflicts.push({
+    code: row.state === 'draft' ? 'HQ_ALREADY_REGISTERED_DRAFT' : 'HQ_EXISTING_IDENTITY_REVIEW',
+    message: row.state === 'draft' ? 'HQ 已有草稿規格，應沿用既有主檔而非重新建立' : 'HQ 已有規格身分但狀態或 SKU 需核對，不重新建立',
+    ids: [row.productId, row.variantId],
+  });
   const listingChecks = shopifyProducts.map(product => ({ productId: product.id, title: product.title, ...checkListingRules(product, shopifyProducts) }));
-  return { shopifyProducts, hqProducts, plan, listingChecks, fingerprint: catalogSyncFingerprint(plan) };
+  return { shopifyProducts, hqProducts, plan, listingChecks, registrations, fingerprint: catalogSyncFingerprint(plan) };
 }
 
 type CatalogSyncTx = Pick<Prisma.TransactionClient, 'productPriceTier' | 'product' | 'statusAuditLog'>;

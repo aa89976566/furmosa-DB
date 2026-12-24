@@ -717,6 +717,64 @@ test('quick review preserves saved HQ delivery and rejects legacy OMS-null order
 });
 
 
+test('review and quick approval retain an explicitly saved HQ home delivery over original 7-11', async () => {
+  const source = shopifySnapshot({ ...raw,
+    total_price: '100.10', total_shipping_price_set: { shop_money: { amount: '0.00' } },
+    shipping_address: { name: '測試', phone: '0912345678', address1: '原門市地址' },
+    shipping_lines: [{ title: '7-11', code: '711' }],
+    note_attributes: [{ name: 'cvs_store_id', value: '123456' }, { name: 'cvs_store_name', value: '原門市' }],
+  });
+  for (const quickApprove of [false, true]) {
+    const f = fakeDb(source);
+    const corrected = { ...draft, method: 'home', address: 'HQ 確認的宅配地址' };
+    const check = await f.run('check', { sourceOnly: true, draft: corrected });
+    assert.equal(check.ok, true);
+    assert.equal(f.shipmentCreates, 0);
+    const saved = f.audits.filter(a => a.entityType === 'oms_review').at(-1)!;
+    const hydrated = currentReviewDraft(source, saved.metadataJson)!;
+    assert.equal(hydrated.method, 'home');
+    assert.equal(hydrated.address, corrected.address);
+    assert.equal(hydrated.storeId, '');
+    assert.equal(hydrated.storeName, '');
+    const final = await f.run('approve', { sourceOnly: true, quickApprove, reviewRevision: saved.id, draft: hydrated });
+    assert.equal(final.ok, true);
+    assert.equal(f.order.shippingMethod, 'home');
+    assert.equal(f.order.shippingAddress, corrected.address);
+    assert.equal(f.order.cvsStoreName, null);
+    assert.equal(f.order.cvsStoreId, null);
+    assert.equal(f.order.shipments[0].carrier, '黑貓');
+    assert.equal(f.order.shipments[0].recipientAddress, corrected.address);
+    assert.equal(f.order.omsStatus, 'FULFILLMENT_PENDING');
+    assert.deepEqual(f.order.shopifySnapshot, source);
+    await f.run('approve', { sourceOnly: true, quickApprove, draft: hydrated });
+    assert.equal(f.shipmentCreates, 1);
+  }
+});
+
+test('quick approval does not carry an old HQ delivery override across a Shopify source change', async () => {
+  const previous = shopifySnapshot({ ...raw,
+    shipping_address: { name: '測試', phone: '0912345678', address1: '舊宅配地址' },
+    shipping_lines: [{ title: '黑貓宅配' }],
+  });
+  const f = fakeDb(previous);
+  await f.run('check', { sourceOnly: true, draft: { ...draft, method: 'home', address: '舊 HQ 地址' } });
+  const next = shopifySnapshot({ ...raw, updated_at: '2026-08-31T01:00:00Z',
+    shipping_address: { name: '測試', phone: '0912345678', address1: '新門市地址' },
+    shipping_lines: [{ title: '7-11', code: '711' }],
+    note_attributes: [{ name: 'cvs_store_id', value: '654321' }, { name: 'cvs_store_name', value: '新門市' }],
+  });
+  f.order.shopifySnapshot = next;
+  f.order.shopifySourceUpdatedAt = new Date('2026-08-31T01:00:00Z');
+  await assert.rejects(f.run('approve', { sourceOnly: true, quickApprove: true }), /已更新/);
+  const result = await f.run('approve', { sourceOnly: true, quickApprove: true, sourceHash: snapshotHash(next) });
+  assert.equal(result.ok, true);
+  assert.equal(f.order.shippingMethod, 'convenience');
+  assert.equal(f.order.cvsStoreName, '新門市');
+  assert.equal(f.order.shipments[0].carrier, '7-11');
+  assert.notEqual(f.order.shippingAddress, '舊 HQ 地址');
+  assert.equal(f.shipmentCreates, 1);
+});
+
 test('one-click approval rejects a delivery edit made after the inbox was loaded', async () => {
   const f = fakeDb();
   await f.run('check', { sourceOnly: true, draft });
