@@ -89,7 +89,7 @@ export function matchShopifyItemToProduct<T extends ProductIdentity>(
   item: ShopifyMatchItem,
   products: T[],
 ): T | null {
-  const decision = matchShopifyLineToTier({ variant_id: item.variant_id, sku: item.sku, title: item.title }, toTierCatalog(products));
+  const decision = matchShopifyLineToTier({ variant_id: item.variant_id, sku: item.sku, title: item.title, variant_title: item.variant_title }, toTierCatalog(products));
   if (decision.outcome !== 'match') return null;
   return products.find((product) => product.id === decision.productId) ?? null;
 }
