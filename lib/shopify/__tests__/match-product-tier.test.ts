@@ -160,6 +160,7 @@ describe('Shopify tier matcher', () => {
       assert.equal(matchShopifyLineToTier({ sku, title: '◈嚎大大◈雞霸' }, [jiba]).outcome, 'review');
     }
 
+    assert.equal(matchShopifyLineToTier({ variant_id: '404', sku: '', title: '◈嚎大大◈雞霸', variant_title: '限量版｜牛肉紫薯（兩片裝）' }, [jiba]).outcome, 'review');
     const unknown = matchShopifyLineToTier(
       { variant_id: '404', sku: '', title: '雞肉凍乾' },
       [jiba],
