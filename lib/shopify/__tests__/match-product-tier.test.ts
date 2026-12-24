@@ -155,6 +155,11 @@ describe('Shopify tier matcher', () => {
       assert.equal(byTitle.productId, 'product-1');
     }
 
+    for (const sku of ['FUR-0562', 'FUR-0563']) {
+      assert.equal(matchShopifyLineToTier({ variant_id: '404', sku, title: '◈嚎大大◈雞霸' }, [jiba]).outcome, 'review');
+      assert.equal(matchShopifyLineToTier({ sku, title: '◈嚎大大◈雞霸' }, [jiba]).outcome, 'review');
+    }
+
     const unknown = matchShopifyLineToTier(
       { variant_id: '404', sku: '', title: '雞肉凍乾' },
       [jiba],
