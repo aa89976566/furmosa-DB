@@ -93,6 +93,7 @@ const shipmentInclude = {
       status: true,
       paymentStatus: true,
       shippingFeeType: true,
+      shippingFee: true,
       shippingMethod: true,
       cvsBrand: true,
       cvsStoreId: true,
@@ -474,6 +475,8 @@ export async function ShipmentsQueueBody({
           resolveShipmentFulfillmentFee({
             orderStatus: s.order?.status,
             shippingFeeType: s.order?.shippingFeeType,
+            orderSource: s.order?.source,
+            shippingFee: s.order?.shippingFee,
             jiba: s.orderId ? jibaCharges.get(s.orderId) ?? null : null,
           }),
           enrichment,

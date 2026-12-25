@@ -38,7 +38,7 @@ export async function repairShopifyShipment(form: FormData): Promise<void> {
       if (!rows.length) throw new Error('來源沒有品項');
       const expected = new Map<string, { productId: string; productName: string; sku: string; quantity: number; weightGrams: number | null; variantKey: string; unit: string; notes: string | null; unitPrice: number }>();
       for (const row of rows) {
-        const decision = matchShopifyLineToTier({ variant_id: row.variant_id, sku: string(row.sku), title: string(row.title) }, catalog);
+        const decision = matchShopifyLineToTier({ variant_id: row.variant_id, sku: string(row.sku), title: string(row.title), variant_title: string(row.variant_title) }, catalog);
         if (decision.outcome !== 'match') throw new Error('尚未唯一對應商品：' + string(row.title) + '，請先設定規格綁定');
         const product = products.find(p => p.id === decision.productId)!;
         const tier = decision.tier;
@@ -48,6 +48,14 @@ export async function repairShopifyShipment(form: FormData): Promise<void> {
         const previous = expected.get(key);
         if (previous && previous.variantKey !== tier.id) throw new Error('同商品有多種數量規格，需人工核對');
         expected.set(key, { productId: product.id, productName: product.name, sku: product.sku, quantity: (previous?.quantity ?? 0) + quantity, weightGrams: tier.weightGrams, variantKey: tier.id, unit: tier.weightGrams ? '包' : tier.unitQty > 1 ? '組' : tier.unit, notes: [tier.notes, tier.unitQty > 1 ? '每組 ' + tier.unitQty + tier.unit : ''].filter(Boolean).join('；') || null, unitPrice: Number(row.price) });
+      }
+      // Never append replacement goods beside a wrong existing purchase mapping.
+      // A mismatch needs explicit corrective review, not additive repair.
+      const existingKey = (line: { productId: string; weightGrams: number | null }) => line.productId + ':' + (line.weightGrams ?? 'count');
+      const giftKeys = new Set(order.items.filter(line => line.isGift).map(existingKey));
+      if (order.items.some(line => !line.isGift && !expected.has(existingKey(line))) ||
+          shipment.items.some(line => !expected.has(existingKey(line)) && !giftKeys.has(existingKey(line)))) {
+        throw new Error('既有品項與 Shopify 規格不符，禁止直接補入以免重複出貨；請修正對應');
       }
       let added = 0;
       for (const item of expected.values()) {

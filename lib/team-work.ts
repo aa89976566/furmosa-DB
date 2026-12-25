@@ -50,6 +50,53 @@ export type KanbanStage = typeof kanbanStages[number]['key'];
 export function isKanbanStage(value: unknown): value is KanbanStage {
   return kanbanStages.some(stage => stage.key === value);
 }
+/** Only a persisted, acknowledged move can supersede an older streamed board row. */
+export type ConfirmedKanbanStage = {
+  id: string;
+  status: KanbanStage;
+  completedAt: string | null;
+  updatedAt: string;
+};
+type KanbanStageRow = { id: string; status: string; completedAt: string | null; updatedAt?: string };
+export type ConfirmedKanbanStages = Readonly<Record<string, ConfirmedKanbanStage>>;
+
+export async function confirmKanbanStage(
+  write: () => Promise<ConfirmedKanbanStage | null>,
+  accept: (confirmed: ConfirmedKanbanStage) => void,
+): Promise<void> {
+  const confirmed = await write();
+  if (confirmed) accept(confirmed);
+}
+
+function isOlderKanbanRow(row: KanbanStageRow, confirmed: ConfirmedKanbanStage): boolean {
+  const serverVersion = Date.parse(row.updatedAt ?? '');
+  const confirmedVersion = Date.parse(confirmed.updatedAt);
+  return row.id === confirmed.id && Number.isFinite(serverVersion) &&
+    Number.isFinite(confirmedVersion) && serverVersion < confirmedVersion;
+}
+
+/** Preserve every other server field and never mask an equal/newer server version. */
+export function reconcileConfirmedKanbanStage<T extends KanbanStageRow>(
+  row: T,
+  confirmed?: ConfirmedKanbanStage,
+): T {
+  return confirmed && isOlderKanbanRow(row, confirmed)
+    ? { ...row, status: confirmed.status, completedAt: confirmed.completedAt, updatedAt: confirmed.updatedAt }
+    : row;
+}
+
+export function pruneConfirmedKanbanStages(
+  rows: readonly KanbanStageRow[],
+  confirmed: ConfirmedKanbanStages,
+): ConfirmedKanbanStages {
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const retained = Object.entries(confirmed).filter(([id, move]) => {
+    const row = byId.get(id);
+    return row !== undefined && isOlderKanbanRow(row, move);
+  });
+  return retained.length === Object.keys(confirmed).length ? confirmed : Object.fromEntries(retained);
+}
+
 export function kanbanTaskWhere(start: Date, end: Date, history = false) {
   return history ? {} : { OR: [
     { status: { in: ['todo', 'in_progress', 'blocked'] } },
