@@ -33,6 +33,7 @@ export function ShipmentOrderPanel({
   onTitleChange?: (title: string) => void;
 }) {
   const [data, setData] = useState<ShipmentPanelData | null>(null);
+  const [printNotice, setPrintNotice] = useState('');
   const [programLabelsBySku, setProgramLabelsBySku] = useState<Record<string, string | null>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -170,21 +171,38 @@ export function ShipmentOrderPanel({
           </div>
         </div>
         <div className="flex flex-col items-end gap-2">
-          <PrintRecord label="列印揀貨單">
+          <PrintRecord label="列印揀貨單" beforePrint={async () => {
+            setPrintNotice('');
+            try {
+              const fresh = await fetchShipmentPanel(data.id);
+              if (!fresh) { setPrintNotice('無法取得最新出貨資料，未列印。'); return false; }
+              if (JSON.stringify(fresh) !== JSON.stringify(data)) {
+                setData(fresh);
+                setProgramLabelsBySku({});
+                setPrintNotice('出貨資料已更新，請重新核對後再列印。');
+                return false;
+              }
+              return true;
+            } catch {
+              setPrintNotice('無法核對最新出貨資料，未列印。');
+              return false;
+            }
+          }}>
             <h1>揀貨單 · {orderLabel}</h1>
-            <p>{data.shipmentNumber} · {logistics.carrierLabel}</p>
+            <p>{data.shipmentNumber} · {logistics.carrierLabel} · {shipmentStatusLabel[displayStatus] ?? displayStatus}</p>
             <p>{displayItems.length} 項 · {pickingTotal}</p>
             {payment ? <p>運費：{data.fulfillmentFeeLabel ?? payment.shipping}</p> : null}
             {data.items.map(item => (
               <p key={item.id}>
                 <strong>□ {shipmentItemSummary(item)}</strong><br />
-                SKU：{item.sku}
+                SKU：{item.sku || '待確認'}
                 {item.contentsLabel ? <><br />內含：{item.contentsLabel}</> : null}
               </p>
             ))}
             {data.items.length === 0 ? <p>尚無實際出貨品項，請先核對出貨單。</p> : null}
             {data.order?.note ? <p>{data.order.note}</p> : null}
           </PrintRecord>
+          {printNotice ? <p role="status" className="max-w-60 text-sm text-warning">{printNotice}</p> : null}
           {data.order?.editable ? (
             <Button variant="outline" size="sm" asChild>
               <Link
@@ -310,7 +328,7 @@ export function ShipmentOrderPanel({
               >
                 <div className="flex items-start justify-between gap-3">
                   <p className="min-w-0 font-medium break-words [overflow-wrap:anywhere]">{item.name}</p>
-                  <span className="shrink-0 text-base font-semibold tabular-nums">×{item.quantity}{item.unit && item.unit !== '-' ? ` ${item.unit}` : ''}</span>
+                  <span className="max-w-[45%] text-right text-base font-semibold tabular-nums [overflow-wrap:anywhere]">×{item.quantity}{item.unit && item.unit !== '-' ? ` ${item.unit}` : item.unit === null ? '（單位待確認）' : ''}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span className="font-mono">{item.sku}</span>
