@@ -8,7 +8,7 @@ export function PrintRecord({ label, children }: { label: string; children: Reac
     <>
       <button
         type="button"
-        className="rounded-lg border px-3 py-2 font-semibold"
+        className="min-h-11 rounded-lg border bg-card px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
         onClick={() => {
           flushSync(() => setPrinting(true));
           try {
