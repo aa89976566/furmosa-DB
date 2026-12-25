@@ -8,7 +8,8 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { redirect } from 'next/navigation';
 import { loadVendorBatchOrder } from '@/lib/inventory/vendor-batch-order';
-import { createBatchPurchaseOrder, createPendingPurchaseOrder } from '../actions';
+import { createPendingPurchaseOrder } from '../actions';
+import { BatchPurchaseOrderForm } from './batch-purchase-order-form';
 import { formatTaipeiCalendarDate, isPurchaseOrderUnit } from '@/lib/inventory/purchase-orders';
 
 export const dynamic = 'force-dynamic';
@@ -30,7 +31,6 @@ export default async function NewPurchaseOrderPage(props: { searchParams: Promis
       <Button asChild variant="outline"><Link href="/inventory/supply?tab=vendors">返回合併叫貨</Link></Button>
     </div>
   </>;
-  const submit = batch ? createBatchPurchaseOrder.bind(null, batch.vendorId, batch.id) : createPendingPurchaseOrder;
   const [vendors, warehouses, products] = await Promise.all([
     batch ? [] : prisma.vendor.findMany({ where: { status: 'active' }, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
     prisma.warehouse.findMany({ orderBy: [{ isDefault: 'desc' }, { name: 'asc' }], select: { id: true, name: true, code: true } }),
@@ -40,11 +40,7 @@ export default async function NewPurchaseOrderPage(props: { searchParams: Promis
   const suggestedProduct = products.find(product => product.id === query.productId && isPurchaseOrderUnit(product.unit));
   const amount = Number(suggestedProduct?.unit === '隻' ? query.pieces : query.quantityGrams);
   const suggestedQuantity = suggestedProduct && Number.isSafeInteger(amount) && amount > 0 && amount <= 2147483647 ? amount : undefined;
-  return <>
-    <PageHeader title="新增採購單" description="建立後不會增加庫存，到貨後需另行確認實收。" actions={<Button variant="outline" asChild>{batch
-      ? <Link href={'/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(batch.vendorId)}>返回合併叫貨</Link>
-      : <Link href="/inventory/purchases?view=pending">返回待收貨</Link>}</Button>} />
-    <form action={submit} className="mx-auto max-w-6xl space-y-6 p-4 md:p-6">
+  const fields = <>
       {error ? <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</p> : null}
       {batch && <p className="rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm">
         已帶入批次 {batch.number} 的全部 {batch.items.length} 項原訂購量。請核對換算數量，填寫各品項總金額後再建立。建立後再核對已點收的數量，確認入庫才會增加庫存。
@@ -78,7 +74,15 @@ export default async function NewPurchaseOrderPage(props: { searchParams: Promis
         {([['shippingCost','運費'],['packagingCost','包材費'],['processingCost','加工費'],['taxAmount','稅額'],['discountAmount','折扣']] as const).map(([name,label]) => <label key={name} className="text-sm font-medium">{label}（NT$）<Input className="mt-2 min-h-11 min-w-0 text-base" name={name} type="number" min="0" step="0.01" defaultValue="0" required /></label>)}
       </Card>
       <Card className="space-y-4 p-5"><label className="block text-sm font-medium">單據照片／PDF（最多 3 個，每個 5MB）<Input className="mt-2 min-h-11 min-w-0 text-base" name="attachments" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple /></label><label className="block text-sm font-medium">備註<textarea name="note" rows={3} className="mt-2 w-full rounded-md border bg-background px-3 py-2" /></label></Card>
-      <div className="sticky bottom-4 rounded-2xl border bg-card/95 p-4 shadow-lg backdrop-blur sm:flex sm:items-center sm:justify-between"><p className="mb-3 text-sm font-medium text-warning sm:mb-0">建立採購單不會更新庫存。</p><Button size="lg" type="submit">{batch ? '確認建立採購單' : '建立採購單'}</Button></div>
-    </form>
+  </>;
+  return <>
+    <PageHeader title="新增採購單" description="建立後不會增加庫存，到貨後需另行確認實收。" actions={<Button variant="outline" asChild>{batch
+      ? <Link href={'/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(batch.vendorId)}>返回合併叫貨</Link>
+      : <Link href="/inventory/purchases?view=pending">返回待收貨</Link>}</Button>} />
+    {batch ? <BatchPurchaseOrderForm vendorId={batch.vendorId} batchId={batch.id}>{fields}</BatchPurchaseOrderForm>
+      : <form action={createPendingPurchaseOrder} className="mx-auto max-w-6xl space-y-6 p-4 md:p-6">
+        {fields}
+        <div className="sticky bottom-4 rounded-2xl border bg-card/95 p-4 shadow-lg backdrop-blur sm:flex sm:items-center sm:justify-between"><p className="mb-3 text-sm font-medium text-warning sm:mb-0">建立採購單不會更新庫存。</p><Button size="lg" type="submit">建立採購單</Button></div>
+      </form>}
   </>;
 }

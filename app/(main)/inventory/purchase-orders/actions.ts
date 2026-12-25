@@ -32,15 +32,22 @@ async function requireInventoryUser() {
 }
 
 export async function createPendingPurchaseOrder(formData: FormData) {
-  return submitPurchaseOrder(formData);
+  const result = await submitPurchaseOrder(formData);
+  if (result.ok) redirect('/inventory/purchase-orders/' + encodeURIComponent(result.orderId) + '?created=1');
+  redirect('/inventory/purchase-orders/new?' + new URLSearchParams({ error: result.error }));
 }
 
 export async function createBatchPurchaseOrder(vendorId: string, batchId: string, formData: FormData) {
+  const result = await submitBatchPurchaseOrder(vendorId, batchId, formData);
+  if (result.ok) redirect('/inventory/purchase-orders/' + encodeURIComponent(result.orderId) + '?created=1');
+  redirect('/inventory/purchase-orders/new?' + new URLSearchParams({ error: result.error, vendor: vendorId, batch: batchId }));
+}
+
+export async function submitBatchPurchaseOrder(vendorId: string, batchId: string, formData: FormData) {
   return submitPurchaseOrder(formData, { vendorId, batchId });
 }
 
 async function submitPurchaseOrder(formData: FormData, source?: { vendorId: string; batchId: string }) {
-  let destination = '/inventory/purchase-orders/new';
   try {
     const user = await requireInventoryUser();
     const productIds = formData.getAll('productId').map(String);
@@ -92,16 +99,10 @@ async function submitPurchaseOrder(formData: FormData, source?: { vendorId: stri
       attachments,
     });
     await refreshInventoryViews();
-    destination = `/inventory/purchase-orders/${order.id}?created=1`;
+    return { ok: true as const, orderId: order.id };
   } catch (error) {
-    const query = new URLSearchParams({ error: safeError(error, '建立採購單失敗，請核對單據') });
-    if (source) {
-      query.set('vendor', source.vendorId);
-      query.set('batch', source.batchId);
-    }
-    destination = '/inventory/purchase-orders/new?' + query;
+    return { ok: false as const, error: safeError(error, '建立採購單失敗，請核對單據') };
   }
-  redirect(destination);
 }
 
 export async function submitPurchaseOrderReceipt(formData: FormData) {

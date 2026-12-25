@@ -675,6 +675,7 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   await page.locator('select[name="warehouseId"]').selectOption(warehouse.id);
   await page.locator('input[name="rawAmount"]').fill('100.01');
   await button('確認建立採購單').click();
+  await expect(page).toHaveURL(/\/inventory\/purchase-orders\/[\w-]+\?created=1$/);
   await expect(grams).toHaveValue('800');
   await expect(grams).toHaveJSProperty('readOnly', true);
   const order = await db.purchaseOrder.findUniqueOrThrow({
@@ -683,6 +684,7 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   const orderPath = '/inventory/purchase-orders/' + order.id;
   expect(new URL(page.url()).pathname).toBe(orderPath);
   expect(order.warehouseId).toBe(warehouse.id);
+  expect(await db.purchaseOrder.count({ where: { vendorId: vendor.id } })).toBe(1);
   await checkStock(0, 0);
   await confirm.click();
   await expect(page).toHaveURL(/\/inventory\/purchases\/[\w-]+\?received=1/);
