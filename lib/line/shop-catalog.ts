@@ -444,10 +444,13 @@ export async function listLineShopListing(
   if (!products.length && featured.some(result => result.status === 'rejected')) {
     throw new Error('Shopify 主打商品暫時無法讀取');
   }
-  if (category === 'christmas') {
+  if (category === 'christmas' || category === 'chicken') {
+    // These dedicated listings must expose every available Shopify variant.
     return products.flatMap(product => (product.variants ?? []).flatMap(variant => {
       const selected = selectLineShopVariant(product, variant.id);
-      return selected?.available ? [{ ...selected, title: variant.title }] : [];
+      return selected?.available
+        ? [category === 'christmas' ? { ...selected, title: variant.title } : selected]
+        : [];
     }));
   }
   return products;
