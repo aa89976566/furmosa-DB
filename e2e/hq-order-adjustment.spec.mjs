@@ -782,12 +782,19 @@ test('HQ limited two-piece pack quantity matches mobile, desktop and print witho
     await expect(line).toContainText('×4 包');
   }
   await expect(panel.getByRole('region', { name: '付款與運費' })).toContainText('NT$0');
+  // Simulate another staff member updating the shipment while it is open.
+  await db.shipment.update({ where: { id: shipment.id }, data: { notes: '隔離測試：其他人已更新' } });
+  await panel.getByRole('button', { name: '列印揀貨單', exact: true }).click();
+  await expect(panel.getByText('出貨資料已更新，請重新核對後再列印。')).toBeVisible();
+  expect(await page.evaluate(() => window.__pickingPrint)).toBeUndefined();
   await page.emulateMedia({ media: 'print' });
   await panel.getByRole('button', { name: '列印揀貨單', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__pickingPrint?.visible)).toBe(true);
   const printed = await page.evaluate(() => window.__pickingPrint);
   expect(printed.visible).toBe(true);
   expect(printed.text).toContain('共 8 包');
   expect(printed.text).toContain('NT$0');
+  expect(printed.text).toContain('資料核對時間');
   for (const product of products) expect(printed.text).toContain(product.sku);
   expect(printed.text.match(/×4 包/g)).toHaveLength(2);
   expect(printed.text.match(/雙片裝 50g・限量/g)).toHaveLength(2);
