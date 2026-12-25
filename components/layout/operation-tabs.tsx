@@ -34,14 +34,14 @@ const tabs = {
 };
 export function OperationTabs({ section, active }: { section: keyof typeof tabs; active: string }) {
   return (
-    <nav className="flex gap-5 overflow-x-auto border-b px-4 sm:px-6" aria-label="功能分類">
+    <nav className={section === 'orders' ? "grid grid-cols-4 gap-1 border-b px-3 sm:flex sm:gap-5 sm:px-6" : "flex gap-5 overflow-x-auto border-b px-4 sm:px-6"} aria-label="功能分類">
       {tabs[section].map(([label, href]) => (
         <Link
           key={href}
           href={href}
           prefetch={false}
           aria-current={label === active ? 'page' : undefined}
-          className="whitespace-nowrap border-b-4 border-transparent py-3 font-semibold hover:bg-muted aria-[current=page]:border-[#ffcf19]"
+          className={`flex min-h-11 items-center justify-center whitespace-nowrap border-b-4 border-transparent py-2.5 font-semibold hover:bg-muted aria-[current=page]:border-[#ffcf19] ${section === 'orders' ? 'text-xs sm:text-sm' : ''}`}
         >
           {label}
         </Link>
