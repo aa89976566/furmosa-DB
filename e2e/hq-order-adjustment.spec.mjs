@@ -734,3 +734,79 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   expect(completed.receipts.map(r => [r.items.map(i => i.quantityGrams), r.totalAmount.toFixed(2)]))
     .toEqual([[[800], '80.00'], [[200], '20.01']]);
 });
+
+
+// Read-only picking display: real legacy LINE order in the isolated CI DB.
+test('HQ limited two-piece pack quantity matches mobile, desktop and print without changing fulfillment', async ({ page }, testInfo) => {
+  const suffix = `${testInfo.project.name}-${randomUUID()}`;
+  const password = randomUUID();
+  const email = `hqpack-${suffix}@example.invalid`;
+  await db.user.create({ data: { email, name: 'HQ揀貨隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const names = ['雞肉原味', '牛肉紫薯'];
+  const products = await Promise.all(names.map((name, index) => db.product.create({ data: {
+    productId: `PACK-${index}-${suffix}`, sku: `PACK-${index}-${suffix}`, name: `雞霸｜${name} 雙片裝 50g・限量`,
+    category: 'toys', productCategory: 'STANDARD', status: 'active', price: 165, unit: 'g', defaultTemperature: 'ambient',
+    priceTiers: { create: { weightGrams: 50, unit: 'g', unitQty: 1, price: 165, status: 'active' } },
+  }, include: { priceTiers: true } })));
+  const order = await db.order.create({ data: {
+    orderNumber: `HQPACK-${suffix}`, source: 'line', status: 'confirmed', paymentStatus: 'paid',
+    fulfillmentStatus: 'pending', shippingFeeType: 'free', shippingFee: 0, subtotal: 1460, discount: 146, total: 1314, shippingMethod: 'home',
+    items: { create: products.map((product, index) => ({ productId: product.id, productName: product.name, sku: product.sku, quantity: 4, unitPrice: index ? 200 : 165, subtotal: index ? 800 : 660, weightGrams: 50, unit: 'g', variantKey: product.priceTiers[0].id })) },
+  } });
+  const shipment = await db.shipment.create({ data: {
+    shipmentNumber: `SHP-PACK-${suffix}`, type: 'customer_order', status: 'pending', orderId: order.id,
+    carrier: '黑貓', recipientName: '隔離揀貨驗收', recipientPhone: '0900000000', recipientAddress: '隔離驗收地址 禁止寄送',
+    items: { create: products.map(product => ({
+      productId: product.id, productName: product.name, sku: product.sku, quantity: 4, weightGrams: 50,
+      unit: 'g', variantKey: product.priceTiers[0].id, notes: '50g／包，2片，首批限量100包',
+    })) },
+  } });
+  const target = `/shipments?status=pending&q=${encodeURIComponent(suffix)}&s=${shipment.id}`;
+  await page.addInitScript(() => {
+    window.print = () => {
+      const paper = document.getElementById('hq-paper');
+      window.__pickingPrint = { text: paper?.textContent ?? '', visible: !!paper && getComputedStyle(paper).display !== 'none' };
+    };
+  });
+  await page.goto(`/login?next=${encodeURIComponent(target)}`);
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: '訂單內容' });
+  const picking = panel.getByRole('list', { name: '揀貨品項' });
+  await expect(picking).toBeVisible();
+  await expect(panel.getByText('2 項 · 共 8 包')).toBeVisible();
+  for (const product of products) {
+    const line = picking.getByRole('listitem').filter({ hasText: product.sku });
+    await expect(line).toContainText('雙片裝 50g・限量');
+    await expect(line).toContainText('×4 包');
+  }
+  await expect(panel.getByRole('region', { name: '付款與運費' })).toContainText('NT$0');
+  // Simulate another staff member updating the shipment while it is open.
+  await db.shipment.update({ where: { id: shipment.id }, data: { notes: '隔離測試：其他人已更新' } });
+  await panel.getByRole('button', { name: '列印揀貨單', exact: true }).click();
+  await expect(panel.getByText('出貨資料已更新，請重新核對後再列印。')).toBeVisible();
+  expect(await page.evaluate(() => window.__pickingPrint)).toBeUndefined();
+  await page.emulateMedia({ media: 'print' });
+  await panel.getByRole('button', { name: '列印揀貨單', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__pickingPrint?.visible)).toBe(true);
+  const printed = await page.evaluate(() => window.__pickingPrint);
+  expect(printed.visible).toBe(true);
+  expect(printed.text).toContain('共 8 包');
+  expect(printed.text).toContain('NT$0');
+  expect(printed.text).toContain('資料核對時間');
+  for (const product of products) expect(printed.text).toContain(product.sku);
+  expect(printed.text.match(/×4 包/g)).toHaveLength(2);
+  expect(printed.text.match(/雙片裝 50g・限量/g)).toHaveLength(2);
+  await page.emulateMedia({ media: 'screen' });
+  await panel.getByRole('button', { name: '關閉', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  await page.goto(`/orders?q=${encodeURIComponent(order.orderNumber)}`);
+  const list = page.getByRole('region', { name: '訂單列表' });
+  await expect(list.getByText(order.orderNumber, { exact: true })).toBeVisible();
+  for (const product of products) await expect(list.getByText(product.name, { exact: false })).toBeVisible();
+  const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewportWidth + 1);
+  expect((await db.shipment.findUniqueOrThrow({ where: { id: shipment.id } })).status).toBe('pending');
+  expect((await db.shipmentItem.findMany({ where: { shipmentId: shipment.id } })).map(item => item.quantity)).toEqual([4, 4]);
+});

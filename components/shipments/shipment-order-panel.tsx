@@ -8,17 +8,12 @@ import {
 import { fetchProductProgramLabels } from '@/app/(main)/shipments/product-program-actions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { JIBA_PAYMENT_REVIEW_LABEL } from '@/lib/campaigns/jiba-two-piece/payment';
 import { shipmentPaymentSummary } from '@/lib/orders/shipment-payment-summary';
 import { formatPlanContents } from '@/lib/plan-contents';
+import { PrintRecord } from '@/components/shared/print-record';
+import { shipmentItemSummary } from '@/lib/shipment-item-summary';
+import { shipmentPickingTotal } from '@/lib/shipment-picking-display';
 import { productLabel } from '@/lib/product-label';
 import { resolveLogisticsFromShipment } from '@/lib/logistics-display';
 import {
@@ -38,6 +33,7 @@ export function ShipmentOrderPanel({
   onTitleChange?: (title: string) => void;
 }) {
   const [data, setData] = useState<ShipmentPanelData | null>(null);
+  const [printNotice, setPrintNotice] = useState('');
   const [programLabelsBySku, setProgramLabelsBySku] = useState<Record<string, string | null>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -114,7 +110,6 @@ export function ShipmentOrderPanel({
     ? shipmentPaymentSummary(data.order, data.status, paymentReviewHold)
     : null;
   const displayStatus = shipmentDisplayStatus(data.status, data.order?.status);
-  const totalQty = data.items.reduce((sum, item) => sum + item.quantity, 0);
   const logistics = resolveLogisticsFromShipment({
     type: data.type,
     carrier: data.carrier,
@@ -129,22 +124,23 @@ export function ShipmentOrderPanel({
     data.items.length > 0
       ? data.items.map((item) => ({
           key: item.id,
-          name: productLabel(item.productName, item.weightGrams),
+          name: `${productLabel(item.productName, item.weightGrams)}${item.variantLabel ? `・${item.variantLabel}` : ''}`,
+          contentsLabel: item.contentsLabel,
           sku: item.sku,
           quantity: item.quantity,
-          unit: item.unit,
+          unit: item.variantLabel ? '組' : item.pickingUnit,
           programLabel: programLabelsBySku[item.sku] ?? null,
         }))
       : planContents.map((item, index) => ({
           key: `plan-${index}`,
           name: item.weight ? `${item.name}（${item.weight}）` : item.name,
           sku: '-',
+          contentsLabel: null,
           quantity: 1,
           unit: '-',
           programLabel: null,
         }));
-  const displayQty =
-    data.items.length > 0 ? totalQty : planContents.length > 0 ? planContents.length : 0;
+  const pickingTotal = data.items.length > 0 ? shipmentPickingTotal(data.items.map(item => ({ quantity: item.quantity, pickingUnit: item.variantLabel ? '組' : item.pickingUnit }))) : `總數量 ${planContents.length}`;
   const orderLabel =
     data.order?.displayOrderNumber || data.subscription?.subscriptionNo || data.shipmentNumber;
   const partyLabel =
@@ -175,6 +171,38 @@ export function ShipmentOrderPanel({
           </div>
         </div>
         <div className="flex flex-col items-end gap-2">
+          <PrintRecord label="列印揀貨單" beforePrint={async () => {
+            setPrintNotice('');
+            try {
+              const fresh = await fetchShipmentPanel(data.id);
+              if (!fresh) { setPrintNotice('無法取得最新出貨資料，未列印。'); return false; }
+              if (JSON.stringify(fresh) !== JSON.stringify(data)) {
+                setData(fresh);
+                setProgramLabelsBySku({});
+                setPrintNotice('出貨資料已更新，請重新核對後再列印。');
+                return false;
+              }
+              return true;
+            } catch {
+              setPrintNotice('無法核對最新出貨資料，未列印。');
+              return false;
+            }
+          }}>
+            <h1>揀貨單 · {orderLabel}</h1>
+            <p>{data.shipmentNumber} · {logistics.carrierLabel} · {shipmentStatusLabel[displayStatus] ?? displayStatus}</p>
+            <p>{displayItems.length} 項 · {pickingTotal}</p>
+            {payment ? <p>運費：{data.fulfillmentFeeLabel ?? payment.shipping}</p> : null}
+            {data.items.map(item => (
+              <p key={item.id}>
+                <strong>□ {shipmentItemSummary(item)}</strong><br />
+                SKU：{item.sku || '待確認'}
+                {item.contentsLabel ? <><br />內含：{item.contentsLabel}</> : null}
+              </p>
+            ))}
+            {data.items.length === 0 ? <p>尚無實際出貨品項，請先核對出貨單。</p> : null}
+            {data.order?.note ? <p>{data.order.note}</p> : null}
+          </PrintRecord>
+          {printNotice ? <p role="status" className="max-w-60 text-sm text-warning">{printNotice}</p> : null}
           {data.order?.editable ? (
             <Button variant="outline" size="sm" asChild>
               <Link
@@ -283,7 +311,7 @@ export function ShipmentOrderPanel({
             <Package className="h-4 w-4 text-info" />
             出貨品項
             <span className="text-xs font-normal text-muted-foreground">
-              {displayItems.length} 項 · 共 {displayQty} 件
+              {displayItems.length} 項 · {pickingTotal}
             </span>
           </h3>
           {data.subscription && data.items.length === 0 ? (
@@ -292,7 +320,7 @@ export function ShipmentOrderPanel({
               {planContents.length > 0 ? ` · ${formatPlanContents(planContents)}` : ''}
             </p>
           ) : null}
-          <ul className="mt-4 space-y-2 md:hidden">
+          <ul aria-label="揀貨品項" className="mt-4 space-y-2">
             {displayItems.map((item) => (
               <li
                 key={item.key}
@@ -300,45 +328,16 @@ export function ShipmentOrderPanel({
               >
                 <div className="flex items-start justify-between gap-3">
                   <p className="min-w-0 font-medium break-words [overflow-wrap:anywhere]">{item.name}</p>
-                  <span className="shrink-0 text-base font-semibold tabular-nums">×{item.quantity}</span>
+                  <span className="max-w-[45%] text-right text-base font-semibold tabular-nums [overflow-wrap:anywhere]">×{item.quantity}{item.unit && item.unit !== '-' ? ` ${item.unit}` : item.unit === null ? '（單位待確認）' : ''}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span className="font-mono">{item.sku}</span>
                   {item.programLabel ? <Badge variant="outline">{item.programLabel}</Badge> : null}
                 </div>
+                {item.contentsLabel ? <p className="mt-1 text-xs text-muted-foreground">內含：{item.contentsLabel}</p> : null}
               </li>
             ))}
           </ul>
-          <Table className="mt-4 hidden md:table">
-            <TableHeader>
-              <TableRow>
-                <TableHead>商品</TableHead>
-                <TableHead>SKU</TableHead>
-                <TableHead>計劃</TableHead>
-                <TableHead className="text-right">數量</TableHead>
-                <TableHead className="text-center">單位</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {displayItems.map((item) => (
-                <TableRow key={item.key}>
-                  <TableCell className="text-sm font-medium">{item.name}</TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
-                    {item.sku}
-                  </TableCell>
-                  <TableCell>
-                    {item.programLabel ? <Badge variant="outline">{item.programLabel}</Badge> : '—'}
-                  </TableCell>
-                  <TableCell className="text-right font-mono font-semibold">
-                    {item.quantity}
-                  </TableCell>
-                  <TableCell className="text-center text-sm text-muted-foreground">
-                    {item.unit ?? '-'}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
         </section>
       </div>
 

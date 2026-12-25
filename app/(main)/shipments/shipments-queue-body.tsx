@@ -15,6 +15,8 @@ import {
   loadJibaChargeSourcesByOrderIds,
   resolveShipmentFulfillmentFee,
 } from '@/lib/campaigns/jiba-two-piece/shipment-charge';
+import { snapshotView } from '@/lib/shopify/snapshot-view';
+import { shipmentPickingUnit } from '@/lib/shipment-picking-display';
 import { canonicalProductName } from '@/lib/product-label';
 import {
   activeShipmentQueueWhere,
@@ -101,12 +103,15 @@ const shipmentInclude = {
       note: true,
       omsStatus: true,
       merchantOrderMode: true,
+      items: { select: { sku: true, quantity: true } },
     },
   },
   items: {
     select: {
       productId: true,
       productName: true,
+      sku: true,
+      unit: true,
       quantity: true,
       weightGrams: true,
       variantKey: true,
@@ -218,6 +223,7 @@ function toQueueRow(
   enrichment: ShipmentQueueEnrichment,
   shopifySnapshot: QueueOrderSnapshot['shopifySnapshot'] | null,
 ): ShipmentQueueRow {
+  const pickingSourceLines = s.order?.source === 'shopify' ? snapshotView(shopifySnapshot)?.items ?? [] : s.order?.items ?? [];
   return {
     id: s.id,
     shipmentNumber: s.shipmentNumber,
@@ -284,6 +290,8 @@ function toQueueRow(
         : null;
       return {
         productName: canonicalProductName(item.productName),
+        sku: item.sku,
+        pickingUnit: shipmentPickingUnit(item, pickingSourceLines),
         weightGrams: item.weightGrams,
         quantity: item.quantity,
         packSize: tier?.unitQty ?? null,
@@ -506,8 +514,8 @@ export async function ShipmentsQueueBody({
 
   return (
     <>
-      <nav aria-label="出貨階段" className="overflow-x-auto pb-1">
-        <div className="inline-flex min-w-full gap-1 rounded-xl border border-border/70 bg-card p-1.5 sm:min-w-0">
+      <nav aria-label="出貨階段" className="pb-1">
+        <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/70 bg-card p-1.5 sm:flex sm:flex-wrap">
           {STAGE_TABS.map((stage) => {
             const params = new URLSearchParams({ status: stage.key });
             if (type) params.set('type', type);
@@ -521,9 +529,9 @@ export async function ShipmentsQueueBody({
                 prefetch={false}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'inline-flex min-h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition-colors sm:min-w-28 sm:flex-none sm:text-sm',
+                  'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors sm:flex-1 sm:text-sm',
                   active
-                    ? 'bg-black text-white shadow-sm'
+                    ? 'bg-primary text-primary-foreground shadow-sm'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground',
                 )}
               >
@@ -531,7 +539,7 @@ export async function ShipmentsQueueBody({
                 <span
                   className={cn(
                     'inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums',
-                    active ? 'bg-white/20 text-white' : 'bg-muted text-muted-foreground',
+                    active ? 'bg-primary-foreground/15 text-primary-foreground' : 'bg-muted text-muted-foreground',
                   )}
                 >
                   {count}

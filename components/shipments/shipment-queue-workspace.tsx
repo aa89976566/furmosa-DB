@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { PrintRecord } from '@/components/shared/print-record';
 import { needsShipmentCheck } from '@/lib/orders/queue-check';
 import { orderSourceLabel, paymentStatusLabel } from '@/lib/labels';
 import { usePathname, useSearchParams } from 'next/navigation';
@@ -236,7 +235,7 @@ export function ShipmentQueueWorkspace({
               <button
                 type="button"
                 onClick={closeDetail}
-                className="inline-flex items-center gap-1 rounded-md border bg-card px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                className="inline-flex min-h-11 items-center gap-1 rounded-md border bg-card px-3 py-2 text-sm font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
               >
                 <X className="h-3.5 w-3.5" />
                 關閉
@@ -248,25 +247,10 @@ export function ShipmentQueueWorkspace({
                   {orderSourceLabel[selectedShipment.order?.source ?? ''] ?? '出貨單'} ·{' '}
                   {paymentStatusLabel[selectedShipment.order?.paymentStatus ?? ''] ?? '請核對付款'}
                 </strong>
-                <PrintRecord label="列印揀貨單">
-                  <h1>揀貨單 · {getShipmentLabel(selectedShipment)}</h1>
-                  <p>
-                    {selectedShipment.shipmentNumber} {selectedShipment.order?.shippingMethod}{' '}
-                    {selectedShipment.order?.cvsStoreName}
-                  </p>
-                  {selectedShipment.items.map((item, i) => (
-                    <p key={i}>
-                      □ {item.productName}{' '}
-                      {item.variantLabel || (item.weightGrams ? item.weightGrams + 'g' : '')} ×{' '}
-                      {item.quantity} {item.contentsLabel}
-                    </p>
-                  ))}
-                  <p>{selectedShipment.order?.note}</p>
-                </PrintRecord>
                 {next && (
                   <button
                     type="button"
-                    className="rounded-lg bg-[#ffcf19] px-3 py-2 font-bold text-black"
+                    className="min-h-11 rounded-lg bg-primary px-3 py-2 font-semibold text-primary-foreground"
                     onClick={() => openShipment(next)}
                   >
                     下一筆 →

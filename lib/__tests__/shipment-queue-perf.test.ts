@@ -809,7 +809,7 @@ describe('shipment queue performance diagnostics', () => {
     assert.equal((page.match(/prefetch=\{false\}/g) ?? []).length, 3);
     assert.match(sidebar, /const HOT_PREFETCH = new Set\(\['\/dashboard'\]\)/);
     assert.match(sidebar, /prefetch=\{HOT_PREFETCH\.has\(item\.href\)\}/);
-    assert.match(body, /bg-black text-white shadow-sm/);
+    assert.match(body, /bg-primary text-primary-foreground shadow-sm/);
     assert.match(body, /catch \(error\) \{[\s\S]*perf\.fail\([\s\S]*throw error;\s*\}/);
     assert.equal((body.match(/perf\.succeed\(/g) ?? []).length, 1);
     assert.equal((body.match(/perf\.fail\(/g) ?? []).length, 1);

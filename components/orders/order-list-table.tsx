@@ -23,19 +23,16 @@ function orderCustomer(order: OrderListRow) {
 function orderItemSummary(order: OrderListRow) {
   const sourceItems = snapshotView(order.shopifySnapshot)?.items ?? [];
   const rows = sourceItems.length
-    ? sourceItems.map((item) => ({ name: item.title, quantity: item.quantity }))
-    : order.items.map((item) => ({
+    ? sourceItems.map(item => ({
+        name: [item.title, item.variantTitle && item.variantTitle !== 'Default Title' && !item.title.includes(item.variantTitle) ? item.variantTitle : '', item.sku].filter(Boolean).join(' · '),
+        quantity: item.quantity,
+      }))
+    : order.items.map(item => ({
         name: canonicalProductName(item.productName),
         quantity: item.quantity,
       }));
-  if (!rows.length) return '商品待確認';
-  const first = rows[0]!;
-  const firstLabel = `${first.name}${first.quantity ? ` × ${first.quantity}` : ''}`;
   const total = sourceItems.length || order._count.items;
-  const itemLabel = total > 1 ? `${firstLabel} · 共 ${total} 項` : firstLabel;
-  return order.merchantOrderMode === 'jar_exchange'
-    ? `換罐計畫｜庫存扣除：${itemLabel}`
-    : itemLabel;
+  return { rows: rows.slice(0, 2), remaining: Math.max(0, total - 2) };
 }
 
 function nextAction(order: OrderListRow) {
@@ -117,9 +114,12 @@ function OrderResourceRow({ order }: { order: OrderListRow }) {
       {order.customer
         ? <Link href={`/customers/${order.customer.id}`} className={styles.customer}>{customer}</Link>
         : <span className={styles.customer}>{customer}</span>}
-      <span aria-hidden>·</span>
-      <span className={styles.product}>{item}</span>
       <span className={styles.delivery}>{logistics.carrierLabel}</span>
+      <div className={styles.product}>
+        {order.merchantOrderMode === 'jar_exchange' ? <p>換罐計畫｜庫存扣除</p> : null}
+        {item.rows.length ? item.rows.map((row, index) => <p key={index}>{row.name}{row.quantity == null ? '' : ` × ${row.quantity}`}</p>) : <p>商品待確認</p>}
+        {item.remaining > 0 ? <p>另有 {item.remaining} 項</p> : null}
+      </div>
     </div>
 
     <div className={styles.money}>

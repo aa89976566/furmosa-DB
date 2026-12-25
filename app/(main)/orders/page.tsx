@@ -31,8 +31,8 @@ export const maxDuration = 60;
 
 function OrdersTotalsFallback() {
   return (
-    <div className="overflow-x-auto pb-1">
-      <div className="inline-flex min-w-full gap-1 rounded-xl border border-border/70 bg-card p-1.5 sm:min-w-0">
+    <div className="pb-1">
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/70 bg-card p-1.5 min-[400px]:grid-cols-3 sm:flex sm:flex-wrap">
         {Array.from({ length: 5 }).map((_, i) => (
           <div key={i} className="h-10 flex-1 animate-pulse rounded-lg bg-muted/40 sm:w-28 sm:flex-none" />
         ))}
@@ -58,9 +58,9 @@ async function OrdersWorkSummary({ active }: { active: string }) {
   const stages = await loadOrderWorkSummary(prisma);
 
   return (
-    <nav aria-label="訂單工作階段" className="overflow-x-auto pb-1">
+    <nav aria-label="訂單工作階段" className="pb-1">
       {stages.some(stage => stage.count === null) ? <p role="status" className="mb-2 text-xs text-muted-foreground">訂單統計暫時無法取得，仍可切換工作階段。</p> : null}
-      <div className="inline-flex min-w-full gap-1 rounded-xl border border-border/70 bg-card p-1.5 sm:min-w-0">
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/70 bg-card p-1.5 min-[400px]:grid-cols-3 sm:flex sm:flex-wrap">
         {stages.map((stage) => {
           const isActive = active === stage.key;
           return (
@@ -69,10 +69,10 @@ async function OrdersWorkSummary({ active }: { active: string }) {
               href={`/orders?work=${stage.key}`}
               prefetch={false}
               aria-current={isActive ? 'page' : undefined}
-              className={`inline-flex min-h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition-colors sm:min-w-28 sm:flex-none sm:text-sm ${isActive ? 'bg-black text-white shadow-sm' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}
+              className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors sm:flex-1 sm:text-sm ${isActive ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}
             >
               <span>{stage.label}</span>
-              <span className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${isActive ? 'bg-white/20 text-white' : 'bg-muted text-muted-foreground'}`}>
+              <span className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${isActive ? 'bg-primary-foreground/15 text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
                 {stage.count ?? '—'}
               </span>
             </Link>
@@ -152,7 +152,7 @@ async function OrdersTableSection({
 
   return (
     <div className="space-y-3">
-      <ListPagination
+      <div className="hidden sm:block"><ListPagination
         page={safePage}
         totalPages={pages}
         totalCount={totalCount}
@@ -164,7 +164,7 @@ async function OrdersTableSection({
           safePage < pages ? hrefWithPage('/orders', filterState, safePage + 1) : null
         }
         label="筆訂單"
-      />
+      /></div>
       <OrderListTable orders={orders} />
       {pages > 1 ? (
         <ListPagination
@@ -209,11 +209,17 @@ export default async function OrdersPage(
       />
 
       <OperationTabs section="orders" active="全部訂單" />
-      <div className="space-y-4 p-4 sm:p-6">
+      <div className="space-y-3 p-3 sm:p-6">
         <Suspense fallback={<OrdersTotalsFallback />}><OrdersWorkSummary active={activeWork} /></Suspense>
-        <div className="flex flex-wrap items-start justify-between gap-2 border-y py-3">
+        <form action="/orders" className="flex gap-2" role="search">
+          <input name="q" aria-label="搜尋訂單" placeholder="訂單編號、姓名或電話" defaultValue={searchParams.q ?? ''} className="min-h-11 min-w-0 flex-1 rounded-lg border bg-card px-3 text-sm" />
+          <Button type="submit" variant="outline" className="min-h-11">搜尋</Button>
+          {searchParams.q ? <Button asChild variant="ghost" className="min-h-11"><Link href="/orders">清除</Link></Button> : null}
+        </form>
+        {searchParams.q ? <p className="text-xs text-muted-foreground">搜尋全部一般訂單（不受來源與階段篩選限制）</p> : null}
+        <div className="flex flex-wrap items-start justify-between gap-2 border-y py-2">
           <details className="relative">
-            <summary className="inline-flex h-9 cursor-pointer list-none items-center rounded-lg border bg-card px-3 text-sm font-medium">
+            <summary className="inline-flex min-h-11 cursor-pointer list-none items-center rounded-lg border bg-card px-3 text-sm font-medium">
               來源：{ORDER_SOURCE_TABS.find((item) => item.key === (searchParams.source ?? ''))?.label ?? '全部'}
             </summary>
             <div className="absolute left-0 top-11 z-30 min-w-36 space-y-1 rounded-xl border bg-card p-2 shadow-lg">
@@ -221,7 +227,7 @@ export default async function OrdersPage(
             </div>
           </details>
           <details className="relative ml-auto">
-            <summary className="inline-flex h-9 cursor-pointer list-none items-center rounded-lg border bg-card px-3 text-sm font-medium">同步與管理</summary>
+            <summary className="inline-flex min-h-11 cursor-pointer list-none items-center rounded-lg border bg-card px-3 text-sm font-medium">同步與管理</summary>
             <div className="absolute right-0 top-11 z-30 w-[min(90vw,28rem)] space-y-3 rounded-xl border bg-card p-4 shadow-lg">
               <Suspense fallback={null}><ShopifyReconcilePanel /></Suspense>
               <div className="grid grid-cols-2 gap-2 border-t pt-3 text-sm">
