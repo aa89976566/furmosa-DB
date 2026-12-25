@@ -31,6 +31,7 @@ import {
   nextStatuses,
   timelineSteps,
 } from '@/lib/shipment';
+import { shipmentPickingUnit, shipmentPickingTotal } from '@/lib/shipment-picking-display';
 import { productLabel } from '@/lib/product-label';
 import { cn } from '@/lib/utils';
 import { ShipmentStatusActions } from '@/components/shipments/shipment-status-actions';
@@ -87,7 +88,7 @@ export default async function ShipmentDetailPage(
   });
   if (!shipment) notFound();
 
-  const totalQty = shipment.items.reduce((s, i) => s + i.quantity, 0);
+  const pickingTotal = shipmentPickingTotal(shipment.items.map(item => ({ quantity: item.quantity, pickingUnit: shipmentPickingUnit(item) })));
   const jibaSources = await loadJibaChargeSourcesByOrderIds([shipment.orderId]);
   const fee = resolveShipmentFulfillmentFee({
     orderStatus: shipment.order?.status,
@@ -450,7 +451,7 @@ export default async function ShipmentDetailPage(
         {!(isSubscription && shipment.items.length === 0) && (
         <SectionCard
           title="商品明細"
-          description={`${shipment.items.length} 項 · 共 ${totalQty} 件`}
+          description={`${shipment.items.length} 項 · ${pickingTotal}`}
           className="lg:col-span-2"
         >
           <Table>
@@ -486,7 +487,7 @@ export default async function ShipmentDetailPage(
                     {item.quantity}
                   </TableCell>
                   <TableCell className="text-center text-sm text-muted-foreground">
-                    {item.unit ?? '-'}
+                    {shipmentPickingUnit(item) ?? '—'}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {item.notes ?? '-'}
