@@ -43,6 +43,12 @@ describe('resolveShipmentFulfillmentFee', () => {
     assert.equal(threshold.paymentReviewHold, false);
   });
 
+  it('uses the Shopify checkout fee instead of stale fee-type labels', () => {
+    assert.equal(resolveShipmentFulfillmentFee({ orderSource: 'shopify', shippingFee: 0, shippingFeeType: 'unpaid' }).fulfillmentFeeLabel, '免運');
+    assert.equal(resolveShipmentFulfillmentFee({ orderSource: 'shopify', shippingFee: 60, shippingFeeType: 'free' }).fulfillmentFeeLabel, '運費 NT$60');
+    assert.equal(resolveShipmentFulfillmentFee({ orderSource: 'manual', shippingFee: 0, shippingFeeType: 'unpaid' }).fulfillmentFeeLabel, '不包郵');
+  });
+
   it('keeps generic shippingFeeType labels for non-jiba orders', () => {
     const view = resolveShipmentFulfillmentFee({
       orderStatus: 'confirmed',

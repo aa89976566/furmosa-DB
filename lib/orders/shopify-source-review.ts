@@ -52,7 +52,7 @@ export function shopifySourceDraft(snapshot: Snapshot, products: ReviewProduct[]
   const delivery = deliveryDefaults(snapshot);
   const rows = sourceFulfillmentLines(snapshot);
   const lines = rows.map(row => {
-    const decision = matchShopifyLineToTier({ variant_id: row.variant_id, sku: string(row.sku), title: string(row.title) }, toTierCatalog(products));
+    const decision = matchShopifyLineToTier({ variant_id: row.variant_id, sku: string(row.sku), title: string(row.title), variant_title: string(row.variant_title) }, toTierCatalog(products));
     const product = decision.outcome === 'match' ? products.find(entry => entry.id === decision.productId) : undefined;
     return {
       productId: product?.status === 'active' ? product.id : '',

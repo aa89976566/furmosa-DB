@@ -1,12 +1,12 @@
 'use client';
 
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { CalendarClock, ChevronDown, GripVertical, Loader2, Plus, Trash2 } from 'lucide-react';
 import { createTodayTask, deleteTodayTask, moveKanbanTask, setKanbanOwner } from '@/app/(main)/dashboard/task-actions';
 import type { TaskAssignee, TodayTaskRow } from '@/lib/dashboard-tasks';
-import { inTaskView, isKanbanStage, isRole, kanbanStages, referenceRole, roles, team, type KanbanStage, type TaskView, type TaskViewer } from '@/lib/team-work';
+import { confirmKanbanStage, inTaskView, isKanbanStage, isRole, kanbanStages, pruneConfirmedKanbanStages, reconcileConfirmedKanbanStage, referenceRole, roles, team, type ConfirmedKanbanStages, type KanbanStage, type TaskView, type TaskViewer } from '@/lib/team-work';
 import { TeamRoleTitle, TeamWorkLinks } from './friendly-role-dashboard';
 import { StatusBadge } from '@/components/shared/status-badge';
 import { taskTypeLabel } from '@/lib/labels';
@@ -47,7 +47,14 @@ export function DashboardTodayTasks({ tasks, view, viewer, assignees, boards, re
   const [notice, setNotice] = useState('');
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropStage, setDropStage] = useState<KanbanStage | null>(null);
-  const scope = tasks.filter(task => inTaskView(task, view, viewer));
+  const [confirmedStages, setConfirmedStages] = useState<ConfirmedKanbanStages>({});
+  // A refresh can stream the old card even after the CAS succeeded; reconcile by
+  // persisted revision, then discard the acknowledgement once the server catches up.
+  useEffect(() => {
+    setConfirmedStages(current => pruneConfirmedKanbanStages(tasks, current));
+  }, [tasks, confirmedStages]);
+  const displayedTasks = tasks.map(task => reconcileConfirmedKanbanStage(task, confirmedStages[task.id]));
+  const scope = displayedTasks.filter(task => inTaskView(task, view, viewer));
   const open = scope.filter(task => task.status !== 'done');
   const teamBoard = boards[0] ?? 'https://trello.com/b/d4yjQn4T';
   const salesBoard = boards[1] ?? 'https://trello.com/b/KNn76j6Z';
@@ -76,7 +83,10 @@ export function DashboardTodayTasks({ tasks, view, viewer, assignees, boards, re
   function move(task: TodayTaskRow, next: KanbanStage) {
     if (!isKanbanStage(task.status) || next === task.status) return;
     const previous = task.status;
-    void run(() => moveKanbanTask(task.id, previous, next), '已更新「' + task.title + '」的工作階段');
+    void run(() => confirmKanbanStage(
+      () => moveKanbanTask(task.id, previous, next),
+      confirmed => setConfirmedStages(current => ({ ...current, [confirmed.id]: confirmed })),
+    ), '已更新「' + task.title + '」的工作階段');
   }
 
   return <section aria-label="角色任務看板" className="hq-workspace">
@@ -95,7 +105,7 @@ export function DashboardTodayTasks({ tasks, view, viewer, assignees, boards, re
     <nav aria-label="任務看板視角" className="hq-kanban-filters">
       {(['mine', 'all', ...roles] as TaskView[]).map(key => {
         const label = key === 'mine' ? '我的工作' : key === 'all' ? '全公司' : team[key];
-        const count = tasks.filter(task => task.status !== 'done' && inTaskView(task, key, viewer)).length;
+        const count = displayedTasks.filter(task => task.status !== 'done' && inTaskView(task, key, viewer)).length;
         return <Link key={key} href={viewHref(key, history)} prefetch={false} aria-current={view === key ? 'page' : undefined} className="hq-role-tab">{label}<span className="hq-role-count">{count}</span></Link>;
       })}
     </nav>

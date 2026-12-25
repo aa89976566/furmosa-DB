@@ -1,7 +1,7 @@
 'use server';
 
 import { getCurrentUser } from '@/lib/auth';
-import { roleReference, referenceRole, isKanbanStage, isRole, type KanbanStage, type RoleKey } from '@/lib/team-work';
+import { roleReference, referenceRole, isKanbanStage, isRole, type ConfirmedKanbanStage, type KanbanStage, type RoleKey } from '@/lib/team-work';
 import { prisma } from '@/lib/prisma';
 import { endOfToday, type TodayTaskRow } from '@/lib/dashboard-tasks';
 import { revalidatePath } from 'next/cache';
@@ -82,16 +82,19 @@ export async function setTaskRole(id: string, role: RoleKey | null, previous: Ro
 }
 
 /** Kanban moves use the persisted stage, not a local-only checkbox. */
-export async function moveKanbanTask(id: string, previous: KanbanStage, next: KanbanStage) {
+export async function moveKanbanTask(id: string, previous: KanbanStage, next: KanbanStage): Promise<ConfirmedKanbanStage | null> {
   if (!await getCurrentUser()) throw new Error('請重新登入 HQ');
   if (!id || !isKanbanStage(previous) || !isKanbanStage(next)) throw new Error('任務階段無效');
-  if (previous === next) return;
+  if (previous === next) return null;
+  const updatedAt = new Date();
+  const completedAt = next === 'done' ? updatedAt : null;
   const result = await prisma.task.updateMany({
     where: { id, status: previous },
-    data: { status: next, completedAt: next === 'done' ? new Date() : null },
+    data: { status: next, completedAt, updatedAt },
   });
   if (result.count !== 1) throw new Error('任務階段已變更，請重新整理後再試');
   refreshTasks();
+  return { id, status: next, completedAt: completedAt?.toISOString() ?? null, updatedAt: updatedAt.toISOString() };
 }
 
 /** Only manually managed general tasks can be reassigned here; keep order/shipment references intact. */
