@@ -7,6 +7,7 @@ type ShipmentItemSummaryInput = {
   packSize?: number | null;
   packUnit?: string | null;
   variantLabel?: string | null;
+  pickingUnit?: string | null;
 };
 
 /** 出貨清單只顯示揀貨需要的資訊；組合規格同時換算實際總件數。 */
@@ -17,6 +18,7 @@ export function shipmentItemSummary({
   packSize,
   packUnit,
   variantLabel,
+  pickingUnit,
 }: ShipmentItemSummaryInput): string {
   const variant = variantLabel?.trim();
   const name = `${productLabel(productName, weightGrams)}${variant ? `・${variant}` : ''}`;
@@ -28,5 +30,5 @@ export function shipmentItemSummary({
     return `${name} ×${quantity} 組（共 ${quantity * packSize} ${unit}）`;
   }
 
-  return `${name} ×${quantity}`;
+  return `${name} ×${quantity}${pickingUnit ? ` ${pickingUnit}` : ''}`;
 }
