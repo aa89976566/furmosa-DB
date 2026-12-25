@@ -190,7 +190,7 @@ function applySourceSpec(
   }
 
   const decision = matchShopifyLineToTier(
-    { variant_id: row.variant_id, sku: string(row.sku), title: string(row.title) },
+    { variant_id: row.variant_id, sku: string(row.sku), title: string(row.title), variant_title: string(row.variant_title) },
     toTierCatalog(products),
   );
   if (decision.outcome !== 'match' || decision.productId !== product.id) {
@@ -207,6 +207,7 @@ function applySourceSpec(
     unit: decision.tier.unit,
     tierId: decision.tier.id || null,
     notes: decision.tier.notes?.trim() || null,
+    pickSku: tiers.length > 1 ? (decision.tier.sku?.trim() || decision.tier.shopifySku?.trim() || product.sku) : product.sku,
   };
 }
 
@@ -420,7 +421,7 @@ export function buildFulfillmentPlan(snapshot: Snapshot, draft: ReviewDraft, pro
     const print = fingerprintOf(product, spec, campaignGift ? giftCost : null);
     if (!addNeeded(needed, product.id, quantity)) overflow = true;
     items.push({
-      productId: product.id, productName: product.name, sku: product.sku, quantity,
+      productId: product.id, productName: product.name, sku: 'pickSku' in spec && typeof spec.pickSku === 'string' ? spec.pickSku : product.sku, quantity,
       unitPrice, subtotal, isGift, origin: 'source', temperature,
       weightGrams: spec.weightGrams, unit: spec.unit, notes: spec.notes,
       sourceIndex: index, includeInTemperature: campaignGift || physical, ...print,

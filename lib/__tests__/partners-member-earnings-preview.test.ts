@@ -265,3 +265,48 @@ test('member status distinguishes verified waiting from zero and never promises 
     assert.doesNotMatch(await result.text(),/id="amount"|NT\$|another-synthetic/)
   }
 })
+
+test('member line-level evidence holds are not incomplete totals or verified zero',async t=>{
+  const own={...grant,subject:invites[0].member}
+  const request=(report:Report,viewer=own)=>readMemberEarningsPreview(viewer,tenant,()=>cutoff,async()=>({tenant,report}),template)
+  await t.test('own partially or entirely held lines suppress amounts',async()=>{
+    for(const all of [false,true]) {
+      const input=sample()
+      input.evidence.basket.lines[1].cost=null
+      if(all) input.evidence.basket.lines[0].cost=null
+      const report=reconcileHq(invites,[input],cutoff)
+      assert.equal(report.preview.orders[0].reason,'TRIAL')
+      assert.deepEqual(report.preview.orders[0].detail?.trial?.rows.map(r=>r.reason),[all?'HOLD_DATA':'TRIAL','HOLD_DATA'])
+      const response=await request(report)
+      assert.equal(response.status,409)
+      assert.equal(await response.text(),'收益證據不一致，已暫緩顯示')
+    }
+  })
+  await t.test('an ineligible line does not suppress a verified estimate',async()=>{
+    const input=sample()
+    input.evidence.basket.lines[1].category='other'
+    const report=reconcileHq(invites,[input],cutoff)
+    assert.deepEqual(report.preview.orders[0].detail?.trial?.rows.map(r=>r.reason),['TRIAL','INELIGIBLE'])
+    const response=await request(report)
+    assert.equal(response.status,200)
+    assert.match(await response.text(),/<span id="amount">14<\/span>/)
+  })
+  await t.test('another member’s held lines do not affect a verified amount',async()=>{
+    const second={member:'other-member',code:'FUR002',from:0,until:null}
+    const held=sample('held')
+    held.evidence.basket.lines[1].cost=null
+    const ready=sample('ready-other')
+    ready.order.externalOrderId='external-other-synthetic'
+    ready.evidence.buyer='other-buyer-synthetic'
+    ready.evidence.clicks=[{...ready.evidence.clicks![0],id:'second-click',buyer:ready.evidence.buyer,code:second.code}]
+    const members=[...invites,second]
+    const viewer={...own,subject:second.member}
+    const baseline=await request(reconcileHq(members,[ready],cutoff),viewer)
+    const mixed=await request(reconcileHq(members,[ready,held],cutoff),viewer)
+    assert.equal(baseline.status,200)
+    assert.equal(mixed.status,200)
+    const baselineHtml=await baseline.text()
+    assert.match(baselineHtml,/<span id="amount">28<\/span>/)
+    assert.equal(await mixed.text(),baselineHtml)
+  })
+})

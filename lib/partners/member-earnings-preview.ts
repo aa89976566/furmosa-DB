@@ -49,11 +49,12 @@ export async function readMemberEarningsPreview(grant: Grant | null, tenant: str
     let waiting = false
     for (const order of snapshot.report.preview.orders) {
       if (order.partner !== grant.subject) continue
-      // An explicitly attributed, order-wide evidence hold is not a verified
+      // An explicitly attributed order or line-level evidence hold is not a verified
       // zero. Use the same generic refusal as an inconsistent projection; do
       // not expose its reason or whether any unassigned order exists.
-      if (order.reason.startsWith('HOLD_')) throw new Error('OWN_ORDER_HELD')
       const trial = order.detail?.trial
+      if (order.reason.startsWith('HOLD_') || trial?.rows.some(row => row.reason.startsWith('HOLD_')))
+        throw new Error('OWN_ORDER_HELD')
       if (order.reason !== 'WAIT' && trial?.blocked !== 'WAIT' && order.detail?.reason !== 'WAIT') continue
       if (order.reason !== 'WAIT' || order.attribution !== 'MATCH' ||
           order.detail?.reason !== 'WAIT' || trial?.blocked !== 'WAIT' ||
