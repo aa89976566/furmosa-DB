@@ -193,7 +193,8 @@ test('訂單工作台與 Dashboard 使用同一組互斥工作階段', () => {
     assert.ok(ORDER_WORK_FILTERS.some(stage => stage.label === label));
   }
   assert.match(ordersPageSource, /aria-label="訂單工作階段"/);
-  assert.match(ordersPageSource, /inline-flex min-w-full gap-1 rounded-xl/);
+  assert.match(ordersPageSource, /grid grid-cols-2 gap-1 rounded-xl[^"\n]*sm:flex sm:flex-wrap/);
+  assert.match(ordersPageSource, /aria-current=\{isActive \? 'page' : undefined\}/);
   assert.equal(ordersPageSource.includes('目前工作'), false);
   for (const removed of ['待確認', '等待中', '可出貨', '待交寄']) {
     assert.equal(ordersPageSource.includes(removed), false);
