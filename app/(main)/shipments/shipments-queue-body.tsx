@@ -15,6 +15,7 @@ import {
   loadJibaChargeSourcesByOrderIds,
   resolveShipmentFulfillmentFee,
 } from '@/lib/campaigns/jiba-two-piece/shipment-charge';
+import { snapshotView } from '@/lib/shopify/snapshot-view';
 import { shipmentPickingUnit } from '@/lib/shipment-picking-display';
 import { canonicalProductName } from '@/lib/product-label';
 import {
@@ -102,6 +103,7 @@ const shipmentInclude = {
       note: true,
       omsStatus: true,
       merchantOrderMode: true,
+      items: { select: { sku: true, quantity: true } },
     },
   },
   items: {
@@ -221,6 +223,7 @@ function toQueueRow(
   enrichment: ShipmentQueueEnrichment,
   shopifySnapshot: QueueOrderSnapshot['shopifySnapshot'] | null,
 ): ShipmentQueueRow {
+  const pickingSourceLines = s.order?.source === 'shopify' ? snapshotView(shopifySnapshot)?.items ?? [] : s.order?.items ?? [];
   return {
     id: s.id,
     shipmentNumber: s.shipmentNumber,
@@ -288,7 +291,7 @@ function toQueueRow(
       return {
         productName: canonicalProductName(item.productName),
         sku: item.sku,
-        pickingUnit: shipmentPickingUnit(item),
+        pickingUnit: shipmentPickingUnit(item, pickingSourceLines),
         weightGrams: item.weightGrams,
         quantity: item.quantity,
         packSize: tier?.unitQty ?? null,
