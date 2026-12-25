@@ -1,24 +1,45 @@
 'use client';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 
-export function PrintRecord({ label, children }: { label: string; children: ReactNode }) {
+export function PrintRecord({ label, children, beforePrint }: { label: string; children: ReactNode; beforePrint?: () => Promise<boolean> }) {
   const [printing, setPrinting] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [readAt, setReadAt] = useState('');
+  const mounted = useRef(true);
+  const busy = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  async function print() {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      if (beforePrint) {
+        setChecking(true);
+        if (!(await beforePrint()) || !mounted.current) return;
+      }
+      flushSync(() => {
+        setReadAt(new Date().toISOString());
+        setPrinting(true);
+      });
+      window.print();
+    } finally {
+      busy.current = false;
+      if (mounted.current) { setPrinting(false); setChecking(false); }
+    }
+  }
   return (
     <>
       <button
         type="button"
-        className="min-h-11 rounded-lg border bg-card px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted"
-        onClick={() => {
-          flushSync(() => setPrinting(true));
-          try {
-            window.print();
-          } finally {
-            setPrinting(false);
-          }
-        }}
+        className="min-h-11 rounded-lg border bg-card px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+        disabled={checking}
+        aria-busy={checking}
+        onClick={print}
       >
-        {label}
+        {checking ? '核對出貨資料中…' : label}
       </button>
       {printing &&
         createPortal(
@@ -29,6 +50,7 @@ export function PrintRecord({ label, children }: { label: string; children: Reac
               }
             </style>
             <strong>FURMOSA HQ</strong>
+            {beforePrint ? <p>資料核對時間（台灣）：{new Date(readAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })} · 出貨前以系統狀態為準</p> : null}
             {children}
           </div>,
           document.body,
