@@ -734,3 +734,46 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   expect(completed.receipts.map(r => [r.items.map(i => i.quantityGrams), r.totalAmount.toFixed(2)]))
     .toEqual([[[800], '80.00'], [[200], '20.01']]);
 });
+
+
+test('HQ 揀貨明細和實際列印 DOM：限量雙片裝按包、不改動待出貨狀態', async ({ page }, testInfo) => {
+  const suffix = `pick-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${suffix}@example.invalid`;
+  const password = randomUUID();
+  await db.user.create({ data: { email, name: '揀貨隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const product = await db.product.create({ data: {
+    productId: suffix, sku: suffix, name: '揀貨隔離商品', category: 'toys', productCategory: 'STANDARD', status: 'active', price: 165, unit: 'g', defaultTemperature: 'ambient',
+  } });
+  const order = await db.order.create({ data: { orderNumber: suffix, source: 'manual', status: 'confirmed', paymentStatus: 'paid', fulfillmentStatus: 'pending', subtotal: 1460, total: 1460, shippingFee: 0, shippingFeeType: 'free' } });
+  const items = [
+    { productId: product.id, productName: '嚎大大雞霸｜雞肉原味 雙片裝 50g・限量', sku: 'FUR-0562', quantity: 4, weightGrams: 50, unit: 'g' },
+    { productId: product.id, productName: '嚎大大雞霸｜牛肉紫薯 雙片裝 50g・限量', sku: 'FUR-0563', quantity: 4, weightGrams: 50, unit: 'g' },
+  ];
+  const shipment = await db.shipment.create({ data: { shipmentNumber: suffix, type: 'customer_order', status: 'pending', orderId: order.id, carrier: '黑貓', recipientName: suffix, items: { create: items } } });
+  const href = `/shipments?status=pending&q=${encodeURIComponent(suffix)}&s=${shipment.id}`;
+  await page.goto(`/login?next=${encodeURIComponent(href)}`);
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: '訂單內容' });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText('4 包', { exact: true })).toHaveCount(2);
+  await expect(panel.getByText('限量雙片裝', { exact: true })).toHaveCount(2);
+  await panel.getByText('查看列印揀貨單預覽', { exact: true }).click();
+  const preview = panel.getByRole('region', { name: '揀貨單內容' });
+  await expect(preview).toBeVisible();
+  await expect(preview).toContainText('備貨合計：8 包／16 片');
+  await expect(preview).toContainText('FUR-0562');
+  await expect(preview).toContainText('FUR-0563');
+  const fits = await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 2);
+  expect(fits).toBe(true);
+  await page.evaluate(() => { window.print = () => { window.__hqPrintedText = document.querySelector('#hq-paper')?.textContent; }; });
+  await panel.getByRole('button', { name: '列印揀貨單', exact: true }).click();
+  const printed = await page.evaluate(() => window.__hqPrintedText);
+  for (const value of ['FUR-0562', 'FUR-0563', '限量雙片裝 · 4 包', '備貨合計：8 包／16 片']) expect(printed).toContain(value);
+  expect(printed).not.toContain('4 g');
+  const after = await db.shipment.findUniqueOrThrow({ where: { id: shipment.id } });
+  expect(after.status).toBe('pending');
+  expect(after.shippedAt).toBeNull();
+  expect(await db.shipment.count({ where: { orderId: order.id } })).toBe(1);
+});
