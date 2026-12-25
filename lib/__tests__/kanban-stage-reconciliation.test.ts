@@ -10,7 +10,7 @@ test('only a successful server acknowledgement updates the card; pending and rej
   let resolve!: (value: ConfirmedKanbanStage) => void;
   const pending = new Promise<ConfirmedKanbanStage>(r => { resolve = r; });
   const action = confirmKanbanStage(() => pending, value => accepted.push(value));
-  assert.deepEqual(accepted, []);
+  assert.equal(accepted.length, 0);
   resolve(confirmed);
   await action;
   assert.deepEqual(accepted, [confirmed]);
