@@ -75,6 +75,8 @@ export type ShipmentQueueRow = {
   inventoryWarnings?: string[];
   items: Array<{
     productName: string;
+    sku?: string | null;
+    pickingUnit?: string | null;
     weightGrams: number | null;
     quantity: number;
     packSize?: number | null;
@@ -190,7 +192,7 @@ function buildQueueRowView(s: ShipmentQueueRow): QueueRowView {
   const productLines =
     s.items.length > 0
       ? s.items.map((item) => ({
-          label: shipmentItemSummary(item),
+          label: `${shipmentItemSummary(item)}${item.sku ? ` · SKU ${item.sku}` : ''}`,
           contentsLabel: item.contentsLabel,
         }))
       : isSub && planContents.length > 0
@@ -359,7 +361,7 @@ function ShipmentQueueCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-sm font-semibold text-foreground">{orderLabel}</span>
+            <button type="button" className="min-h-11 font-mono text-sm font-semibold text-foreground hover:underline" onClick={(event) => { event.stopPropagation(); onSelect(); }} aria-label={`查看揀貨：${orderLabel}`}>{orderLabel}</button>
             <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-normal">
               {shipmentDisplayKindLabel[shipment.displayKind]}
             </Badge>
@@ -467,7 +469,7 @@ export function ShipmentQueueTable({
 
   return (
     <>
-      <div className="md:hidden">
+      <div className={selectedShipmentId ? "block" : "xl:hidden"}>
         <VirtualCardList
           items={views}
           estimateSize={320}
@@ -486,7 +488,7 @@ export function ShipmentQueueTable({
         />
       </div>
 
-      <div className="hidden max-h-[36rem] overflow-auto rounded-xl border border-border/70 md:block">
+      <div className={cn("hidden max-h-[36rem] overflow-auto rounded-xl border border-border/70", !selectedShipmentId && "xl:block")}>
         <Table className="min-w-[56rem] table-fixed">
           <TableHeader className="sticky top-0 z-10 bg-card">
             <TableRow>
@@ -522,12 +524,15 @@ export function ShipmentQueueTable({
                         'after:absolute after:inset-y-0 after:left-0 after:w-0.5 after:bg-primary',
                     )}
                   >
-                    <span
-                      className="block font-mono text-xs font-semibold leading-tight text-foreground"
+                    <button
+                      type="button"
+                      className="min-h-11 max-w-full break-words text-left font-mono text-xs font-semibold leading-tight text-foreground hover:underline"
                       title={orderLabel}
+                      aria-label={`查看揀貨：${orderLabel}`}
+                      onClick={(event) => { event.stopPropagation(); onSelectShipment(shipment); }}
                     >
                       {orderLabel}
-                    </span>
+                    </button>
                     <p className="mt-1 text-sm font-medium text-foreground">{partyLabel}</p>
                     <ShipmentOrderTotal order={shipment.order} />
                     <div className="mt-1 flex flex-wrap items-center gap-1">
