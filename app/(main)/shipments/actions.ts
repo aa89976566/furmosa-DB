@@ -1,5 +1,6 @@
 'use server';
 import { resolveShopifyBundleDisplay } from '@/lib/shopify/bundle-contents';
+import { snapshotView } from '@/lib/shopify/snapshot-view';
 import { shipmentPickingUnit } from '@/lib/shipment-picking-display';
 import { guardLegacyOrderTx } from '@/lib/shopify/legacy-gate';
 
@@ -726,7 +727,7 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
           pickupStoreName: true,
         },
       },
-      order: true,
+      order: { include: { items: { select: { sku: true, quantity: true } } } },
       subscriptionShipment: {
         include: {
           subscription: { include: { plan: true } },
@@ -736,6 +737,7 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
     },
   });
   if (!shipment) return null;
+  const pickingSourceLines = shipment.order?.source === 'shopify' ? snapshotView(shipment.order.shopifySnapshot)?.items ?? [] : shipment.order?.items ?? [];
 
   const jibaSources = await loadJibaChargeSourcesByOrderIds([shipment.orderId]);
   const fee = resolveShipmentFulfillmentFee({
@@ -794,7 +796,7 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
         quantity: item.quantity,
         weightGrams: item.weightGrams,
         unit: item.unit,
-        pickingUnit: shipmentPickingUnit(item),
+        pickingUnit: shipmentPickingUnit(item, pickingSourceLines),
         variantLabel: bundle?.variantLabel ?? null,
         contentsLabel: bundle?.contentsLabel ?? null,
       };
