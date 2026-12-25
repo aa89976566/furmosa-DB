@@ -31,6 +31,7 @@ import {
   nextStatuses,
   timelineSteps,
 } from '@/lib/shipment';
+import { snapshotView } from '@/lib/shopify/snapshot-view';
 import { shipmentPickingUnit, shipmentPickingTotal } from '@/lib/shipment-picking-display';
 import { productLabel } from '@/lib/product-label';
 import { cn } from '@/lib/utils';
@@ -68,7 +69,7 @@ export default async function ShipmentDetailPage(
     include: {
       merchant: true,
       customer: true,
-      order: true,
+      order: { include: { items: { select: { sku: true, quantity: true } } } },
       subscriptionShipment: { include: { subscription: { include: { plan: true } } } },
       items: {
         include: {
@@ -88,7 +89,8 @@ export default async function ShipmentDetailPage(
   });
   if (!shipment) notFound();
 
-  const pickingTotal = shipmentPickingTotal(shipment.items.map(item => ({ quantity: item.quantity, pickingUnit: shipmentPickingUnit(item) })));
+  const pickingSourceLines = shipment.order?.source === 'shopify' ? snapshotView(shipment.order.shopifySnapshot)?.items ?? [] : shipment.order?.items ?? [];
+  const pickingTotal = shipmentPickingTotal(shipment.items.map(item => ({ quantity: item.quantity, pickingUnit: shipmentPickingUnit(item, pickingSourceLines) })));
   const jibaSources = await loadJibaChargeSourcesByOrderIds([shipment.orderId]);
   const fee = resolveShipmentFulfillmentFee({
     orderStatus: shipment.order?.status,
@@ -487,7 +489,7 @@ export default async function ShipmentDetailPage(
                     {item.quantity}
                   </TableCell>
                   <TableCell className="text-center text-sm text-muted-foreground">
-                    {shipmentPickingUnit(item) ?? '—'}
+                    {shipmentPickingUnit(item, pickingSourceLines) ?? '單位待確認'}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {item.notes ?? '-'}
