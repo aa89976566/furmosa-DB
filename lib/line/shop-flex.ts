@@ -270,7 +270,7 @@ function productPostback(product: LineShopProduct, category: LineShopListing, ac
     type: 'postback',
     label,
     data: `jd=${action}&variant=${encodeURIComponent(product.variantId)}&category=${category}`,
-    displayText: `${label}：${product.title}`.slice(0, 120),
+    displayText: `${label}：${product.title}${category === 'chicken' ? `｜${product.variantTitle}` : ''}`.slice(0, 120),
   };
 }
 
@@ -296,6 +296,10 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
           type: 'text', text: product.title, size: 'md', color: BLUE,
           weight: 'bold', wrap: true, maxLines: 2,
         },
+        ...(category === 'chicken' ? [{
+          type: 'text', text: product.variantTitle, size: 'md', color: SITE_BLUE,
+          weight: 'bold', wrap: true,
+        }] : []),
         ...(product.pimSummary ? [{
           type: 'text', text: product.pimSummary, size: 'xs', color: SITE_MUTED, wrap: true, maxLines: 2,
         }] : []),
