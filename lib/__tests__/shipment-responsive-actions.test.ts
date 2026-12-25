@@ -39,7 +39,9 @@ describe('出貨工作區介面', () => {
   it('桌面表格使用營運優先層級，電話不逐字換行', () => {
     const source = readFileSync('components/shipments/shipment-queue-table.tsx', 'utf8');
 
-    assert.match(source, /<Table className="min-w-\[56rem\] table-fixed">/);
+    assert.match(source, /<Table className="min-w-\[60rem\] table-fixed">/);
+    assert.match(source, /className="xl:hidden"/);
+    assert.match(source, /className="hidden max-h-\[36rem\] overflow-auto rounded-xl border border-border\/70 xl:block"/);
     assert.match(source, /<span className="whitespace-nowrap">\{logistics\.phone\}<\/span>/);
     assert.doesNotMatch(source, /<span className="break-all">\{logistics\.phone\}<\/span>/);
     assert.match(source, />訂單<\/TableHead>/);
@@ -50,13 +52,13 @@ describe('出貨工作區介面', () => {
     assert.doesNotMatch(source, />電話<\/TableHead>/);
   });
 
-  it('商品欄顯示商品名、克數、數量與組合內容，但不暴露 SKU', () => {
+  it('商品欄顯示一般商品克數及限量雙片裝包數、組合內容，SKU 只用於辨識不顯示於清單', () => {
     const table = readFileSync('components/shipments/shipment-queue-table.tsx', 'utf8');
     const body = readFileSync('app/(main)/shipments/shipments-queue-body.tsx', 'utf8');
 
     assert.match(
       table,
-      /s\.items\.map\(\(item\) => \(\{[\s\S]*label: shipmentItemSummary\(item\),[\s\S]*contentsLabel: item\.contentsLabel,[\s\S]*\}\)\)/,
+      /s\.items\.map\(\(item\) => \(\{[\s\S]*label: limitedDoublePack\(item\) \? `\$\{item\.productName\} ×\$\{item\.quantity\} 包（共 \$\{item\.quantity \* 2\} 片）` : shipmentItemSummary\(item\),[\s\S]*contentsLabel: item\.contentsLabel,[\s\S]*\}\)\)/,
     );
     assert.match(table, /內含：\{line\.contentsLabel\}/);
     assert.doesNotMatch(table, /核對 Shopify 原始規格/);
@@ -64,7 +66,9 @@ describe('出貨工作區介面', () => {
     assert.doesNotMatch(table, /SKU：/);
     assert.doesNotMatch(body, /sourceItems:/);
     assert.match(body, /resolveShopifyBundleDisplay\([\s\S]*item\.notes,/);
-    assert.doesNotMatch(body, /sku: item\.sku/);
+    // SKU 必須傳給揀貨明細與列印核對，但清單不直接渲染 SKU。
+    assert.match(body, /sku: item\.sku,/);
+    assert.doesNotMatch(table, /(?:item|line|shipment|view)\.sku\b/);
     assert.doesNotMatch(body, /unit: item\.unit/);
   });
 
