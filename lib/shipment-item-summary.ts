@@ -30,5 +30,5 @@ export function shipmentItemSummary({
     return `${name} ×${quantity} 組（共 ${quantity * packSize} ${unit}）`;
   }
 
-  return `${name} ×${quantity}${pickingUnit ? ` ${pickingUnit}` : ''}`;
+  return `${name} ×${quantity}${pickingUnit ? ` ${pickingUnit}` : pickingUnit === null ? '（單位待確認）' : ''}`;
 }
