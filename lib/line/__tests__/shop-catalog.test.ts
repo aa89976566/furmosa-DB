@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { buildShopProductMessages } from '../shop-flex';
 import {
   findLineShopProduct,
   listLineShopListing,
@@ -73,6 +74,32 @@ describe('LINE shop catalog', () => {
     assert.equal(item?.description, '雞胸肉製成');
     assert.equal(fetchListing.mock.calls.length, 2);
     assert.equal(fetchListing.mock.calls[0]?.arguments[0], 'https://furmosa.com/products/chicken-fillet.js');
+  });
+
+  it('lists every available chicken flavour and pack separately with exact variant postbacks', async (t) => {
+    const variants = [
+      { id: 101, title: '雞肉原味', price: 16500, available: true },
+      { id: 102, title: '牛肉紫薯', price: 20000, available: false },
+      { id: 103, title: '羊肉蘋果', price: 20000, available: false },
+      { id: 104, title: '限量版｜雞肉原味（兩片裝）', price: 16500, available: true },
+      { id: 105, title: '限量版｜牛肉紫薯（兩片裝）', price: 20000, available: true },
+      { id: 106, title: '限量版｜羊肉蘋果（兩片裝）', price: 20000, available: true },
+    ];
+    t.mock.method(globalThis, 'fetch', async () => Response.json({
+      id: 1, title: '雞霸', handle: 'chicken-fillet', type: '寵物零食',
+      description: '<p>三種口味</p>', tags: [], variants,
+    }));
+    const cards = await listLineShopListing('chicken');
+    assert.deepEqual(cards.map(p => [p.variantId, p.variantTitle, p.price]),
+      variants.filter(v => v.available).map(v => [String(v.id), v.title, v.price / 100]));
+    const messages = JSON.stringify(buildShopProductMessages('chicken', cards));
+    for (const variant of variants.filter(v => v.available)) {
+      assert.ok(messages.includes(variant.title));
+      assert.ok(messages.includes('jd=shop_add&variant=' + variant.id + '&category=chicken'));
+      assert.equal((await findLineShopProduct(String(variant.id), 'chicken'))?.variantTitle, variant.title);
+    }
+    assert.equal(await findLineShopProduct('102', 'chicken'), undefined);
+    assert.equal(await findLineShopProduct('103', 'chicken'), undefined);
   });
 
   it('classifies products without changing Shopify data', () => {
