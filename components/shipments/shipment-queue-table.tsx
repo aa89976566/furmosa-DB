@@ -14,6 +14,7 @@ import { formatDate, formatRelative } from '@/lib/format';
 import { resolveLogisticsFromShipment } from '@/lib/logistics-display';
 import { parsePlanContents } from '@/lib/plan-contents';
 import { shipmentItemSummary } from '@/lib/shipment-item-summary';
+import { limitedDoublePack } from '@/lib/shipment-picking-display';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { VirtualCardList } from '@/components/shared/virtualized-rows';
@@ -75,6 +76,7 @@ export type ShipmentQueueRow = {
   inventoryWarnings?: string[];
   items: Array<{
     productName: string;
+    sku?: string | null;
     weightGrams: number | null;
     quantity: number;
     packSize?: number | null;
@@ -190,7 +192,7 @@ function buildQueueRowView(s: ShipmentQueueRow): QueueRowView {
   const productLines =
     s.items.length > 0
       ? s.items.map((item) => ({
-          label: shipmentItemSummary(item),
+          label: limitedDoublePack(item) ? `${item.productName} ×${item.quantity} 包（共 ${item.quantity * 2} 片）` : shipmentItemSummary(item),
           contentsLabel: item.contentsLabel,
         }))
       : isSub && planContents.length > 0
@@ -467,7 +469,7 @@ export function ShipmentQueueTable({
 
   return (
     <>
-      <div className="md:hidden">
+      <div className="xl:hidden">
         <VirtualCardList
           items={views}
           estimateSize={320}
@@ -486,15 +488,15 @@ export function ShipmentQueueTable({
         />
       </div>
 
-      <div className="hidden max-h-[36rem] overflow-auto rounded-xl border border-border/70 md:block">
-        <Table className="min-w-[56rem] table-fixed">
+      <div className="hidden max-h-[36rem] overflow-auto rounded-xl border border-border/70 xl:block">
+        <Table className="min-w-[60rem] table-fixed">
           <TableHeader className="sticky top-0 z-10 bg-card">
             <TableRow>
-              <TableHead className="w-[10rem]">訂單建立時間</TableHead>
-              <TableHead className="w-[16rem]">訂單</TableHead>
+              <TableHead className="w-[8rem]">訂單建立時間</TableHead>
+              <TableHead className="w-[10rem]">訂單</TableHead>
               <TableHead>商品</TableHead>
-              <TableHead className="w-[20rem]">配送</TableHead>
-              <TableHead className="w-[13rem]">操作</TableHead>
+              <TableHead className="w-[14rem]">配送</TableHead>
+              <TableHead className="w-[10rem]">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
