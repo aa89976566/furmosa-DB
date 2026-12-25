@@ -1,4 +1,6 @@
 'use server';
+import { resolveShopifyBundleDisplay } from '@/lib/shopify/bundle-contents';
+import { shipmentPickingUnit } from '@/lib/shipment-picking-display';
 import { guardLegacyOrderTx } from '@/lib/shopify/legacy-gate';
 
 import { prisma } from '@/lib/prisma';
@@ -695,6 +697,9 @@ export type ShipmentPanelData = {
     quantity: number;
     weightGrams: number | null;
     unit: string | null;
+    pickingUnit: string | null;
+    variantLabel: string | null;
+    contentsLabel: string | null;
   }>;
   subscription: {
     subscriptionNo: string;
@@ -780,14 +785,20 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
     internalNotes: shipment.notes?.trim() || null,
     fulfillmentFeeLabel: fee.isJiba ? fee.fulfillmentFeeLabel : null,
     paymentReviewHold: fee.paymentReviewHold,
-    items: shipment.items.map((item) => ({
-      id: item.id,
-      productName: replaceJibaLegacyCatnipName(item.productName),
-      sku: item.sku,
-      quantity: item.quantity,
-      weightGrams: item.weightGrams,
-      unit: item.unit,
-    })),
+    items: shipment.items.map((item) => {
+      const bundle = shipment.order ? resolveShopifyBundleDisplay(shipment.order.shopifySnapshot, item.productName, item.quantity, item.notes) : null;
+      return {
+        id: item.id,
+        productName: replaceJibaLegacyCatnipName(item.productName),
+        sku: item.sku,
+        quantity: item.quantity,
+        weightGrams: item.weightGrams,
+        unit: item.unit,
+        pickingUnit: shipmentPickingUnit(item),
+        variantLabel: bundle?.variantLabel ?? null,
+        contentsLabel: bundle?.contentsLabel ?? null,
+      };
+    }),
     subscription: shipment.subscriptionShipment
       ? {
           subscriptionNo: shipment.subscriptionShipment.subscription.subscriptionNo,
