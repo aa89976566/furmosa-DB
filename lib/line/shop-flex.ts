@@ -285,12 +285,12 @@ function productPostback(product: LineShopProduct, category: LineShopListing, ac
 }
 
 function productBubble(product: LineShopProduct, category: LineShopListing) {
-  const websitePath = category === 'budget'
-    ? '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId)
-    : '/pages/weekly-deals#deal-' + product.id;
-  const websiteLabel = product.available ? '到官網購買' : '查看到貨狀態';
+  const websitePath = category === 'weekly'
+    ? '/pages/weekly-deals#deal-' + product.id
+    : '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId);
+  const websiteLabel = product.inquiryOnly ? '看訂製說明' : product.available ? '到官網購買' : '查看到貨狀態';
   const productAction = product.websiteOnly
-    ? websiteButton(category === 'budget' || !product.available ? websiteLabel : '到官網享優惠', websitePath).action
+    ? websiteButton(category === 'weekly' && product.available ? '到官網享優惠' : websiteLabel, websitePath).action
     : productPostback(product, category, 'shop_product');
   const contents: Record<string, unknown> = {
     type: 'bubble',
@@ -306,7 +306,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
           type: 'text', text: product.title, size: 'md', color: BLUE,
           weight: 'bold', wrap: true, maxLines: 2,
         },
-        ...(category === 'chicken' ? [{
+        ...(['chicken', 'group_buy', 'gifts_custom'].includes(category) ? [{
           type: 'text', text: product.variantTitle, size: 'md', color: SITE_BLUE,
           weight: 'bold', wrap: true,
         }] : []),
@@ -317,15 +317,17 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
           type: 'text', text: product.description, size: 'sm', color: SITE_MUTED, wrap: true, maxLines: 3,
         }] : []),
         {
-          type: 'text', text: (category === 'weekly' ? '單包 ' : '') + formatPrice(product.price), size: 'lg',
+          type: 'text', text: (product.inquiryOnly ? '參考費用 ' : category === 'weekly' ? '單包 ' : '') + formatPrice(product.price), size: 'lg',
           color: BLUE, weight: 'bold',
         },
+        ...(product.websiteOnly && category !== 'weekly' && category !== 'budget' ? [{ type: 'text', text: product.inquiryOnly ? '需先確認委託，不直接結帳。' : '此規格請至官網選購。', size: 'xs', color: SITE_MUTED, wrap: true }] : []),
       ],
     },
     footer: {
       type: 'box', layout: 'vertical',
       contents: product.websiteOnly ? [
         websiteButton(websiteLabel, websitePath, 'primary'),
+        ...(product.inquiryOnly ? [shopPostbackButton('聯繫客服', 'shop_support', 'secondary')] : []),
       ] : category === 'weekly' ? [
         { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
           action: productPostback(product, category, 'shop_add') },

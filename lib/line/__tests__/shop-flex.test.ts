@@ -187,3 +187,18 @@ it('keeps search pagination and exact add actions in the ordinary category', () 
   assert.match(next, /jd=shop_search&query=%E9%9B%9E%E9%9C%B8&page=1/);
   assert.match(JSON.stringify(buildShopProductMessages('all', [], { search: '雞霸' })), /找不到符合的 LINE 商品/);
 });
+
+it('shows exact group website variants and custom inquiry only, without weekly or LINE add actions', () => {
+  const p = { id: '1', title: '拼圖喵主食餐包', handle: 'group-meal', productType: '主食', tags: [], imageUrl: null,
+    variantId: '65262718976377', variantTitle: '火雞肉', price: 165, available: true, websiteOnly: true };
+  const group = JSON.stringify(buildShopProductMessages('group_buy', [p]));
+  assert.match(group, /火雞肉/);
+  assert.match(group, /NT\$165/);
+  assert.match(group, /products\/group-meal\?variant=65262718976377/);
+  assert.doesNotMatch(group, /jd=shop_add|pages\/weekly-deals/);
+  const gift = JSON.stringify(buildShopProductMessages('gifts_custom', [{ ...p, inquiryOnly: true }]));
+  assert.match(gift, /參考費用/);
+  assert.match(gift, /需先確認委託/);
+  assert.match(gift, /jd=shop_support/);
+  assert.doesNotMatch(gift, /jd=shop_add/);
+});

@@ -40,6 +40,7 @@ export type LineShopProduct = {
   available: boolean;
   description?: string;
   websiteOnly?: boolean;
+  inquiryOnly?: boolean;
   fixedWeekly?: boolean;
   variants?: LineShopVariant[];
 };
@@ -500,5 +501,29 @@ export function filterLineShopSearch(products: LineShopProduct[], query: string)
     if (!product.available || product.websiteOnly) return false;
     const haystack = [product.title, product.variantTitle, product.productType, ...product.tags].join(' ').normalize('NFKC').toLowerCase();
     return terms.every(term => haystack.includes(term));
+  });
+}
+
+// Expand only already-public collection entries for display. An exact variant
+// is LINE-purchasable only if the existing checkout-ready listing already
+// includes it; this helper does not widen checkout eligibility.
+export function specialCategoryBrowseProducts(
+  category: 'group_buy' | 'gifts_custom',
+  publicProducts: LineShopProduct[],
+  checkoutReady: LineShopProduct[],
+): LineShopProduct[] {
+  const ready = new Map(checkoutReady.filter(p => p.available && !p.websiteOnly).map(p => [p.variantId, p]));
+  const seen = new Set<string>();
+  return publicProducts.flatMap(parent => {
+    const inquiryOnly = category === 'gifts_custom' && (parent.tags.includes('fm-kind-custom') ||
+      /客製|委託/.test(parent.productType));
+    const variants = parent.variants?.length ? parent.variants.map(v => selectLineShopVariant(parent, v.id)) : [parent];
+    return variants.flatMap(selected => {
+      if (!selected?.available || selected.price <= 0 || !/^\d+$/.test(selected.variantId) || seen.has(selected.variantId)) return [];
+      seen.add(selected.variantId);
+      const verified = ready.get(selected.variantId);
+      const safe = !inquiryOnly && verified?.id === selected.id && verified.price === selected.price;
+      return [{ ...selected, websiteOnly: !safe, ...(inquiryOnly ? { inquiryOnly: true } : {}) }];
+    });
   });
 }

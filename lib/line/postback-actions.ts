@@ -64,7 +64,7 @@ import {
   startLineShopCheckout,
   selectLineShopBankTransfer,
 } from '@/lib/line/shop-checkout';
-import { filterLineShopSearch, findLineShopProduct, listLineShopListing, parseLineShopSearch, type LineShopListing } from '@/lib/line/shop-catalog';
+import { filterLineShopSearch, findLineShopProduct, listLineShopListing, parseLineShopSearch, specialCategoryBrowseProducts, type LineShopListing } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
   CATEGORY_LABELS,
@@ -83,10 +83,11 @@ export async function replyShopCategory(
   page = 1,
 ) {
   try {
-    const products = await listCheckoutReadyLineShopProducts(category);
+    const ready = await listCheckoutReadyLineShopProducts(category);
     const special = category === 'group_buy' || category === 'gifts_custom';
-    const publicProductsAvailable = special && !products.length
-      ? (await listLineShopListing(category)).length > 0 : undefined;
+    const publicProducts = special ? await listLineShopListing(category) : [];
+    const products = special ? specialCategoryBrowseProducts(category, publicProducts, ready) : ready;
+    const publicProductsAvailable = special ? publicProducts.length > 0 : undefined;
     await replyLineMessage(
       replyToken,
       buildShopProductMessages(category, products, { page, publicProductsAvailable }),

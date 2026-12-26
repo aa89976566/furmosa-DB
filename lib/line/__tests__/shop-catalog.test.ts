@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { buildShopProductMessages } from '../shop-flex';
 import {
   filterLineShopSearch,
+  specialCategoryBrowseProducts,
   parseLineShopSearch,
   findLineShopProduct,
   listLineShopListing,
@@ -221,4 +222,38 @@ it('searches only caller-supplied available LINE products and requires an explic
   assert.deepEqual(filterLineShopSearch(products, '牛肉 100g').map(p => p.variantId), ['11']);
   assert.deepEqual(filterLineShopSearch([{ ...products[0], websiteOnly: true }], '牛肉'), []);
   assert.deepEqual(filterLineShopSearch(products, '不存在'), []);
+});
+
+it('exposes every public group variant while preserving existing exact checkout eligibility', () => {
+  const parent = normalizeShopifyProducts({ products: [{ id: 33, title: '拼圖喵主食餐包', handle: 'group-meal', tags: [], variants: [
+    { id: 101, title: '雞肉', price: '165', available: true },
+    { id: 102, title: '火雞', price: '165', available: true },
+    { id: 103, title: '牛肉', price: '165', available: false },
+  ] }] })[0]!;
+  const cards = specialCategoryBrowseProducts('group_buy', [parent], [parent]);
+  assert.deepEqual(cards.map(p => [p.variantId, p.websiteOnly]), [['101', false], ['102', true]]);
+  assert.deepEqual(specialCategoryBrowseProducts('group_buy', [parent], []).map(p => p.websiteOnly), [true,true]);
+  const conflict = specialCategoryBrowseProducts('group_buy', [parent], [{ ...parent, price: 999 }]);
+  assert.ok(conflict.every(p => p.websiteOnly));
+  const custom = { ...parent, tags: ['fm-kind-custom'] };
+  assert.ok(specialCategoryBrowseProducts('gifts_custom', [custom], [custom]).every(p => p.websiteOnly && p.inquiryOnly));
+  assert.deepEqual(specialCategoryBrowseProducts('group_buy', [], [parent]), []);
+});
+
+it('renders the audited six group and five custom variants without any unmapped LINE add action', () => {
+  const fixtures = [
+    { category: 'group_buy' as const, id: 33, title: '拼圖喵廚房主食餐包｜400g', handle: '拼圖喵廚房主食餐包-400g', tags: [], variants:
+      [['65262718943609','雞肉佐鰹魚蝦仁',165],['65262718976377','Q彈多汁火雞肉',165],['65262719009145','尊榮頂級燉牛肉',165],['65262719041913','鄉野奔放鵪鶉肉',165],['65262719074681','法式軟嫩鮮鴨肉',165],['65329791172985','養生補氣吃鱸魚',165]] },
+    { category: 'gifts_custom' as const, id: 44, title: '客製寵物水彩故事畫', handle: '1997-barlow-art-客製畫作委託', tags: ['fm-kind-custom'], variants:
+      [['64857020137849','1 隻',2000],['64857882558841','2 隻',2500],['64857882591609','3 隻',3000],['64857882624377','4 隻',3500],['64857882657145','5 隻',4000]] },
+  ];
+  for (const fixture of fixtures) {
+    const products = normalizeShopifyProducts({ products: [{ id: fixture.id, title: fixture.title, handle: fixture.handle, tags: fixture.tags,
+      variants: fixture.variants.map(([id,title,price]) => ({ id: String(id), title: String(title), price: String(price), available: true })) }] });
+    const browsable = specialCategoryBrowseProducts(fixture.category, products, []);
+    assert.deepEqual(browsable.map(p => [p.variantId,p.variantTitle,p.price]), fixture.variants);
+    const raw = [1,2].map(page => JSON.stringify(buildShopProductMessages(fixture.category, browsable, { page }))).join('');
+    for (const [id] of fixture.variants) assert.ok(raw.includes('?variant='+id));
+    assert.doesNotMatch(raw, /jd=shop_add/);
+  }
 });
