@@ -93,7 +93,7 @@
       },
       "action": {
         "type": "postback",
-        "data": "jd=shop_search",
+        "data": "jd=shop_home",
         "displayText": "找商品"
       }
     },
