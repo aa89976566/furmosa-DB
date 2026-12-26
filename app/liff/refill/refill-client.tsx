@@ -24,10 +24,7 @@ type Flavour = { id: string; available: boolean; code: string; name: string; ima
 type Eligibility = {
   hasAvailableJar?: boolean;
   recoveredOrderId?: string | null;
-  cardTrial?: {
-    member: string; allowed: boolean; priorOrderId?: string; trialOrderId?: string;
-    phoneTrial?: boolean; blockedReason?: string;
-  };
+  cardTrial?: { member: string; allowed: boolean; priorOrderId?: string; trialOrderId?: string };
   registered: boolean; customerName: string; petName: string | null; hasIssuedJar: boolean;
   orderType: 'first' | 'exchange'; amount: number; message: string | null;
   store: { merchantId: string; merchantCode: string; name: string };
@@ -35,7 +32,6 @@ type Eligibility = {
 };
 type OrderView = {
   extraPaymentRestricted?: boolean;
-  previewPhoneDraft?: boolean;
   merchantId: string;
   canSelectAnotherFlavour: boolean;
   pickupPoints?: 'available' | 'credited' | 'review';
@@ -80,20 +76,6 @@ function rememberOrder(id: string | null) {
 
 function newCheckoutKey() {
   return `line-refill-${typeof crypto !== 'undefined' ? crypto.randomUUID() : Date.now()}`;
-}
-
-// Only the server-selected paid order can anchor a separate Preview checkout.
-// Never infer it from another open order with the same flavour or price.
-function phoneTrialSource(elig: Eligibility) {
-  const trial = elig.cardTrial;
-  if (trial?.phoneTrial !== true || trial.allowed !== true || trial.blockedReason || trial.trialOrderId ||
-      !trial.priorOrderId || !elig.store.merchantId || elig.store.name !== '好好寵物美容') return null;
-  const prior = elig.openOrders.find(item => item.id === trial.priorOrderId);
-  if (!prior?.requestedFlavourId || prior.status !== 'paid_waiting_return' ||
-      prior.merchantId !== elig.store.merchantId || prior.storeName !== elig.store.name ||
-      prior.orderType !== 'first' || prior.totalAmount !== 129 || prior.flavourName !== '菜菜雞' ||
-      !elig.flavours.some(f => f.id === prior.requestedFlavourId && f.name === prior.flavourName && f.available === true)) return null;
-  return { id: prior.id, flavourId: prior.requestedFlavourId };
 }
 
 export function LiffRefillClient(props: Props) {
@@ -399,9 +381,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
         return;
       }
       const wrongAmount = topup ? pay.amount !== activeOrder.extraDueAmount : pay.amount !== activeOrder.totalAmount;
-      // Scanning a prepared draft skips eligibility, so enforce the same test gateway here.
-      const testCheckout = elig?.cardTrial || activeOrder.previewPhoneDraft === true;
-      if ((testCheckout && pay.checkout.paymentUrl !== 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5') ||
+      if ((elig?.cardTrial && pay.checkout.paymentUrl !== 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5') ||
           wrongAmount || pay.checkout.fields.TotalAmount !== String(pay.amount) ||
           pay.checkout.fields.CustomField1 !== activeOrder.id) {
         checkOriginal(activeOrder.id, '付款金額或訂單編號不符，請聯絡匠寵確認。');
@@ -568,23 +548,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
     {refresh}
     <a href="/liff/refill?view=profile" className="block text-center font-bold underline">回會員中心</a>
   </div>;
-  const trial = elig?.cardTrial;
-  const source = step === 'orders' && elig && !orderId && paymentAvailable ? phoneTrialSource(elig) : null;
   if (step === 'orders' && elig) return <section className="space-y-4 text-[#173f78]">
-    {trial?.blockedReason && <p role="status">{trial.blockedReason}</p>}
-    {source && trial && <div className="space-y-3 rounded-2xl bg-[#eef5ff] p-4">
-      <p className="text-sm font-bold">綠界測試站｜{trial.member}</p>
-      <p className="font-bold">好好寵物美容 · 菜菜雞首罐 NT$129</p>
-      <p className="text-sm">下一步只確認新單，原預購都會保留。請勿使用真卡。</p>
-      <Button type="button" className="min-h-12 w-full rounded-2xl bg-[#173f78] font-bold text-white"
-        disabled={busy || checking} onClick={() => {
-          setPreviewPriorOrderId(source.id);
-          setSelectedOrderType('first');
-          setSelectedFlavourId(source.flavourId);
-          setLookup(null); setOrder(null); setError(null);
-          setStep('confirm');
-        }}>另開測試單</Button>
-    </div>}
     <h2 className="text-2xl font-black">要查看哪一筆預購？</h2>
     <div className="rounded-3xl border-2 border-[#87b7f4] bg-white p-5">
       <MemberPreorderList idToken={idToken} scope="open" initial={elig.openOrders} more={elig.moreOpenOrders} />
@@ -612,14 +576,8 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
   if ((step === 'resume' || step === 'confirming') && order) {
     const pending = step === 'confirming';
     const blocked = !pending && lookup?.id === order.id ? lookup.blocked : undefined;
-    const phoneDraft = order.previewPhoneDraft === true && !pending && !blocked && paymentAvailable &&
-      order.status === 'draft' && !order.paymentPending && !order.paymentReview && order.canPay === true &&
-      order.orderType === 'first' && order.totalAmount === 129 && order.merchantName === '好好寵物美容' &&
-      order.requestedFlavour?.name === '菜菜雞';
-    const title = phoneDraft ? '確認新測試單' : pending ? REFILL_COPY.confirmingPayment :
-      order.status === 'payment_failed' ? '付款未完成' : '接續原預購';
     return <div className="space-y-5 text-[#173f78]">
-      <h2 className="text-2xl font-black">{title}</h2>
+      <h2 className="text-2xl font-black">{pending ? REFILL_COPY.confirmingPayment : order.status === 'payment_failed' ? '付款未完成' : '接續原預購'}</h2>
       <RefillSummary item={order.requestedFlavour?.name ?? '—'} store={order.merchantName} orderType={order.orderType} amount={order.totalAmount} pending={pending} />
       <Row label="訂單編號" value={order.id} />
       {error && <LiffStatus message={error} variant="error" />}
@@ -632,23 +590,19 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
         {refresh}
       </> : <>
         {order.status === 'payment_failed' && <p className="text-sm">若已收到扣款通知，請先聯絡匠寵確認。</p>}
-        {phoneDraft && <LiffStatus message="這是綠界測試站。僅限使用綠界測試 Visa，請勿使用真卡。" />}
-        <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white"
-          disabled={busy || !paymentAvailable} onClick={() => goToPayment(order)}>
-          {busy ? '正在開啟綠界…' : phoneDraft ? '前往綠界測試付款 NT$129' : `繼續前往綠界付款 NT$${order.totalAmount}`}
-        </Button>
+        <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable} onClick={() => goToPayment(order)}>{busy ? '正在開啟綠界…' : `繼續前往綠界付款 NT$${order.totalAmount}`}</Button>
       </>}
-      {!phoneDraft && !pending && !blocked && order.canCancel && order.canSelectAnotherFlavour && !elig?.cardTrial &&
+      {!pending && !blocked && order.canCancel && order.canSelectAnotherFlavour && !elig?.cardTrial &&
           (!elig || (elig.store.merchantId === order.merchantId && elig.flavours.some(f => f.available && f.id !== order.requestedFlavour?.id))) && (
         <Button type="button" className="min-h-12 w-full rounded-2xl" variant="outline"
           disabled={busy || checking} onClick={chooseAnotherFlavour}>保留這筆，另選口味</Button>
       )}
-      {!phoneDraft && !pending && blocked !== 'store' && order.canCancel && <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy || checking} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button>}
+      {!pending && blocked !== 'store' && order.canCancel && <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy || checking} onClick={onCancelExistingOrder}>取消這筆並重新選擇</button>}
     </div>;
   }
   if (step === 'view' && order) {
-    const showTest = !orderId && !order.paymentReview && paymentAvailable && trial?.allowed &&
-      !trial.phoneTrial && !trial.blockedReason && trial.priorOrderId === order.id &&
+    const trial = elig?.cardTrial;
+    const showTest = !orderId && !order.paymentReview && paymentAvailable && trial?.allowed && trial.priorOrderId === order.id &&
       order.status === 'paid_waiting_return' && !order.paymentPending && order.orderType === 'first' &&
       order.totalAmount === 129 && order.merchantName === '好好寵物美容' && order.requestedFlavour?.name === '菜菜雞';
     const topup = order.status === 'awaiting_extra_payment';
@@ -748,25 +702,25 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
     </div>;
   }
   const selected = elig?.flavours.find((flavour) => flavour.id === selectedFlavourId);
-  const trialBlocked = !!trial && (!trial.allowed || !!trial.blockedReason || (trial.phoneTrial && !previewPriorOrderId) ||
-    selectedOrderType !== 'first' || selected?.name !== '菜菜雞' || elig?.store.name !== '好好寵物美容');
+  const trial = elig?.cardTrial;
+  const trialBlocked = !!trial && (!trial.allowed || selectedOrderType !== 'first' ||
+    selected?.name !== '菜菜雞' || elig?.store.name !== '好好寵物美容');
   const amount = selectedOrderType === 'exchange' ? 99 : 129;
   return <div className="space-y-5 text-[#173f78]">
     <h2 className="text-2xl font-black">{previewPriorOrderId ? '確認新測試單' : '確認預購'}</h2>
     <RefillSummary item={selected?.name ?? '—'} store={elig?.store.name ?? '—'} orderType={selectedOrderType} amount={amount} />
     {error && <LiffStatus message={error} variant="error" />}
     {!paymentAvailable && <LiffStatus message="此環境目前無法線上付款。" />}
-    {trial && paymentAvailable && <LiffStatus message={trial.blockedReason || (trialBlocked
+    {trial && paymentAvailable && <LiffStatus message={trialBlocked
       ? `測試會員 ${trial.member}｜請確認測試帳號、好好寵物美容及菜菜雞首罐。`
-      : `綠界測試站｜${trial.member}。僅用測試 Visa，逐格輸入卡號，等畫面顯示發卡銀行再送出。請勿使用真卡。`)} />}
+      : `綠界測試站｜${trial.member}。僅用測試 Visa，逐格輸入卡號，等畫面顯示發卡銀行再送出。請勿使用真卡。`} />}
     <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable || trialBlocked || !selectedFlavourId || !selectedOrderType} onClick={() => goToPayment()}>{busy ? '正在開啟綠界…' : '前往綠界付款'}</Button>
     <button type="button" className="w-full text-sm font-bold underline underline-offset-4" disabled={busy} onClick={() => {
       if (!previewPriorOrderId) { setStep('pick'); return; }
       setPreviewPriorOrderId(undefined);
       setSelectedFlavourId(null); setSelectedOrderType(null); setError(null);
-      if (trial?.phoneTrial) { setStep('orders'); return; }
       checkOriginal(previewPriorOrderId);
-    }}>{previewPriorOrderId ? (trial?.phoneTrial ? '返回預購清單' : '返回原訂單') : '修改預購'}</button>
+    }}>{previewPriorOrderId ? '返回原訂單' : '修改預購'}</button>
   </div>;
 }
 

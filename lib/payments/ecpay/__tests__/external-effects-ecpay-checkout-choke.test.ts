@@ -325,7 +325,7 @@ it('binds a test relay to just one order and trade without exposing the signing 
   assert.notEqual(new URL(a.ReturnURL).pathname.split('/')[1], new URL(form('B').ReturnURL).pathname.split('/')[1]);
   assert.ok(!JSON.stringify(a).includes(tag));
   assert.throws(() => form('C', 99));
-  const companion = 'https://furmosa-payment-stage-check-dpmvs3ote-aa89976566s-projects.vercel.app/';
+  const companion = 'https://furmosa-payment-stage-check-20ii9937h-aa89976566s-projects.vercel.app/';
   process.env.ECPAY_PREVIEW_STAGE_RELAY_URL = companion + tag;
   const signed = form('A');
   process.env.ECPAY_PREVIEW_TEST_MEMBERS = 'furmosa-9904';
