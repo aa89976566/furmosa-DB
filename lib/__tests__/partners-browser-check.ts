@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 // missing. No credentials, screenshots, traces, or URLs are logged.
 type Counts = { hold: number; ok: number; skip: number }
 export async function checkReconciliationBrowser(
-  url: string, credential: string, counts: Counts, label: string,
+  url: string, credential: string, counts: Counts, label: string, held = 0,
 ) {
   const { chromium } = await import('playwright-core')
   const browser = await chromium.launch({ headless: true })
@@ -42,7 +42,7 @@ export async function checkReconciliationBrowser(
         const safeLayout = async () => {
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true,
             'page must not require horizontal scrolling')
-          assert.equal(await page.locator('details[open] aside, details:visible summary, nav button').evaluateAll(elements =>
+          assert.equal(await page.locator('details[open] aside, details:visible summary, nav button, section > div').evaluateAll(elements =>
             elements.every(el => el.scrollWidth <= el.clientWidth + 1)), true,
             'expanded evidence and visible controls must not clip horizontally')
         }
@@ -60,6 +60,8 @@ export async function checkReconciliationBrowser(
           assert.equal(await page.locator('[aria-pressed="true"]').count(), 1)
           assert.equal(await page.locator('#count').innerText(), '顯示 ' + count + ' / ' + all + ' 筆')
           assert.equal(await page.locator('#total').innerText(), 'NT$26')
+          assert.equal(await page.locator('#held-total').innerText(), 'NT$' + held)
+          assert.match(await page.locator('#held-total').locator('..').innerText(), /不可發款[\s\S]*缺證金額未計入/)
           await safeLayout()
         }
         if (counts.hold) {

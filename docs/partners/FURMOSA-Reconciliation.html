@@ -39,7 +39,7 @@ footer{margin-top:20px;font-size:14px;color:#605b51}
 <header><div><mark>FURMOSA</mark>　Partners</div><small>員工唯讀 · 合成資料</small></header>
 <h1>推薦對帳</h1>
 <p id="cutoff">2026-12-25 10:00:00 · 台北時間</p>
-<section><div>本批試算合計<strong id="total"></strong></div><div id="stats"></div></section>
+<section><div>已試算合計（非發款）<strong id="total">NT$26</strong></div><div>待查核已知試算（不可發款）<strong id="held-total">NT$0</strong><small>缺證金額未計入。</small></div><div id="stats"></div></section>
 <nav aria-label="篩選訂單"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="hold">待查核</button><button data-filter="ok">已試算</button><button data-filter="skip">略過</button></nav>
 <p id="count" role="status"></p>
 <article aria-label="測試訂單"><details data-state="hold" data-reason="CHECKOUT_EVENT_CONFLICT"><summary>測試單 A<em>待查核</em><b>同來源事件內容衝突</b></summary><aside>此筆需查核。已知商品的試算僅供核對，不能視為可發款。<br>比對來源、店別、事件 ID 與內容；衝突訂單暫緩。<br><code>CHECKOUT_EVENT_CONFLICT</code></aside></details>
@@ -48,13 +48,11 @@ footer{margin-top:20px;font-size:14px;color:#605b51}
 <details data-state="hold" data-reason="MISSING_HISTORY"><summary>測試單 D<em>待查核</em><b>缺少通路點擊紀錄</b></summary><aside>此筆需查核。已知商品的試算僅供核對，不能視為可發款。<br>核對 Shopify 與 LINE 通路的完整點擊紀錄。<br><code>MISSING_HISTORY</code></aside></details>
 <details data-state="skip" data-reason="ORGANIC"><summary>測試單 E<em>略過</em><b>自然單</b></summary><aside><code>ORGANIC</code></aside></details>
 <details data-state="ok" data-reason="TRIAL" data-twd="26"><summary>測試單 F<em>已試算</em><b>試算　NT$26</b></summary><aside><code>TRIAL</code><h3>商品試算</h3><ul><li>a · TRIAL · NT$12</li><li>b · TRIAL · NT$14</li></ul><h3>保留試算歷史（台北）</h3><ul><li>2026-12-24 10:00:00 · NT$28 · 來源 2026-12-10 10:00:00</li><li>2026-12-25 10:00:00 · NT$26（差額 -2） · 來源 2026-12-25 10:00:00</li></ul></aside></details></article>
-<footer>離線演練 · 展開訂單可看查核方式。篩選只影響清單，本批合計維持不變。未發款或發放購物金。</footer>
+<footer>離線演練 · 展開訂單可看查核方式。篩選只影響清單，兩組試算合計維持不變。未發款或發放購物金。</footer>
 </main>
 <script>
 const rows = [...document.querySelectorAll('details')]
 const buttons = [...document.querySelectorAll('button')]
-const amount = rows.reduce((sum,row) => sum + Number(row.dataset.twd || 0),0)
-document.querySelector('#total').textContent = 'NT$' + amount
 document.querySelector('#stats').textContent = buttons.slice(1).map(b =>
   b.textContent + ' ' + rows.filter(row => row.dataset.state === b.dataset.filter).length + ' 筆').join('　')
 function filter(button){

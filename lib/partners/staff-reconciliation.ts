@@ -175,7 +175,7 @@ const allowed = (grant: StaffPreviewGrant | null, tenant: string, at: number) =>
   key(tenant) && grant.tenant === tenant && time(at) && time(grant.expiresAt) && grant.expiresAt > at
 
 // The template is the repository's existing synthetic reconciliation page,
-// never caller-provided HTML. Only the date and article are replaced.
+// never caller-provided HTML. Only the date, two summaries and article are replaced.
 export async function readStaffPreview(
   grant: StaffPreviewGrant | null, tenant: string, now: number | (() => number),
   load: (tenant: string) => Promise<StaffPreviewSnapshot>, template: string,
@@ -200,8 +200,13 @@ export async function readStaffPreview(
     const view = project(snapshot, tenant, finished)
     const cutoff = /<p id="cutoff">[^<]*<\/p>/g
     const article = /<article aria-label="測試訂單">[^]*?<\/article>/g
-    if ([...template.matchAll(cutoff)].length !== 1 || [...template.matchAll(article)].length !== 1) return invalid()
+    const total = /<strong id="total">[^<]*<\/strong>/g
+    const heldTotal = /<strong id="held-total">[^<]*<\/strong>/g
+    if ([cutoff, article, total, heldTotal].some(part => [...template.matchAll(part)].length !== 1)) return invalid()
+    const sum = (state: StaffRow['state']) => view.rows.reduce((n, row) => n + (row.state === state ? row.amount : 0), 0)
     const html = template.replace(cutoff, () => '<p id="cutoff">' + taipei.format(view.asOf) + ' · 台北時間</p>')
+      .replace(total, () => '<strong id="total">NT$' + sum('ok') + '</strong>')
+      .replace(heldTotal, () => '<strong id="held-total">NT$' + sum('hold') + '</strong>')
       .replace(article, () => '<article aria-label="測試訂單">' +
         view.rows.map(card).join('\n') + '</article>')
     return reply(200, html)

@@ -179,6 +179,7 @@ test('staff review counts unique orders, separates missing evidence and shows on
       doc.querySelector<HTMLButtonElement>('[data-filter="' + filter + '"]')!.click()
       assert.equal(cards.filter(c => !c.hidden).length, count)
       assert.equal(doc.querySelector('#total')!.textContent, 'NT$26')
+      assert.equal(doc.querySelector('#held-total')!.textContent, 'NT$0')
       assert.equal(doc.querySelector('#count')!.textContent, '顯示 ' + count + ' / 6 筆')
     }
     cards[0].querySelector('summary')!.click()
@@ -226,7 +227,8 @@ test('staff read boundary denies before loading and renders partial estimates wi
     assert.equal(card.dataset.state,'hold')
     assert.equal(card.dataset.reason,'HOLD_DATA TRIAL')
     assert.equal(card.dataset.twd,'14')
-    assert.equal(doc.querySelector('#total')!.textContent,'NT$14')
+    assert.equal(doc.querySelector('#total')!.textContent,'NT$0')
+    assert.equal(doc.querySelector('#held-total')!.textContent,'NT$14')
     assert.match(card.textContent!,/HOLD_DATA/)
     assert.equal(doc.querySelector('#stats')!.textContent,'待查核 1 筆　已試算 0 筆　略過 0 筆')
     doc.querySelector<HTMLButtonElement>('[data-filter=ok]')!.click()
@@ -322,3 +324,51 @@ if (process.env.PARTNERS_BROWSER_ACCEPTANCE === '1') {
     } finally { await browser.close() }
   })
 }
+
+test('staff monthly summary keeps qualified and held known estimates separate', async () => {
+  const partial = delivery('partial')
+  partial.input.evidence.basket.lines = partial.input.evidence.basket.lines.map((l,i) =>
+    i ? { ...l, cost: null } : l)
+  const first = delivery('qualified', sample('F'))
+  first.input.order.externalOrderId = 'distinct-qualified-order'
+  const late = structuredClone(first)
+  late.eventId = 'qualified-refund'
+  late.input.order.paymentStatus = 'partial'
+  late.input.evidence.basket = lateRefund().evidence.basket
+  late.input.evidence.sourceUpdatedAt = cutoff + day
+  const now = cutoff + day
+  const grant = { tenant: directory.tenant, subject: 'staff-demo', scope: 'partners:staff-preview', expiresAt: now + 1 }
+  const template = readFileSync('docs/partners/FURMOSA-Reconciliation.html','utf8')
+  const report = rehearse([partial,first,late],now)
+  assert.equal(report.preview.totalTwd,40)
+  const history = [rehearse([first]),report].map(r => {
+    const order = r.preview.orders.find(o=>o.hqOrder === 'F')!
+    return { tenant: directory.tenant, hqOrder: 'F', asOf:r.preview.asOf,
+      sourceUpdatedAt: order.sourceUpdatedAt!,rule:order.detail!.trial!.version,amount:order.totalTwd }
+  })
+  const load = async (tenant: string) => ({tenant,report,history})
+  // The actual server HTML must be correct even before JavaScript executes.
+  const response = await readStaffPreview(grant,directory.tenant,now,load,template)
+  assert.equal(response.status,200)
+  const html = await response.text()
+  assert.match(html, /已試算合計（非發款）<strong id="total">NT\$26<\/strong>/)
+  assert.match(html, /待查核已知試算（不可發款）<strong id="held-total">NT\$14<\/strong><small>缺證金額未計入。/)
+  const onlyHeld = await readStaffPreview(grant,directory.tenant,now,
+    async tenant => ({tenant,report:rehearse([partial],now),history:[]}),template)
+  assert.equal(onlyHeld.status,200)
+  const heldHtml = await onlyHeld.text()
+  assert.match(heldHtml, /id="total">NT\$0<\/strong>/)
+  assert.match(heldHtml, /id="held-total">NT\$14<\/strong>/)
+  const malformed = await readStaffPreview(grant,directory.tenant,now,load,
+    template.replace('id="held-total"','id="wrong-total"'))
+  assert.equal(malformed.status,409)
+  if (process.env.PARTNERS_BROWSER_ACCEPTANCE === '1') {
+    const { startSyntheticStaffPreview } = await import('../partners/staff-preview-http.ts')
+    const { checkReconciliationBrowser } = await import('./partners-browser-check.ts')
+    const server = await startSyntheticStaffPreview({ tenant: directory.tenant,
+      now: () => now, grants: [grant], template, load })
+    try {
+      await checkReconciliationBrowser(server.url,server.credentials[0],{hold:1,ok:1,skip:0},'separate summaries',14)
+    } finally { await server.close() }
+  }
+})
