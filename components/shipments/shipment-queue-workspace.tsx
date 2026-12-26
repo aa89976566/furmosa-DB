@@ -250,6 +250,7 @@ export function ShipmentQueueWorkspace({
                     label={getShipmentLabel(selectedShipment)}
                     shipmentNumber={selectedShipment.shipmentNumber}
                     shipping={[selectedShipment.order?.shippingMethod, selectedShipment.order?.cvsStoreName].filter(Boolean).join(' ')}
+                    shippingFeeLabel={selectedShipment.fulfillmentFeeLabel}
                     items={selectedShipment.items}
                     note={selectedShipment.order?.note}
                   />
@@ -274,6 +275,7 @@ export function ShipmentQueueWorkspace({
                     label={getShipmentLabel(selectedShipment)}
                     shipmentNumber={selectedShipment.shipmentNumber}
                     shipping={[selectedShipment.order?.shippingMethod, selectedShipment.order?.cvsStoreName].filter(Boolean).join(' ')}
+                    shippingFeeLabel={selectedShipment.fulfillmentFeeLabel}
                     items={selectedShipment.items}
                     note={selectedShipment.order?.note}
                   />

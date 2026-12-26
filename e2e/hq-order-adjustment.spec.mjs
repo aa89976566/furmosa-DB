@@ -765,13 +765,38 @@ test('HQ 揀貨明細和實際列印 DOM：限量雙片裝按包、不改動待�
   await expect(preview).toContainText('備貨合計：8 包／16 片');
   await expect(preview).toContainText('FUR-0562');
   await expect(preview).toContainText('FUR-0563');
+  await expect(preview).toContainText('買家運費：免運（NT$0）');
   const fits = await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 2);
   expect(fits).toBe(true);
-  await page.evaluate(() => { window.print = () => { window.__hqPrintedText = document.querySelector('#hq-paper')?.textContent; }; });
+  // Preserve the actual rendered workspace and sheet from both browser projects.
+  await page.screenshot({ path: testInfo.outputPath('hq-picking-workbench.png'), fullPage: true });
+  await preview.screenshot({ path: testInfo.outputPath('hq-picking-preview.png') });
+  // Capture the exact PrintRecord portal while its real button invokes window.print.
+  // The dialog is intercepted only in disposable CI; Chromium then renders that same
+  // captured portal and existing @media print CSS to a PDF, not a second template.
+  await page.evaluate(() => { window.print = () => {
+    const paper = document.querySelector('#hq-paper');
+    window.__hqPrintedText = paper?.textContent;
+    window.__hqPrintedHTML = paper?.outerHTML;
+  }; });
   await panel.getByRole('button', { name: '列印揀貨單', exact: true }).click();
   const printed = await page.evaluate(() => window.__hqPrintedText);
-  for (const value of ['FUR-0562', 'FUR-0563', '限量雙片裝 · 4 包', '備貨合計：8 包／16 片']) expect(printed).toContain(value);
+  for (const value of ['FUR-0562', 'FUR-0563', '限量雙片裝 · 4 包', '備貨合計：8 包／16 片', '買家運費：免運（NT$0）']) expect(printed).toContain(value);
   expect(printed).not.toContain('4 g');
+  await page.evaluate(() => {
+    if (!window.__hqPrintedHTML || document.querySelector('#hq-paper')) throw new Error('Expected captured and unmounted print portal');
+    document.body.insertAdjacentHTML('beforeend', window.__hqPrintedHTML);
+  });
+  await page.emulateMedia({ media: 'print' });
+  try {
+    await expect(page.locator('#hq-paper')).toBeVisible();
+    const pdf = await page.pdf({ path: testInfo.outputPath('hq-picking-print.pdf'), format: 'A4', printBackground: true });
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdf.length).toBeGreaterThan(1000);
+  } finally {
+    await page.emulateMedia({ media: 'screen' });
+    await page.evaluate(() => document.querySelector('#hq-paper')?.remove());
+  }
   const after = await db.shipment.findUniqueOrThrow({ where: { id: shipment.id } });
   expect(after.status).toBe('pending');
   expect(after.shippedAt).toBeNull();

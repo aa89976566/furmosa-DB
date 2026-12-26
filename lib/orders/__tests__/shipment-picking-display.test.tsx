@@ -30,3 +30,13 @@ test('與正式 PrintRecord 共用的列印內容清楚標示 SKU、包數及片
   assert.equal((html.match(/限量雙片裝 · 4 包/g) ?? []).length, 2);
   assert.ok(!html.includes('4 g'));
 });
+
+test('揀貨預覽與列印使用買家免運標示，不把到付或未知運費顯示為免運', () => {
+  const render = (shippingFeeLabel?: string | null) => renderToStaticMarkup(
+    <ShipmentPickingSheet label="合成訂單" shipmentNumber="TEST-PICK" shippingFeeLabel={shippingFeeLabel} items={[chicken, beef]} />,
+  );
+  for (const label of ['免運', '包郵']) assert.ok(render(label).includes('買家運費：免運（NT$0）'));
+  assert.ok(render('運費貨到付').includes('運費貨到付'));
+  assert.ok(!render('運費貨到付').includes('免運'));
+  assert.ok(!render(null).includes('免運'));
+});

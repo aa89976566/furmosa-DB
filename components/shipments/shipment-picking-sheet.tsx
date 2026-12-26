@@ -1,10 +1,11 @@
 import React from 'react';
 import { limitedDoublePack, limitedPickingTotal, type PickingItem } from '@/lib/shipment-picking-display';
 
-export function ShipmentPickingSheet({ label, shipmentNumber, shipping, items, note }: {
+export function ShipmentPickingSheet({ label, shipmentNumber, shipping, shippingFeeLabel, items, note }: {
   label: string;
   shipmentNumber: string;
   shipping?: string | null;
+  shippingFeeLabel?: string | null;
   items: PickingItem[];
   note?: string | null;
 }) {
@@ -13,6 +14,13 @@ export function ShipmentPickingSheet({ label, shipmentNumber, shipping, items, n
     <section aria-label="揀貨單內容" className="min-w-0 space-y-3 break-words">
       <h1 className="text-xl font-semibold">揀貨單 · {label}</h1>
       <p className="text-sm">{shipmentNumber} {shipping}</p>
+      {shippingFeeLabel ? (
+        <p className="text-sm font-semibold">
+          {shippingFeeLabel === '免運' || shippingFeeLabel === '包郵'
+            ? '買家運費：免運（NT$0）'
+            : `運費：${shippingFeeLabel}`}
+        </p>
+      ) : null}
       {items.length === 0 ? <p>無出貨品項，請核對原始訂單。</p> : null}
       {items.map((item, i) => {
         const limited = limitedDoublePack(item);
