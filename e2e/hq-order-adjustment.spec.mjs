@@ -777,3 +777,63 @@ test('HQ 揀貨明細和實際列印 DOM：限量雙片裝按包、不改動待�
   expect(after.shippedAt).toBeNull();
   expect(await db.shipment.count({ where: { orderId: order.id } })).toBe(1);
 });
+
+test('HQ 手動開單保存已選規格 SKU 至訂單與唯一待出貨單，舊規格仍相容', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const suffix = `sku-pick-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${suffix}@example.invalid`;
+  const password = randomUUID();
+  await db.user.create({ data: { email, name: 'SKU 隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const customer = await db.customer.create({ data: {
+    customerId: suffix, name: suffix, phone: '0900000000', address: '隔離測試地址 禁止寄送',
+  } });
+  const createProduct = (letter, price, tierSku) => db.product.create({ data: {
+    productId: `${suffix}-${letter}`, sku: `${suffix}-master-${letter}`,
+    name: `${suffix}-商品-${letter}`, category: 'toys', productCategory: 'STANDARD',
+    status: 'active', price, unit: 'g', defaultTemperature: 'ambient',
+    priceTiers: { create: { weightGrams: 50, unit: 'g', price, sku: tierSku, status: 'active' } },
+  }, include: { priceTiers: true } });
+  const variant = await createProduct('A', 165, `${suffix}-variant-A`);
+  const legacy = await createProduct('B', 200, null);
+  await page.goto('/login?next=%2Forders%2Fnew');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await page.getByRole('button', { name: '客戶訂單 一般消費者下單' }).click();
+  await page.getByRole('button', { name: '社群', exact: true }).click();
+  await page.getByRole('combobox', { name: '搜尋姓名、編號或電話…' }).fill(suffix);
+  await page.getByRole('option', { name: new RegExp(suffix) }).click();
+  for (const product of [variant, legacy]) {
+    const search = page.getByRole('textbox', { name: '搜尋商品名稱或 SKU' });
+    await search.fill(product.name);
+    await page.locator('article').filter({ has: page.getByRole('heading', { name: product.name, exact: true }) })
+      .getByRole('button', { name: '加入', exact: true }).click();
+    await page.locator('tr').filter({ hasText: product.name }).getByRole('spinbutton', { name: '數量' }).fill('4');
+  }
+  await page.getByRole('button', { name: '確認訂單內容', exact: true }).click();
+  await page.getByRole('button', { name: '包郵', exact: true }).click();
+  await page.getByRole('button', { name: '已付款', exact: true }).click();
+  await page.getByRole('button', { name: /宅配 · 黑貓/ }).click();
+  await page.locator('input[name="recipientName"]').fill(suffix);
+  await page.locator('input[name="recipientPhone"]').fill('0900000000');
+  await page.locator('textarea[name="shippingAddress"]').fill('隔離測試地址 禁止寄送');
+  await page.locator('textarea[name="note"]').fill(suffix);
+  await page.getByRole('button', { name: '建立訂單', exact: true }).click();
+  await expect.poll(async () => db.order.count({ where: { customerId: customer.id, note: suffix } })).toBe(1);
+  const order = await db.order.findFirstOrThrow({ where: { customerId: customer.id, note: suffix }, include: { items: true } });
+  const shipment = await db.shipment.findFirstOrThrow({ where: { orderId: order.id }, include: { items: true } });
+  const expected = [
+    { productId: variant.id, sku: variant.priceTiers[0].sku, variantKey: variant.priceTiers[0].id, quantity: 4, weightGrams: 50 },
+    { productId: legacy.id, sku: legacy.sku, variantKey: legacy.priceTiers[0].id, quantity: 4, weightGrams: 50 },
+  ];
+  const pickingFields = (items) => items.map(({ productId, sku, variantKey, quantity, weightGrams }) =>
+    ({ productId, sku, variantKey, quantity, weightGrams })).sort((a, b) => a.productId.localeCompare(b.productId));
+  const sortedExpected = expected.sort((a, b) => a.productId.localeCompare(b.productId));
+  expect(pickingFields(order.items)).toEqual(sortedExpected);
+  expect(pickingFields(shipment.items)).toEqual(sortedExpected);
+  expect(order.shippingFee).toBe(0);
+  expect(order.paymentStatus).toBe('paid');
+  expect(shipment.status).toBe('pending');
+  expect(shipment.shippedAt).toBeNull();
+  expect(await db.shipment.count({ where: { orderId: order.id } })).toBe(1);
+});

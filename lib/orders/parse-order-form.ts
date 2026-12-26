@@ -320,6 +320,7 @@ export async function parseOrderFormData(
           weightGrams: true,
           unit: true,
           defaultWholesaleUnitPrice: true,
+          sku: true,
         },
       },
     },
@@ -496,7 +497,8 @@ export async function parseOrderFormData(
       unitCost,
       productName: prod.name,
       productCategory: prod.productCategory,
-      sku: prod.sku,
+      // A chosen, product-owned sales tier supplies the picking SKU. Preserve the legacy master SKU only when no tier SKU is configured.
+      sku: selectedTier?.sku?.trim() || prod.sku,
       lineSubtotal: it.unitPrice * it.quantity,
       businessTierSnapshot: commercial?.businessTierSnapshot ?? prod.businessTier,
       ...supplierConsignmentSnapshot(prod.vendor),
