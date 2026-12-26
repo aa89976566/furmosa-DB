@@ -11,7 +11,7 @@ import { isIsolatedPreview } from './preview-payment-reconciliation';
 // The server chooses one order and start time. No form, URL, webhook body or
 // LIFF state can choose an account, enable dispatch, or change the deadline.
 function approval() {
-  return process.env.LINE_PREVIEW_PAID_RECEIPT ?? 'cmy50rpji0002t6vu2kl1y69k@1798327053000';
+  return process.env.LINE_PREVIEW_PAID_RECEIPT;
 }
 
 export function previewReceiptOrder() {
