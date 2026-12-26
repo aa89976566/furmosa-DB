@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PrintRecord } from '@/components/shared/print-record';
+import { ShipmentPickingSheet } from '@/components/shipments/shipment-picking-sheet';
 import { needsShipmentCheck } from '@/lib/orders/queue-check';
 import { orderSourceLabel, paymentStatusLabel } from '@/lib/labels';
 import { usePathname, useSearchParams } from 'next/navigation';
@@ -141,11 +142,7 @@ export function ShipmentQueueWorkspace({
           ))}
         </div>
       )}
-      <div
-        className={
-          selectedShipmentId ? 'grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : ''
-        }
-      >
+      <div className="min-w-0">
         <div className="min-w-0 overflow-auto">
           {sections.length > 1 ? (
             <Tabs value={activeSection?.key} onValueChange={setActiveSectionKey}>
@@ -214,7 +211,7 @@ export function ShipmentQueueWorkspace({
         {selectedShipmentId ? (
           <aside
             aria-label="訂單內容"
-            className="fixed inset-0 z-50 flex flex-col overflow-auto rounded-xl border bg-card xl:sticky xl:top-4 xl:z-auto xl:max-h-[80vh]"
+            className="fixed inset-0 z-50 flex min-w-0 flex-col overflow-auto rounded-xl border bg-card shadow-xl md:left-auto md:w-[min(740px,85vw)]"
           >
             <div className="flex flex-wrap items-start justify-between gap-3 border-b bg-primary/[0.04] px-4 py-3 sm:px-5 sm:py-4">
               <div className="flex items-start gap-3">
@@ -249,19 +246,14 @@ export function ShipmentQueueWorkspace({
                   {paymentStatusLabel[selectedShipment.order?.paymentStatus ?? ''] ?? '請核對付款'}
                 </strong>
                 <PrintRecord label="列印揀貨單">
-                  <h1>揀貨單 · {getShipmentLabel(selectedShipment)}</h1>
-                  <p>
-                    {selectedShipment.shipmentNumber} {selectedShipment.order?.shippingMethod}{' '}
-                    {selectedShipment.order?.cvsStoreName}
-                  </p>
-                  {selectedShipment.items.map((item, i) => (
-                    <p key={i}>
-                      □ {item.productName}{' '}
-                      {item.variantLabel || (item.weightGrams ? item.weightGrams + 'g' : '')} ×{' '}
-                      {item.quantity} {item.contentsLabel}
-                    </p>
-                  ))}
-                  <p>{selectedShipment.order?.note}</p>
+                  <ShipmentPickingSheet
+                    label={getShipmentLabel(selectedShipment)}
+                    shipmentNumber={selectedShipment.shipmentNumber}
+                    shipping={[selectedShipment.order?.shippingMethod, selectedShipment.order?.cvsStoreName].filter(Boolean).join(' ')}
+                    shippingFeeLabel={selectedShipment.fulfillmentFeeLabel}
+                    items={selectedShipment.items}
+                    note={selectedShipment.order?.note}
+                  />
                 </PrintRecord>
                 {next && (
                   <button
@@ -274,7 +266,22 @@ export function ShipmentQueueWorkspace({
                 )}
               </div>
             )}
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+              {selectedShipment ? (
+                <details key={selectedShipment.id} className="rounded-lg border bg-card p-3">
+                  <summary className="cursor-pointer py-1 text-sm font-semibold">查看列印揀貨單預覽</summary>
+                  <div className="mt-3 border-t pt-3">
+                    <ShipmentPickingSheet
+                    label={getShipmentLabel(selectedShipment)}
+                    shipmentNumber={selectedShipment.shipmentNumber}
+                    shipping={[selectedShipment.order?.shippingMethod, selectedShipment.order?.cvsStoreName].filter(Boolean).join(' ')}
+                    shippingFeeLabel={selectedShipment.fulfillmentFeeLabel}
+                    items={selectedShipment.items}
+                    note={selectedShipment.order?.note}
+                  />
+                  </div>
+                </details>
+              ) : null}
               <ShipmentOrderPanel
                 key={`${selectedShipmentId}-${panelRefreshKey}`}
                 shipmentId={selectedShipmentId}

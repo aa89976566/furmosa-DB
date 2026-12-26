@@ -357,7 +357,7 @@ test(`HQ ${orderMode} dispatch updates its row and stage counts without a manual
   const pendingBefore = Number(await pending.innerText());
   const shippedBefore = Number(await shipped.innerText());
   const row = testInfo.project.name === 'mobile'
-    ? page.locator('.md\\:hidden').locator('div.cursor-pointer').filter({ hasText: orderNumber })
+    ? page.locator('.xl\\:hidden').locator('div.cursor-pointer').filter({ hasText: orderNumber })
     : page.getByRole('row').filter({ hasText: orderNumber });
   await expect(row).toBeVisible();
   const statusApi = `**/api/shipments/${shipment.id}/status`;

@@ -734,3 +734,144 @@ test('vendor batch receipt confirms only newly counted stock in two deliveries',
   expect(completed.receipts.map(r => [r.items.map(i => i.quantityGrams), r.totalAmount.toFixed(2)]))
     .toEqual([[[800], '80.00'], [[200], '20.01']]);
 });
+
+
+test('HQ 揀貨明細和實際列印 DOM：限量雙片裝按包、不改動待出貨狀態', async ({ page }, testInfo) => {
+  const suffix = `pick-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${suffix}@example.invalid`;
+  const password = randomUUID();
+  await db.user.create({ data: { email, name: '揀貨隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const product = await db.product.create({ data: {
+    productId: suffix, sku: suffix, name: '揀貨隔離商品', category: 'toys', productCategory: 'STANDARD', status: 'active', price: 165, unit: 'g', defaultTemperature: 'ambient',
+  } });
+  const order = await db.order.create({ data: { orderNumber: suffix, source: 'manual', status: 'confirmed', paymentStatus: 'paid', fulfillmentStatus: 'pending', subtotal: 1460, total: 1460, shippingFee: 0, shippingFeeType: 'free' } });
+  const items = [
+    { productId: product.id, productName: '嚎大大雞霸｜雞肉原味 雙片裝 50g・限量', sku: 'FUR-0562', quantity: 4, weightGrams: 50, unit: 'g' },
+    { productId: product.id, productName: '嚎大大雞霸｜牛肉紫薯 雙片裝 50g・限量', sku: 'FUR-0563', quantity: 4, weightGrams: 50, unit: 'g' },
+  ];
+  const shipment = await db.shipment.create({ data: { shipmentNumber: suffix, type: 'customer_order', status: 'pending', orderId: order.id, carrier: '黑貓', recipientName: suffix, items: { create: items } } });
+  const href = `/shipments?status=pending&q=${encodeURIComponent(suffix)}&s=${shipment.id}`;
+  await page.goto(`/login?next=${encodeURIComponent(href)}`);
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: '訂單內容' });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText('4 包', { exact: true })).toHaveCount(2);
+  await expect(panel.getByText('限量雙片裝', { exact: true })).toHaveCount(2);
+  await expect(panel).toContainText('共 8 包');
+  await expect(panel).not.toContainText(/共\s*\d+\s*片|\d+\s*片／包|包／\s*\d+\s*片/);
+  await panel.getByText('查看列印揀貨單預覽', { exact: true }).click();
+  const preview = panel.getByRole('region', { name: '揀貨單內容' });
+  await expect(preview).toBeVisible();
+  await expect(preview).toContainText('備貨合計：8 包');
+  await expect(preview).toContainText('FUR-0562');
+  await expect(preview).toContainText('FUR-0563');
+  await expect(preview).toContainText('買家運費：免運（NT$0）');
+  await expect(preview).not.toContainText(/共\s*\d+\s*片|\d+\s*片／包|包／\s*\d+\s*片/);
+  const fits = await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 2);
+  expect(fits).toBe(true);
+  // Preserve the actual rendered workspace and sheet from both browser projects.
+  await page.screenshot({ path: testInfo.outputPath('hq-picking-workbench.png'), fullPage: true });
+  await preview.screenshot({ path: testInfo.outputPath('hq-picking-preview.png') });
+  // Capture the exact PrintRecord portal while its real button invokes window.print.
+  // The dialog is intercepted only in disposable CI; Chromium then renders that same
+  // captured portal and existing @media print CSS to a PDF, not a second template.
+  await page.evaluate(() => { window.print = () => {
+    const paper = document.querySelector('#hq-paper');
+    window.__hqPrintedText = paper?.textContent;
+    window.__hqPrintedHTML = paper?.outerHTML;
+  }; });
+  await panel.getByRole('button', { name: '列印揀貨單', exact: true }).click();
+  const printed = await page.evaluate(() => window.__hqPrintedText);
+  for (const value of ['FUR-0562', 'FUR-0563', '限量雙片裝 · 4 包', '備貨合計：8 包', '買家運費：免運（NT$0）']) expect(printed).toContain(value);
+  expect(printed).not.toContain('4 g');
+  expect(printed).not.toMatch(/共\s*\d+\s*片|\d+\s*片／包|包／\s*\d+\s*片/);
+  await page.evaluate(() => {
+    if (!window.__hqPrintedHTML || document.querySelector('#hq-paper')) throw new Error('Expected captured and unmounted print portal');
+    document.body.insertAdjacentHTML('beforeend', window.__hqPrintedHTML);
+  });
+  await page.emulateMedia({ media: 'print' });
+  try {
+    await expect(page.locator('#hq-paper')).toBeVisible();
+    const pdf = await page.pdf({ path: testInfo.outputPath('hq-picking-print.pdf'), format: 'A4', printBackground: true });
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdf.length).toBeGreaterThan(1000);
+  } finally {
+    await page.emulateMedia({ media: 'screen' });
+    await page.evaluate(() => document.querySelector('#hq-paper')?.remove());
+  }
+  const after = await db.shipment.findUniqueOrThrow({ where: { id: shipment.id } });
+  expect(after.status).toBe('pending');
+  expect(after.shippedAt).toBeNull();
+  expect(await db.shipment.count({ where: { orderId: order.id } })).toBe(1);
+});
+
+test('HQ 手動開單保存已選規格 SKU 至訂單與唯一待出貨單，舊規格仍相容', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const suffix = `sku-pick-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${suffix}@example.invalid`;
+  const password = randomUUID();
+  await db.user.create({ data: { email, name: 'SKU 隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const customer = await db.customer.create({ data: {
+    customerId: suffix, name: suffix, phone: '0900000000', address: '隔離測試地址 禁止寄送',
+  } });
+  const createProduct = (letter, price, tierSku) => db.product.create({ data: {
+    productId: `${suffix}-${letter}`, sku: `${suffix}-master-${letter}`,
+    name: `${suffix}-商品-${letter}`, category: 'toys', productCategory: 'STANDARD',
+    status: 'active', price, unit: 'g', defaultTemperature: 'ambient',
+    priceTiers: { create: { weightGrams: 50, unit: 'g', price, sku: tierSku, status: 'active' } },
+  }, include: { priceTiers: true } });
+  const variant = await createProduct('A', 165, `${suffix}-variant-A`);
+  const legacy = await createProduct('B', 200, null);
+  await page.goto('/login?next=%2Forders%2Fnew');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await page.getByRole('button', { name: '客戶訂單 一般消費者下單' }).click();
+  await page.getByRole('button', { name: '社群', exact: true }).click();
+  await page.getByRole('combobox', { name: '搜尋姓名、編號或電話…' }).fill(suffix);
+  await page.getByRole('option', { name: new RegExp(suffix) }).click();
+  for (const product of [variant, legacy]) {
+    const search = page.getByRole('textbox', { name: '搜尋商品名稱或 SKU' });
+    await search.fill(product.name);
+    await page.locator('article').filter({ has: page.getByRole('heading', { name: product.name, exact: true }) })
+      .getByRole('button', { name: '加入', exact: true }).click();
+    await page.locator('tr').filter({ hasText: product.name }).getByRole('spinbutton', { name: '數量' }).fill('4');
+  }
+  // Mobile uses its fixed bottom review CTA; the desktop summary is CSS-hidden.
+  // Exercise the real responsive action and keep every persistence assertion below.
+  const reviewButton = page.getByRole('button', {
+    name: testInfo.project.name === 'mobile' ? '查看訂單' : '確認訂單內容',
+    exact: true,
+  });
+  await expect(reviewButton).toBeVisible();
+  await expect(reviewButton).toBeEnabled();
+  await reviewButton.click();
+  await expect(page.locator('#order-review')).toBeVisible();
+  await page.getByRole('button', { name: '包郵', exact: true }).click();
+  await page.getByRole('button', { name: '已付款', exact: true }).click();
+  await page.getByRole('button', { name: /宅配 · 黑貓/ }).click();
+  await page.locator('input[name="recipientName"]').fill(suffix);
+  await page.locator('input[name="recipientPhone"]').fill('0900000000');
+  await page.locator('textarea[name="shippingAddress"]').fill('隔離測試地址 禁止寄送');
+  await page.locator('textarea[name="note"]').fill(suffix);
+  await page.getByRole('button', { name: '建立訂單', exact: true }).click();
+  await expect.poll(async () => db.order.count({ where: { customerId: customer.id, note: suffix } })).toBe(1);
+  const order = await db.order.findFirstOrThrow({ where: { customerId: customer.id, note: suffix }, include: { items: true } });
+  const shipment = await db.shipment.findFirstOrThrow({ where: { orderId: order.id }, include: { items: true } });
+  const expected = [
+    { productId: variant.id, sku: variant.priceTiers[0].sku, variantKey: variant.priceTiers[0].id, quantity: 4, weightGrams: 50 },
+    { productId: legacy.id, sku: legacy.sku, variantKey: legacy.priceTiers[0].id, quantity: 4, weightGrams: 50 },
+  ];
+  const pickingFields = (items) => items.map(({ productId, sku, variantKey, quantity, weightGrams }) =>
+    ({ productId, sku, variantKey, quantity, weightGrams })).sort((a, b) => a.productId.localeCompare(b.productId));
+  const sortedExpected = expected.sort((a, b) => a.productId.localeCompare(b.productId));
+  expect(pickingFields(order.items)).toEqual(sortedExpected);
+  expect(pickingFields(shipment.items)).toEqual(sortedExpected);
+  expect(order.shippingFee).toBe(0);
+  expect(order.paymentStatus).toBe('paid');
+  expect(shipment.status).toBe('pending');
+  expect(shipment.shippedAt).toBeNull();
+  expect(await db.shipment.count({ where: { orderId: order.id } })).toBe(1);
+});

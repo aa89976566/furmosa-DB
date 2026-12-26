@@ -107,6 +107,7 @@ const shipmentInclude = {
     select: {
       productId: true,
       productName: true,
+      sku: true,
       quantity: true,
       weightGrams: true,
       variantKey: true,
@@ -284,6 +285,7 @@ function toQueueRow(
         : null;
       return {
         productName: canonicalProductName(item.productName),
+        sku: item.sku,
         weightGrams: item.weightGrams,
         quantity: item.quantity,
         packSize: tier?.unitQty ?? null,
