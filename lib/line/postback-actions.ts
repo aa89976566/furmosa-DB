@@ -1,3 +1,4 @@
+import { FLOW_STATE } from '@/lib/campaigns/jiba-two-piece/constants';
 import { GROOMING_COUPON_POINTS, getRefillStoreCouponDiscount } from '@/lib/coupons/constants';
 import {
   listCouponsForCustomer,
@@ -40,7 +41,7 @@ import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { resolveLineMemberContext } from '@/lib/line/member-context';
 import { handleRegisterPostback } from '@/lib/line/register-from-chat';
-import { clearLineChatSession } from '@/lib/line/chat-session';
+import { clearLineChatSession, getLineChatSession, isLineSessionRecent } from '@/lib/line/chat-session';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyLineTextWithMenu, replyMenuHub } from '@/lib/line/reply-menu';
 import { replyTriggerOnce } from '@/lib/line/trigger-throttle';
@@ -64,9 +65,10 @@ import {
   startLineShopCheckout,
   selectLineShopBankTransfer,
 } from '@/lib/line/shop-checkout';
-import { filterLineShopSearch, findLineShopProduct, listLineShopListing, parseLineShopSearch, specialCategoryBrowseProducts, type LineShopListing } from '@/lib/line/shop-catalog';
+import { filterLineShopSearch, findLineShopProduct, listLineShopListing, parseLineShopSearchRequest, resolveLineShopSearchPostback, specialCategoryBrowseProducts, type LineShopListing } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
+  buildShopSearchFailureMessages,
   CATEGORY_LABELS,
   buildShopProductDetailMessages,
   buildShopProductMessages,
@@ -104,7 +106,7 @@ export async function replyShopSearch(replyToken: string, query: string, page = 
     await replyLineMessage(replyToken, buildShopProductMessages('all', products, { page, search: query }));
   } catch (err) {
     console.error('[line/shop] search unavailable', err);
-    await replyLineMessage(replyToken, [{ type: 'text', text: '搜尋暫時無法讀取，請稍後再輸入「找 商品關鍵字」。' }, ...buildShopFallbackMessages('all')]);
+    await replyLineMessage(replyToken, buildShopSearchFailureMessages({ query, page }));
   }
 }
 
@@ -227,13 +229,47 @@ export async function handleLinePostback(
     );
     return;
   }
-  if (action === 'shop_search') {
-    const raw = params.get('query');
-    const query = raw && parseLineShopSearch(`找 ${raw}`);
-    if (query) {
-      await replyShopSearch(replyToken, query, Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1));
-    } else {
-      await replyLineText(replyToken, '請輸入「找 商品關鍵字」，例如：找 牛肉、找 雞霸。若正在結帳或註冊，請先完成原流程。');
+  if (action === 'shop_search' || action === 'shop_search_product') {
+    const result = await resolveLineShopSearchPostback(
+      parseLineShopSearchRequest(data),
+      async () => {
+        const session = await getLineChatSession(lineUserId);
+        if (!session) return null;
+        const now = new Date();
+        const age = now.getTime() - session.updatedAt.getTime();
+        const knownStep = session.flow === 'register'
+          ? ['store', 'name', 'phone', 'pet_name', 'species', 'pet_other', 'confirm', 'breed', 'birthday'].includes(session.step)
+          : session.flow === 'jiba_unbox'
+            ? (Object.values(FLOW_STATE) as string[]).includes(session.step)
+            : session.flow === 'shop' && /^(CART|(?:PAUSED_)?(?:ASK_NAME|ASK_PHONE|ASK_DESTINATION|CONFIRM_ORDER|ASK_LAST5))$/u.test(session.step);
+        return { flow: session.flow, step: session.step, knownStep, recent: isLineSessionRecent(session, now), knownTime: Number.isFinite(age) && age >= 0 };
+      },
+      () => listCheckoutReadyLineShopProducts('all'),
+    );
+    switch (result.kind) {
+      case 'prompt':
+      case 'invalid':
+        await replyLineText(replyToken, '請輸入「找 商品關鍵字」（最多20字），例如：找 牛肉、找 雞霸。');
+        break;
+      case 'blocked':
+        await replyLineText(replyToken, '目前有其他進行中的流程，請先完成原流程，再搜尋商品。');
+        break;
+      case 'session_unavailable':
+        await replyLineText(replyToken, '目前無法確認購物流程，請稍後再試。');
+        break;
+      case 'catalog_unavailable':
+        await replyLineMessage(replyToken, buildShopSearchFailureMessages(result.location));
+        break;
+      case 'detail':
+        await replyLineMessage(replyToken, buildShopProductDetailMessages(result.product, 'all', result.location));
+        break;
+      case 'list':
+      case 'stale':
+        await replyLineMessage(replyToken, [
+          ...(result.kind === 'stale' ? [{ type: 'text' as const, text: '這個規格目前不在可選購的搜尋結果中，已回到原搜尋。' }] : []),
+          ...buildShopProductMessages('all', result.products, { page: result.location.page, search: result.location.query }),
+        ]);
+        break;
     }
     return;
   }

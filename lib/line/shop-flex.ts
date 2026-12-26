@@ -1,6 +1,6 @@
 import type { LineReplyMessage } from '@/lib/line/reply';
-import { CHRISTMAS_HANDLE } from './shop-catalog';
-import type { LineShopListing, LineShopProduct } from './shop-catalog';
+import { buildLineShopSearchData, CHRISTMAS_HANDLE, LINE_SHOP_SEARCH_PAGE_SIZE, lineShopSearchPage } from './shop-catalog';
+import type { LineShopListing, LineShopProduct, LineShopSearchLocation } from './shop-catalog';
 
 const PAPER = '#FFF9EC';
 const BLUE = '#123A70';
@@ -284,14 +284,17 @@ function productPostback(product: LineShopProduct, category: LineShopListing, ac
   };
 }
 
-function productBubble(product: LineShopProduct, category: LineShopListing) {
+function productBubble(product: LineShopProduct, category: LineShopListing, search?: LineShopSearchLocation) {
   const websitePath = category === 'weekly'
     ? '/pages/weekly-deals#deal-' + product.id
     : '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId);
   const websiteLabel = product.inquiryOnly ? '看訂製說明' : product.available ? '到官網購買' : '查看到貨狀態';
   const productAction = product.websiteOnly
     ? websiteButton(category === 'weekly' && product.available ? '到官網享優惠' : websiteLabel, websitePath).action
-    : productPostback(product, category, 'shop_product');
+    : search ? {
+      type: 'postback', label: '看商品介紹', displayText: '看商品介紹',
+      data: buildLineShopSearchData(search, product.variantId),
+    } : productPostback(product, category, 'shop_product');
   const contents: Record<string, unknown> = {
     type: 'bubble',
     size: 'kilo',
@@ -306,7 +309,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
           type: 'text', text: product.title, size: 'md', color: BLUE,
           weight: 'bold', wrap: true, maxLines: 2,
         },
-        ...(['chicken', 'group_buy', 'gifts_custom'].includes(category) ? [{
+        ...(search || ['chicken', 'group_buy', 'gifts_custom'].includes(category) ? [{
           type: 'text', text: product.variantTitle, size: 'md', color: SITE_BLUE,
           weight: 'bold', wrap: true,
         }] : []),
@@ -328,6 +331,8 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
       contents: product.websiteOnly ? [
         websiteButton(websiteLabel, websitePath, 'primary'),
         ...(product.inquiryOnly ? [shopPostbackButton('聯繫客服', 'shop_support', 'secondary')] : []),
+      ] : search ? [
+        { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm', action: productAction },
       ] : category === 'weekly' ? [
         { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
           action: productPostback(product, category, 'shop_add') },
@@ -369,9 +374,9 @@ export function buildShopProductMessages(
   products: LineShopProduct[],
   options: { page?: number; publicProductsAvailable?: boolean; search?: string } = {},
 ): LineReplyMessage[] {
-  const label = options.search ? '搜尋結果' : CATEGORY_LABELS[category];
+  const label = options.search ? '搜尋「' + options.search + '」' : CATEGORY_LABELS[category];
   const special = category === 'group_buy' || category === 'gifts_custom';
-  const emptyTitle = options.search ? '找不到符合的 LINE 商品' : special && options.publicProductsAvailable === false ? `${label}目前沒有公開可售商品` : `${label}目前沒有可在 LINE 購買的商品`;
+  const emptyTitle = options.search ? 'LINE 可購商品中找不到符合的商品' : special && options.publicProductsAvailable === false ? `${label}目前沒有公開可售商品` : `${label}目前沒有可在 LINE 購買的商品`;
   if (products.length === 0) {
     return [{
       type: 'flex',
@@ -381,31 +386,35 @@ export function buildShopProductMessages(
         styles: { body: { backgroundColor: PAPER }, footer: { backgroundColor: PAPER } },
         body: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', contents: [
           { type: 'text', text: emptyTitle, size: 'lg', color: BLUE, weight: 'bold', wrap: true },
-          { type: 'text', text: options.search ? '請換個商品關鍵字，或瀏覽全部商品。' : special ? '可到官網查看或聯繫客服。' : '可以先看看其他分類。', size: 'sm', color: SITE_MUTED, wrap: true },
+          { type: 'text', text: options.search ? '「' + options.search + '」沒有符合的商品，請換個關鍵字。' : special ? '可到官網查看或聯繫客服。' : '可以先看看其他分類。', size: 'sm', color: SITE_MUTED, wrap: true },
         ] },
         footer: { type: 'box', layout: 'vertical', paddingAll: '18px', paddingTop: '0px', contents: [
-          ...giftWebsiteButtons(category),
+          ...(options.search ? [
+            shopPostbackButton('瀏覽全部商品', 'shop_category&category=all'),
+            shopPostbackButton('團購專區', 'shop_category&category=group_buy'),
+            shopPostbackButton('聯繫客服', 'shop_support', 'link'),
+          ] : giftWebsiteButtons(category)),
           { type: 'button', style: 'secondary', height: 'sm', action: homeAction() },
         ] },
       },
       quickReply: { items: [cartQuickReply(), ...shopCategoryQuickReplies()] },
     }];
   }
-  const pageSize = 5;
+  const pageSize = LINE_SHOP_SEARCH_PAGE_SIZE;
   const maxPage = Math.max(1, Math.ceil(products.length / pageSize));
-  const page = Math.min(maxPage, Math.max(1, Math.floor(options.page ?? 1)));
+  const page = Math.min(maxPage, Math.max(1, options.search ? lineShopSearchPage(options.page) : Math.floor(options.page ?? 1)));
   const start = (page - 1) * pageSize;
   const visible = products.slice(start, start + pageSize);
   const hasMore = products.length > start + pageSize;
-  const cards = visible.map(product => productBubble(product, category));
+  const cards = visible.map(product => productBubble(product, category, options.search ? { query: options.search, page } : undefined));
   const pageAction = (target: number) => options.search
-    ? `jd=shop_search&query=${encodeURIComponent(options.search)}&page=${target}`
+    ? buildLineShopSearchData({ query: options.search, page: target })
     : `jd=shop_more&category=${category}&page=${target}`;
   cards.push({
     type: 'bubble', size: 'kilo',
     styles: { body: { backgroundColor: PAPER }, footer: { backgroundColor: PAPER } },
     body: { type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '18px', contents: [
-      { type: 'text', text: hasMore ? `還有更多${label}` : '接下來要去哪裡？', size: 'lg', color: BLUE, weight: 'bold', wrap: true },
+      { type: 'text', text: options.search ? `${label}｜${page}/${maxPage}` : hasMore ? `還有更多${label}` : '接下來要去哪裡？', size: 'lg', color: BLUE, weight: 'bold', wrap: true },
       { type: 'text', text: hasMore ? '繼續看，或先確認購物車。' : '購物車和其他分類都在這裡。', size: 'sm', color: '#5B6F86', wrap: true },
     ] },
     footer: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', paddingTop: '0px', contents: [
@@ -438,6 +447,7 @@ export function buildShopProductMessages(
 export function buildShopProductDetailMessages(
   product: LineShopProduct,
   category: LineShopListing = 'all',
+  search?: LineShopSearchLocation,
 ): LineReplyMessage[] {
   const description = product.description || '這項商品的完整介紹正在整理中；價格與規格以目前卡片顯示為準。';
   const summaryContents: Record<string, unknown>[] = [];
@@ -504,8 +514,14 @@ export function buildShopProductDetailMessages(
       ],
     },
     footer: {
-      type: 'box', layout: category === 'weekly' ? 'vertical' : 'horizontal', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
-      contents: [
+      type: 'box', layout: search || category === 'weekly' ? 'vertical' : 'horizontal', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
+      contents: search ? [
+        { type: 'text', text: '加入購物車請到下一頁', color: SITE_MUTED, size: 'sm', wrap: true },
+        { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm', action: {
+          ...productPostback(product, 'all', 'shop_product'), label: '前往一般商品頁', displayText: '前往一般商品頁',
+        } },
+        shopPostbackButton('回搜尋結果', buildLineShopSearchData(search).slice(3), 'secondary'),
+      ] : [
         {
           type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
           action: productPostback(product, category, 'shop_add'),
@@ -521,6 +537,15 @@ export function buildShopProductDetailMessages(
   return [{
     type: 'flex', altText: `${product.title}｜商品介紹`, contents: bubble,
     quickReply: { items: [cartQuickReply(), ...shopCategoryQuickReplies()] },
+  }];
+}
+
+export function buildShopSearchFailureMessages(location: LineShopSearchLocation): LineReplyMessage[] {
+  return [{
+    type: 'text', text: '搜尋暫時無法讀取，請稍後重試原關鍵字。',
+    quickReply: { items: [
+      { type: 'action', action: { type: 'postback', label: '重試搜尋', data: buildLineShopSearchData(location), displayText: '重試搜尋' } },
+    ] },
   }];
 }
 

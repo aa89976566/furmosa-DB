@@ -172,20 +172,24 @@ it('keeps group and custom navigation distinct across empty, website-only and er
   }
 });
 
-it('keeps search pagination and exact add actions in the ordinary category', () => {
+it('keeps search pagination and exact read-only detail actions in the ordinary category', () => {
   const products = Array.from({ length: 6 }, (_, index) => ({
     id: String(index), title: '雞霸 ' + index, handle: 'chicken-fillet', productType: '零食', tags: [],
     imageUrl: null, variantId: String(100 + index), variantTitle: '50g', price: 165, available: true,
   }));
   const first = buildShopProductMessages('all', products, { search: '雞霸' });
   const firstRaw = JSON.stringify(first);
-  assert.match(firstRaw, /jd=shop_add&variant=100&category=all/);
+  assert.match(firstRaw, /jd=shop_search_product&variant=100&query=%E9%9B%9E%E9%9C%B8&page=1/);
+  assert.doesNotMatch(firstRaw, /jd=shop_add/);
+  assert.match(firstRaw, /50g/);
+  assert.match(firstRaw, /NT\$165/);
   assert.match(firstRaw, /jd=shop_search&query=%E9%9B%9E%E9%9C%B8&page=2/);
   assert.ok(JSON.parse(firstRaw)[0].quickReply.items.length <= 13);
   const next = JSON.stringify(buildShopProductMessages('all', products, { search: '雞霸', page: 2 }));
-  assert.match(next, /jd=shop_add&variant=105&category=all/);
+  assert.match(next, /jd=shop_search_product&variant=105&query=%E9%9B%9E%E9%9C%B8&page=2/);
+  assert.doesNotMatch(next, /jd=shop_add/);
   assert.match(next, /jd=shop_search&query=%E9%9B%9E%E9%9C%B8&page=1/);
-  assert.match(JSON.stringify(buildShopProductMessages('all', [], { search: '雞霸' })), /找不到符合的 LINE 商品/);
+  assert.match(JSON.stringify(buildShopProductMessages('all', [], { search: '雞霸' })), /LINE 可購商品中找不到符合的商品/);
 });
 
 it('shows exact group website variants and custom inquiry only, without weekly or LINE add actions', () => {
