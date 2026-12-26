@@ -58,7 +58,7 @@ describe('出貨工作區介面', () => {
 
     assert.match(
       table,
-      /s\.items\.map\(\(item\) => \(\{[\s\S]*label: limitedDoublePack\(item\) \? `\$\{item\.productName\} ×\$\{item\.quantity\} 包（共 \$\{item\.quantity \* 2\} 片）` : shipmentItemSummary\(item\),[\s\S]*contentsLabel: item\.contentsLabel,[\s\S]*\}\)\)/,
+      /s\.items\.map\(\(item\) => \(\{[\s\S]*label: limitedDoublePack\(item\) \? `\$\{item\.productName\} ×\$\{item\.quantity\} 包` : shipmentItemSummary\(item\),[\s\S]*contentsLabel: item\.contentsLabel,[\s\S]*\}\)\)/,
     );
     assert.match(table, /內含：\{line\.contentsLabel\}/);
     assert.doesNotMatch(table, /核對 Shopify 原始規格/);

@@ -192,7 +192,7 @@ function buildQueueRowView(s: ShipmentQueueRow): QueueRowView {
   const productLines =
     s.items.length > 0
       ? s.items.map((item) => ({
-          label: limitedDoublePack(item) ? `${item.productName} ×${item.quantity} 包（共 ${item.quantity * 2} 片）` : shipmentItemSummary(item),
+          label: limitedDoublePack(item) ? `${item.productName} ×${item.quantity} 包` : shipmentItemSummary(item),
           contentsLabel: item.contentsLabel,
         }))
       : isSub && planContents.length > 0

@@ -29,13 +29,13 @@ export function ShipmentPickingSheet({ label, shipmentNumber, shipping, shipping
             <strong>□ {item.productName}</strong><br />
             SKU：{item.sku || '待核對'}<br />
             {limited ? (
-              <><strong>限量雙片裝 · {limited.packs} 包</strong><br />50g／包 · 2片／包 · 共 {limited.pieces} 片</>
+              <><strong>限量雙片裝 · {limited.packs} 包</strong><br />50g／包</>
             ) : (<>{item.variantLabel || (item.weightGrams ? item.weightGrams + 'g' : '')} × {item.quantity}</>)}
             {item.contentsLabel ? <><br />{item.contentsLabel}</> : null}
           </p>
         );
       })}
-      {total ? <p className="font-semibold">備貨合計：{total.packs} 包／{total.pieces} 片</p> : null}
+      {total ? <p className="font-semibold">備貨合計：{total.packs} 包</p> : null}
       {note ? <p>{note}</p> : null}
     </section>
   );

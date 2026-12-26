@@ -759,13 +759,16 @@ test('HQ 揀貨明細和實際列印 DOM：限量雙片裝按包、不改動待�
   await expect(panel).toBeVisible();
   await expect(panel.getByText('4 包', { exact: true })).toHaveCount(2);
   await expect(panel.getByText('限量雙片裝', { exact: true })).toHaveCount(2);
+  await expect(panel).toContainText('共 8 包');
+  await expect(panel).not.toContainText(/共\s*\d+\s*片|\d+\s*片／包|包／\s*\d+\s*片/);
   await panel.getByText('查看列印揀貨單預覽', { exact: true }).click();
   const preview = panel.getByRole('region', { name: '揀貨單內容' });
   await expect(preview).toBeVisible();
-  await expect(preview).toContainText('備貨合計：8 包／16 片');
+  await expect(preview).toContainText('備貨合計：8 包');
   await expect(preview).toContainText('FUR-0562');
   await expect(preview).toContainText('FUR-0563');
   await expect(preview).toContainText('買家運費：免運（NT$0）');
+  await expect(preview).not.toContainText(/共\s*\d+\s*片|\d+\s*片／包|包／\s*\d+\s*片/);
   const fits = await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 2);
   expect(fits).toBe(true);
   // Preserve the actual rendered workspace and sheet from both browser projects.
@@ -781,8 +784,9 @@ test('HQ 揀貨明細和實際列印 DOM：限量雙片裝按包、不改動待�
   }; });
   await panel.getByRole('button', { name: '列印揀貨單', exact: true }).click();
   const printed = await page.evaluate(() => window.__hqPrintedText);
-  for (const value of ['FUR-0562', 'FUR-0563', '限量雙片裝 · 4 包', '備貨合計：8 包／16 片', '買家運費：免運（NT$0）']) expect(printed).toContain(value);
+  for (const value of ['FUR-0562', 'FUR-0563', '限量雙片裝 · 4 包', '備貨合計：8 包', '買家運費：免運（NT$0）']) expect(printed).toContain(value);
   expect(printed).not.toContain('4 g');
+  expect(printed).not.toMatch(/共\s*\d+\s*片|\d+\s*片／包|包／\s*\d+\s*片/);
   await page.evaluate(() => {
     if (!window.__hqPrintedHTML || document.querySelector('#hq-paper')) throw new Error('Expected captured and unmounted print portal');
     document.body.insertAdjacentHTML('beforeend', window.__hqPrintedHTML);

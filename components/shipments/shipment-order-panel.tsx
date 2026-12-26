@@ -239,7 +239,7 @@ export function ShipmentOrderPanel({
             <Package className="h-4 w-4 text-info" />
             出貨品項
             <span className="text-xs font-normal text-muted-foreground">
-              {displayItems.length} 項 · {limitedTotal ? `共 ${limitedTotal.packs} 包／${limitedTotal.pieces} 片` : `共 ${displayQty} 件`}
+              {displayItems.length} 項 · {limitedTotal ? `共 ${limitedTotal.packs} 包` : `共 ${displayQty} 件`}
             </span>
           </h3>
           {data.subscription && data.items.length === 0 ? (
@@ -261,7 +261,7 @@ export function ShipmentOrderPanel({
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span className="font-mono">SKU：{item.sku}</span>
                   {item.limited ? <Badge variant="warning">限量雙片裝</Badge> : null}
-                  {item.limited ? <span>50g／包 · 2片／包 · 共 {item.limited.pieces} 片</span> : null}
+                  {item.limited ? <span>50g／包</span> : null}
                   {item.programLabel ? <Badge variant="outline">{item.programLabel}</Badge> : null}
                 </div>
               </li>
