@@ -316,9 +316,14 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
   }
 
   // Search must not intercept checkout, registration or unboxing sessions above.
-  const shopSearch = parsed.kind === 'unknown' ? parseLineShopSearch(msgEvent.message.text) : null;
-  if (shopSearch) {
-    await replyShopSearch(replyToken, shopSearch);
+  const rawSearch = msgEvent.message.text;
+  if (parsed.kind === 'unknown' && (rawSearch.trim() === '找' || /^\s*找[ \u3000]/u.test(rawSearch))) {
+    const query = parseLineShopSearch(rawSearch);
+    if (query) {
+      await replyShopSearch(replyToken, query);
+    } else {
+      await replyLineText(replyToken, '請輸入「找 商品關鍵字」，最多 20 字，例如「找 雞霸」。若仍無法搜尋，請縮短或移除特殊符號。');
+    }
     return;
   }
 
