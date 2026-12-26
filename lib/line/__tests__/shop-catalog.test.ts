@@ -6,6 +6,11 @@ import {
   specialCategoryBrowseProducts,
   parseLineShopSearch,
   findLineShopProduct,
+  findLineShopProductInListing,
+  getLineShopProductDetailSnapshot,
+  lineShopDetailInListing,
+  resolveLineShopDetailOptions,
+  uniqueLineShopDetailTierIds,
   listLineShopListing,
   getCartUrl,
   getProductUrl,
@@ -256,4 +261,77 @@ it('renders the audited six group and five custom variants without any unmapped 
     for (const [id] of fixture.variants) assert.ok(raw.includes('?variant='+id));
     assert.doesNotMatch(raw, /jd=shop_add/);
   }
+});
+
+
+describe('v5 detail choices (display-only)', () => {
+  const partner = normalizeShopifyProducts({ products: [{
+    id: '16086566371705', title: '合作商品', handle: 'partner', tags: ['fm-partner-v2'],
+    variants: [
+      { id: '101', title: 'A', price: 150, available: true },
+      { id: '102', title: 'B', price: 350, available: true },
+      { id: '103', title: 'C', price: 450, available: false },
+      { id: '104', title: 'D', price: 550, available: true },
+    ],
+  }] })[0]!;
+  it('selects A→B→A with identical finder results and distinct prices', () => {
+    const a = lineShopDetailInListing('101', 'all', [partner])!;
+    assert.deepEqual(a.product, findLineShopProductInListing('101', 'all', [partner]));
+    assert.deepEqual(a.candidates.map(p => [p.variantId, p.price]), [['102', 350], ['104', 550]]);
+    const b = lineShopDetailInListing('102', 'all', [partner])!;
+    assert.equal(b.product.price, 350);
+    assert.equal(b.candidates[0]?.variantId, '101');
+    assert.deepEqual(b.candidates[0], a.product);
+    assert.equal(lineShopDetailInListing('103', 'all', [partner]), undefined);
+    assert.equal(lineShopDetailInListing('not-numeric', 'all', [partner]), undefined);
+  });
+  it('does not widen categories, tags, IDs or cross-product matches', () => {
+    for (const category of ['treats', 'gifts', 'snacks', 'care', 'budget', 'five_pack', 'chicken', 'christmas', 'group_buy', 'gifts_custom', 'weekly'] as const) {
+      assert.deepEqual(lineShopDetailInListing('101', category, [partner])?.candidates, []);
+      assert.equal(lineShopDetailInListing('102', category, [partner]), undefined);
+    }
+    for (const nonPartner of [{ ...partner, tags: [] }, { ...partner, id: '999' }]) {
+      assert.deepEqual(lineShopDetailInListing('101', 'all', [nonPartner])?.candidates, []);
+    }
+    const duplicate = { ...partner, variants: [...partner.variants!, partner.variants![1]!] };
+    assert.deepEqual(lineShopDetailInListing('101', 'all', [duplicate])?.candidates.map(p => p.variantId), ['104']);
+    assert.deepEqual(lineShopDetailInListing('101', 'all', [partner, { ...partner, id: '999', variantId: '102' }])?.candidates.map(p => p.variantId), ['104']);
+  });
+  it('uses unique active tier results, with an explicit retry on a changed primary', () => {
+    const snapshot = lineShopDetailInListing('101', 'all', [partner])!;
+    const rows = (ids: string[]) => uniqueLineShopDetailTierIds(ids.map(shopifyVariantId => ({ shopifyVariantId })));
+    assert.deepEqual(resolveLineShopDetailOptions(snapshot, rows(['101', '102', '104', '104'])), {
+      kind: 'ready', choices: [snapshot.candidates[0]], hasOtherSpecs: true,
+    });
+    assert.deepEqual(resolveLineShopDetailOptions(snapshot, rows(['101', '101', '102'])), { kind: 'retry', reason: 'changed' });
+    assert.deepEqual(resolveLineShopDetailOptions(snapshot, rows(['102'])), { kind: 'retry', reason: 'changed' });
+    assert.deepEqual(resolveLineShopDetailOptions(snapshot, rows(['101'])), { kind: 'ready', choices: [], hasOtherSpecs: true });
+  });
+  it('keeps invalid IDs from starting a fetch and distinguishes catalog failures', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => { throw Error('isolated feed unavailable'); });
+    assert.equal(await getLineShopProductDetailSnapshot('bad', 'chicken'), undefined);
+    assert.equal(fetch.mock.calls.length, 0);
+    await assert.rejects(getLineShopProductDetailSnapshot('101', 'chicken'), /暫時無法讀取/);
+    assert.equal(fetch.mock.calls.length, 1);
+  });
+});
+
+it('keeps the original representative selection when the first specification sells out', () => {
+  const fixture = {
+    id: '16086566371705', title: '合作商品', handle: 'partner', tags: ['fm-partner-v2'],
+    variants: [
+      { id: '101', title: 'A', price: 150, available: false },
+      { id: '102', title: 'B', price: 350, available: true },
+      { id: '103', title: 'C', price: 450, available: true },
+    ],
+  };
+  const available = normalizeShopifyProducts({ products: [fixture] });
+  assert.equal(available[0]?.variantId, '102');
+  assert.equal(available[0]?.price, 350);
+  assert.equal(lineShopDetailInListing('101', 'all', available), undefined);
+  const snapshot = lineShopDetailInListing('102', 'all', available)!;
+  assert.deepEqual(snapshot.product, findLineShopProductInListing('102', 'all', available));
+  assert.deepEqual(snapshot.candidates.map(p => [p.variantId, p.price]), [['103', 450]]);
+  const soldOut = normalizeShopifyProducts({ products: [{ ...fixture, variants: fixture.variants.map(v => ({ ...v, available: false })) }] });
+  assert.equal(lineShopDetailInListing('102', 'all', soldOut), undefined);
 });

@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   buildLegacyShopHomeMessages,
   buildShopFallbackMessages,
+  buildShopDetailFailureMessages,
   buildShopHomeMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
@@ -205,4 +206,66 @@ it('shows exact group website variants and custom inquiry only, without weekly o
   assert.match(gift, /需先確認委託/);
   assert.match(gift, /jd=shop_support/);
   assert.doesNotMatch(gift, /jd=shop_add/);
+});
+
+
+describe('v5 ordinary product specification presentation', () => {
+  const parent = {
+    id: '16086566371705', title: '合作商品', handle: 'partner', productType: '玩具', tags: ['fm-partner-v2'],
+    imageUrl: null, variantId: '101', variantTitle: 'A', price: 150, available: true,
+    variants: [{ id: '101', title: 'A', price: 150, available: true }, { id: '102', title: 'B', price: 350, available: true }],
+  };
+  const b = { ...parent, variantId: '102', variantTitle: 'B', price: 350 };
+  it('makes the representative price explicit and keeps exact category navigation', () => {
+    const list = JSON.stringify(buildShopProductMessages('toys', [parent]));
+    assert.match(list, /目前規格：A/);
+    assert.match(list, /看規格/);
+    assert.match(list, /NT\$150/);
+    const result = JSON.stringify(buildShopProductDetailMessages(parent, 'toys', undefined, { kind: 'ready', choices: [b], hasOtherSpecs: false }));
+    assert.match(result, /看此規格/);
+    assert.match(result, /NT\$350/);
+    assert.match(result, /jd=shop_product&variant=102&category=toys/);
+    assert.equal([...result.matchAll(/jd=shop_add/g)].length, 1);
+    assert.match(result, /jd=shop_add&variant=101&category=toys/);
+    assert.doesNotMatch(result, /jd=shop_add&variant=102/);
+  });
+  it('does not confuse retry with non-LINE availability, and does not expose failed primary', () => {
+    const retry = JSON.stringify(buildShopProductDetailMessages(parent, 'all', undefined, { kind: 'retry', reason: 'unavailable' }));
+    assert.match(retry, /暫時無法載入/);
+    assert.doesNotMatch(retry, /其他規格目前無法在 LINE 購買|variant=102/);
+    const changed = JSON.stringify(buildShopProductDetailMessages(parent, 'all', undefined, { kind: 'retry', reason: 'changed' }));
+    assert.match(changed, /規格狀態可能剛有變動/);
+    assert.doesNotMatch(changed, /暫時無法載入|variant=102/);
+    const blocked = JSON.stringify(buildShopProductDetailMessages(parent, 'all', undefined, { kind: 'ready', choices: [], hasOtherSpecs: true }));
+    assert.match(blocked, /其他規格目前無法在 LINE 購買/);
+    assert.doesNotMatch(blocked, /NT\$350|variant=102/);
+    assert.match(blocked, /https:\/\/furmosa.com\/products\/partner/);
+    for (const retry of [true, false]) {
+      const failed = JSON.stringify(buildShopDetailFailureMessages('all', '101', retry));
+      assert.doesNotMatch(failed, /shop_add|NT\$/);
+      assert.match(failed, /shop_support/);
+    }
+  });
+  it('does not modify search detail, single variants or special detail payloads', () => {
+    const options = { kind: 'ready' as const, choices: [b], hasOtherSpecs: false };
+    const search = { query: 'A', page: 2 };
+    assert.deepEqual(buildShopProductDetailMessages(parent, 'all', search, options), buildShopProductDetailMessages(parent, 'all', search));
+    const single = { ...parent, variants: [parent.variants[0]!] };
+    assert.deepEqual(buildShopProductDetailMessages(single, 'all', undefined, options), buildShopProductDetailMessages(single, 'all'));
+    for (const category of ['weekly', 'budget', 'five_pack', 'chicken', 'christmas', 'group_buy', 'gifts_custom'] as const) {
+      assert.deepEqual(buildShopProductDetailMessages(parent, category, undefined, options), buildShopProductDetailMessages(parent, category));
+    }
+  });
+  it('never silently truncates an excessive card list or UTF-8 payload', () => {
+    const choices = Array.from({ length: 12 }, (_, i) => ({ ...b, variantId: String(i+200) }));
+    const excessive = JSON.stringify(buildShopProductDetailMessages(parent, 'all', undefined, { kind: 'ready', choices, hasOtherSpecs: false }));
+    assert.match(excessive, /規格較多，請至官網查看/);
+    assert.doesNotMatch(excessive, /variant=200|看此規格/);
+    const long = JSON.stringify(buildShopProductDetailMessages(parent, 'all', undefined, { kind: 'ready', choices: [{ ...b, variantTitle: '規'.repeat(11000) }], hasOtherSpecs: false }));
+    assert.match(long, /規格較多，請至官網查看/);
+    assert.doesNotMatch(long, /variant=102|看此規格/);
+    const hugePrimary = JSON.stringify(buildShopProductDetailMessages({ ...parent, title: '規'.repeat(11000) }, 'all', undefined, { kind: 'ready', choices: [b], hasOtherSpecs: false }));
+    assert.match(hugePrimary, /到官網查看/);
+    assert.doesNotMatch(hugePrimary, /重試商品|shop_add|NT\$/);
+  });
 });

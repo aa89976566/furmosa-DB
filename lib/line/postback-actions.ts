@@ -65,15 +65,26 @@ import {
   startLineShopCheckout,
   selectLineShopBankTransfer,
 } from '@/lib/line/shop-checkout';
-import { filterLineShopSearch, findLineShopProduct, listLineShopListing, parseLineShopSearchRequest, resolveLineShopSearchPostback, specialCategoryBrowseProducts, type LineShopListing } from '@/lib/line/shop-catalog';
+import { filterLineShopSearch, getLineShopProductDetailSnapshot, resolveLineShopDetailOptions, uniqueLineShopDetailTierIds, listLineShopListing, parseLineShopSearchRequest, resolveLineShopSearchPostback, specialCategoryBrowseProducts, type LineShopListing } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
   buildShopSearchFailureMessages,
+  buildShopDetailFailureMessages,
   CATEGORY_LABELS,
   buildShopProductDetailMessages,
   buildShopProductMessages,
   shopCategoryQuickReplies,
 } from '@/lib/line/shop-flex';
+
+// Display-only parity with the current private checkout gate. No writes;
+// purchase eligibility remains governed by the original add flow.
+async function readLineShopDetailReadyIds(variantIds: string[]) {
+  const tiers = await prisma.productPriceTier.findMany({
+    where: { shopifyVariantId: { in: variantIds }, status: 'active' },
+    select: { shopifyVariantId: true },
+  });
+  return uniqueLineShopDetailTierIds(tiers);
+}
 
 function parseShopCategory(value: string | null): LineShopListing | null {
   return value && Object.hasOwn(CATEGORY_LABELS, value) ? value as LineShopListing : null;
@@ -299,15 +310,33 @@ export async function handleLinePostback(
     const variantId = params.get('variant') ?? '';
     const category = parseShopCategory(params.get('category')) ?? 'all';
     try {
-      const product = await findLineShopProduct(variantId, category);
-      if (!product || !await isLineShopVariantCheckoutReady(variantId)) {
-        await replyShopCategory(replyToken, category);
+      const snapshot = await getLineShopProductDetailSnapshot(variantId, category);
+      if (!snapshot || !await isLineShopVariantCheckoutReady(variantId)) {
+        await replyLineMessage(replyToken, buildShopDetailFailureMessages(category, variantId, false));
         return;
       }
-      await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
+      const { product, candidates, hasOtherSpecs } = snapshot;
+      if (!hasOtherSpecs) {
+        await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
+        return;
+      }
+      let options: ReturnType<typeof resolveLineShopDetailOptions>;
+      if (!candidates.length) {
+        options = { kind: 'ready', choices: [], hasOtherSpecs: true };
+      } else {
+        try {
+          const ready = await readLineShopDetailReadyIds([product.variantId, ...candidates.map(candidate => candidate.variantId)]);
+          options = resolveLineShopDetailOptions(snapshot, ready);
+          if (options.kind === 'retry') console.warn('[line/shop] detail_options_primary_changed');
+        } catch {
+          options = { kind: 'retry', reason: 'unavailable' };
+          console.warn('[line/shop] detail_options_read_failed');
+        }
+      }
+      await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category, undefined, options));
     } catch (err) {
       console.error('[line/shop] product detail unavailable', err);
-      await replyLineMessage(replyToken, await currentShopHomeMessages());
+      await replyLineMessage(replyToken, buildShopDetailFailureMessages(category, variantId, true));
     }
     return;
   }

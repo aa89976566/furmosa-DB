@@ -1,6 +1,6 @@
 import type { LineReplyMessage } from '@/lib/line/reply';
-import { buildLineShopSearchData, CHRISTMAS_HANDLE, LINE_SHOP_SEARCH_PAGE_SIZE, lineShopSearchPage } from './shop-catalog';
-import type { LineShopListing, LineShopProduct, LineShopSearchLocation } from './shop-catalog';
+import { buildLineShopSearchData, CHRISTMAS_HANDLE, LINE_SHOP_SEARCH_PAGE_SIZE, lineShopSearchPage, isOrdinaryLineShopListing } from './shop-catalog';
+import type { LineShopListing, LineShopProduct, LineShopSearchLocation, LineShopDetailOptions } from './shop-catalog';
 
 const PAPER = '#FFF9EC';
 const BLUE = '#123A70';
@@ -289,12 +289,16 @@ function productBubble(product: LineShopProduct, category: LineShopListing, sear
     ? '/pages/weekly-deals#deal-' + product.id
     : '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId);
   const websiteLabel = product.inquiryOnly ? '看訂製說明' : product.available ? '到官網購買' : '查看到貨狀態';
+  const showSpecs = !search && isOrdinaryLineShopListing(category) &&
+    (product.variants?.length ?? 0) > 1;
   const productAction = product.websiteOnly
     ? websiteButton(category === 'weekly' && product.available ? '到官網享優惠' : websiteLabel, websitePath).action
     : search ? {
       type: 'postback', label: '看商品介紹', displayText: '看商品介紹',
       data: buildLineShopSearchData(search, product.variantId),
-    } : productPostback(product, category, 'shop_product');
+    } : showSpecs
+      ? { ...productPostback(product, category, 'shop_product'), label: '看規格', displayText: '看規格' }
+      : productPostback(product, category, 'shop_product');
   const contents: Record<string, unknown> = {
     type: 'bubble',
     size: 'kilo',
@@ -309,8 +313,8 @@ function productBubble(product: LineShopProduct, category: LineShopListing, sear
           type: 'text', text: product.title, size: 'md', color: BLUE,
           weight: 'bold', wrap: true, maxLines: 2,
         },
-        ...(search || ['chicken', 'group_buy', 'gifts_custom'].includes(category) ? [{
-          type: 'text', text: product.variantTitle, size: 'md', color: SITE_BLUE,
+        ...(search || showSpecs || ['chicken', 'group_buy', 'gifts_custom'].includes(category) ? [{
+          type: 'text', text: showSpecs ? '目前規格：' + product.variantTitle : product.variantTitle, size: 'md', color: SITE_BLUE,
           weight: 'bold', wrap: true,
         }] : []),
         ...(product.pimSummary ? [{
@@ -448,6 +452,7 @@ export function buildShopProductDetailMessages(
   product: LineShopProduct,
   category: LineShopListing = 'all',
   search?: LineShopSearchLocation,
+  options?: LineShopDetailOptions,
 ): LineReplyMessage[] {
   const description = product.description || '這項商品的完整介紹正在整理中；價格與規格以目前卡片顯示為準。';
   const summaryContents: Record<string, unknown>[] = [];
@@ -534,9 +539,93 @@ export function buildShopProductDetailMessages(
       ],
     },
   };
-  return [{
-    type: 'flex', altText: `${product.title}｜商品介紹`, contents: bubble,
+  const primary = {
+    type: 'flex' as const, altText: `${product.title}｜商品介紹`, contents: bubble,
     quickReply: { items: [cartQuickReply(), ...shopCategoryQuickReplies()] },
+  };
+  if (search || !options || !isOrdinaryLineShopListing(category) ||
+      (product.variants?.length ?? 0) <= 1) return [primary];
+  const cards = [bubble];
+  if (options.kind === 'ready') {
+    for (const choice of options.choices) {
+      cards.push({
+        type: 'bubble', size: 'mega',
+        styles: { body: { backgroundColor: SITE_PAPER }, footer: { backgroundColor: SITE_PAPER } },
+        body: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '16px', contents: [
+          { type: 'text', text: '其他 LINE 可選規格', size: 'xs', color: SITE_MUTED },
+          { type: 'text', text: choice.variantTitle, size: 'lg', weight: 'bold', color: SITE_BLUE, wrap: true },
+          { type: 'text', text: formatPrice(choice.price), size: 'xl', weight: 'bold', color: SITE_BLUE },
+        ] },
+        footer: { type: 'box', layout: 'vertical', contents: [
+          { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm', action: {
+            ...productPostback(choice, category, 'shop_product'), label: '看此規格', displayText: '看此規格',
+          } },
+        ] },
+      });
+    }
+    if (options.hasOtherSpecs) cards.push(detailNoticeBubble(product, category, '其他規格目前無法在 LINE 購買', false));
+  } else {
+    cards.push(detailNoticeBubble(product, category, options.reason === 'changed'
+      ? '規格狀態可能剛有變動，加入時會再次確認。' : '其他規格暫時無法載入，請稍後重試。', true));
+  }
+  if (cards.length === 1) return [primary];
+  const carousel = { type: 'carousel', contents: cards };
+  if (safeDetailCarousel(carousel)) return [{ ...primary, contents: carousel }];
+  // Do not silently truncate the selection list.
+  console.warn('[line/shop] detail_options_payload_limit');
+  const fallback = { type: 'carousel', contents: [bubble, detailNoticeBubble(product, category, '規格較多，請至官網查看', false)] };
+  if (safeDetailCarousel(fallback)) return [{ ...primary, contents: fallback }];
+  return [{
+    type: 'text', text: '商品規格較多，請至官網查看或聯繫客服。',
+    quickReply: { items: [
+      { type: 'action', action: { type: 'uri', label: '到官網查看', uri: SHOP_WEBSITE + '/products/' + encodeURIComponent(product.handle) } },
+      categoryPostback(category, '回商品分類'),
+      { type: 'action', action: { type: 'postback', label: '聯繫客服', data: 'jd=shop_support', displayText: '聯繫客服' } },
+    ] },
+  }];
+}
+
+function detailNoticeBubble(product: LineShopProduct, category: LineShopListing, text: string, retry: boolean) {
+  return {
+    type: 'bubble', size: 'mega',
+    body: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '16px', contents: [
+      { type: 'text', text, size: 'md', weight: 'bold', color: SITE_BLUE, wrap: true },
+    ] },
+    footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+      ...(retry ? [{ type: 'button', style: 'secondary', height: 'sm', action: {
+        ...productPostback(product, category, 'shop_product'), label: '重試規格', displayText: '重試規格',
+      } }] : [websiteButton('到官網查看', '/products/' + encodeURIComponent(product.handle))]),
+      shopPostbackButton('聯繫客服', 'shop_support', 'link'),
+    ] },
+  };
+}
+
+function safeDetailCarousel(carousel: { contents: Record<string, unknown>[] }) {
+  const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8');
+  function safeActions(value: unknown): boolean {
+    if (Array.isArray(value)) return value.every(safeActions);
+    if (!value || typeof value !== 'object') return true;
+    const record = value as Record<string, unknown>;
+    if (record.type === 'postback' && (
+      typeof record.data !== 'string' || Buffer.byteLength(record.data, 'utf8') > 300 ||
+      typeof record.label !== 'string' || [...record.label].length > 20
+    )) return false;
+    return Object.values(record).every(safeActions);
+  }
+  return carousel.contents.length <= 12 && bytes(carousel) <= 50_000 &&
+    carousel.contents.every(card => bytes(card) <= 30_000 && safeActions(card));
+}
+
+export function buildShopDetailFailureMessages(category: LineShopListing, variantId: string, retry: boolean): LineReplyMessage[] {
+  return [{
+    type: 'text', text: retry ? '商品規格暫時無法確認，請稍後重試。' : '此規格已不在目前可選購的商品清單中。',
+    quickReply: { items: [
+      ...(retry && /^\d{1,20}$/u.test(variantId) ? [{
+        type: 'action' as const, action: { type: 'postback' as const, label: '重試商品', data: `jd=shop_product&variant=${variantId}&category=${category}`, displayText: '重試商品' },
+      }] : []),
+      categoryPostback(category, '回商品分類'),
+      { type: 'action', action: { type: 'postback', label: '聯繫客服', data: 'jd=shop_support', displayText: '聯繫客服' } },
+    ] },
   }];
 }
 

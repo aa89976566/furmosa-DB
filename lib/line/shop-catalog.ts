@@ -464,6 +464,16 @@ export async function findLineShopProduct(
 ) {
   if (!/^\d+$/.test(variantId)) return undefined;
   const products = await listLineShopListing(category, { forceRefresh });
+  return findLineShopProductInListing(variantId, category, products);
+}
+
+// Original checkout lookup against one already-read listing.
+export function findLineShopProductInListing(
+  variantId: string,
+  category: LineShopListing,
+  products: LineShopProduct[],
+) {
+  if (!/^\d+$/.test(variantId)) return undefined;
   const match = products.find(product => product.available && product.variantId === variantId);
   if (match || !['all', 'toys', 'lifestyle'].includes(category)) return match;
   const parent = products.find(product => product.available && isJolleyProduct(product) &&
@@ -471,6 +481,71 @@ export async function findLineShopProduct(
   if (!parent) return undefined;
   const selected = selectLineShopVariant(parent, variantId);
   return selected?.available ? selected : undefined;
+}
+
+export function isOrdinaryLineShopListing(category: LineShopListing) {
+  return ['all', 'toys', 'lifestyle', 'treats', 'gifts', 'snacks', 'care'].includes(category);
+}
+
+export type LineShopDetailSnapshot = {
+  product: LineShopProduct;
+  candidates: LineShopProduct[];
+  hasOtherSpecs: boolean;
+};
+
+export async function getLineShopProductDetailSnapshot(
+  variantId: string,
+  category: LineShopListing,
+): Promise<LineShopDetailSnapshot | undefined> {
+  if (!/^\d+$/.test(variantId)) return undefined;
+  const products = await listLineShopListing(category, { forceRefresh: false });
+  return lineShopDetailInListing(variantId, category, products);
+}
+
+export function lineShopDetailInListing(
+  variantId: string,
+  category: LineShopListing,
+  products: LineShopProduct[],
+): LineShopDetailSnapshot | undefined {
+  const product = findLineShopProductInListing(variantId, category, products);
+  if (!product) return undefined;
+  const otherSpecs = isOrdinaryLineShopListing(category)
+    ? (product.variants ?? []).filter(spec => spec.id !== product.variantId) : [];
+  const candidates: LineShopProduct[] = [];
+  const counts = new Map<string, number>();
+  for (const spec of product.variants ?? []) counts.set(spec.id, (counts.get(spec.id) ?? 0) + 1);
+  if (['all', 'toys', 'lifestyle'].includes(category) && isJolleyProduct(product)) {
+    for (const spec of otherSpecs) {
+      if (!spec.available || counts.get(spec.id) !== 1) continue;
+      const selected = findLineShopProductInListing(spec.id, category, products);
+      if (selected?.id === product.id && selected.variantId === spec.id &&
+          selected.variantTitle === spec.title && selected.price === spec.price) candidates.push(selected);
+    }
+  }
+  return { product, candidates, hasOtherSpecs: otherSpecs.length > 0 };
+}
+
+export type LineShopDetailOptions =
+  | { kind: 'ready'; choices: LineShopProduct[]; hasOtherSpecs: boolean }
+  | { kind: 'retry'; reason: 'changed' | 'unavailable' };
+
+// Presentation-only. Keep the existing checkout gate and its final recheck.
+export function uniqueLineShopDetailTierIds(tiers: { shopifyVariantId: string | null }[]) {
+  const counts = new Map<string, number>();
+  for (const { shopifyVariantId } of tiers) {
+    if (shopifyVariantId) counts.set(shopifyVariantId, (counts.get(shopifyVariantId) ?? 0) + 1);
+  }
+  return new Set([...counts].filter(([, count]) => count === 1).map(([id]) => id));
+}
+
+export function resolveLineShopDetailOptions(
+  snapshot: LineShopDetailSnapshot,
+  readyIds: ReadonlySet<string>,
+): LineShopDetailOptions {
+  if (!readyIds.has(snapshot.product.variantId)) return { kind: 'retry', reason: 'changed' };
+  const choices = snapshot.candidates.filter(candidate => readyIds.has(candidate.variantId));
+  const otherCount = (snapshot.product.variants ?? []).filter(spec => spec.id !== snapshot.product.variantId).length;
+  return { kind: 'ready', choices, hasOtherSpecs: snapshot.hasOtherSpecs && choices.length < otherCount };
 }
 
 // Classification is display-only, so a failed PIM request never changes
