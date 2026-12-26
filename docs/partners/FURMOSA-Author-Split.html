@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>作者分帳試算｜FURMOSA 匠寵</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#24211b;background:#f7f5ef;font:16px/1.6 system-ui,sans-serif}
+main{width:min(92%,580px);margin:clamp(18px,5vh,54px) auto}
+header,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header b{font:1000 23px Arial;letter-spacing:-1px}
+.tag{border:1px solid;padding:3px 10px;border-radius:20px;font-size:12px}
+h1{font-size:clamp(27px,6vw,36px);margin:26px 0 14px;letter-spacing:-1px}
+article{border:1px solid #e6e1d7;border-radius:24px;overflow:hidden;background:white}
+section{padding:clamp(18px,5vw,28px)}
+.hero{background:#ffda35;position:relative}
+.hero svg{width:26%;position:absolute;right:5%;top:24%;transform:rotate(14deg)}
+.amount{font:900 clamp(60px,16vw,84px)/1.2 Arial;letter-spacing:-3px;margin:6px 0 12px}
+.amount small{font-size:.4em;letter-spacing:-1px;margin-right:8px}
+.line{font-size:13px;border-top:1px dashed #75641e;padding-top:12px;flex-wrap:wrap}
+h2{font-size:19px;margin:0 0 6px}
+p{margin:0;color:#5a554a}
+nav{margin:12px 0 14px}
+button{flex:1;background:#fff;color:inherit;min-height:48px;border:1px solid #d6d1c6;border-radius:14px;font:700 15px system-ui;cursor:pointer;padding:9px 2px}
+button[aria-pressed=true]{background:#24211b;color:white;border-color:#24211b}
+button:focus-visible,summary:focus-visible{outline:3px solid #947100;outline-offset:3px}
+details{border-top:1px solid #dad5c9;padding:16px 2px;margin-top:22px}
+summary{font-weight:bold;cursor:pointer}
+details p{font-size:14px;margin-top:9px}
+footer{color:#686256;font-size:13px}
+@media(max-width:380px){header b{font-size:20px}button{font-size:14px}nav{gap:5px}}
+nav{display:grid;grid-template-columns:repeat(2,1fr)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin:12px 0}
+th,td{text-align:right;border-bottom:1px solid #e6e1d7;padding:10px 0}
+th:first-child{text-align:left}
+tfoot{font-weight:bold}
+#note{margin-top:12px}
+[hidden]{display:none!important}
+@media(max-width:380px){table{font-size:14px}}
+</style>
+</head>
+<body>
+<main>
+<header><b>FURMOSA 匠寵</b><span class="tag">模擬資料</span></header>
+<h1>作者分帳試算</h1>
+<p>圖文合作範例｜文稿 60%・插畫 40%</p>
+<nav aria-label="切換試算情境">
+<button aria-pressed="true" data-case="PREVIEW,28,16,10,2">符合條件</button>
+<button aria-pressed="false" data-case="PREVIEW,26,15,9,2">部分退款</button>
+<button aria-pressed="false" data-case="WAIT,0,0,0,0">未滿 14 天</button>
+<button aria-pressed="false" data-case="HOLD_TERMS,28,0,0,28">缺分帳條款</button>
+</nav>
+<article aria-live="polite">
+<section class="hero">
+<b id="caption">兩位作者合計試算</b>
+<div class="amount"><small>NT$</small><span id="amount">26</span></div>
+<div class="line"><strong id="ceiling"></strong><strong id="rest"></strong></div>
+</section>
+<section>
+<h2 id="status"></h2>
+<p id="note"></p>
+<table id="lines" aria-label="逐項試算，單位新台幣元">
+<thead><tr><th>商品</th><th>上限</th><th>文稿</th><th>插畫</th><th>未分配</th></tr></thead>
+<tbody><tr><th>甲</th><td id="capA"></td><td id="writerA"></td><td id="artistA"></td><td id="leftA"></td></tr>
+<tr><th>乙</th><td>14</td><td>8</td><td>5</td><td>1</td></tr></tbody>
+<tfoot><tr><th>合計</th><td id="capTotal"></td><td id="writerTotal"></td><td id="artistTotal"></td><td id="leftTotal"></td></tr></tfoot>
+</table>
+<details open><summary>試算方式</summary>
+<p>兩件商品各 NT$165，共折 NT$33，折後每件 NT$148.50。運費不列入。符合條件時，每件按折後實收扣退款的 10% 向下取整元，作為該件上限。</p>
+<p>本例再將每件上限依 60% 與 40% 分別向下取整元，餘額保留未分配。退款後以新結果取代舊結果。</p></details>
+</section>
+</article>
+<footer>內部合成示範，比例及取整方式待審。分帳不另加到會員收益，不會發款或產生購物金。</footer>
+</main>
+<script>
+const buttons = [...document.querySelectorAll('button')]
+const set = (id, value) => document.getElementById(id).textContent = value
+const explanations = [
+  ['已交付滿 14 天','每件上限 NT$14，文稿試算 NT$8、插畫 NT$5，剩下 NT$1 未分配。'],
+  ['商品甲退款 NT$20','甲的實收降為 NT$128.50，上限降至 NT$12。商品乙不變，作者合計比退款前少 NT$2。'],
+  ['暫緩計算','距最後一件實際交付尚未滿 14 天。到店通知不能當作交付證明。'],
+  ['暫緩分帳','已核對商品試算上限，但找不到對應的核准條款。全部保留未分配，不套用範例比例。']
+]
+function show(index) {
+  buttons.forEach((b,i) => b.setAttribute('aria-pressed',String(i===index)))
+  const [reason,...numbers] = buttons[index].dataset.case.split(',')
+  const [cap,writer,artist,rest] = numbers.map(Number)
+  set('amount',writer+artist)
+  set('ceiling','本次上限 NT$'+cap)
+  set('rest','未分配 NT$'+rest)
+  set('status',explanations[index][0])
+  set('note',explanations[index][1])
+  const ready = reason==='PREVIEW'
+  document.getElementById('lines').hidden = !ready
+  const baseline = [14,8,5,1]
+  ;['cap','writer','artist','left'].forEach((id,i)=>{
+    set(id+'A',ready ? Number(numbers[i])-baseline[i] : '')
+    set(id+'Total',ready ? numbers[i] : '')
+  })
+}
+buttons.forEach((b,i)=>b.onclick=()=>show(i))
+show(0)
+</script>
+</body>
+</html>
