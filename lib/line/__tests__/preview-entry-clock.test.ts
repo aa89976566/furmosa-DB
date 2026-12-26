@@ -68,6 +68,17 @@ test('兩份文件與兩個模組共用計時，畫面完成即送一次純毫�
   start(71000, false);
   finish(839);
   assert.equal(send.mock.callCount(), 2);
+
+  start(72000, true, 65);
+  start(72700, false, 75);
+  finish();
+  const request = send.mock.calls[2].arguments[1];
+  assert.equal(request.body, sample);
+  assert.equal(new Headers(request.headers).get('x-receipt-first-byte'), '65');
+  assert.equal(stored, null);
+  start(74000, false, 75);
+  finish();
+  assert.equal(new Headers(send.mock.calls[3].arguments[1].headers).has('x-receipt-first-byte'), false);
 });
 
 test('手機缺 timeOrigin 仍可計時，只有 204 回覆算送達，失敗不重送', async t => {
@@ -144,4 +155,10 @@ test('僅指定 Preview 同源與有界純數字內容可記錄，無須登入�
   assert.equal((await send({origin,'x-receipt-stop':'init-timeout'},'[0,0,50,50,15000,0,0,0]')).status,204);
   assert.equal(log.mock.callCount(),4);
   assert.match(String(log.mock.calls[3].arguments[0]),/^rf1216-stop reason=init-timeout .*init=15000.*total=15100$/);
+  for (const invalid of ['-2','0','01','101','0.5','2, 4','x','123456']) {
+    assert.equal((await send({origin,'x-receipt-first-byte':invalid})).status,400);
+  }
+  assert.equal(log.mock.callCount(),4);
+  assert.equal((await send({origin,'x-receipt-first-byte':'65'})).status,204);
+  assert.equal(log.mock.calls[4].arguments[0],line + ' firstTtfb=65 firstAfterByte=35');
 });

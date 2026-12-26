@@ -57,6 +57,35 @@ test('only the plain first LINE receipt redirect skips full app hydration', asyn
   }
 });
 
+test('新版卡片的第一頁只執行一次內嵌啟動，無額外下載，舊連結仍走原流程', async t => {
+  const configured = { ...env, LINE_LIFF_ID_REFILL: testRefillId };
+  const primary = (extra = '') => new Request('https://test.example/liff/refill?liff.state=' +
+    encodeURIComponent('/?orderId=A' + extra));
+  const tagged = primary('&previewRun=f1760004');
+  Object.assign(globalThis, { __RF_EDGE_STARTER__: 'window.started = (window.started || 0) + 1;' });
+  t.after(() => { Reflect.deleteProperty(globalThis, '__RF_EDGE_STARTER__'); });
+  const response = previewReceiptLanding(tagged, configured)!;
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+  assert.match(response.headers.get('link')!, /api\.line\.me.*preconnect/);
+  assert.doesNotMatch(response.headers.get('link')!, /preload|\.js/);
+  const html = await response.text();
+  assert.doesNotMatch(html, /_next|receipt-rf1216|data-receipt-document|已領取/);
+  const dom = new JSDOM(html, { url: tagged.url, runScripts: 'dangerously' });
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  assert.equal(document.scripts.length, 1);
+  assert.equal(document.scripts[0].src, '');
+  assert.equal(document.scripts[0].dataset.refillPrimary, 'f1760004');
+  assert.equal(dom.window.started, 1);
+  assert.equal(document.querySelector('a').getAttribute('href'), path);
+  const plain = previewReceiptLanding(primary(), configured)!;
+  assert.ok(plain.headers.get('link')?.includes(receiptAsset));
+  assert.ok((await plain.text()).includes('src="' + receiptAsset + '"'));
+  assert.equal(previewReceiptLanding(primary('&previewRun=f1760004&paid=1'), configured), null);
+  assert.equal(previewReceiptLanding(tagged, { ...configured, VERCEL_ENV: 'production' }), null);
+});
+
 test('獨立首段頁即使在原地完成初始化，仍保留轉址前的起點', async t => {
   const dom = new JSDOM('<script data-refill-primary></script>', {
     url: 'https://test.example/liff/refill?liff.state=%2F%3ForderId%3DA%26previewRun%3Df1760004',

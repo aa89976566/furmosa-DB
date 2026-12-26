@@ -27,23 +27,28 @@ export function previewReceiptLanding(req: Request, env: Readonly<Record<string,
   if (!orderId) return null;
   const retry = '/liff/refill?orderId=' + encodeURIComponent(orderId);
   const build = /&previewRun=([a-f0-9]{8})$/.exec(query.get('liff.state') ?? '')?.[1] ?? '';
+  // Only tagged test cards carry the build-time starter on both documents.
+  // LINE still owns the redirect. The primary document never reads an order.
+  const inline = build && typeof __RF_EDGE_STARTER__ === 'string' ? __RF_EDGE_STARTER__ : '';
   console.info('rf1216-document redirect');
   return new Response(`<!doctype html><html lang="zh-Hant"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>匠寵換罐預購</title>
 <link rel="preconnect" href="https://api.line.me" crossorigin>
-<script type="module" async fetchpriority="high" src="${receiptAsset}" data-refill-primary="${build}"></script>
+${inline ? '' : `<script type="module" async fetchpriority="high" src="${receiptAsset}" data-refill-primary="${build}"></script>`}
 <style>body{margin:0;background:#fffaf0;color:#17345f;font:16px/1.6 system-ui,sans-serif}
 main{max-width:26rem;margin:auto;padding:24px 16px}b{color:#2368b5;font-size:12px;letter-spacing:2px}
 h1{font-size:24px;margin:6px 0 24px}h1:after{content:"";display:block;width:96px;height:8px;background:#ffd84d;border-radius:4px;margin-top:12px}
 a{color:#2368b5;font-weight:bold;animation:wait 15s step-end} @keyframes wait{from{visibility:hidden}to{visibility:visible}}</style>
 </head><body><main><b>FURMOSA 匠寵</b><h1>換罐預購</h1>
-<p role="status">正在連接 LINE，請稍候，不用再點。</p><a href="${retry}">重新開啟原單</a></main></body></html>`, {
+<p role="status">正在連接 LINE，請稍候，不用再點。</p><a href="${retry}">重新開啟原單</a></main>
+${inline ? `<script data-refill-primary="${build}">${inline}</script>` : ''}</body></html>`, {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'private, no-store',
       'Referrer-Policy': 'no-referrer',
-      'Link': '<' + receiptAsset + '>; rel=modulepreload; as=script',
+      'Link': inline ? '<https://api.line.me>; rel=preconnect; crossorigin' :
+        '<' + receiptAsset + '>; rel=modulepreload; as=script',
     },
   });
 }

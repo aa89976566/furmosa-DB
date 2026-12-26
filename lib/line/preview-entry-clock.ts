@@ -1,11 +1,11 @@
 // Called only by the independent Preview's receipt launcher. The first
-// document shares two timestamps across the SDK redirect, never an identity.
+// document shares only timestamps across the SDK redirect, never an identity.
 const storageKey = 'rf1216:entry-start';
 const ttl = 30_000;
 const stages = { init: 5, read: 6, response: 7, paint: 8 } as const;
 
 declare global {
-  interface Window { __rf1216EntryTimes?: number[] }
+  interface Window { __rf1216EntryTimes?: number[]; __rf1216FirstByte?: number }
 }
 
 export type EntryReport = { total: number; status: number } | null;
@@ -13,6 +13,7 @@ export type EntryReport = { total: number; status: number } | null;
 export function startEntryClock(primary: boolean) {
   if (typeof window === 'undefined') return;
   delete window.__rf1216EntryTimes;
+  delete window.__rf1216FirstByte;
   if (typeof window.performance?.now !== 'function') return;
   // Use one fixed document origin across the SDK and React bundles, even
   // on WebViews that expose only navigationStart or the monotonic clock.
@@ -23,21 +24,6 @@ export function startEntryClock(primary: boolean) {
   if (!Number.isSafeInteger(origin) || origin <= 0 || !Number.isSafeInteger(started)) return;
   let first = origin;
   let boot = origin;
-  try {
-    if (primary) {
-      window.sessionStorage.setItem(storageKey, [origin, started].join(','));
-    } else {
-      const saved = window.sessionStorage.getItem(storageKey);
-      window.sessionStorage.removeItem(storageKey);
-      if (saved && /^\d{1,15},\d{1,15}$/.test(saved)) {
-        const [start, launch] = saved.split(',').map(Number);
-        if (start > 0 && start <= launch && launch <= origin && started - start < ttl) {
-          first = start;
-          boot = launch;
-        }
-      }
-    }
-  } catch { /* Storage is optional in embedded browsers. */ }
   let response = origin;
   try {
     const nav = window.performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
@@ -45,6 +31,24 @@ export function startEntryClock(primary: boolean) {
       response += Math.round(nav.responseStart);
     }
   } catch { /* Without navigation timing, boot includes time to first byte. */ }
+  try {
+    if (primary) {
+      const start = [origin, started];
+      if (response > origin) start.push(response);
+      window.sessionStorage.setItem(storageKey, start.join(','));
+    } else {
+      const saved = window.sessionStorage.getItem(storageKey);
+      window.sessionStorage.removeItem(storageKey);
+      if (saved && /^\d{1,15},\d{1,15}(?:,\d{1,15})?$/.test(saved)) {
+        const [start, launch, byte] = saved.split(',').map(Number);
+        if (start > 0 && start <= launch && launch <= origin && started - start < ttl) {
+          first = start;
+          boot = launch;
+          if (start < byte && byte <= launch) window.__rf1216FirstByte = byte - start;
+        }
+      }
+    }
+  } catch { /* Storage is optional in embedded browsers. */ }
   // The early SDK entry and React load this module in separate bundles.
   window.__rf1216EntryTimes = [first, boot, origin, response, started];
 }
@@ -78,6 +82,8 @@ export function stopEntryClock(reason: StopReason) {
 }
 
 function submitEntryClock(marks: number[], report?: (result: EntryReport) => void, reason?: StopReason) {
+  const firstByte = window.__rf1216FirstByte;
+  delete window.__rf1216FirstByte;
   delete window.__rf1216EntryTimes;
   if (!Array.from(marks).every(Number.isSafeInteger)) return report?.(null);
   const spans = marks.slice(1).map((value, i) => value - marks[i]);
@@ -89,7 +95,11 @@ function submitEntryClock(marks: number[], report?: (result: EntryReport) => voi
     // without Sec-Fetch-Site. Never include a path, order or login query.
     void window.fetch('/api/line/liff/entry-timing', {
       method: 'POST', mode: 'same-origin', redirect: 'error', keepalive: true, referrerPolicy: 'origin',
-      headers: { 'Content-Type': 'application/json', ...(reason ? { 'X-Receipt-Stop':reason } : {}) },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(reason ? { 'X-Receipt-Stop':reason } : {}),
+        ...(firstByte ? { 'X-Receipt-First-Byte':String(firstByte) } : {}),
+      },
       body: JSON.stringify(spans),
     }).then(response => report?.({ total, status: response.status }), failed);
   } catch { failed(); } // No retries. Timing never gates a receipt.
@@ -102,7 +112,7 @@ function validSpans(spans: number[]) {
 
 // Eight unsigned relative durations, each at most five digits, with no free text.
 export const maxTimingBytes = 49;
-export function entryTimingSummary(value: string, reason: string | null = null) {
+export function entryTimingSummary(value: string, reason: string | null = null, firstByte: string | null = null) {
   if (reason !== null && !stops.some(r => r === reason)) return null;
   if (value.length > maxTimingBytes || !/^\[(?:0|[1-9]\d{0,4})(?:,(?:0|[1-9]\d{0,4})){7}\]$/.test(value)) return null;
   const spans = value.slice(1, -1).split(',').map(Number);
@@ -110,5 +120,11 @@ export function entryTimingSummary(value: string, reason: string | null = null) 
   const names = ['firstBoot', 'redirect', 'ttfb', 'boot', 'init', 'ready', 'read', 'paint'];
   const total = spans.reduce((sum, ms) => sum + ms, 0);
   const label = reason ? 'rf1216-stop reason=' + reason : 'rf1216-entry';
-  return [label, ...names.map((name, i) => name + '=' + spans[i]), 'total=' + total].join(' ');
+  const fields = [label, ...names.map((name, i) => name + '=' + spans[i]), 'total=' + total];
+  // This is a breakdown of firstBoot, never an additional span in the total.
+  if (firstByte !== null) {
+    if (!/^[1-9]\d{0,4}$/.test(firstByte) || Number(firstByte) > spans[0]) return null;
+    fields.push('firstTtfb=' + firstByte, 'firstAfterByte=' + (spans[0] - Number(firstByte)));
+  }
+  return fields.join(' ');
 }
