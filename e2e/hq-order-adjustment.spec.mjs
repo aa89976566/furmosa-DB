@@ -810,7 +810,16 @@ test('HQ 手動開單保存已選規格 SKU 至訂單與唯一待出貨單，舊
       .getByRole('button', { name: '加入', exact: true }).click();
     await page.locator('tr').filter({ hasText: product.name }).getByRole('spinbutton', { name: '數量' }).fill('4');
   }
-  await page.getByRole('button', { name: '確認訂單內容', exact: true }).click();
+  // Mobile uses its fixed bottom review CTA; the desktop summary is CSS-hidden.
+  // Exercise the real responsive action and keep every persistence assertion below.
+  const reviewButton = page.getByRole('button', {
+    name: testInfo.project.name === 'mobile' ? '查看訂單' : '確認訂單內容',
+    exact: true,
+  });
+  await expect(reviewButton).toBeVisible();
+  await expect(reviewButton).toBeEnabled();
+  await reviewButton.click();
+  await expect(page.locator('#order-review')).toBeVisible();
   await page.getByRole('button', { name: '包郵', exact: true }).click();
   await page.getByRole('button', { name: '已付款', exact: true }).click();
   await page.getByRole('button', { name: /宅配 · 黑貓/ }).click();
