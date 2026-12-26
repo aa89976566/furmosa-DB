@@ -120,7 +120,11 @@ function categoryPostback(category: LineShopListing, label: string) {
 
 export function shopCategoryQuickReplies() {
   return [
+    categoryPostback('chicken', '雞霸專區'),
     categoryPostback('weekly', '本週優惠'),
+    categoryPostback('group_buy', '團購專區'),
+    categoryPostback('five_pack', '5 包 9 折'),
+    { type: 'action' as const, action: { ...shopPostbackButton('找商品', 'shop_search').action, type: 'postback' as const } },
     categoryPostback('budget', '百元以下'),
     categoryPostback('snacks', '寵物零食'),
     categoryPostback('toys', '玩具用品'),
@@ -210,10 +214,10 @@ function shopHomeButton(action: Record<string, unknown> & { label: string }, tre
   };
 }
 
-export function buildShopHomeMessages(showGroupBuy = true): LineReplyMessage[] {
+export function buildShopHomeMessages(_showGroupBuy = true): LineReplyMessage[] {
   return [{
     type: 'flex',
-    altText: '匠寵線上購物｜聖誕禮盒、優惠、日常選物',
+    altText: '匠寵線上購物｜雞霸、優惠、團購、送禮',
     contents: {
       type: 'bubble', size: 'mega',
       styles: { body: { backgroundColor: '#FFFFFF' }, footer: { backgroundColor: '#FFFFFF', separator: true, separatorColor: SITE_LINE } },
@@ -221,24 +225,30 @@ export function buildShopHomeMessages(showGroupBuy = true): LineReplyMessage[] {
         type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '14px',
         contents: [
           { type: 'text', text: '匠寵線上購物', size: 'lg', weight: 'bold', color: SHOP_HOME_INK },
-          shopHomeButton(categoryButton('christmas', '聖誕禮盒').action, 'primary'),
+          shopHomeButton(categoryButton('chicken', '雞霸專區').action, 'primary'),
           shopButtonRow(
             shopHomeButton(shopPostbackButton('本週優惠', 'shop_weekly').action),
-            shopHomeButton(categoryButton('chicken', '雞霸專區').action),
+            shopHomeButton(categoryButton('group_buy', '團購專區').action),
           ),
           shopButtonRow(
             shopHomeButton(categoryButton('five_pack', '5 包 9 折').action),
             shopHomeButton(categoryButton('budget', '百元以下').action),
           ),
           shopButtonRow(
-            shopHomeButton(showGroupBuy
-              ? categoryButton('group_buy', '團購專區').action
-              : categoryButton('all', '所有商品').action),
+            shopHomeButton(shopPostbackButton('找商品', 'shop_search').action),
             shopHomeButton(categoryButton('snacks', '寵物零食').action),
           ),
           shopButtonRow(
             shopHomeButton(categoryButton('care', '清潔與照顧').action),
             shopHomeButton(categoryButton('gifts_custom', '送禮與訂製').action),
+          ),
+          shopButtonRow(
+            shopHomeButton(websiteButton('公益選物', '/collections/charity-selection').action),
+            shopHomeButton(categoryButton('christmas', '聖誕禮盒').action),
+          ),
+          shopButtonRow(
+            shopHomeButton(categoryButton('toys', '玩具用品').action),
+            shopHomeButton(categoryButton('all', '全部商品').action),
           ),
         ],
       },
@@ -247,7 +257,7 @@ export function buildShopHomeMessages(showGroupBuy = true): LineReplyMessage[] {
         contents: [
           shopButtonRow(
             shopHomeButton(shopPostbackButton('購物車', 'shop_cart').action, 'link'),
-            shopHomeButton(shopPostbackButton('繼續逛街', 'shop_category&category=all').action, 'link'),
+            shopHomeButton(shopPostbackButton('找商品', 'shop_search').action, 'link'),
           ),
           shopButtonRow(
             shopHomeButton(websiteButton('進入官網').action, 'link'),
@@ -341,6 +351,11 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
 }
 
 function giftWebsiteButtons(category: LineShopListing) {
+  if (category === 'group_buy' || category === 'gifts_custom') {
+    const handle = category === 'group_buy' ? '團購優惠' : '特殊與客製商品';
+    return [websiteButton('到官網查看', `/collections/${encodeURIComponent(handle)}`, 'link'),
+      shopPostbackButton('聯繫客服', 'shop_support', 'link')];
+  }
   if (category === 'weekly') return [websiteButton('官網本週優惠', '/pages/weekly-deals', 'link')];
   return category === 'christmas'
     ? [websiteButton('到官網看聖誕禮盒', `/products/${CHRISTMAS_HANDLE}`, 'link')]
@@ -350,19 +365,21 @@ function giftWebsiteButtons(category: LineShopListing) {
 export function buildShopProductMessages(
   category: LineShopListing,
   products: LineShopProduct[],
-  options: { page?: number } = {},
+  options: { page?: number; publicProductsAvailable?: boolean; search?: string } = {},
 ): LineReplyMessage[] {
-  const label = CATEGORY_LABELS[category];
+  const label = options.search ? '搜尋結果' : CATEGORY_LABELS[category];
+  const special = category === 'group_buy' || category === 'gifts_custom';
+  const emptyTitle = options.search ? '找不到符合的 LINE 商品' : special && options.publicProductsAvailable === false ? `${label}目前沒有公開可售商品` : `${label}目前沒有可在 LINE 購買的商品`;
   if (products.length === 0) {
     return [{
       type: 'flex',
-      altText: `${label}目前沒有可在 LINE 購買的商品`,
+      altText: emptyTitle,
       contents: {
         type: 'bubble', size: 'kilo',
         styles: { body: { backgroundColor: PAPER }, footer: { backgroundColor: PAPER } },
         body: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', contents: [
-          { type: 'text', text: `${label}目前沒有可在 LINE 購買的商品`, size: 'lg', color: BLUE, weight: 'bold', wrap: true },
-          { type: 'text', text: '可以先看看其他分類。', size: 'sm', color: SITE_MUTED, wrap: true },
+          { type: 'text', text: emptyTitle, size: 'lg', color: BLUE, weight: 'bold', wrap: true },
+          { type: 'text', text: options.search ? '請換個商品關鍵字，或瀏覽全部商品。' : special ? '可到官網查看或聯繫客服。' : '可以先看看其他分類。', size: 'sm', color: SITE_MUTED, wrap: true },
         ] },
         footer: { type: 'box', layout: 'vertical', paddingAll: '18px', paddingTop: '0px', contents: [
           ...giftWebsiteButtons(category),
@@ -379,6 +396,9 @@ export function buildShopProductMessages(
   const visible = products.slice(start, start + pageSize);
   const hasMore = products.length > start + pageSize;
   const cards = visible.map(product => productBubble(product, category));
+  const pageAction = (target: number) => options.search
+    ? `jd=shop_search&query=${encodeURIComponent(options.search)}&page=${target}`
+    : `jd=shop_more&category=${category}&page=${target}`;
   cards.push({
     type: 'bubble', size: 'kilo',
     styles: { body: { backgroundColor: PAPER }, footer: { backgroundColor: PAPER } },
@@ -388,8 +408,9 @@ export function buildShopProductMessages(
     ] },
     footer: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '18px', paddingTop: '0px', contents: [
       { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm', action: hasMore ? {
-        type: 'postback', label: '看更多', data: `jd=shop_more&category=${category}&page=${page + 1}`, displayText: `看更多${label}`,
+        type: 'postback', label: '看更多', data: pageAction(page + 1), displayText: `看更多${label}`,
       } : cartAction() },
+      ...(page > 1 ? [shopPostbackButton('上一頁', pageAction(page - 1).slice(3), 'link')] : []),
       ...giftWebsiteButtons(category),
       { type: 'button', style: 'secondary', height: 'sm', action: hasMore ? cartAction() : homeAction() },
     ] },

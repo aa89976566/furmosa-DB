@@ -483,3 +483,22 @@ export async function withLinePimSummaries(products: LineShopProduct[]): Promise
     return pim ? { ...product, pimSummary: linePimSummary(pim.pim) } : product;
   });
 }
+
+// Search only the existing checkout-ready public listing supplied by the caller.
+// This neither grants new checkout eligibility nor assigns a promotional category.
+export function parseLineShopSearch(raw: string): string | null {
+  const match = raw.trim().match(/^找[ \u3000]+([^\r\n]+)$/u);
+  const query = match?.[1].trim().normalize('NFKC');
+  if (!query || [...query].length > 30 || /[\u0000-\u001f\u007f]/u.test(query)) return null;
+  try { return encodeURIComponent(query).length <= 240 ? query : null; } catch { return null; }
+}
+
+export function filterLineShopSearch(products: LineShopProduct[], query: string): LineShopProduct[] {
+  const terms = query.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return [];
+  return products.filter(product => {
+    if (!product.available || product.websiteOnly) return false;
+    const haystack = [product.title, product.variantTitle, product.productType, ...product.tags].join(' ').normalize('NFKC').toLowerCase();
+    return terms.every(term => haystack.includes(term));
+  });
+}

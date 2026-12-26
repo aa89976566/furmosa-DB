@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildShopProductMessages } from '../shop-flex';
 import {
+  filterLineShopSearch,
+  parseLineShopSearch,
   findLineShopProduct,
   listLineShopListing,
   getCartUrl,
@@ -211,4 +213,12 @@ describe('Shopify PIM category precedence', () => {
     assert.equal(productMatchesCategory({...toy,tags:['fm-kind-service']},'all'),false);
     assert.equal(productMatchesCategory({...toy,tags:['fm-kind-toy','fm-kind-food']},'toys'),false);
   });
+});
+
+it('searches only caller-supplied available LINE products and requires an explicit command', () => {
+  assert.equal(parseLineShopSearch('找　牛肉'), '牛肉');
+  for (const raw of ['牛肉', '找牛肉', '找 ', '繼續結帳', '找 ' + '牛'.repeat(31)]) assert.equal(parseLineShopSearch(raw), null);
+  assert.deepEqual(filterLineShopSearch(products, '牛肉 100g').map(p => p.variantId), ['11']);
+  assert.deepEqual(filterLineShopSearch([{ ...products[0], websiteOnly: true }], '牛肉'), []);
+  assert.deepEqual(filterLineShopSearch(products, '不存在'), []);
 });

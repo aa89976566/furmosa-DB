@@ -42,9 +42,9 @@ test('partial or repeating Shopify responses cannot validate checkout', async t 
   await assert.rejects(listLineShopListing('all'), /分頁重複/);
 });
 
-test('group buy menu follows checkout-ready offers', async () => {
+test('group buy menu remains available regardless of checkout-ready offers', async () => {
   assert.match(JSON.stringify(await currentShopHomeMessages(async () => items)), /團購專區/);
-  assert.doesNotMatch(JSON.stringify(await currentShopHomeMessages(async () => [])), /團購專區/);
+  assert.match(JSON.stringify(await currentShopHomeMessages(async () => [])), /團購專區/);
 });
 
 test('stale cards return fresh weekly offers or regular products without a second tap', async () => {

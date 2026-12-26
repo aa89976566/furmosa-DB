@@ -44,7 +44,8 @@ import {
 } from '@/lib/line/messages';
 import { getOnboardingPromptFlags } from '@/lib/line/prompt-throttle';
 import { christmasForChat } from '@/lib/line/campaigns/christmas26';
-import { handleLinePostback } from '@/lib/line/postback-actions';
+import { handleLinePostback, replyShopSearch } from '@/lib/line/postback-actions';
+import { parseLineShopSearch } from '@/lib/line/shop-catalog';
 import { parseLineUserText } from '@/lib/line/parse-message';
 import { handleRegisterFlowMessage, startRegisterFlow } from '@/lib/line/register-from-chat';
 import {
@@ -312,6 +313,13 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     } catch (err) {
       console.error('[line] jiba session gate failed', err);
     }
+  }
+
+  // Search must not intercept checkout, registration or unboxing sessions above.
+  const shopSearch = parsed.kind === 'unknown' ? parseLineShopSearch(msgEvent.message.text) : null;
+  if (shopSearch) {
+    await replyShopSearch(replyToken, shopSearch);
+    return;
   }
 
   if (isPassiveAutoReply(parsed.kind)) {

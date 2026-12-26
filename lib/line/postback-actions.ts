@@ -64,7 +64,7 @@ import {
   startLineShopCheckout,
   selectLineShopBankTransfer,
 } from '@/lib/line/shop-checkout';
-import { findLineShopProduct, type LineShopListing } from '@/lib/line/shop-catalog';
+import { filterLineShopSearch, findLineShopProduct, listLineShopListing, parseLineShopSearch, type LineShopListing } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
   CATEGORY_LABELS,
@@ -77,24 +77,33 @@ function parseShopCategory(value: string | null): LineShopListing | null {
   return value && Object.hasOwn(CATEGORY_LABELS, value) ? value as LineShopListing : null;
 }
 
-async function replyShopCategory(
+export async function replyShopCategory(
   replyToken: string,
   category: LineShopListing,
   page = 1,
 ) {
   try {
     const products = await listCheckoutReadyLineShopProducts(category);
-    if (category === 'group_buy' && !products.length) {
-      await replyShopCategory(replyToken, 'weekly');
-      return;
-    }
+    const special = category === 'group_buy' || category === 'gifts_custom';
+    const publicProductsAvailable = special && !products.length
+      ? (await listLineShopListing(category)).length > 0 : undefined;
     await replyLineMessage(
       replyToken,
-      buildShopProductMessages(category, products, { page }),
+      buildShopProductMessages(category, products, { page, publicProductsAvailable }),
     );
   } catch (err) {
     console.error('[line/shop] catalog unavailable', err);
     await replyLineMessage(replyToken, buildShopFallbackMessages(category));
+  }
+}
+
+export async function replyShopSearch(replyToken: string, query: string, page = 1) {
+  try {
+    const products = filterLineShopSearch(await listCheckoutReadyLineShopProducts('all'), query);
+    await replyLineMessage(replyToken, buildShopProductMessages('all', products, { page, search: query }));
+  } catch (err) {
+    console.error('[line/shop] search unavailable', err);
+    await replyLineMessage(replyToken, [{ type: 'text', text: '搜尋暫時無法讀取，請稍後再輸入「找 商品關鍵字」。' }, ...buildShopFallbackMessages('all')]);
   }
 }
 
@@ -215,6 +224,16 @@ export async function handleLinePostback(
       replyToken,
       '請直接在這裡留下店家名稱、所在區域、聯絡人、電話，以及想合作的方式。匠寵會由真人在這個對話接續確認。',
     );
+    return;
+  }
+  if (action === 'shop_search') {
+    const raw = params.get('query');
+    const query = raw && parseLineShopSearch(`找 ${raw}`);
+    if (query) {
+      await replyShopSearch(replyToken, query, Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1));
+    } else {
+      await replyLineText(replyToken, '請輸入「找 商品關鍵字」，例如：找 牛肉、找 雞霸。若正在結帳或註冊，請先完成原流程。');
+    }
     return;
   }
   if (action === 'shop_weekly') {

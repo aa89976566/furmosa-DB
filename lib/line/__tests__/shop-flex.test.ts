@@ -11,7 +11,12 @@ import {
 describe('LINE hybrid shopping Flex', () => {
   it('shows a compact button menu with a single in-card shortcut for the cart', () => {
     const raw = JSON.stringify(buildShopHomeMessages());
-    assert.ok(raw.indexOf('聖誕禮盒', raw.indexOf('contents')) < raw.indexOf('本週優惠'));
+    assert.ok(raw.indexOf('雞霸專區', raw.indexOf('contents')) < raw.indexOf('本週優惠'));
+    for (const action of ['jd=shop_category&category=chicken', 'jd=shop_category&category=group_buy', 'jd=shop_search', 'jd=shop_category&category=gifts_custom']) {
+      assert.ok(raw.includes(action));
+      assert.ok(JSON.stringify(buildShopHomeMessages(false)).includes(action));
+    }
+    assert.match(raw, /charity-selection/);
     assert.match(raw, /"type":"flex"/);
     const quickReplies = JSON.parse(raw)[0].quickReply.items.map((item: { action: { data: string } }) => item.action.data);
     assert.ok(quickReplies.includes('jd=shop_cart'));
@@ -38,7 +43,7 @@ describe('LINE hybrid shopping Flex', () => {
   it('uses the LINE Flex box height field for all shopping menu buttons', () => {
     const raw = JSON.stringify(buildShopHomeMessages());
     assert.doesNotMatch(raw, /"minHeight":/);
-    assert.equal([...raw.matchAll(/"height":"40px"/g)].length, 13);
+    assert.equal([...raw.matchAll(/"height":"40px"/g)].length, 17);
   });
 
   it('keeps the legacy hero builder available for rollback', () => {
@@ -148,4 +153,37 @@ it('keeps a direct gift link when the catalog fails or no variant qualifies', ()
   }
   assert.match(JSON.stringify(buildShopFallbackMessages('christmas')), /jd=shop_category&category=christmas/);
   assert.doesNotMatch(JSON.stringify(buildShopFallbackMessages('chicken')), /furmosa-christmas/);
+});
+
+it('keeps group and custom navigation distinct across empty, website-only and error states', () => {
+  for (const category of ['group_buy', 'gifts_custom'] as const) {
+    const empty = JSON.stringify(buildShopProductMessages(category, [], { publicProductsAvailable: false }));
+    const website = JSON.stringify(buildShopProductMessages(category, [], { publicProductsAvailable: true }));
+    const error = JSON.stringify(buildShopFallbackMessages(category));
+    assert.match(empty, /目前沒有公開可售商品/);
+    assert.match(website, /目前沒有可在 LINE 購買的商品/);
+    assert.match(error, /讀取失敗/);
+    for (const raw of [empty, website, error]) {
+      assert.match(raw, /collections\//);
+      assert.match(raw, /jd=shop_support/);
+      assert.doesNotMatch(raw, /pages\/weekly-deals/);
+      assert.match(raw, /jd=shop_home/);
+    }
+  }
+});
+
+it('keeps search pagination and exact add actions in the ordinary category', () => {
+  const products = Array.from({ length: 6 }, (_, index) => ({
+    id: String(index), title: '雞霸 ' + index, handle: 'chicken-fillet', productType: '零食', tags: [],
+    imageUrl: null, variantId: String(100 + index), variantTitle: '50g', price: 165, available: true,
+  }));
+  const first = buildShopProductMessages('all', products, { search: '雞霸' });
+  const firstRaw = JSON.stringify(first);
+  assert.match(firstRaw, /jd=shop_add&variant=100&category=all/);
+  assert.match(firstRaw, /jd=shop_search&query=%E9%9B%9E%E9%9C%B8&page=2/);
+  assert.ok(JSON.parse(firstRaw)[0].quickReply.items.length <= 13);
+  const next = JSON.stringify(buildShopProductMessages('all', products, { search: '雞霸', page: 2 }));
+  assert.match(next, /jd=shop_add&variant=105&category=all/);
+  assert.match(next, /jd=shop_search&query=%E9%9B%9E%E9%9C%B8&page=1/);
+  assert.match(JSON.stringify(buildShopProductMessages('all', [], { search: '雞霸' })), /找不到符合的 LINE 商品/);
 });
