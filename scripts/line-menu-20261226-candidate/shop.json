@@ -1,0 +1,127 @@
+{
+  "size": {
+    "width": 2500,
+    "height": 1686
+  },
+  "selected": true,
+  "name": "fm-20261226-shop-candidate",
+  "chatBarText": "今天想找什麼？",
+  "areas": [
+    {
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 833,
+        "height": 342
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=fm_shop",
+        "displayText": "逛匠寵"
+      }
+    },
+    {
+      "bounds": {
+        "x": 833,
+        "y": 0,
+        "width": 834,
+        "height": 342
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=fm_club"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1667,
+        "y": 0,
+        "width": 833,
+        "height": 342
+      },
+      "action": {
+        "type": "richmenuswitch",
+        "richMenuAliasId": "fm-20261214-refill",
+        "data": "jd=fm_refill"
+      }
+    },
+    {
+      "bounds": {
+        "x": 0,
+        "y": 342,
+        "width": 833,
+        "height": 660
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=shop_category&category=chicken",
+        "displayText": "雞霸專區"
+      }
+    },
+    {
+      "bounds": {
+        "x": 833,
+        "y": 342,
+        "width": 834,
+        "height": 660
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=shop_weekly",
+        "displayText": "本週優惠"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1667,
+        "y": 342,
+        "width": 833,
+        "height": 660
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=shop_category&category=group_buy",
+        "displayText": "團購專區"
+      }
+    },
+    {
+      "bounds": {
+        "x": 0,
+        "y": 1002,
+        "width": 833,
+        "height": 684
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=shop_home",
+        "displayText": "找商品"
+      }
+    },
+    {
+      "bounds": {
+        "x": 833,
+        "y": 1002,
+        "width": 834,
+        "height": 684
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=shop_category&category=gifts_custom",
+        "displayText": "送禮與訂製"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1667,
+        "y": 1002,
+        "width": 833,
+        "height": 684
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=shop_cart",
+        "displayText": "購物車"
+      }
+    }
+  ]
+}

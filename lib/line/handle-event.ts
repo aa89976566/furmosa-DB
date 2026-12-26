@@ -44,7 +44,8 @@ import {
 } from '@/lib/line/messages';
 import { getOnboardingPromptFlags } from '@/lib/line/prompt-throttle';
 import { christmasForChat } from '@/lib/line/campaigns/christmas26';
-import { handleLinePostback } from '@/lib/line/postback-actions';
+import { handleLinePostback, replyShopSearch } from '@/lib/line/postback-actions';
+import { parseLineShopSearch } from '@/lib/line/shop-catalog';
 import { parseLineUserText } from '@/lib/line/parse-message';
 import { handleRegisterFlowMessage, startRegisterFlow } from '@/lib/line/register-from-chat';
 import {
@@ -312,6 +313,18 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     } catch (err) {
       console.error('[line] jiba session gate failed', err);
     }
+  }
+
+  // Search must not intercept checkout, registration or unboxing sessions above.
+  const rawSearch = msgEvent.message.text;
+  if (parsed.kind === 'unknown' && (rawSearch.trim() === '找' || /^\s*找[ \u3000]/u.test(rawSearch))) {
+    const query = parseLineShopSearch(rawSearch);
+    if (query) {
+      await replyShopSearch(replyToken, query);
+    } else {
+      await replyLineText(replyToken, '請輸入「找 商品關鍵字」，最多 20 字，例如「找 雞霸」。若仍無法搜尋，請縮短或移除特殊符號。');
+    }
+    return;
   }
 
   if (isPassiveAutoReply(parsed.kind)) {

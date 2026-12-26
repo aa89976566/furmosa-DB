@@ -1,3 +1,4 @@
+import { FLOW_STATE } from '@/lib/campaigns/jiba-two-piece/constants';
 import { buildLineShopCardPaymentMessage } from '@/lib/line/shop-card-payment';
 import { acceptsLineShopCardPayments, lineShopPaymentUrl, registerLineShopPayment } from '@/lib/line/shop-card-payment-service';
 import { buildShopFallbackMessages, buildShopHomeMessages, buildShopProductMessages, shopCategoryQuickReplies, shoppingNavigationRows } from '@/lib/line/shop-flex';
@@ -18,6 +19,7 @@ import {
   clearLineChatSession,
   getLineChatSession,
   isLineSessionRecent,
+  isRegisterSessionExpired,
   parseLineShopDraft,
   type LineShopCartItem,
   type LineShopDraft,
@@ -483,6 +485,53 @@ export async function isLineShopVariantCheckoutReady(variantId: string) {
   return (await checkoutReadyVariantIds([variantId])).has(variantId);
 }
 
+const registerCartSteps = new Set(['name', 'phone', 'store', 'pet_name', 'species', 'pet_other', 'confirm', 'breed', 'birthday']);
+const jibaCartSteps = new Set<string>(Object.values(FLOW_STATE));
+
+type CartAddSession = Pick<NonNullable<Awaited<ReturnType<typeof getLineChatSession>>>, 'flow' | 'step' | 'updatedAt'>;
+
+/** Re-evaluated for the snapshot used by each add-to-cart compare-and-swap attempt. */
+export function lineCartAddSessionDecision(session: CartAddSession | null, now: Date) {
+  if (!session) return 'fresh';
+  const elapsed = now.getTime() - session.updatedAt.getTime();
+  if (!Number.isFinite(elapsed)) return 'unknown';
+  // A concurrent DB write can have a timestamp slightly ahead of the worker clock.
+  const effectiveNow = elapsed < 0 ? session.updatedAt : now;
+  const recent = isLineSessionRecent(session, effectiveNow);
+  switch (session.flow) {
+    case 'register':
+      if (!registerCartSteps.has(session.step)) return 'unknown';
+      return isRegisterSessionExpired(session, effectiveNow) ? 'fresh' : 'active';
+    case 'jiba_unbox':
+      if (!jibaCartSteps.has(session.step)) return 'unknown';
+      return recent && session.step !== FLOW_STATE.CANCELLED ? 'active' : 'fresh';
+    case 'shop': {
+      if (session.step === 'CART') return recent ? 'keep_cart' : 'fresh';
+      const step = resumableStep(session.step);
+      if (!step) return 'unknown';
+      if (elapsed > EXPLICIT_CART_RECOVERY_MS) return 'fresh';
+      return step === 'ASK_LAST5' ? 'verify_order' : 'active';
+    }
+    default:
+      return 'unknown';
+  }
+}
+
+async function lineCartCanRestartAfterPayment(draft: LineShopDraft) {
+  if (!draft.orderId || !draft.checkoutKey) return false;
+  const paid = await prisma.order.findFirst({
+    where: {
+      id: draft.orderId,
+      source: 'line',
+      externalStore: 'line-chat',
+      externalOrderId: draft.checkoutKey,
+      paymentStatus: 'paid',
+    },
+    select: { id: true },
+  });
+  return paid !== null;
+}
+
 export async function addLineShopItem(
   lineUserId: string,
   variantId: string,
@@ -496,15 +545,35 @@ export async function addLineShopItem(
   if (!await isLineShopVariantCheckoutReady(variantId)) {
     return { ok: false as const, refresh: true as const, error: '這張商品卡已更新，目前無法加入購物車。' };
   }
-  const outcome = await runLineCartCas<Awaited<ReturnType<typeof getLineChatSession>>, never>({
+  const outcome = await runLineCartCas<
+    { session: Awaited<ReturnType<typeof getLineChatSession>>; now: Date },
+    { ok: false; error: string }
+  >({
     load: async () => {
       const session = await getLineChatSession(lineUserId);
-      const payload = session?.flow === 'shop' && isLineSessionRecent(session)
-        ? parseLineShopDraft(session.payload)
-        : { items: [] };
-      return { snapshot: session, payload };
+      const now = new Date();
+      return {
+        snapshot: { session, now },
+        payload: session ? parseLineShopDraft(session.payload) : { items: [] },
+      };
     },
-    mutate: (draft) => {
+    mutate: async (previousDraft, { session, now }) => {
+      const decision = lineCartAddSessionDecision(session, now);
+      const reject = (error: string) => ({ status: 'rejected' as const, result: { ok: false as const, error } });
+      if (decision === 'unknown') return reject('目前無法確認你正在使用的流程，商品尚未加入。請聯繫客服。');
+      if (decision === 'active') return reject(session?.flow === 'shop'
+        ? '商品尚未加入。請先按「繼續結帳」，或聯繫客服。'
+        : '商品尚未加入。請先完成目前的步驟，再回來選購。');
+      if (decision === 'verify_order') {
+        try {
+          if (!await lineCartCanRestartAfterPayment(previousDraft)) {
+            return reject('前一筆訂單尚無法確認已結束，商品尚未加入。可按「繼續結帳」查看，若訂單已取消請聯繫客服。');
+          }
+        } catch {
+          return reject('暫時無法確認原訂單，商品尚未加入。請稍後再試。');
+        }
+      }
+      const draft: LineShopDraft = decision === 'keep_cart' ? previousDraft : { items: [] };
       const existing = draft.items.find((item) => item.variantId === variantId);
       if (existing) {
         existing.quantity += 1;
@@ -535,7 +604,7 @@ export async function addLineShopItem(
       delete draft.checkoutKey;
       return { status: 'write', payload: draft };
     },
-    commit: async (session, draft) => {
+    commit: async ({ session }, draft) => {
       if (!session) {
         try {
           await prisma.lineChatSession.create({

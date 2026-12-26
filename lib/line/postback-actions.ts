@@ -1,3 +1,4 @@
+import { FLOW_STATE } from '@/lib/campaigns/jiba-two-piece/constants';
 import { GROOMING_COUPON_POINTS, getRefillStoreCouponDiscount } from '@/lib/coupons/constants';
 import {
   listCouponsForCustomer,
@@ -40,7 +41,7 @@ import { menuTabReply } from './menu-tabs';
 import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
 import { resolveLineMemberContext } from '@/lib/line/member-context';
 import { handleRegisterPostback } from '@/lib/line/register-from-chat';
-import { clearLineChatSession } from '@/lib/line/chat-session';
+import { clearLineChatSession, getLineChatSession, isLineSessionRecent } from '@/lib/line/chat-session';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyLineTextWithMenu, replyMenuHub } from '@/lib/line/reply-menu';
 import { replyTriggerOnce } from '@/lib/line/trigger-throttle';
@@ -64,37 +65,59 @@ import {
   startLineShopCheckout,
   selectLineShopBankTransfer,
 } from '@/lib/line/shop-checkout';
-import { findLineShopProduct, type LineShopListing } from '@/lib/line/shop-catalog';
+import { filterLineShopSearch, getLineShopProductDetailSnapshot, resolveLineShopDetailOptions, uniqueLineShopDetailTierIds, listLineShopListing, parseLineShopSearchRequest, resolveLineShopSearchPostback, specialCategoryBrowseProducts, type LineShopListing } from '@/lib/line/shop-catalog';
 import {
   buildShopFallbackMessages,
+  buildShopSearchFailureMessages,
+  buildShopDetailFailureMessages,
   CATEGORY_LABELS,
   buildShopProductDetailMessages,
   buildShopProductMessages,
   shopCategoryQuickReplies,
 } from '@/lib/line/shop-flex';
 
+// Display-only parity with the current private checkout gate. No writes;
+// purchase eligibility remains governed by the original add flow.
+async function readLineShopDetailReadyIds(variantIds: string[]) {
+  const tiers = await prisma.productPriceTier.findMany({
+    where: { shopifyVariantId: { in: variantIds }, status: 'active' },
+    select: { shopifyVariantId: true },
+  });
+  return uniqueLineShopDetailTierIds(tiers);
+}
+
 function parseShopCategory(value: string | null): LineShopListing | null {
   return value && Object.hasOwn(CATEGORY_LABELS, value) ? value as LineShopListing : null;
 }
 
-async function replyShopCategory(
+export async function replyShopCategory(
   replyToken: string,
   category: LineShopListing,
   page = 1,
 ) {
   try {
-    const products = await listCheckoutReadyLineShopProducts(category);
-    if (category === 'group_buy' && !products.length) {
-      await replyShopCategory(replyToken, 'weekly');
-      return;
-    }
+    const ready = await listCheckoutReadyLineShopProducts(category);
+    const special = category === 'group_buy' || category === 'gifts_custom';
+    const publicProducts = special ? await listLineShopListing(category) : [];
+    const products = special ? specialCategoryBrowseProducts(category, publicProducts, ready) : ready;
+    const publicProductsAvailable = special ? publicProducts.length > 0 : undefined;
     await replyLineMessage(
       replyToken,
-      buildShopProductMessages(category, products, { page }),
+      buildShopProductMessages(category, products, { page, publicProductsAvailable }),
     );
   } catch (err) {
     console.error('[line/shop] catalog unavailable', err);
     await replyLineMessage(replyToken, buildShopFallbackMessages(category));
+  }
+}
+
+export async function replyShopSearch(replyToken: string, query: string, page = 1) {
+  try {
+    const products = filterLineShopSearch(await listCheckoutReadyLineShopProducts('all'), query);
+    await replyLineMessage(replyToken, buildShopProductMessages('all', products, { page, search: query }));
+  } catch (err) {
+    console.error('[line/shop] search unavailable', err);
+    await replyLineMessage(replyToken, buildShopSearchFailureMessages({ query, page }));
   }
 }
 
@@ -217,6 +240,50 @@ export async function handleLinePostback(
     );
     return;
   }
+  if (action === 'shop_search' || action === 'shop_search_product') {
+    const result = await resolveLineShopSearchPostback(
+      parseLineShopSearchRequest(data),
+      async () => {
+        const session = await getLineChatSession(lineUserId);
+        if (!session) return null;
+        const now = new Date();
+        const age = now.getTime() - session.updatedAt.getTime();
+        const knownStep = session.flow === 'register'
+          ? ['store', 'name', 'phone', 'pet_name', 'species', 'pet_other', 'confirm', 'breed', 'birthday'].includes(session.step)
+          : session.flow === 'jiba_unbox'
+            ? (Object.values(FLOW_STATE) as string[]).includes(session.step)
+            : session.flow === 'shop' && /^(CART|(?:PAUSED_)?(?:ASK_NAME|ASK_PHONE|ASK_DESTINATION|CONFIRM_ORDER|ASK_LAST5))$/u.test(session.step);
+        return { flow: session.flow, step: session.step, knownStep, recent: isLineSessionRecent(session, now), knownTime: Number.isFinite(age) && age >= 0 };
+      },
+      () => listCheckoutReadyLineShopProducts('all'),
+    );
+    switch (result.kind) {
+      case 'prompt':
+      case 'invalid':
+        await replyLineText(replyToken, '請輸入「找 商品關鍵字」（最多20字），例如：找 牛肉、找 雞霸。');
+        break;
+      case 'blocked':
+        await replyLineText(replyToken, '目前有其他進行中的流程，請先完成原流程，再搜尋商品。');
+        break;
+      case 'session_unavailable':
+        await replyLineText(replyToken, '目前無法確認購物流程，請稍後再試。');
+        break;
+      case 'catalog_unavailable':
+        await replyLineMessage(replyToken, buildShopSearchFailureMessages(result.location));
+        break;
+      case 'detail':
+        await replyLineMessage(replyToken, buildShopProductDetailMessages(result.product, 'all', result.location));
+        break;
+      case 'list':
+      case 'stale':
+        await replyLineMessage(replyToken, [
+          ...(result.kind === 'stale' ? [{ type: 'text' as const, text: '這個規格目前不在可選購的搜尋結果中，已回到原搜尋。' }] : []),
+          ...buildShopProductMessages('all', result.products, { page: result.location.page, search: result.location.query }),
+        ]);
+        break;
+    }
+    return;
+  }
   if (action === 'shop_weekly') {
     await replyShopCategory(replyToken, 'weekly');
     return;
@@ -243,15 +310,33 @@ export async function handleLinePostback(
     const variantId = params.get('variant') ?? '';
     const category = parseShopCategory(params.get('category')) ?? 'all';
     try {
-      const product = await findLineShopProduct(variantId, category);
-      if (!product || !await isLineShopVariantCheckoutReady(variantId)) {
-        await replyShopCategory(replyToken, category);
+      const snapshot = await getLineShopProductDetailSnapshot(variantId, category);
+      if (!snapshot || !await isLineShopVariantCheckoutReady(variantId)) {
+        await replyLineMessage(replyToken, buildShopDetailFailureMessages(category, variantId, false));
         return;
       }
-      await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
+      const { product, candidates, hasOtherSpecs } = snapshot;
+      if (!hasOtherSpecs) {
+        await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
+        return;
+      }
+      let options: ReturnType<typeof resolveLineShopDetailOptions>;
+      if (!candidates.length) {
+        options = { kind: 'ready', choices: [], hasOtherSpecs: true };
+      } else {
+        try {
+          const ready = await readLineShopDetailReadyIds([product.variantId, ...candidates.map(candidate => candidate.variantId)]);
+          options = resolveLineShopDetailOptions(snapshot, ready);
+          if (options.kind === 'retry') console.warn('[line/shop] detail_options_primary_changed');
+        } catch {
+          options = { kind: 'retry', reason: 'unavailable' };
+          console.warn('[line/shop] detail_options_read_failed');
+        }
+      }
+      await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category, undefined, options));
     } catch (err) {
       console.error('[line/shop] product detail unavailable', err);
-      await replyLineMessage(replyToken, await currentShopHomeMessages());
+      await replyLineMessage(replyToken, buildShopDetailFailureMessages(category, variantId, true));
     }
     return;
   }
