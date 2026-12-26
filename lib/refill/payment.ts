@@ -18,7 +18,8 @@ import {
 } from '@/lib/payments/ecpay/create';
 import { isEcpayCheckoutAllowed, isEcpayConfigured } from '@/lib/payments/ecpay/config';
 import type { RefillOrderStatus } from '@/lib/refill/constants';
-import { priorCardTrialId, trialKey } from '@/lib/refill/preview-card';
+import { phoneTrial, priorCardTrialId, trialConflict, trialKey, trialPrefix } from '@/lib/refill/preview-card';
+import { phoneSlotAvailable } from '@/lib/refill/preview-phone-stock';
 
 export { isRefillPaymentAvailable } from '@/lib/refill/payment-availability';
 
@@ -100,6 +101,9 @@ export async function initiateRefillPayment(input: {
     if (hasPaymentReview(order)) {
       throw new RefillError('付款待核對，請勿重複付款。', 'PAYMENT_PENDING', 409);
     }
+    const phone = phoneTrial();
+    if (process.env.VERCEL_ENV === 'preview' && !phone &&
+        order.idempotencyKey?.startsWith(trialPrefix + 'phone:')) throw trialConflict();
     if (process.env.VERCEL_ENV === 'preview' && process.env.ECPAY_PREVIEW_LIFF_ID) {
       const prior = priorCardTrialId();
       const eligible = order.status === 'draft' && order.orderType === 'first' && purpose === 'refill' &&
@@ -163,7 +167,13 @@ export async function initiateRefillPayment(input: {
       });
       // Reacquire an expired draft or a failed attempt under the same lock
       // as new orders. A top-up already has a paid jar, not a second unit.
-      await assertRefillStockAvailable(tx, order.merchantId, order.requestedFlavourId, order.id);
+      if (phone) {
+        if (!order.requestedFlavourId || !await phoneSlotAvailable(tx, phone, {
+          customerId: input.customerId, merchantId: order.merchantId, flavourId: order.requestedFlavourId,
+        }, { draftId: order.id })) throw trialConflict();
+      } else {
+        await assertRefillStockAvailable(tx, order.merchantId, order.requestedFlavourId, order.id);
+      }
     } else if (purpose !== 'extra_topup' || order.status !== 'awaiting_extra_payment') {
       throw new RefillError('這筆訂單目前不需要補差額。', 'INVALID_STATUS', 409);
     } else if (!state.canPay) {

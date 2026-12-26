@@ -259,9 +259,13 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
     }
     if (url === '/api/refill/orders/B/payment' && checkout.unavailable) return new Response('Gateway timeout', { status: 504 });
     if (url === '/api/refill/orders/B/payment') return Response.json({
-      amount: 129, checkout: { paymentUrl: 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5',
+      amount: 129, checkout: { paymentUrl: checkout.block === 'wrong-payment-host' ? 'https://checkout.invalid' : 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5',
         fields: { TotalAmount: '129', CustomField1: 'B' } },
     });
+    if (url === '/api/refill/orders/B' && readOrder) {
+      const response = readOrder(calls.length, opts);
+      if (response) return response;
+    }
     if (url === '/api/refill/orders/B') return Response.json({ order: {
       ...order, id: 'B', orderType: 'first', deliveryMode: 'first', status: 'draft',
       totalAmount: 129, requestedFlavour: { id: 'y', name: '菜菜雞' },
@@ -756,6 +760,105 @@ test('a paid test order alongside an older draft never opens a new test or resum
   assert.deepEqual(view.calls, ['/api/refill/eligibility']);
   assert.deepEqual(view.submissions, []);
 });
+
+const phoneTrial = { ...priorTrial, phoneTrial: true };
+test('手機測試只在清單上另開首罐，確認前不建單，連點付款只提交新單一次', async t => {
+  const view = await fixture(t, 'paid_waiting_return', {}, phoneTrial, undefined, undefined, 'prior-with-draft');
+  assert.match(view.visible(), /綠界測試站.*furmosa-9903.*好好寵物美容.*菜菜雞首罐 NT\$129.*請勿使用真卡.*另開測試單.*要查看哪一筆預購/);
+  assert.deepEqual([...document.querySelectorAll('a[href*="orderId="]')].map(a => a.getAttribute('href')),
+    ['/liff/refill?orderId=A', '/liff/refill?orderId=PAST']);
+  await view.click(/另開測試單/, true);
+  assert.match(view.visible(), /確認新測試單.*菜菜雞.*好好寵物美容.*第一次買罐.*NT\$129.*請勿使用真卡/);
+  await view.click(/返回預購清單/);
+  await view.click(/另開測試單/);
+  assert.deepEqual(view.calls, ['/api/refill/eligibility']);
+  assert.deepEqual(view.submissions, []);
+  await view.click(/前往綠界付款/, true);
+  assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders', '/api/refill/orders/B/payment', '/api/refill/orders/B']);
+  assert.deepEqual(view.submissions, ['129']);
+});
+
+for (const [label, patch, trial, available] of [
+  ['無權限', {}, { ...phoneTrial, allowed: false }, true],
+  ['未開放手機測試', {}, { ...phoneTrial, phoneTrial: false }, true],
+  ['已開單', {}, { ...phoneTrial, trialOrderId: 'B' }, true],
+  ['未指定前單', {}, { ...phoneTrial, priorOrderId: undefined }, true],
+  ['待核對', {}, { ...phoneTrial, blockedReason: '測試付款待核對' }, true],
+  ['非待領取', { status: 'payment_pending' }, phoneTrial, true],
+  ['店家不同', { merchantId: 'another' }, phoneTrial, true],
+  ['店名不同', { storeName: '他店' }, phoneTrial, true],
+  ['口味不同', { flavourName: '棒棒牛' }, phoneTrial, true],
+  ['口味編號不符', { requestedFlavourId: 'other' }, phoneTrial, true],
+  ['金額不同', { totalAmount: 99 }, phoneTrial, true],
+  ['非首罐', { orderType: 'exchange' }, phoneTrial, true],
+  ['無庫存', {}, phoneTrial, false],
+  ['金流關閉', {}, phoneTrial, true],
+] as const) {
+  test('手機測試不開新單，只保留原單清單：' + label, async t => {
+    if (label === '金流關閉') {
+      paymentGate.allowed = false;
+      t.after(() => { paymentGate.allowed = true; });
+    }
+    const prior = { id: 'A', merchantId: 'store', storeName: '好好寵物美容', status: 'paid_waiting_return',
+      orderType: 'first', flavourName: '菜菜雞', requestedFlavourId: 'y', totalAmount: 129, createdAt: '2026-12-17T00:10:00Z' };
+    const view = await fixture(t, 'paid_waiting_return', {}, undefined, undefined, undefined, undefined,
+      () => Response.json({
+        cardTrial: trial, store: { merchantId: 'store', name: '好好寵物美容' },
+        openOrders: [{ ...prior, ...patch }, { ...prior, id: 'PAST', status: 'payment_pending' }],
+        flavours: [{ id: 'y', name: '菜菜雞', available }],
+      }));
+    assert.match(view.visible(), /要查看哪一筆預購/);
+    if ('blockedReason' in trial) assert.match(view.visible(), /測試付款待核對/);
+    assert.doesNotMatch(view.visible(), /另開|前往綠界付款/);
+    assert.deepEqual(view.calls, ['/api/refill/eligibility']);
+  });
+}
+
+test('手機測試不在單筆待領取詳情開新單', async t => {
+  const view = await fixture(t, 'paid_waiting_return', {}, phoneTrial);
+  assert.match(view.visible(), /已付款，待領取/);
+  assert.doesNotMatch(view.visible(), /另開|前往綠界付款/);
+  assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A']);
+});
+
+const phoneDraft = {
+  id: 'B', previewPhoneDraft: true, status: 'draft', orderType: 'first', deliveryMode: 'first',
+  totalAmount: 129, merchantName: '好好寵物美容', requestedFlavour: { id: 'y', name: '菜菜雞' },
+  canPay: true, canCancel: true, paymentPending: false,
+};
+for (const stage of [true, false]) {
+  test('手機掃碼只讀新測試草稿，點付款才送出一次，綠界測試站=' + stage, async t => {
+    const view = await fixture(t, 'draft', { orderId: 'B' }, undefined, undefined, undefined, undefined, undefined,
+      attempt => Response.json({ order: attempt === 1 ? phoneDraft :
+        { ...phoneDraft, status: 'payment_pending', paymentPending: true, canPay: false, canCancel: false } }));
+    assert.match(view.visible(), /確認新測試單.*菜菜雞.*好好寵物美容.*NT\$129.*綠界測試 Visa.*請勿使用真卡/);
+    assert.doesNotMatch(view.visible(), /接續原預購|繼續前往|另開|取消這筆/);
+    assert.deepEqual(view.calls, ['/api/refill/orders/B']);
+    assert.deepEqual(view.submissions, []);
+    if (!stage) view.checkout.block = 'wrong-payment-host';
+    await view.click(/^前往綠界測試付款 NT\$129$/, true);
+    assert.deepEqual(view.calls, ['/api/refill/orders/B', '/api/refill/orders/B/payment', '/api/refill/orders/B']);
+    assert.deepEqual(view.submissions, stage ? ['129'] : []);
+    assert.doesNotMatch(view.visible(), /確認新測試單|綠界測試 Visa|前往綠界/);
+    assert.match(view.visible(), /請勿重複付款/);
+  });
+}
+
+for (const [label, patch] of [
+  ['無授權標記', { previewPhoneDraft: undefined }], ['不可付', { canPay: false }],
+  ['店家不同', { merchantName: '其他店' }], ['口味不同', { requestedFlavour: { name: '棒棒牛' } }],
+  ['非首罐', { orderType: 'exchange' }], ['金額不符', { totalAmount: 99 }],
+  ['付款待核對', { paymentReview: true }], ['查款中', { paymentPending: true }],
+  ['已付款待領取', { status: 'paid_waiting_return' }], ['已領取', { status: 'completed' }],
+] as const) {
+  test('手機掃碼不將其他狀態呈現為新測試單：' + label, async t => {
+    const view = await fixture(t, 'draft', { orderId: 'B', previewPhoneDraft: 'true' },
+      undefined, undefined, undefined, undefined, undefined, () => Response.json({ order: { ...phoneDraft, ...patch } }));
+    assert.doesNotMatch(view.visible(), /確認新測試單|綠界測試 Visa|前往綠界測試付款/);
+    assert.deepEqual(view.calls, ['/api/refill/orders/B']);
+    assert.deepEqual(view.submissions, []);
+  });
+}
 
 for (const [failure, firstRead, mode] of [
   ['連線中止', () => { throw new DOMException('Fetch is aborted', 'AbortError'); }, 'one'],
