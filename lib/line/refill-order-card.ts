@@ -69,6 +69,47 @@ function receiptRow(label: string, value: string) {
   };
 }
 
+// Standalone receipt: the customer does not need the checkout webview,
+// a working webhook or a LIFF button to see the pickup instructions.
+export function refillPaidCard(order: {
+  id: string; paidAt: Date; totalAmount: number; storeName: string;
+  flavourName: string; deliveryMode: 'first' | 'exchange';
+}, preview: boolean): LineReplyMessage {
+  const first = order.deliveryMode === 'first';
+  const amount = 'NT$' + order.totalAmount;
+  const suffix = order.id.slice(-4);
+  return {
+    type: 'flex',
+    altText: (preview ? '【測試】' : '') + '已付款，待領取｜' + order.flavourName + ' ' + amount + ' · ' + suffix,
+    contents: {
+      type: 'bubble', size: 'mega',
+      body: {
+        type: 'box', layout: 'vertical', paddingAll: '20px', backgroundColor: '#FFF9EC',
+        contents: [
+          { type: 'text', text: '已付款，待領取', weight: 'bold', color: theme.accent, size: 'xl', wrap: true },
+          { type: 'box', layout: 'vertical', width: '48px', height: '4px', margin: 'sm',
+            backgroundColor: theme.hero, cornerRadius: '2px', contents: [{ type: 'filler' }] },
+          ...(preview ? [{ type: 'text', text: '測試訂單，無需實際取貨', color: theme.muted, size: 'sm', wrap: true, margin: 'md' }] : []),
+          { type: 'box', layout: 'horizontal', margin: 'lg', spacing: 'sm', contents: [
+            { type: 'text', text: order.flavourName + (first ? ' · 首罐' : ' · 續罐'), color: theme.ink, weight: 'bold', wrap: true },
+            { type: 'text', text: amount, color: theme.ink, weight: 'bold', flex: 0 },
+          ] },
+          receiptRow('領取店家', order.storeName),
+          receiptRow('訂單末四碼', suffix),
+          receiptRow('付款時間', taipeiTime.format(order.paidAt)),
+          { type: 'box', layout: 'vertical', margin: 'lg', paddingAll: '14px', cornerRadius: '12px',
+            backgroundColor: theme.soft, contents: [
+              { type: 'text', text: '到店出示這張卡，' + (first ? '首罐不用帶空罐。' : '續罐請帶完整空罐。'),
+                color: theme.ink, weight: 'bold', size: 'sm', wrap: true },
+              { type: 'text', text: '領取後，回 LINE 輸入新罐的 8 位序號，驗證成功可得 1 點。',
+                color: theme.ink, size: 'sm', margin: 'sm', wrap: true },
+          ] },
+        ],
+      },
+    },
+  };
+}
+
 export function refillReceiptCard(order: MemberPreorder, info: ReceiptInfo, detailUrl: string): LineReplyMessage {
   if (order.status !== 'completed') return refillOrderCard(order, detailUrl);
   const type = info.deliveryMode === 'first' ? '首罐' : info.deliveryMode === 'exchange' ? '續罐' : '換罐';

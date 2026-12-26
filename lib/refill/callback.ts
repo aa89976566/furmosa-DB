@@ -11,6 +11,7 @@ import {
   safelyAttemptAutomationJob,
 } from '@/lib/automation/line-jobs';
 import { appendFinancialEventTx } from '@/lib/finance/append-financial-event';
+import { runAfterReply } from '@/lib/line/defer';
 
 export type EcpayCallbackParams = Record<string, string>;
 type Result = { ack: string; updated: boolean; reason?: string };
@@ -337,6 +338,13 @@ async function settleVerified(settlement: Settlement): Promise<Result> {
   const { notificationJobId, ...result } = outcome;
   if (notificationJobId && process.env.VERCEL_ENV !== 'preview') {
     await safelyAttemptAutomationJob(notificationJobId);
+  } else if (notificationJobId && settlement.status === 'paid' && process.env.VERCEL_ENV === 'preview') {
+    // The verified transaction already enqueued the job. Never delay the
+    // gateway ACK, start a batch worker or treat a browser visit as payment.
+    const id = settlement.params.CustomField1;
+    runAfterReply(import('./preview-paid-receipt').then(({ dispatchPreviewReceipt }) =>
+      dispatchPreviewReceipt(id, notificationJobId)
+    ).catch(() => { console.warn('preview: paid receipt requires review'); }));
   }
   return result;
 }
