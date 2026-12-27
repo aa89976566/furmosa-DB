@@ -73,6 +73,7 @@ import {
   CATEGORY_LABELS,
   buildShopProductDetailMessages,
   buildShopProductMessages,
+  parseShopDetailReturnPage,
   shopCategoryQuickReplies,
 } from '@/lib/line/shop-flex';
 
@@ -308,16 +309,18 @@ export async function handleLinePostback(
 
   if (action === 'shop_product') {
     const variantId = params.get('variant') ?? '';
-    const category = parseShopCategory(params.get('category')) ?? 'all';
+    const parsedCategory = parseShopCategory(params.get('category'));
+    const category = parsedCategory ?? 'all';
+    const navigation = parsedCategory ? { page: parseShopDetailReturnPage(params) } : { unknownCategory: true };
     try {
       const snapshot = await getLineShopProductDetailSnapshot(variantId, category);
       if (!snapshot || !await isLineShopVariantCheckoutReady(variantId)) {
-        await replyLineMessage(replyToken, buildShopDetailFailureMessages(category, variantId, false));
+        await replyLineMessage(replyToken, buildShopDetailFailureMessages(category, variantId, false, navigation));
         return;
       }
       const { product, candidates, hasOtherSpecs } = snapshot;
       if (!hasOtherSpecs) {
-        await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
+        await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category, undefined, undefined, navigation));
         return;
       }
       let options: ReturnType<typeof resolveLineShopDetailOptions>;
@@ -333,10 +336,10 @@ export async function handleLinePostback(
           console.warn('[line/shop] detail_options_read_failed');
         }
       }
-      await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category, undefined, options));
+      await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category, undefined, options, navigation));
     } catch (err) {
       console.error('[line/shop] product detail unavailable', err);
-      await replyLineMessage(replyToken, buildShopDetailFailureMessages(category, variantId, true));
+      await replyLineMessage(replyToken, buildShopDetailFailureMessages(category, variantId, true, navigation));
     }
     return;
   }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import {
   buildLegacyShopHomeMessages,
@@ -7,6 +8,7 @@ import {
   buildShopHomeMessages,
   buildShopProductDetailMessages,
   buildShopProductMessages,
+  parseShopDetailReturnPage,
 } from '../shop-flex';
 
 describe('LINE hybrid shopping Flex', () => {
@@ -267,5 +269,242 @@ describe('v5 ordinary product specification presentation', () => {
     const hugePrimary = JSON.stringify(buildShopProductDetailMessages({ ...parent, title: '規'.repeat(11000) }, 'all', undefined, { kind: 'ready', choices: [b], hasOtherSpecs: false }));
     assert.match(hugePrimary, /到官網查看/);
     assert.doesNotMatch(hugePrimary, /重試商品|shop_add|NT\$/);
+  });
+});
+
+describe('v7 ordinary category return navigation', () => {
+  const ordinaryCategories = ['all', 'toys', 'lifestyle', 'treats', 'gifts', 'snacks', 'care', 'budget'] as const;
+  const specialCategories = ['weekly', 'five_pack', 'chicken', 'christmas', 'group_buy', 'gifts_custom'] as const;
+  const a = {
+    id: '1001', title: '合作商品', handle: 'partner', productType: '玩具', tags: ['fm-partner-v2'],
+    imageUrl: 'https://cdn.example.com/partner.jpg', variantId: '101', variantTitle: 'A', price: 99, available: true,
+    variants: [{ id: '101', title: 'A', price: 99, available: true }, { id: '102', title: 'B', price: 150, available: true }],
+  };
+  const b = { ...a, variantId: '102', variantTitle: 'B', price: 150 };
+  const products = Array.from({ length: 6 }, (_, index) => ({
+    ...a, id: String(1001 + index), title: '商品 ' + index, variantId: String(101 + index * 10),
+    variants: a.variants.map((variant, i) => ({ ...variant, id: String(101 + index * 10 + i) })),
+  }));
+  const ready = { kind: 'ready' as const, choices: [b], hasOtherSpecs: false };
+  type Postback = { type: 'postback'; data: string; label: string; displayText?: string };
+
+  function postbacks(value: unknown): Postback[] {
+    if (Array.isArray(value)) return value.flatMap(postbacks);
+    if (!value || typeof value !== 'object') return [];
+    const record = value as Record<string, unknown>;
+    if (record.type === 'postback') {
+      assert.equal(typeof record.data, 'string');
+      assert.equal(typeof record.label, 'string');
+      return [record as Postback];
+    }
+    return Object.values(record).flatMap(postbacks);
+  }
+
+  function assertLineLimits(messages: unknown) {
+    for (const action of postbacks(messages)) {
+      assert.ok(Buffer.byteLength(action.data, 'utf8') <= 300);
+      assert.ok([...action.label].length <= 20);
+      if (new URLSearchParams(action.data).get('jd') === 'shop_add') {
+        assert.ok(!new URLSearchParams(action.data).has('page'));
+      }
+    }
+    // Serialized messages are the actual Flex schema sent to LINE.
+    const decoded = JSON.parse(JSON.stringify(messages));
+    for (const message of decoded) {
+      assert.ok((message.quickReply?.items.length ?? 0) <= 13);
+      if (message.type !== 'flex') continue;
+      if (message.contents.type === 'carousel') {
+        assert.ok(message.contents.contents.length <= 12);
+        assert.ok(Buffer.byteLength(JSON.stringify(message.contents), 'utf8') <= 50_000);
+        for (const card of message.contents.contents) {
+          assert.ok(Buffer.byteLength(JSON.stringify(card), 'utf8') <= 30_000);
+        }
+      } else {
+        assert.ok(Buffer.byteLength(JSON.stringify(message.contents), 'utf8') <= 30_000);
+      }
+    }
+  }
+
+  function mainDetailFooter(messages: unknown) {
+    const [message] = JSON.parse(JSON.stringify(messages));
+    const bubble = message.contents.type === 'carousel' ? message.contents.contents[0] : message.contents;
+    assert.equal(message.quickReply.items.length, 12);
+    return bubble.footer;
+  }
+
+  function returnData(category: typeof ordinaryCategories[number], page: number) {
+    return `jd=shop_more&category=${category}&page=${page}`;
+  }
+
+  it('accepts one complete ASCII page of 2–9999 only', () => {
+    for (const n of [2, 3, 10, 999, 1000, 9999]) {
+      assert.equal(parseShopDetailReturnPage(new URLSearchParams({ page: String(n) })), n);
+    }
+    const invalid = ['', '0', '1', '00', '02', '-2', '+2', '2.0', '2e1', '10000', '２', '٢', ' 2', '2 ', '2\n', '2\r', '2\t', '2a', 'NaN', 'Infinity'];
+    for (const page of invalid) {
+      assert.equal(parseShopDetailReturnPage(new URLSearchParams({ page })), undefined, JSON.stringify(page));
+    }
+    assert.equal(parseShopDetailReturnPage(new URLSearchParams('jd=shop_product')), undefined);
+    for (const query of ['page=2&page=2', 'page=2&page=3', 'page=2&page=', 'page=1&page=2']) {
+      assert.equal(parseShopDetailReturnPage(new URLSearchParams(query)), undefined);
+    }
+  });
+
+  it('keeps eight categories on their actual clamped list page by hero and detail button', () => {
+    for (const category of ordinaryCategories) {
+      for (const [requestedPage, actualPage] of [[undefined, 1], [1, 1], [2, 2], [9999, 2]] as const) {
+        const messages = buildShopProductMessages(category, products, { page: requestedPage });
+        const firstCard = JSON.parse(JSON.stringify(messages))[0].contents.contents[0];
+        const product = products[(actualPage - 1) * 5]!;
+        const suffix = actualPage > 1 ? `&page=${actualPage}` : '';
+        const data = `jd=shop_product&variant=${product.variantId}&category=${category}${suffix}`;
+        assert.equal(firstCard.hero.action.data, data);
+        assert.equal(firstCard.footer.contents[0].action.data, data);
+        assert.deepEqual(firstCard.footer.contents[1].action, {
+          type: 'postback', label: '加入 LINE 購物車',
+          data: `jd=shop_add&variant=${product.variantId}&category=${category}`, displayText: `加入 LINE 購物車：${product.title}`,
+        });
+        assertLineLimits(messages);
+      }
+    }
+  });
+
+  it('returns all eight category details, including old no-page cards, in a three-row footer', () => {
+    for (const category of ordinaryCategories) {
+      for (const [page, expected] of [[undefined, 1], [1, 1], [2, 2], [9999, 9999], [10000, 1], [2.5, 1]] as const) {
+        const detail = buildShopProductDetailMessages(a, category, undefined, ready, page === undefined ? undefined : { page });
+        const footer = mainDetailFooter(detail);
+        assert.equal(footer.layout, 'vertical');
+        assert.equal(footer.contents.length, 3);
+        assert.deepEqual(footer.contents[0], {
+          type: 'button', style: 'primary', color: '#203E54', height: 'sm',
+          action: { type: 'postback', label: '加入 LINE 購物車', data: `jd=shop_add&variant=101&category=${category}`, displayText: '加入 LINE 購物車：合作商品' },
+        });
+        assert.deepEqual(footer.contents[1], {
+          type: 'button', style: 'secondary', height: 'sm',
+          action: { type: 'postback', label: '查看購物車', data: 'jd=shop_cart', displayText: '查看購物車' },
+        });
+        assert.equal(footer.contents[2].style, 'secondary');
+        const label = category === 'all' ? '回全部商品' : '回分類列表';
+        assert.deepEqual(footer.contents[2].action, {
+          type: 'postback', label, data: returnData(category, expected), displayText: label,
+        });
+        assertLineLimits(detail);
+      }
+    }
+  });
+
+  it('carries page across A to B to A, with no change to add, price or cart actions', () => {
+    for (const category of ordinaryCategories.filter(c => c !== 'budget')) {
+      const first = buildShopProductDetailMessages(a, category, undefined, ready, { page: 2 });
+      const second = buildShopProductDetailMessages(b, category, undefined, { ...ready, choices: [a] }, { page: 2 });
+      for (const [detail, variantId, other] of [[first, '101', '102'], [second, '102', '101']] as const) {
+        const productActions = postbacks(detail).filter(action => new URLSearchParams(action.data).get('jd') === 'shop_product');
+        assert.deepEqual(productActions.map(item => item.data), [`jd=shop_product&variant=${other}&category=${category}&page=2`]);
+        assert.equal(postbacks(detail).filter(action => new URLSearchParams(action.data).get('jd') === 'shop_add')[0]?.data,
+          `jd=shop_add&variant=${variantId}&category=${category}`);
+        assert.equal(mainDetailFooter(detail).contents[2].action.data, returnData(category, 2));
+        const raw = JSON.stringify(detail);
+        assert.match(raw, /NT\$99/);
+        assert.match(raw, /NT\$150/);
+        assertLineLimits(detail);
+      }
+    }
+  });
+
+  it('keeps budget representative-only even with navigation and options', () => {
+    const list = JSON.stringify(buildShopProductMessages('budget', products, { page: 2 }));
+    assert.match(list, /jd=shop_product&variant=151&category=budget&page=2/);
+    assert.doesNotMatch(list, /目前規格|看規格|variant=152/);
+    const detail = buildShopProductDetailMessages(a, 'budget', undefined, ready, { page: 2 });
+    assert.equal(mainDetailFooter(detail).contents[2].action.data, returnData('budget', 2));
+    assert.deepEqual(postbacks(detail).filter(x => new URLSearchParams(x.data).get('jd') === 'shop_add').map(x => x.data),
+      ['jd=shop_add&variant=101&category=budget']);
+    assert.doesNotMatch(JSON.stringify(detail), /其他 LINE 可選規格|NT\$150|variant=102/);
+    const websiteOnly = buildShopProductMessages('budget', [{ ...a, websiteOnly: true }]);
+    assert.ok(!postbacks(websiteOnly).some(x => ['shop_product', 'shop_add'].includes(new URLSearchParams(x.data).get('jd') ?? '')));
+    assertLineLimits(detail);
+  });
+
+  it('keeps the original category and page in failures, retries, unavailable options and oversize fallbacks', () => {
+    const category = 'toys';
+    const page = 2;
+    const nav = { page };
+    for (const retry of [true, false]) {
+      const messages = buildShopDetailFailureMessages(category, '101', retry, nav);
+      const data = postbacks(messages).map(x => x.data);
+      assert.deepEqual(data, [
+        ...(retry ? ['jd=shop_product&variant=101&category=toys&page=2'] : []),
+        returnData(category, page), 'jd=shop_support',
+      ]);
+      assertLineLimits(messages);
+    }
+    for (const reason of ['unavailable', 'changed'] as const) {
+      const detail = buildShopProductDetailMessages(a, category, undefined, { kind: 'retry', reason }, nav);
+      assert.equal(mainDetailFooter(detail).contents[2].action.data, returnData(category, page));
+      assert.ok(postbacks(detail).some(x => x.label === '重試規格' && x.data === 'jd=shop_product&variant=101&category=toys&page=2'));
+      assertLineLimits(detail);
+    }
+    const unavailable = buildShopProductDetailMessages(a, category, undefined, { kind: 'ready', choices: [], hasOtherSpecs: true }, nav);
+    assert.match(JSON.stringify(unavailable), /其他規格目前無法在 LINE 購買/);
+    assert.equal(mainDetailFooter(unavailable).contents[2].action.data, returnData(category, page));
+    assertLineLimits(unavailable);
+    const many = buildShopProductDetailMessages(a, category, undefined, {
+      kind: 'ready', choices: Array.from({ length: 12 }, (_, i) => ({ ...b, variantId: String(i + 200) })), hasOtherSpecs: false,
+    }, nav);
+    assert.match(JSON.stringify(many), /規格較多/);
+    assert.equal(mainDetailFooter(many).contents[2].action.data, returnData(category, page));
+    assertLineLimits(many);
+    const huge = buildShopProductDetailMessages({ ...a, title: '規'.repeat(11000) }, category, undefined, ready, nav);
+    assert.equal(huge[0]?.type, 'text');
+    assert.ok(postbacks(huge).some(x => x.data === returnData(category, page)));
+    assert.ok(!postbacks(huge).some(x => x.data.startsWith('jd=shop_add')));
+    assertLineLimits(huge);
+  });
+
+  it('preserves fallback all eligibility and home return when original category is missing or invalid', () => {
+    const nav = { unknownCategory: true, page: 9999 };
+    const detail = buildShopProductDetailMessages(a, 'all', undefined, ready, nav);
+    assert.deepEqual(mainDetailFooter(detail).contents[2].action, {
+      type: 'postback', label: '購物首頁', data: 'jd=shop_home', displayText: '購物首頁',
+    });
+    assert.ok(postbacks(detail).some(x => x.data === 'jd=shop_add&variant=101&category=all'));
+    assert.deepEqual(postbacks(detail).filter(x => new URLSearchParams(x.data).get('jd') === 'shop_product').map(x => x.data),
+      ['jd=shop_product&variant=102']);
+    const retry = buildShopProductDetailMessages(a, 'all', undefined, { kind: 'retry', reason: 'unavailable' }, nav);
+    assert.ok(postbacks(retry).some(x => x.data === 'jd=shop_product&variant=101' && x.label === '重試規格'));
+    for (const available of [true, false]) {
+      const failure = buildShopDetailFailureMessages('all', '101', available, nav);
+      assert.deepEqual(postbacks(failure).map(x => x.data), [
+        ...(available ? ['jd=shop_product&variant=101'] : []), 'jd=shop_home', 'jd=shop_support',
+      ]);
+      assertLineLimits(failure);
+    }
+    const huge = buildShopProductDetailMessages({ ...a, title: '規'.repeat(11000) }, 'all', undefined, ready, nav);
+    assert.ok(postbacks(huge).some(x => x.data === 'jd=shop_home'));
+    assertLineLimits(detail);
+    assertLineLimits(retry);
+    assertLineLimits(huge);
+  });
+
+  it('matches exact v5 search and special payloads on both pages, including detail failures', () => {
+    // SHA-256 snapshots generated from the exact v5 base 95689d8, not the modified builder.
+    // These intentionally exclude only ordinary detail/page-navigation changes.
+    const specialPayloads = specialCategories.map(category => [
+      buildShopProductMessages(category, products, { page: 1 }),
+      buildShopProductMessages(category, products, { page: 2 }),
+      buildShopProductDetailMessages(a, category, undefined, ready, { page: 2 }),
+      buildShopDetailFailureMessages(category, '101', true, { page: 2 }),
+      buildShopDetailFailureMessages(category, '101', false, { page: 2 }),
+    ]);
+    const searchPayloads = [
+      buildShopProductMessages('all', products, { search: '合作商品', page: 1 }),
+      buildShopProductMessages('all', products, { search: '合作商品', page: 2 }),
+      buildShopProductDetailMessages(a, 'all', { query: '合作商品', page: 2 }, ready, { page: 2 }),
+    ];
+    const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    assert.equal(hash(specialPayloads), '505584c449bf5a26e47fa5ef7c36f2fc9c8c1b1e2a17ff9ecd9b4ca2b2156542');
+    assert.equal(hash(searchPayloads), '8ef8b74e6042a6acd87c5a09fbe8004ff699408d1685fc4073cd9a4c72c9cfa8');
+    for (const messages of [...specialPayloads.flat(), ...searchPayloads]) assertLineLimits(messages);
   });
 });

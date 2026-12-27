@@ -274,17 +274,61 @@ function formatPrice(price: number) {
   return `NT$${Math.round(price).toLocaleString('zh-TW')}`;
 }
 
-function productPostback(product: LineShopProduct, category: LineShopListing, action: 'shop_product' | 'shop_add') {
+type ShopDetailNavigation = { page?: number; unknownCategory?: boolean };
+
+// Navigation only. Keep the existing ordinary-listing eligibility gate separate.
+function isShopCategoryReturnListing(category: LineShopListing): boolean {
+  return ['all', 'toys', 'lifestyle', 'treats', 'gifts', 'snacks', 'care', 'budget'].includes(category);
+}
+
+function detailReturnPage(page?: number): number | undefined {
+  return page !== undefined && Number.isInteger(page) && page >= 2 && page <= 9999 ? page : undefined;
+}
+
+export function parseShopDetailReturnPage(params: URLSearchParams): number | undefined {
+  const values = params.getAll('page');
+  if (values.length !== 1) return undefined;
+  const value = values[0]!;
+  // Match the entire value; JavaScript's $ can also match before a final newline.
+  if (/^[1-9][0-9]{0,3}$/u.exec(value)?.[0] !== value) return undefined;
+  return detailReturnPage(Number(value));
+}
+
+function shopDetailPostbackData(encodedVariantId: string, category: LineShopListing, navigation?: ShopDetailNavigation): string {
+  const base = `jd=shop_product&variant=${encodedVariantId}`;
+  if (!isShopCategoryReturnListing(category)) return `${base}&category=${category}`;
+  // The existing handler falls back to all. Omit the unvalidated original
+  // category so retries and variant switches keep the shopping-home return.
+  if (navigation?.unknownCategory) return base;
+  const page = detailReturnPage(navigation?.page);
+  return `${base}&category=${category}${page === undefined ? '' : `&page=${page}`}`;
+}
+
+function shopDetailReturnAction(category: LineShopListing, navigation?: ShopDetailNavigation) {
+  if (!isShopCategoryReturnListing(category)) return categoryPostback(category, '回商品分類').action;
+  if (navigation?.unknownCategory) return homeAction('購物首頁');
+  const label = category === 'all' ? '回全部商品' : '回分類列表';
+  return {
+    type: 'postback' as const,
+    label,
+    data: `jd=shop_more&category=${category}&page=${detailReturnPage(navigation?.page) ?? 1}`,
+    displayText: label,
+  };
+}
+
+function productPostback(product: LineShopProduct, category: LineShopListing, action: 'shop_product' | 'shop_add', navigation?: ShopDetailNavigation) {
   const label = action === 'shop_add' ? '加入 LINE 購物車' : '看商品介紹';
   return {
     type: 'postback',
     label,
-    data: `jd=${action}&variant=${encodeURIComponent(product.variantId)}&category=${category}`,
+    data: action === 'shop_product'
+      ? shopDetailPostbackData(encodeURIComponent(product.variantId), category, navigation)
+      : `jd=${action}&variant=${encodeURIComponent(product.variantId)}&category=${category}`,
     displayText: `${label}：${product.title}${category === 'chicken' ? `｜${product.variantTitle}` : ''}`.slice(0, 120),
   };
 }
 
-function productBubble(product: LineShopProduct, category: LineShopListing, search?: LineShopSearchLocation) {
+function productBubble(product: LineShopProduct, category: LineShopListing, search?: LineShopSearchLocation, navigation?: ShopDetailNavigation) {
   const websitePath = category === 'weekly'
     ? '/pages/weekly-deals#deal-' + product.id
     : '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId);
@@ -297,8 +341,8 @@ function productBubble(product: LineShopProduct, category: LineShopListing, sear
       type: 'postback', label: '看商品介紹', displayText: '看商品介紹',
       data: buildLineShopSearchData(search, product.variantId),
     } : showSpecs
-      ? { ...productPostback(product, category, 'shop_product'), label: '看規格', displayText: '看規格' }
-      : productPostback(product, category, 'shop_product');
+      ? { ...productPostback(product, category, 'shop_product', navigation), label: '看規格', displayText: '看規格' }
+      : productPostback(product, category, 'shop_product', navigation);
   const contents: Record<string, unknown> = {
     type: 'bubble',
     size: 'kilo',
@@ -410,7 +454,8 @@ export function buildShopProductMessages(
   const start = (page - 1) * pageSize;
   const visible = products.slice(start, start + pageSize);
   const hasMore = products.length > start + pageSize;
-  const cards = visible.map(product => productBubble(product, category, options.search ? { query: options.search, page } : undefined));
+  const cards = visible.map(product => productBubble(product, category, options.search ? { query: options.search, page } : undefined,
+    !options.search && isShopCategoryReturnListing(category) ? { page } : undefined));
   const pageAction = (target: number) => options.search
     ? buildLineShopSearchData({ query: options.search, page: target })
     : `jd=shop_more&category=${category}&page=${target}`;
@@ -453,7 +498,9 @@ export function buildShopProductDetailMessages(
   category: LineShopListing = 'all',
   search?: LineShopSearchLocation,
   options?: LineShopDetailOptions,
+  navigation?: ShopDetailNavigation,
 ): LineReplyMessage[] {
+  const categoryReturn = !search && isShopCategoryReturnListing(category);
   const description = product.description || '這項商品的完整介紹正在整理中；價格與規格以目前卡片顯示為準。';
   const summaryContents: Record<string, unknown>[] = [];
   if (product.imageUrl) {
@@ -519,7 +566,7 @@ export function buildShopProductDetailMessages(
       ],
     },
     footer: {
-      type: 'box', layout: search || category === 'weekly' ? 'vertical' : 'horizontal', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
+      type: 'box', layout: search || category === 'weekly' || categoryReturn ? 'vertical' : 'horizontal', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
       contents: search ? [
         { type: 'text', text: '加入購物車請到下一頁', color: SITE_MUTED, size: 'sm', wrap: true },
         { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm', action: {
@@ -535,6 +582,7 @@ export function buildShopProductDetailMessages(
           type: 'button', style: 'secondary', height: 'sm',
           action: cartAction(),
         },
+        ...(categoryReturn ? [{ type: 'button', style: 'secondary', height: 'sm', action: shopDetailReturnAction(category, navigation) }] : []),
         ...(category === 'weekly' ? [websiteButton('查看優惠說明', '/pages/weekly-deals#deal-' + product.id)] : []),
       ],
     },
@@ -558,34 +606,34 @@ export function buildShopProductDetailMessages(
         ] },
         footer: { type: 'box', layout: 'vertical', contents: [
           { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm', action: {
-            ...productPostback(choice, category, 'shop_product'), label: '看此規格', displayText: '看此規格',
+            ...productPostback(choice, category, 'shop_product', navigation), label: '看此規格', displayText: '看此規格',
           } },
         ] },
       });
     }
-    if (options.hasOtherSpecs) cards.push(detailNoticeBubble(product, category, '其他規格目前無法在 LINE 購買', false));
+    if (options.hasOtherSpecs) cards.push(detailNoticeBubble(product, category, '其他規格目前無法在 LINE 購買', false, navigation));
   } else {
     cards.push(detailNoticeBubble(product, category, options.reason === 'changed'
-      ? '規格狀態可能剛有變動，加入時會再次確認。' : '其他規格暫時無法載入，請稍後重試。', true));
+      ? '規格狀態可能剛有變動，加入時會再次確認。' : '其他規格暫時無法載入，請稍後重試。', true, navigation));
   }
   if (cards.length === 1) return [primary];
   const carousel = { type: 'carousel', contents: cards };
   if (safeDetailCarousel(carousel)) return [{ ...primary, contents: carousel }];
   // Do not silently truncate the selection list.
   console.warn('[line/shop] detail_options_payload_limit');
-  const fallback = { type: 'carousel', contents: [bubble, detailNoticeBubble(product, category, '規格較多，請至官網查看', false)] };
+  const fallback = { type: 'carousel', contents: [bubble, detailNoticeBubble(product, category, '規格較多，請至官網查看', false, navigation)] };
   if (safeDetailCarousel(fallback)) return [{ ...primary, contents: fallback }];
   return [{
     type: 'text', text: '商品規格較多，請至官網查看或聯繫客服。',
     quickReply: { items: [
       { type: 'action', action: { type: 'uri', label: '到官網查看', uri: SHOP_WEBSITE + '/products/' + encodeURIComponent(product.handle) } },
-      categoryPostback(category, '回商品分類'),
+      { type: 'action' as const, action: shopDetailReturnAction(category, navigation) },
       { type: 'action', action: { type: 'postback', label: '聯繫客服', data: 'jd=shop_support', displayText: '聯繫客服' } },
     ] },
   }];
 }
 
-function detailNoticeBubble(product: LineShopProduct, category: LineShopListing, text: string, retry: boolean) {
+function detailNoticeBubble(product: LineShopProduct, category: LineShopListing, text: string, retry: boolean, navigation?: ShopDetailNavigation) {
   return {
     type: 'bubble', size: 'mega',
     body: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '16px', contents: [
@@ -593,7 +641,7 @@ function detailNoticeBubble(product: LineShopProduct, category: LineShopListing,
     ] },
     footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
       ...(retry ? [{ type: 'button', style: 'secondary', height: 'sm', action: {
-        ...productPostback(product, category, 'shop_product'), label: '重試規格', displayText: '重試規格',
+        ...productPostback(product, category, 'shop_product', navigation), label: '重試規格', displayText: '重試規格',
       } }] : [websiteButton('到官網查看', '/products/' + encodeURIComponent(product.handle))]),
       shopPostbackButton('聯繫客服', 'shop_support', 'link'),
     ] },
@@ -616,14 +664,14 @@ function safeDetailCarousel(carousel: { contents: Record<string, unknown>[] }) {
     carousel.contents.every(card => bytes(card) <= 30_000 && safeActions(card));
 }
 
-export function buildShopDetailFailureMessages(category: LineShopListing, variantId: string, retry: boolean): LineReplyMessage[] {
+export function buildShopDetailFailureMessages(category: LineShopListing, variantId: string, retry: boolean, navigation?: ShopDetailNavigation): LineReplyMessage[] {
   return [{
     type: 'text', text: retry ? '商品規格暫時無法確認，請稍後重試。' : '此規格已不在目前可選購的商品清單中。',
     quickReply: { items: [
       ...(retry && /^\d{1,20}$/u.test(variantId) ? [{
-        type: 'action' as const, action: { type: 'postback' as const, label: '重試商品', data: `jd=shop_product&variant=${variantId}&category=${category}`, displayText: '重試商品' },
+        type: 'action' as const, action: { type: 'postback' as const, label: '重試商品', data: shopDetailPostbackData(variantId, category, navigation), displayText: '重試商品' },
       }] : []),
-      categoryPostback(category, '回商品分類'),
+      { type: 'action' as const, action: shopDetailReturnAction(category, navigation) },
       { type: 'action', action: { type: 'postback', label: '聯繫客服', data: 'jd=shop_support', displayText: '聯繫客服' } },
     ] },
   }];
