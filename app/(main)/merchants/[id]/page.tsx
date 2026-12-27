@@ -122,7 +122,15 @@ export default async function MerchantOverviewPage(
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          <MerchantSection title="常用操作" description="進貨、清點、銷售與結算入口">
+          <MerchantSection
+            title="常用操作"
+            description="進貨、清點、銷售與結算入口"
+            action={canManagePasswords ? (
+              <Button variant="outline" size="sm" asChild>
+                <Link href={`/merchants/${merchant.id}/pos-preview`} prefetch={false}>POS 唯讀預覽</Link>
+              </Button>
+            ) : null}
+          >
             <MerchantOperationsHub merchantId={merchant.id} />
           </MerchantSection>
 
