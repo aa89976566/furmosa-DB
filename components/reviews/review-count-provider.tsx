@@ -67,7 +67,7 @@ export function ReviewCountIndicator({ initialTotal }: { initialTotal: number | 
   const total = refreshedTotal ?? initialTotal;
   if (total === null || total <= 0) return null;
   return (
-    <span data-testid="review-pending-count" className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-700 px-1.5 text-[11px] font-bold leading-none text-white" title={`${total} 筆待審核`}>
+    <span data-testid="review-pending-count" className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#dc2626] px-1.5 text-[11px] font-bold leading-none text-white" title={`${total} 筆待審核`}>
       <span className="sr-only">待審核 </span>{total > 99 ? '99+' : total}
     </span>
   );

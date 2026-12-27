@@ -521,10 +521,12 @@ test('HQ review badges show a new restock, clear only its unread dot, and retain
   const badge = page.locator('[data-testid="review-pending-count"]:visible').first();
   try {
     await expect(badge).toContainText(String(before + 1), { timeout: 45_000 });
+    await expect(badge).toHaveCSS('background-color', 'rgb(220, 38, 38)');
     await page.goto('/reviews');
     const row = page.locator('button[aria-pressed]').filter({ hasText: merchantName });
     await expect(row).toBeVisible();
     await expect(row.getByRole('img', { name: '未讀' })).toBeVisible();
+    await expect(row.getByRole('img', { name: '未讀' })).toHaveCSS('background-color', 'rgb(220, 38, 38)');
     await row.click();
     const back = page.getByRole('button', { name: '返回待審核清單' });
     if (await back.isVisible()) await back.click();
