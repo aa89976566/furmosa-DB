@@ -43,7 +43,7 @@ function QueueItem({ item, active, unread, onSelect }: { item: ReviewInboxItem; 
   return (
     <button type="button" aria-pressed={active} className={active ? `${styles.queueItem} ${styles.queueItemActive}` : styles.queueItem} onClick={onSelect}>
       <div className={styles.queueMeta}>
-        {unread ? <span className="size-2.5 shrink-0 rounded-full bg-red-700" role="img" aria-label="未讀" title="未讀" /> : null}
+        {unread ? <span className="size-2.5 shrink-0 rounded-full bg-[#dc2626]" role="img" aria-label="未讀" title="未讀" /> : null}
         <span className={styles.kind}>{item.kindLabel}</span>
         <span className={styles.status}>{item.statusLabel}</span>
         <time dateTime={item.createdAt.toISOString()}>{formatDateTime(item.createdAt)}</time>
