@@ -39,6 +39,12 @@ const shipmentWorkspaceSource = readFileSync(
   'utf8',
 );
 
+test('桌機與手機共用的訂單與出貨入口直達待出貨，先排序再分頁', () => {
+  const nav = readFileSync(new URL('../../../components/layout/sidebar-nav.tsx', import.meta.url), 'utf8');
+  assert.match(nav, /title: '訂單與出貨'[^}]*href: '\/orders\?work=ready'/);
+  assert.match(ordersPageSource, /prisma\.order\.findMany\(\{[^}]*orderBy: orderWorkSort\(activeWork\),\s*skip:[^}]*take: pageSize/);
+});
+
 test('訂單使用單一自適應 Resource List，不重複產生桌機與手機 DOM', () => {
   assert.equal(listSource.includes('VirtualCardList'), false);
   assert.equal(listSource.includes('<Table'), false);

@@ -875,3 +875,66 @@ test('HQ 手動開單保存已選規格 SKU 至訂單與唯一待出貨單，舊
   expect(shipment.shippedAt).toBeNull();
   expect(await db.shipment.count({ where: { orderId: order.id } })).toBe(1);
 });
+
+test('HQ LINE 贈品在出貨側欄、預覽與列印依實際克數備貨，保留原始資料', async ({ page }, testInfo) => {
+  const suffix = `gift-pick-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${suffix}@example.invalid`;
+  const password = randomUUID();
+  await db.user.create({ data: { email, name: '贈品隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const product = await db.product.create({ data: {
+    productId: suffix, sku: suffix, name: '贈品隔離商品', category: 'toys', productCategory: 'STANDARD',
+    status: 'active', price: 165, unit: 'g', defaultTemperature: 'ambient',
+    priceTiers: { create: { weightGrams: 50, unit: 'g', price: 165, sku: suffix + '-tier', status: 'active' } },
+  }, include: { priceTiers: true } });
+  const original = { productId: product.id, variantKey: product.priceTiers[0].id, sku: 'CK-05',
+    productName: '原味雞霸', weightGrams: 50, quantity: 1, unit: 'g' };
+  const lines = [
+    original,
+    { ...original, sku: 'SAMPLE-15', productName: '分裝試吃', weightGrams: 15 },
+    { ...original, unit: '包' },
+  ];
+  const order = await db.order.create({ data: {
+    orderNumber: suffix, source: 'line', status: 'confirmed', paymentStatus: 'unpaid',
+    fulfillmentStatus: 'pending', subtotal: 165, total: 165, shippingFee: 0, shippingFeeType: 'prepaid',
+    items: { create: lines.map(line => ({
+      ...line, isGift: line.unit === 'g', unitPrice: line.unit === 'g' ? 0 : 165, subtotal: line.unit === 'g' ? 0 : 165,
+    })) },
+  } });
+  const shipment = await db.shipment.create({ data: {
+    shipmentNumber: suffix, type: 'customer_order', status: 'pending', orderId: order.id,
+    carrier: '7-11', recipientName: suffix, items: { create: lines },
+  }, include: { items: { orderBy: { id: 'asc' } } } });
+  const href = `/shipments?status=pending&q=${encodeURIComponent(suffix)}&s=${shipment.id}`;
+  await page.goto(`/login?next=${encodeURIComponent(href)}`);
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: '訂單內容' });
+  const rows = panel.getByRole('listitem');
+  const chicken = rows.filter({ hasText: '50g × 1 包' });
+  await expect(chicken).toHaveCount(1);
+  await expect(chicken).toContainText('CK-05');
+  await expect(chicken).toContainText('贈品');
+  await expect(rows.filter({ hasText: 'SAMPLE-15' })).toContainText('15g × 1 包');
+  await expect(rows.filter({ hasText: 'CK-05' }).filter({ hasNotText: '贈品' })).toHaveCount(1);
+  await expect(panel).not.toContainText(/\b1\s+g\b/);
+  expect(await chicken.evaluate(el => el.scrollWidth <= el.clientWidth + 2)).toBe(true);
+  await chicken.screenshot({ path: testInfo.outputPath('hq-picking-gift.png') });
+  await panel.getByText('查看列印揀貨單預覽', { exact: true }).click();
+  const preview = panel.getByRole('region', { name: '揀貨單內容' });
+  for (const value of ['50g × 1 包', '15g × 1 包', '贈品']) await expect(preview).toContainText(value);
+  await page.evaluate(() => { window.print = () => {
+    window.__hqPrintedText = document.querySelector('#hq-paper')?.textContent;
+  }; });
+  await panel.getByRole('button', { name: '列印揀貨單', exact: true }).click();
+  const printed = await page.evaluate(() => window.__hqPrintedText);
+  for (const value of ['50g × 1 包', '15g × 1 包', '贈品']) expect(printed).toContain(value);
+  expect(printed).not.toMatch(/\b1\s+g\b/);
+  const after = await db.shipment.findUniqueOrThrow({ where: { id: shipment.id }, include: { items: { orderBy: { id: 'asc' } } } });
+  expect(after.items).toEqual(shipment.items);
+  expect(after.status).toBe('pending');
+  expect(after.shippedAt).toBeNull();
+  expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
+    paymentStatus: 'unpaid', shippingFeeType: 'prepaid', shippingFee: 0, total: 165,
+  });
+});

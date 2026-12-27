@@ -16,7 +16,7 @@ import {
   totalPages,
 } from '@/lib/list-pagination';
 import { historicalOrderWhere, ORDER_LIST_INCLUDE } from '@/lib/order-list';
-import { orderListVisibleWhere, orderWorkWhere, workbenchVisibleWhere, workbenchHref, omsSourceSearchWhere } from '@/lib/orders/oms-workbench';
+import { orderListVisibleWhere, orderWorkSort, orderWorkWhere, workbenchVisibleWhere, workbenchHref, omsSourceSearchWhere } from '@/lib/orders/oms-workbench';
 import { mergeSearchWhere, orderSearchWhere } from '@/lib/site-search';
 import { ORDER_SOURCE_KEYS, ORDER_SOURCE_TABS } from '@/lib/order-hub-kinds';
 import { Plus } from 'lucide-react';
@@ -139,7 +139,7 @@ async function OrdersTableSection({
   const orders = await prisma.order.findMany({
       where,
       include: ORDER_LIST_INCLUDE,
-      orderBy: activeWork === 'all' || activeWork === 'done' ? [{ orderedAt: 'desc' }, { id: 'desc' }] : [{ orderedAt: 'asc' }, { id: 'asc' }],
+      orderBy: orderWorkSort(activeWork),
       skip: (safePage - 1) * pageSize,
       take: pageSize,
     });
@@ -196,7 +196,7 @@ export default async function OrdersPage(
     <>
       <PageHeader
         tone="orders"
-        title="訂單"
+        title={activeWork === 'ready' ? '待出貨訂單' : '訂單'}
         compact
         actions={
           <Button size="sm" asChild>
@@ -208,7 +208,7 @@ export default async function OrdersPage(
         }
       />
 
-      <OperationTabs section="orders" active="全部訂單" />
+      <OperationTabs section="orders" active={activeWork === 'all' ? '全部訂單' : ''} />
       <div className="space-y-4 p-4 sm:p-6">
         <Suspense fallback={<OrdersTotalsFallback />}><OrdersWorkSummary active={activeWork} /></Suspense>
         <div className="flex flex-wrap items-start justify-between gap-2 border-y py-3">
@@ -220,6 +220,9 @@ export default async function OrdersPage(
               {ORDER_SOURCE_TABS.map((source) => <Link key={source.key || 'all'} href={workbenchHref(searchParams, { source: source.key, page: undefined })} className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">{source.label}</Link>)}
             </div>
           </details>
+          {activeWork === 'ready' && (
+            <span className="self-center text-xs text-muted-foreground">最新下單在前</span>
+          )}
           <details className="relative ml-auto">
             <summary className="inline-flex h-9 cursor-pointer list-none items-center rounded-lg border bg-card px-3 text-sm font-medium">同步與管理</summary>
             <div className="absolute right-0 top-11 z-30 w-[min(90vw,28rem)] space-y-3 rounded-xl border bg-card p-4 shadow-lg">

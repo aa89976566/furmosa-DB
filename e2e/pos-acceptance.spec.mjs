@@ -454,3 +454,43 @@ test('HQ scent inventory renders separate balances and immutable reversals on de
   await page.goto('/products?q='+encodeURIComponent(product.name));
   await expect(page.getByText(/牡丹 20 顆/)).toBeVisible();
 });
+
+test('HQ 訂單與出貨直達待出貨，跨來源依下單時間由新到舊', async ({ page }, testInfo) => {
+  const key = randomUUID();
+  const last = await db.order.aggregate({ _max: { orderedAt: true } });
+  const base = Math.max(Date.now(), last._max.orderedAt?.getTime() ?? 0);
+  const fields = { status: 'confirmed', fulfillmentStatus: 'pending', subtotal: 100, total: 100 };
+  // Insert the older order last so sorting by creation time would fail.
+  const newest = await db.order.create({ data: {
+    ...fields, orderNumber: 'LINE-' + key, source: 'line', paymentStatus: 'unpaid',
+    orderedAt: new Date(base + 120000),
+  } });
+  const earlier = await db.order.create({ data: {
+    ...fields, orderNumber: 'SHOP-' + key, source: 'shopify', paymentStatus: 'paid',
+    omsStatus: 'READY', orderedAt: new Date(base + 60000),
+  } });
+
+  await page.goto('/login');
+  await page.getByLabel('Email', { exact: true }).fill(hqEmail);
+  await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+  await page.goto('/orders?work=all&source=shopify&page=2');
+  await expect(page.getByRole('heading', { name: '訂單', exact: true })).toBeVisible();
+  if (testInfo.project.name === 'mobile') {
+    await page.getByRole('button', { name: '開啟選單', exact: true }).click();
+  }
+  await page.getByRole('navigation', { name: '主要功能' }).getByRole('link', { name: /^訂單與出貨/ }).click();
+  await expect(page).toHaveURL(/\/orders\?work=ready$/);
+  await expect(page.getByRole('heading', { name: '待出貨訂單' })).toBeVisible();
+  const stages = page.getByRole('navigation', { name: '訂單工作階段' });
+  const ready = stages.getByRole('link', { name: /^待出貨/ });
+  await expect(ready).toHaveAttribute('aria-current', 'page');
+  await expect(ready).toBeInViewport({ ratio: 0.95 });
+  const rows = page.getByRole('region', { name: '訂單列表' }).getByRole('article');
+  await expect(rows.nth(0)).toContainText(newest.orderNumber);
+  await expect(rows.nth(0)).toContainText('未付款');
+  await expect(rows.nth(1)).toContainText(earlier.orderNumber);
+  await stages.getByRole('link', { name: /^全部訂單/ }).click();
+  await expect(page).toHaveURL(/\/orders\?work=all$/);
+});

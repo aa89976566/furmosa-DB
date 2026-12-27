@@ -26,10 +26,12 @@ export function ShipmentPickingSheet({ label, shipmentNumber, shipping, shipping
         const limited = limitedDoublePack(item);
         return (
           <p key={i} className="break-inside-avoid rounded border p-3">
-            <strong>□ {item.productName}</strong><br />
+            <strong>□ {item.productName}{item.giftPacking?.confirmedGift ? '（贈品）' : ''}</strong><br />
             SKU：{item.sku || '待核對'}<br />
             {limited ? (
               <><strong>限量雙片裝 · {limited.packs} 包</strong><br />50g／包</>
+            ) : item.giftPacking ? (
+              <>{item.variantLabel ? <>{item.variantLabel}<br /></> : null}<strong>{item.giftPacking.label}</strong></>
             ) : (<>{item.variantLabel || (item.weightGrams ? item.weightGrams + 'g' : '')} × {item.quantity}</>)}
             {item.contentsLabel ? <><br />{item.contentsLabel}</> : null}
           </p>

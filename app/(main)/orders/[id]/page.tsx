@@ -37,6 +37,7 @@ import { resolveLogisticsForOrderList } from '@/lib/logistics-display';
 import { isOrderEditable } from '@/lib/orders/build-edit-initial';
 import { replaceJibaLegacyCatnipName } from '@/lib/campaigns/jiba-two-piece/constants';
 import { canonicalProductName } from '@/lib/product-label';
+import { shipmentGiftPacking } from '@/lib/shipment-picking-display';
 import {
   loadJibaChargeSourcesByOrderIds,
   resolveShipmentFulfillmentFee,
@@ -350,7 +351,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
               <h2 id="oms-shipping-title" className="font-semibold">出貨作業</h2>
               {repairMessage ? <p role="status" className="mt-2 rounded border p-3 text-sm">{repairMessage}</p> : null}
               {!adjustmentAudit && order.omsStatus === 'FULFILLMENT_PENDING' && !order.deletedAt && !order.archivedAt && order.shipments.filter(s => s.status !== 'cancelled').length === 1 && order.shipments.some(s => s.status === 'pending') ? <form action={repairShopifyShipment} className="mt-3"><input type="hidden" name="orderId" value={order.id} /><input type="hidden" name="sourceHash" value={snapshotHash(order.shopifySnapshot as Snapshot)} /><Button type="submit" variant="outline" size="sm">核對並補齊漏掉的出貨品項</Button><p className="mt-1 text-xs text-muted-foreground">依已綁定的 Shopify 規格補齊尚未出貨的品項。</p></form> : null}
-              {order.shipments.filter(shipment => shipment.status !== 'cancelled').map(shipment => <div key={shipment.id} className="mt-3 rounded-lg border p-3"><h3 className="text-sm font-semibold">HQ 實際出貨品項</h3><ul className="mt-2 space-y-3">{shipment.items.map(item => <li key={item.id} className="text-sm"><p className="font-medium">{item.productName} × {item.quantity} {item.unit || '件'}</p><p className="text-xs text-muted-foreground">SKU：{item.sku || '待核對'} · 每單位重量：{item.weightGrams ? `${item.weightGrams}g` : '未登記，請核對來源規格'}</p>{item.notes ? <p className="mt-1 whitespace-pre-line text-sm">揀貨內容：{item.notes}</p> : null}</li>)}</ul></div>)}
+              {order.shipments.filter(shipment => shipment.status !== 'cancelled').map(shipment => <div key={shipment.id} className="mt-3 rounded-lg border p-3"><h3 className="text-sm font-semibold">HQ 實際出貨品項</h3><ul className="mt-2 space-y-3">{shipment.items.map(item => <li key={item.id} className="text-sm"><p className="font-medium">{item.productName} {shipmentGiftPacking(item, order.items)?.label ?? `× ${item.quantity} ${item.unit || '件'}`}</p><p className="text-xs text-muted-foreground">SKU：{item.sku || '待核對'} · 每單位重量：{item.weightGrams ? `${item.weightGrams}g` : '未登記，請核對來源規格'}</p>{item.notes ? <p className="mt-1 whitespace-pre-line text-sm">揀貨內容：{item.notes}</p> : null}</li>)}</ul></div>)}
 
               {order.shipments.length > 0 ? (
                 <ul className="mt-3 space-y-1.5">
@@ -876,6 +877,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
                 </TableRow>
               ))}
               {order.items.map((it) => {
+                const giftPacking = shipmentGiftPacking(it, order.items);
                 const skuMissing = !it.sku?.trim();
                 const priceMissing = !it.isGift && requiresItemPrice && Number(it.unitPrice) <= 0;
                 const weightMissing = !it.isGift && (!it.weightGrams || Number(it.weightGrams) <= 0);
@@ -973,7 +975,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
                       )}
                     </TableCell>
                     <TableCell className="text-center text-sm text-muted-foreground">
-                      {it.unit ?? '-'}
+                      {giftPacking && !giftPacking.needsReview ? '包' : it.unit ?? '-'}
                     </TableCell>
                     <TableCell className="text-right font-mono">{it.quantity}</TableCell>
                     <TableCell className="text-right">

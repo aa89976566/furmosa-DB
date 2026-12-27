@@ -16,6 +16,7 @@ import {
   resolveShipmentFulfillmentFee,
 } from '@/lib/campaigns/jiba-two-piece/shipment-charge';
 import { canonicalProductName } from '@/lib/product-label';
+import { pickingOrderItemSelect, shipmentGiftPacking } from '@/lib/shipment-picking-display';
 import {
   activeShipmentQueueWhere,
   dedupeShipmentsByOrder,
@@ -101,6 +102,7 @@ const shipmentInclude = {
       note: true,
       omsStatus: true,
       merchantOrderMode: true,
+      items: { select: pickingOrderItemSelect },
     },
   },
   items: {
@@ -109,6 +111,7 @@ const shipmentInclude = {
       productName: true,
       sku: true,
       quantity: true,
+      unit: true,
       weightGrams: true,
       variantKey: true,
       notes: true,
@@ -288,6 +291,7 @@ function toQueueRow(
         sku: item.sku,
         weightGrams: item.weightGrams,
         quantity: item.quantity,
+        giftPacking: shipmentGiftPacking(item, s.order?.items),
         packSize: tier?.unitQty ?? null,
         packUnit: tier?.unit ?? null,
         variantLabel: bundle?.variantLabel ?? null,
