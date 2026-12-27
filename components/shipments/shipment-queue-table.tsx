@@ -14,7 +14,7 @@ import { formatDate, formatRelative } from '@/lib/format';
 import { resolveLogisticsFromShipment } from '@/lib/logistics-display';
 import { parsePlanContents } from '@/lib/plan-contents';
 import { shipmentItemSummary } from '@/lib/shipment-item-summary';
-import { limitedDoublePack } from '@/lib/shipment-picking-display';
+import { limitedDoublePack, type GiftPacking } from '@/lib/shipment-picking-display';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { VirtualCardList } from '@/components/shared/virtualized-rows';
@@ -79,7 +79,7 @@ export type ShipmentQueueRow = {
     sku?: string | null;
     weightGrams: number | null;
     quantity: number;
-    giftPacking?: string | null;
+    giftPacking?: GiftPacking | null;
     packSize?: number | null;
     packUnit?: string | null;
     variantLabel?: string | null;

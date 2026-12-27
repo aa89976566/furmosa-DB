@@ -58,7 +58,7 @@ import {
   shouldRecordMerchantDispatch,
 } from '@/lib/pos/shipment-dispatch-notification';
 import { customerDeliveryNote } from '@/lib/order-notes';
-import { pickingOrderItemSelect, shipmentGiftPacking } from '@/lib/shipment-picking-display';
+import { pickingOrderItemSelect, shipmentGiftPacking, type GiftPacking } from '@/lib/shipment-picking-display';
 
 const TRANSITIONS: Record<string, string[]> = {
   pending: ['packed', 'shipped', 'cancelled'],
@@ -696,7 +696,7 @@ export type ShipmentPanelData = {
     quantity: number;
     weightGrams: number | null;
     unit: string | null;
-    giftPacking: string | null;
+    giftPacking: GiftPacking | null;
   }>;
   subscription: {
     subscriptionNo: string;

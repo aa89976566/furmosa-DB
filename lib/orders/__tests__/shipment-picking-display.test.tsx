@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { shipmentGiftPacking, limitedDoublePack, pickingQuantity, limitedPickingTotal } from '@/lib/shipment-picking-display';
+import { shipmentItemSummary } from '@/lib/shipment-item-summary';
 import { ShipmentPickingSheet } from '@/components/shipments/shipment-picking-sheet';
 
 const chicken = { sku: 'FUR-0562', productName: '嚎大大雞霸｜雞肉原味 雙片裝 50g・限量', unit: 'g', weightGrams: 50, quantity: 4 };
@@ -52,9 +53,10 @@ test('LINE 贈品使用保存的實際重量與包數，側欄和列印不會將
   for (const [grams, unit] of [[50, 'g'], [15, '克'], [7, '公克'], [30, 'G']] as const) {
     const item = { ...line, unit, weightGrams: grams };
     const giftPacking = shipmentGiftPacking(item, [{ ...item, isGift: true }]);
-    assert.equal(giftPacking, `${grams}g × 1 包`);
+    assert.equal(giftPacking?.label, `${grams}g × 1 包`);
     const display = { ...item, giftPacking };
-    assert.equal(pickingQuantity(display), giftPacking);
+    assert.equal(pickingQuantity(display), giftPacking?.label);
+    assert.equal(shipmentItemSummary(display), `雞霸（贈品） ${grams}g × 1 包`);
     const html = renderToStaticMarkup(<ShipmentPickingSheet label="合成訂單" shipmentNumber="TEST-GIFT" items={[display]} />);
     assert.ok(html.includes(`${grams}g × 1 包`));
     assert.ok(html.includes('贈品'));
@@ -64,7 +66,7 @@ test('LINE 贈品使用保存的實際重量與包數，側欄和列印不會將
 
 test('精確對照同單的商品、規格與重量，保留付費品、非克重品及舊單', () => {
   const sold = { ...gift, isGift: false, unit: '包' };
-  assert.equal(shipmentGiftPacking(line, [sold, gift]), '50g × 1 包');
+  assert.equal(shipmentGiftPacking(line, [sold, gift])?.label, '50g × 1 包');
   assert.equal(shipmentGiftPacking(sold, [sold, gift]), null);
   assert.equal(shipmentGiftPacking(line, undefined), null);
   for (const other of [{ productId: 'other' }, { variantKey: 'other' }, { sku: 'other' },
@@ -76,11 +78,25 @@ test('精確對照同單的商品、規格與重量，保留付費品、非克�
     assert.equal(shipmentGiftPacking(item, [item]), null);
     assert.equal(pickingQuantity(item), `1 ${unit}`);
   }
-  assert.equal(shipmentGiftPacking(line, [gift, { ...gift, isGift: false }]), null);
-  const old = { ...gift, variantKey: null, quantity: 2, weightGrams: 20 };
-  assert.equal(shipmentGiftPacking(old, [old]), '20g × 2 包');
+  const multi = { ...gift, quantity: 15, weightGrams: 30 };
+  assert.equal(shipmentGiftPacking(multi, [multi])?.label, '30g × 15 包');
   for (const weightGrams of [null, 0, -1]) {
     const unknown = { ...gift, weightGrams };
-    assert.equal(shipmentGiftPacking(unknown, [unknown]), '重量待核對');
+    assert.equal(shipmentGiftPacking(unknown, [unknown])?.label, '重量待核對');
   }
+});
+
+test('歷史同規格混單不誤標，無規格的散裝數量不得放大成包數', () => {
+  const legacy = { ...gift, variantKey: null, unit: '克' };
+  const mixed = shipmentGiftPacking(legacy, [legacy, { ...legacy, isGift: false }]);
+  assert.equal(mixed?.confirmedGift, false);
+  assert.equal(shipmentItemSummary({ ...legacy, giftPacking: mixed }), '雞霸 50g × 1 包');
+  const html = renderToStaticMarkup(<ShipmentPickingSheet label="合成訂單" shipmentNumber="TEST-MIX"
+    items={[{ ...legacy, giftPacking: mixed }]} />);
+  assert.ok(html.includes('50g × 1 包'));
+  assert.doesNotMatch(html, /贈品/);
+  const bulk = { ...legacy, quantity: 530, weightGrams: 30 };
+  const giftPacking = shipmentGiftPacking(bulk, [bulk]);
+  assert.equal(giftPacking?.needsReview, true);
+  assert.equal(pickingQuantity({ ...bulk, giftPacking }), '原單 530 克 · 包數待核對');
 });
