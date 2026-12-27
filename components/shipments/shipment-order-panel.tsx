@@ -107,6 +107,7 @@ export function ShipmentOrderPanel({
     ? shipmentPaymentSummary(data.order, data.status, paymentReviewHold)
     : null;
   const displayStatus = shipmentDisplayStatus(data.status, data.order?.status);
+  const quantityNeedsReview = data.items.some(item => item.giftPacking?.needsReview);
   const totalQty = data.items.reduce((sum, item) => sum + item.quantity, 0);
   const logistics = resolveLogisticsFromShipment({
     type: data.type,
@@ -122,7 +123,8 @@ export function ShipmentOrderPanel({
     data.items.length > 0
       ? data.items.map((item) => ({
           key: item.id,
-          name: productLabel(item.productName, item.weightGrams),
+          name: productLabel(item.productName, item.giftPacking ? null : item.weightGrams),
+          isWeightGift: item.giftPacking?.confirmedGift,
           sku: item.sku,
           quantity: item.quantity,
           quantityLabel: pickingQuantity(item),
@@ -131,6 +133,7 @@ export function ShipmentOrderPanel({
         }))
       : planContents.map((item, index) => ({
           key: `plan-${index}`,
+          isWeightGift: false,
           name: item.weight ? `${item.name}（${item.weight}）` : item.name,
           sku: '-',
           quantity: 1,
@@ -239,7 +242,7 @@ export function ShipmentOrderPanel({
             <Package className="h-4 w-4 text-info" />
             出貨品項
             <span className="text-xs font-normal text-muted-foreground">
-              {displayItems.length} 項 · {limitedTotal ? `共 ${limitedTotal.packs} 包` : `共 ${displayQty} 件`}
+              {displayItems.length} 項 · {limitedTotal ? `共 ${limitedTotal.packs} 包` : quantityNeedsReview ? '份量待核對' : `共 ${displayQty} 件`}
             </span>
           </h3>
           {data.subscription && data.items.length === 0 ? (
@@ -254,12 +257,13 @@ export function ShipmentOrderPanel({
                 key={item.key}
                 className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5 text-sm"
               >
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
                   <p className="min-w-0 font-medium break-words [overflow-wrap:anywhere]">{item.name}</p>
-                  <span className="shrink-0 text-base font-semibold tabular-nums">{item.quantityLabel}</span>
+                  <span className="max-w-full break-words text-base font-semibold tabular-nums">{item.quantityLabel}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span className="font-mono">SKU：{item.sku}</span>
+                  {item.isWeightGift ? <Badge variant="secondary">贈品</Badge> : null}
                   {item.limited ? <Badge variant="warning">限量雙片裝</Badge> : null}
                   {item.limited ? <span>50g／包</span> : null}
                   {item.programLabel ? <Badge variant="outline">{item.programLabel}</Badge> : null}
