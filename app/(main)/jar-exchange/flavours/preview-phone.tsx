@@ -1,3 +1,5 @@
+import { previewReceiptOrder, inspectPreviewReceipt, testBotReady } from '@/lib/refill/preview-paid-receipt';
+import { isEcpayCheckoutAllowed } from '@/lib/payments/ecpay/config';
 import { revalidatePath } from 'next/cache';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -48,12 +50,18 @@ export async function PreviewPhoneDraft() {
   const context = await phoneContext();
   if (!context) return null;
   const draft = context.draft;
+  const exact = draft && draft.id === previewReceiptOrder();
+  const notice = exact ? await inspectPreviewReceipt() : null;
+  const bot = exact && await testBotReady(draft.id);
   return <section className="space-y-2 rounded-xl border p-4">
     <h2 className="font-bold">獨立 Preview · 手機付款測試</h2>
     <p>furmosa-9903 · 好好寵物美容 · 菜菜雞首罐 NT$129</p>
     <p>測試用 1 罐，實體盤點不變。此處不會送出付款。</p>
     {draft ? <>
       <p>本次預購編號 {draft.id}</p>
+      <p>測試付款開關 {isEcpayCheckoutAllowed() ? '已開啟' : '關閉'}</p>
+      <p>通知設定 {bot ? '已核對測試 Bot' : '尚未就緒'}</p>
+      <p>通知狀態 {notice?.state === 'wrong-job' && draft.status === 'draft' ? '等待付款' : notice?.state ?? '未啟用'} · 發送嘗試 {notice?.attempts ?? 0} 次</p>
       <p>{draft.status === 'draft' && !draft.paidAt && draft._count.payments === 0
         ? '新單已建立，尚未送出付款' : '此單已進入後續流程，請勿重刷'}</p>
     </> : <form action={prepareDraft}>
