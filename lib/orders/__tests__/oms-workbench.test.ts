@@ -2,7 +2,7 @@ import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Prisma } from '@prisma/client';
-import { OMS_FILTERS, ORDER_WORK_FILTERS, orderListVisibleWhere, orderWorkWhere, omsFilterWhere, omsProblemsWhere, taiwanToday, workbenchHref, workbenchVisibleWhere, omsSourceSearchWhere } from '../oms-workbench';
+import { OMS_FILTERS, ORDER_WORK_FILTERS, orderListVisibleWhere, orderWorkSort, orderWorkWhere, omsFilterWhere, omsProblemsWhere, taiwanToday, workbenchHref, workbenchVisibleWhere, omsSourceSearchWhere } from '../oms-workbench';
 import { OMS_STATUSES } from '../oms';
 import { legacyOrderCompletedByShipments } from '../../order-list';
 import { mergeSearchWhere, orderSearchWhere } from '../../site-search';
@@ -16,8 +16,18 @@ describe('OMS workbench read-only queries', () => {
     assert.deepEqual(workbenchVisibleWhere.OR?.[0], { omsStatus: { not: null } });
     assert.match(JSON.stringify(workbenchVisibleWhere.OR?.[1]), /cancelled/);
   });
+  it('puts ready first and sorts by order time with a stable tie breaker for all sources', () => {
+    assert.deepEqual(ORDER_WORK_FILTERS.map((item) => item.label), ['待出貨', '全部訂單', '待處理', '待付款', '運送中', '已完成', '已取消']);
+    for (const work of ['ready', 'all', 'done']) {
+      assert.deepEqual(orderWorkSort(work), [{ orderedAt: 'desc' }, { id: 'desc' }]);
+    }
+    for (const work of ['now', 'waiting', 'shipping', 'cancelled', 'history', 'tests']) {
+      assert.deepEqual(orderWorkSort(work), [{ orderedAt: 'asc' }, { id: 'asc' }]);
+    }
+    assert.ok(orderWorkWhere('ready').OR?.some(branch => branch.omsStatus === null));
+    assert.equal(workbenchHref({ work: 'ready', page: '2' }, { source: 'line' }), '/orders?work=ready&source=line');
+  });
   it('keeps unreviewed orders actionable regardless of payment', () => {
-    assert.deepEqual(ORDER_WORK_FILTERS.map((item) => item.label), ['全部訂單', '待處理', '待付款', '待出貨', '運送中', '已完成', '已取消']);
     assert.deepEqual(orderListVisibleWhere, { deletedAt: null, archivedAt: null, ...operationalOrderWhere });
     assert.deepEqual(orderWorkWhere('cancelled'), { status: 'cancelled' });
     const now = JSON.stringify(orderWorkWhere('now'));

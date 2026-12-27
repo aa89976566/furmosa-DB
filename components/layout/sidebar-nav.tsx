@@ -8,7 +8,7 @@ import { Home, Truck, Package, Factory, Store, Users, ChartColumn, ChevronRight 
 const HOT_PREFETCH = new Set(['/dashboard']);
 const sections = [
   { title: '今日營運', icon: Home, href: '/dashboard', paths: ['/dashboard', '/tasks'] },
-  { title: '訂單與出貨', icon: Truck, href: '/orders?work=all', paths: ['/orders', '/reviews', '/shipments', '/subscriptions/shipments'] },
+  { title: '訂單與出貨', icon: Truck, href: '/orders?work=ready', paths: ['/orders', '/reviews', '/shipments', '/subscriptions/shipments'] },
   { title: '商品管理', icon: Package, href: '/products', paths: ['/products', '/vendors'] },
   { title: '生產與庫存', icon: Factory, href: '/inventory', paths: ['/inventory', '/restock-requests'] },
   { title: '通路管理', icon: Store, href: '/merchants', paths: ['/merchants', '/partner-applications'] },
