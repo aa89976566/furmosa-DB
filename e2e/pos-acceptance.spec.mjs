@@ -547,3 +547,97 @@ test('HQ review badges show a new restock, clear only its unread dot, and retain
     await db.restockRequest.delete({ where: { id: request.id } });
   }
 });
+
+test('HQ admin read-only POS preview matches the merchant POS and keeps other stores isolated', async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  const key = randomUUID();
+  const target = await db.merchant.create({ data: {
+    merchantId: 'CI-PREVIEW-' + key, name: 'CI唯讀預覽店-' + key, commissionRate: 0.2,
+  } });
+  const other = await db.merchant.create({ data: {
+    merchantId: 'CI-OTHER-' + key, name: 'CI隔離對照店-' + key, commissionRate: 0.2,
+  } });
+  const targetUsername = 'ci-preview-' + key;
+  const targetPassword = randomUUID();
+  const targetUser = await db.merchantUser.create({ data: {
+    merchantId: target.id, username: targetUsername, passwordHash: await bcrypt.hash(targetPassword, 10), isActive: true,
+  } });
+  const product = await db.product.create({ data: {
+    productId: 'CI-PREV-' + key, sku: 'CI-PREV-' + key, name: 'CI唯讀預覽商品-' + key,
+    category: 'freeze_dried', productCategory: 'STANDARD', status: 'active', price: 165, unit: '包', consignmentEnabled: true,
+    priceTiers: { create: { weightGrams: 30, unit: 'g', price: 165 } },
+  }, include: { priceTiers: true } });
+  const tierId = product.priceTiers[0].id;
+  await db.merchantStock.createMany({ data: [
+    { merchantId: target.id, productId: product.id, tierId, quantity: 0 },
+    { merchantId: other.id, productId: product.id, tierId, quantity: 9 },
+  ] });
+  const request = await db.restockRequest.create({ data: {
+    merchantId: target.id, requestedByMerchantUserId: targetUser.id, requestType: 'SELF_SELECT', status: 'rejected',
+    items: { create: { productId: product.id, requestedQuantity: 1, approvedQuantity: 1, weightGrams: 30, variantKey: tierId } },
+  } });
+  const root = 'http://localhost:3000';
+  await page.goto('/login');
+  await page.getByLabel('Email', { exact: true }).fill(hqEmail);
+  await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+  await page.goto('/merchants/' + target.id);
+  await page.getByRole('link', { name: 'POS 唯讀預覽', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'POS 唯讀預覽', exact: true })).toBeVisible();
+  await expect(page.getByText('POS 目前庫存', { exact: true }).locator('..')).toContainText(/0\s*件/);
+  await page.getByLabel('搜尋 POS 商品').fill(product.sku);
+  const previewCard = page.getByRole('listitem').filter({ hasText: product.name });
+  await expect(previewCard).toContainText('已售完');
+  await expect(previewCard).toContainText('30g');
+  await expect(previewCard).toContainText('0 件');
+  await expect(page.getByRole('listitem').filter({ hasText: request.id.slice(0, 8).toUpperCase() })).toContainText('需要調整');
+  await expect(page.getByRole('listitem').filter({ hasText: request.id.slice(0, 8).toUpperCase() })).toContainText('HQ：已拒絕');
+  for (const name of ['加入補貨單', '確認調整', '新增補貨', '送出補貨單']) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+  }
+  await page.goto('/merchants/' + other.id + '/pos-preview');
+  await expect(page.getByText('POS 目前庫存', { exact: true }).locator('..')).toContainText(/9\s*件/);
+  await page.getByLabel('搜尋 POS 商品').fill(product.sku);
+  await expect(page.getByRole('listitem').filter({ hasText: product.name })).toContainText('9 件');
+  await expect(page.getByText(request.id.slice(0, 8).toUpperCase(), { exact: false })).toHaveCount(0);
+
+  const posContext = await browser.newContext({ viewport: page.viewportSize() });
+  try {
+    const pos = await posContext.newPage();
+    await pos.goto(root + '/pos/login');
+    await pos.getByLabel('帳號', { exact: true }).fill(targetUsername);
+    await pos.getByLabel('密碼', { exact: true }).fill(targetPassword);
+    await pos.getByRole('button', { name: '登入', exact: true }).click();
+    await expect(pos.getByRole('heading', { name: '店內商品', exact: true })).toBeVisible();
+    await pos.goto(root + '/pos/stock');
+    await pos.getByPlaceholder('搜尋商品、SKU 或關鍵字').fill(product.sku);
+    await expect(pos.getByRole('listitem').filter({ hasText: product.name })).toContainText('庫存 0');
+    await pos.goto(root + '/pos/restock/progress');
+    await expect(pos.getByText('需要調整', { exact: true })).toBeVisible();
+    // POS credentials alone do not authorize any HQ preview.
+    await pos.goto(root + '/merchants/' + target.id + '/pos-preview');
+    await expect(pos.getByRole('heading', { name: 'POS 唯讀預覽', exact: true })).toHaveCount(0);
+    await expect(pos.getByText(product.name, { exact: true })).toHaveCount(0);
+  } finally { await posContext.close(); }
+  const nonAdminEmail = 'ci-preview-staff-' + key + '@example.invalid';
+  const nonAdminPassword = randomUUID();
+  await db.user.create({ data: {
+    email: nonAdminEmail, name: 'CI非管理員', role: 'cc', passwordHash: await bcrypt.hash(nonAdminPassword, 10),
+  } });
+  const staffContext = await browser.newContext({ viewport: page.viewportSize() });
+  try {
+    const staff = await staffContext.newPage();
+    await staff.goto(root + '/login');
+    await staff.getByLabel('Email', { exact: true }).fill(nonAdminEmail);
+    await staff.getByLabel('密碼', { exact: true }).fill(nonAdminPassword);
+    await staff.getByRole('button', { name: '登入', exact: true }).click();
+    await expect(staff).not.toHaveURL(/\/login(?:\?|$)/);
+    await staff.goto(root + '/merchants/' + target.id + '/pos-preview');
+    await expect(staff.getByRole('heading', { name: 'POS 唯讀預覽', exact: true })).toHaveCount(0);
+    await expect(staff.getByText(product.name, { exact: true })).toHaveCount(0);
+  } finally { await staffContext.close(); }
+  expect((await db.merchantStock.findMany({ where: { merchantId: { in: [target.id, other.id] }, productId: product.id }, select: { quantity: true }, orderBy: { quantity: 'asc' } })).map(s => s.quantity)).toEqual([0, 9]);
+  expect((await db.restockRequest.findUniqueOrThrow({ where: { id: request.id } })).status).toBe('rejected');
+  expect(await db.merchantStockTxn.count({ where: { merchantId: { in: [target.id, other.id] } } })).toBe(0);
+});
