@@ -32,18 +32,26 @@ export function resolveCounterSellStock(args: {
   return { stock: 0, sellTierId: args.listedTierId };
 }
 
+function normalizeCounterSearch(value: string) {
+  return value
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/(?:兩|两|二|双)片/g, '雙片')
+    .replace(/(\d+)\s*(?:公克|克|g)(?![a-z])/g, '$1g')
+    .replace(/[◈｜|・·（）()，,、]+/g, ' ')
+    .trim();
+}
+
 export function filterCounterItems(
   items: CounterCatalogItem[],
   query: string,
   category: string | 'all',
 ) {
-  const q = query.trim().toLowerCase();
+  const terms = normalizeCounterSearch(query).split(/\s+/).filter(Boolean);
   return items.filter((item) => {
     if (category !== 'all' && item.category !== category) return false;
-    if (!q) return true;
-    return (
-      item.name.toLowerCase().includes(q) ||
-      (item.specLabel ?? '').toLowerCase().includes(q)
-    );
+    if (terms.length === 0) return true;
+    const searchable = normalizeCounterSearch(`${item.name} ${item.specLabel ?? ''}`);
+    return terms.every((term) => searchable.includes(term));
   });
 }
