@@ -129,3 +129,45 @@ describe('filterCounterItems', () => {
     assert.equal(filterCounterItems(items, '', 'freeze_dried')[0]?.name, '雞肉丁凍乾');
   });
 });
+
+describe('雞霸口味與包裝搜尋', () => {
+  const products: CounterCatalogItem[] = [
+    ['a', '雞霸｜雞肉原味（一般裝）'],
+    ['b', '雞霸｜牛肉紫薯'],
+    ['c', '雞霸｜羊肉蘋果'],
+    ['d', '雞霸｜雞肉原味 雙片裝・限量'],
+    ['e', '雞霸｜牛肉紫薯 雙片裝・限量'],
+    ['f', '雞霸｜羊肉蘋果 雙片裝・限量'],
+  ].map(([id, name]) => ({
+    key: id + '::50',
+    productId: id!,
+    tierId: '50',
+    name: name!,
+    specLabel: '50g',
+    category: 'treats',
+    categoryLabel: '零食',
+    unitPrice: 165,
+    stock: 2,
+    imageUrl: null,
+    unit: '包',
+  }));
+
+  it('combines flavor and size regardless of input order', () => {
+    assert.deepEqual(filterCounterItems(products, '牛肉紫薯 50g', 'all').map(p => p.productId), ['b', 'e']);
+    assert.deepEqual(filterCounterItems(products, '５０ 克 羊肉蘋果', 'all').map(p => p.productId), ['c', 'f']);
+    assert.deepEqual(filterCounterItems(products, '雞肉原味 一般裝', 'all').map(p => p.productId), ['a']);
+  });
+
+  it('matches alternate two-piece wording without including regular packs', () => {
+    assert.deepEqual(filterCounterItems(products, '兩片裝', 'all').map(p => p.productId), ['d', 'e', 'f']);
+    assert.deepEqual(filterCounterItems(products, '牛肉紫薯 二片裝 50 g', 'all').map(p => p.productId), ['e']);
+    assert.deepEqual(filterCounterItems(products, '羊肉蘋果 雙片裝', 'all').map(p => p.productId), ['f']);
+  });
+
+  it('never expands beyond provided store catalog or selected category', () => {
+    assert.equal(filterCounterItems(products.slice(0, 1), '牛肉紫薯', 'all').length, 0);
+    assert.equal(filterCounterItems(products, '雞霸 50g', 'freeze_dried').length, 0);
+    assert.equal(filterCounterItems(products, '雞肉原味 牛肉紫薯', 'all').length, 0);
+    assert.equal(filterCounterItems(products, '  ', 'all').length, 6);
+  });
+});
