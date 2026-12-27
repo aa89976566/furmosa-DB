@@ -11,7 +11,7 @@ import { isIsolatedPreview } from './preview-payment-reconciliation';
 // The server chooses one order and start time. No form, URL, webhook body or
 // LIFF state can choose an account, enable dispatch, or change the deadline.
 function approval() {
-  return process.env.LINE_PREVIEW_PAID_RECEIPT ?? 'cmy5x5cd60002l8njbz6b5gdk@1798380228000';
+  return process.env.LINE_PREVIEW_PAID_RECEIPT;
 }
 
 export function previewReceiptOrder() {
@@ -145,13 +145,4 @@ export async function dispatchPreviewReceipt(id: string, jobId?: string) {
       { status: 'manual_required', lastError: 'Preview LINE 回應未確認，請勿重送。' },
   });
   return accepted && done.count === 1 ? 'accepted' : 'review';
-}
-
-// Read-only identity check for the temporary, admin-gated phone test page.
-export async function testBotReady(orderId: string) {
-  if (orderId !== previewReceiptOrder()) return false;
-  try {
-    const bot = await line('info', orderId);
-    return bot.ok && (await bot.json()).basicId === '@333huqke';
-  } catch { return false; }
 }
