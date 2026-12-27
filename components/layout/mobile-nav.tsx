@@ -213,9 +213,10 @@ export function MobileNav({ reviewBadge }: { reviewBadge?: ReactNode }) {
         aria-label="開啟選單"
         aria-controls="mobile-navigation-drawer"
         aria-expanded={open}
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
+        className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
       >
         <Menu className="h-5 w-5" />
+        <span className="pointer-events-none absolute -right-1 -top-1" aria-hidden="true">{reviewBadge}</span>
       </button>
       {mounted ? createPortal(drawer, document.body) : null}
     </>

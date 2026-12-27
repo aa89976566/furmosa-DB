@@ -30,6 +30,8 @@ export function requestDecision({ url, method, resourceType, headers = {}, body 
   if (method === 'GET') {
     if (headers['next-router-prefetch'] === '1' || headers.purpose === 'prefetch') return 'omit-asset';
     if (paths.includes(path)) return 'read';
+    // One authenticated HQ GET returns only the aggregate review count.
+    if (role === 'hq' && path === '/api/reviews/count' && !target.search && ['fetch', 'xhr'].includes(resourceType)) return 'read';
     if (path.startsWith('/_next/static/') && ['script', 'stylesheet', 'font'].includes(resourceType)) return 'asset';
     // Images are deliberately omitted: they may point to customer data or
     // external hosts. Their appearance is not part of this monitor's coverage.

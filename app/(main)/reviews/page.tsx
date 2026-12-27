@@ -44,7 +44,7 @@ async function ReviewInboxContent() {
           <p className="mt-1 text-muted-foreground">目前沒有需要人工判斷的案件。</p>
           <div className="mt-3 flex flex-wrap gap-3"><Link href="/orders?work=ready" className="inline-flex min-h-10 items-center rounded-lg bg-foreground px-4 font-medium text-background">查看已審核訂單</Link><Link href="/orders?work=all" className="inline-flex min-h-10 items-center rounded-lg border px-4 font-medium">查找訂單</Link></div>
         </div> : null}
-        {total > 0 ? <ReviewWorkbench items={items} counts={counts} canManagePayment={canManagePayment} /> : null}
+        {total > 0 ? <ReviewWorkbench key={session?.userId ?? "anonymous"} items={items} counts={counts} canManagePayment={canManagePayment} readScope={session?.userId ?? null} /> : null}
       </div>
   );
 }

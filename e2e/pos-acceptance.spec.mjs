@@ -494,3 +494,54 @@ test('HQ 訂單與出貨直達待出貨，跨來源依下單時間由新到舊',
   await stages.getByRole('link', { name: /^全部訂單/ }).click();
   await expect(page).toHaveURL(/\/orders\?work=all$/);
 });
+
+ 
+test('HQ review badges show a new restock, clear only its unread dot, and retain the pending count', async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.goto('/login');
+  await page.getByLabel('Email', { exact: true }).fill(hqEmail);
+  await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+  const count = async () => {
+    const response = await page.request.get('/api/reviews/count');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).total;
+  };
+  const before = await count();
+  const product = await db.product.findFirstOrThrow({ where: { name: restockProductName }, include: { priceTiers: true } });
+  const merchantUser = await db.merchantUser.findUniqueOrThrow({ where: { username } });
+  const tier = product.priceTiers.find(t => t.weightGrams === 30);
+  expect(tier).toBeTruthy();
+  // Safe, disposable CI data only; no real store application is modified.
+  const request = await db.restockRequest.create({ data: {
+    merchantId, requestedByMerchantUserId: merchantUser.id, requestType: 'SELF_SELECT', status: 'submitted',
+    items: { create: { productId: product.id, requestedQuantity: 1, approvedQuantity: 1, weightGrams: 30, variantKey: tier.id } },
+  } });
+  const badge = page.locator('[data-testid="review-pending-count"]:visible').first();
+  try {
+    await expect(badge).toContainText(String(before + 1), { timeout: 45_000 });
+    await page.goto('/reviews');
+    const row = page.locator('button[aria-pressed]').filter({ hasText: merchantName });
+    await expect(row).toBeVisible();
+    await expect(row.getByRole('img', { name: '未讀' })).toBeVisible();
+    await row.click();
+    const back = page.getByRole('button', { name: '返回待審核清單' });
+    if (await back.isVisible()) await back.click();
+    await expect(row.getByRole('img', { name: '未讀' })).toHaveCount(0);
+    await expect(row).toContainText('待審核');
+    await expect(badge).toContainText(String(before + 1));
+    await page.reload();
+    await expect(row).toBeVisible();
+    await expect(row.getByRole('img', { name: '未讀' })).toHaveCount(0);
+    const unchanged = await db.restockRequest.findUniqueOrThrow({ where: { id: request.id } });
+    expect(unchanged.status).toBe('submitted');
+    expect(unchanged.shipmentId).toBeNull();
+    expect(await count()).toBe(before + 1);
+    await db.restockRequest.update({ where: { id: request.id }, data: { status: 'rejected' } });
+    if (before === 0) await expect(badge).toHaveCount(0, { timeout: 45_000 });
+    else await expect(badge).toContainText(String(before), { timeout: 45_000 });
+  } finally {
+    await db.restockRequest.delete({ where: { id: request.id } });
+  }
+});

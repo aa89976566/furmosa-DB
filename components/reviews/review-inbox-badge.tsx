@@ -1,17 +1,12 @@
 import { unstable_noStore as noStore } from 'next/cache';
 import { countReviewInbox, reviewInboxTotal } from '@/lib/reviews/inbox';
+import { ReviewCountIndicator } from './review-count-provider';
 
 export async function ReviewInboxBadge() {
   noStore();
+  let total: number | null = null;
   try {
-    const total = reviewInboxTotal(await countReviewInbox());
-    if (total <= 0) return null;
-    return (
-      <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-primary/12 px-1.5 text-[11px] font-semibold text-primary">
-        {total > 99 ? '99+' : total}
-      </span>
-    );
-  } catch {
-    return null;
-  }
+    total = reviewInboxTotal(await countReviewInbox());
+  } catch { /* The client can recover through the authenticated count endpoint. */ }
+  return <ReviewCountIndicator initialTotal={total} />;
 }
