@@ -1,9 +1,9 @@
 import Link from 'next/link';
 import { requireMerchantSession, getAuthenticatedMerchantId } from '@/lib/merchant-auth';
-import { prisma } from '@/lib/prisma';
+import { loadMerchantRestockProgress } from '@/lib/pos/load-restock-progress';
+import { posRestockProgressStatusLabel } from '@/lib/pos/restock-progress-status';
 import {
   restockRequestTypeLabel,
-  restockStatusLabelForMerchant,
 } from '@/lib/restock-request/constants';
 import { PosShell } from '@/components/pos/pos-shell';
 import { Button } from '@/components/ui/button';
@@ -17,19 +17,7 @@ export default async function PosRestockProgressPage() {
   const merchantId = await getAuthenticatedMerchantId();
   const account = await loadPosAccount(session.merchantId, session.username);
 
-  const rows = await prisma.restockRequest.findMany({
-    where: { merchantId },
-    orderBy: { createdAt: 'desc' },
-    take: 50,
-    select: {
-      id: true,
-      requestType: true,
-      status: true,
-      createdAt: true,
-      expectedArrivalDate: true,
-      shipment: { select: { status: true, updatedAt: true } },
-    },
-  });
+  const rows = await loadMerchantRestockProgress(merchantId);
 
   return (
     <PosShell storeName={account.storeName} account={account}>
@@ -73,19 +61,7 @@ export default async function PosRestockProgressPage() {
                       </p>
                     </div>
                     <span className="shrink-0 rounded-full bg-secondary px-3 py-1 text-xs font-medium">
-                      {r.shipment?.status === 'pending'
-                        ? '等待備貨'
-                        : r.shipment?.status === 'packed'
-                          ? '已備妥'
-                          : r.shipment?.status === 'shipped'
-                            ? '運送中'
-                            : r.shipment?.status === 'delivered'
-                              ? '待確認收貨'
-                              : r.shipment?.status === 'received'
-                                ? '已收貨'
-                                : r.shipment?.status === 'cancelled'
-                                  ? '已取消'
-                                  : restockStatusLabelForMerchant(r.status)}
+                      {posRestockProgressStatusLabel(r.status, r.shipment?.status)}
                     </span>
                   </CardContent>
                 </Card>
