@@ -342,9 +342,10 @@ async function settleVerified(settlement: Settlement): Promise<Result> {
     // The verified transaction already enqueued the job. Never delay the
     // gateway ACK, start a batch worker or treat a browser visit as payment.
     const id = settlement.params.CustomField1;
-    runAfterReply(import('./preview-paid-receipt').then(({ dispatchPreviewReceipt }) =>
-      dispatchPreviewReceipt(id, notificationJobId)
-    ).catch(() => { console.warn('preview: paid receipt requires review'); }));
+    runAfterReply(import('./preview-paid-receipt').then(async ({ dispatchPreviewReceipt, previewReceiptOrder }) => {
+      const status = await dispatchPreviewReceipt(id, notificationJobId);
+      if (id === previewReceiptOrder()) console.info('preview: paid receipt ' + status);
+    }).catch(() => { console.warn('preview: paid receipt requires review'); }));
   }
   return result;
 }
