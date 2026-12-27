@@ -1,6 +1,6 @@
 import { isRefillPaymentAvailable } from '@/lib/refill/payment';
 import { getLiffIdIfConfigured } from '@/lib/line/liff-config';
-import { LiffProfileClient } from '../profile/profile-client';
+import { LiffPetClient, LiffProfileClient } from '../profile/profile-client';
 import { LiffRefillClient } from './refill-client';
 
 export const dynamic = 'force-dynamic';
@@ -27,10 +27,21 @@ export default async function LiffRefillPage(
     );
   }
 
+  const petsEnabled = process.env.MEMBER_PETS_ENABLED === 'true';
+  if (searchParams?.view === 'pets' && searchParams?.mode !== 'merchant-bind') {
+    return petsEnabled ? <LiffPetClient liffId={liffId} /> : (
+      <main className="mx-auto max-w-md space-y-4 p-6">
+        <h1 className="text-xl font-bold">我的毛孩尚未開放</h1>
+        <a className="block py-3 underline" href="/liff/refill?view=profile">回會員中心</a>
+      </main>
+    );
+  }
+
   if (searchParams?.view === 'profile' || searchParams?.mode === 'merchant-bind') {
     return (
       <LiffProfileClient
         liffId={liffId}
+        petsEnabled={petsEnabled}
         mode={searchParams?.mode === 'merchant-bind' ? 'merchant-bind' : 'profile'}
         bindToken={searchParams?.bindToken}
       />
