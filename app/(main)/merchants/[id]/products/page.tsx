@@ -20,8 +20,35 @@ import { AutoFillCommissionButton } from '@/components/merchants/auto-fill-commi
 import { loadMerchantProductListRows } from '@/lib/merchants/load-merchant-products';
 import { MerchantProductsHistorySection } from '@/components/merchants/merchant-products-history-section';
 import { getRefillRewardPolicyForStore } from '@/lib/coupons/store-discount';
+import { merchantTierSaleQuotes, type MerchantTierSaleQuote } from '@/lib/merchant-tier-sale-quote';
+import type { MerchantProductListRow } from '@/lib/merchants/load-merchant-products';
 
 export const dynamic = 'force-dynamic';
+
+function quotesForRow(r: MerchantProductListRow) {
+  const rule = !r.programLabel && r.ruleId && r.suggestedPrice != null &&
+    r.commissionMode != null && r.commissionValue != null
+      ? { suggestedPrice: r.suggestedPrice, commissionMode: r.commissionMode, commissionValue: r.commissionValue }
+      : null;
+  return merchantTierSaleQuotes(r.priceTiers, r.tierStocks, rule);
+}
+
+const formatQuoteAmount = (value: number | null) => value == null
+  ? '待核對'
+  : new Intl.NumberFormat('zh-TW', { style: 'currency', currency: 'TWD', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(value);
+
+function QuoteLines({ quotes, field }: {
+  quotes: MerchantTierSaleQuote[];
+  field: 'unitPrice' | 'commissionPerUnit' | 'companyRevenuePerUnit';
+}) {
+  if (quotes.length === 0) return <span>—</span>;
+  return <div className="space-y-1">
+    {quotes.map(q => <div key={q.tierId || 'legacy'} className="text-xs whitespace-nowrap">
+      <span className="font-normal text-muted-foreground">{q.label}　</span>
+      <span className="tabular-nums">{formatQuoteAmount(q[field])}</span>
+    </div>)}
+  </div>;
+}
 
 export default async function MerchantProductsPage(props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
@@ -91,6 +118,7 @@ export default async function MerchantProductsPage(props: { params: Promise<{ id
               <div className="space-y-3 md:hidden">
                 {activeRows.map((r) => {
                   const badge = commissionBadgeLabel(r.commissionMode, r.commissionValue);
+                  const quotes = quotesForRow(r);
                   return (
                     <article key={r.productInternalId} className="rounded-xl border bg-background p-4">
                       <div className="flex items-start justify-between gap-3">
@@ -104,6 +132,8 @@ export default async function MerchantProductsPage(props: { params: Promise<{ id
                           <Badge variant="secondary">{r.programLabel}</Badge>
                         ) : badge ? (
                           <Badge variant={r.commissionValue === 30 ? 'success' : 'info'}>{badge}</Badge>
+                        ) : r.commissionMode === 'amount' && r.commissionValue != null ? (
+                          <Badge variant="secondary">固定分潤</Badge>
                         ) : (
                           <Badge variant="outline">寄賣未設定</Badge>
                         )}
@@ -117,7 +147,7 @@ export default async function MerchantProductsPage(props: { params: Promise<{ id
                             productName={r.productName}
                             totalQuantity={r.quantity}
                             tierStocks={r.tierStocks}
-                            unitPrice={r.suggestedPrice}
+                            tierQuotes={quotes}
                             commissionPercent={r.commissionMode === 'percent' ? r.commissionValue : null}
                             isRefill={Boolean(r.programLabel)}
                           />
@@ -127,13 +157,25 @@ export default async function MerchantProductsPage(props: { params: Promise<{ id
                           <p className="mt-1 font-medium">
                             {r.programLabel
                               ? `${rewardPolicy.points} 點折 ${formatCurrency(rewardPolicy.discountAmount)}`
-                              : badge ?? '尚未設定'}
+                              : badge ?? (r.commissionMode === 'amount' && r.commissionValue != null ? '固定分潤／件' : '尚未設定')}
                           </p>
                           <p className="mt-1 text-xs text-muted-foreground">
                             {r.programLabel ? '匠寵換罐補貼' : '一般寄賣分潤'}
                           </p>
                         </div>
                       </div>
+                      {!r.programLabel && (
+                        <div className="mt-3 space-y-2 border-t pt-3 text-xs">
+                          {quotes.map(q => (
+                            <div key={q.tierId || 'legacy'} className="space-y-1">
+                              <p className="font-medium">{q.label} · 售價 {formatQuoteAmount(q.unitPrice)}</p>
+                              <p className="text-muted-foreground">
+                                店家 {formatQuoteAmount(q.commissionPerUnit)} · 匠寵 {formatQuoteAmount(q.companyRevenuePerUnit)}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       <div className="mt-4 flex items-center justify-between border-t pt-3 text-xs text-muted-foreground">
                         <span>最近進貨 {r.lastRestockAt ? formatDate(r.lastRestockAt) : '-'}</span>
                         {r.programLabel ? (
@@ -158,7 +200,7 @@ export default async function MerchantProductsPage(props: { params: Promise<{ id
                   <TableRow>
                     <TableHead>商品</TableHead>
                     <TableHead className="text-right">店家庫存</TableHead>
-                    <TableHead className="text-right">建議售價</TableHead>
+                    <TableHead className="text-right">各規格售價</TableHead>
                     <TableHead className="text-center">合作方式／分潤</TableHead>
                     <TableHead className="text-right">公司實收</TableHead>
                     <TableHead className="text-right">最近進貨</TableHead>
@@ -168,6 +210,7 @@ export default async function MerchantProductsPage(props: { params: Promise<{ id
                 <TableBody>
                   {activeRows.map((r) => {
                     const badge = commissionBadgeLabel(r.commissionMode, r.commissionValue);
+                    const quotes = quotesForRow(r);
                     return (
                       <TableRow key={r.productInternalId}>
                         <TableCell>
@@ -189,7 +232,7 @@ export default async function MerchantProductsPage(props: { params: Promise<{ id
                             productName={r.productName}
                             totalQuantity={r.quantity}
                             tierStocks={r.tierStocks}
-                            unitPrice={r.suggestedPrice}
+                            tierQuotes={quotes}
                             commissionPercent={
                               r.commissionMode === 'percent' ? r.commissionValue : null
                             }
@@ -203,7 +246,7 @@ export default async function MerchantProductsPage(props: { params: Promise<{ id
                           )}
                         </TableCell>
                         <TableCell className="text-right font-medium">
-                          {r.suggestedPrice ? formatCurrency(r.suggestedPrice) : '-'}
+                          {r.programLabel ? '—' : <QuoteLines quotes={quotes} field="unitPrice" />}
                         </TableCell>
                         <TableCell className="text-center">
                           {r.programLabel ? (
@@ -226,16 +269,13 @@ export default async function MerchantProductsPage(props: { params: Promise<{ id
                               >
                                 {badge}
                               </Badge>
-                              {r.commissionPerUnit != null && r.suggestedPrice ? (
-                                <div className="text-[10px] text-muted-foreground">
-                                  約 {formatCurrency(r.commissionPerUnit)} / 件
-                                </div>
-                              ) : null}
+                              <QuoteLines quotes={quotes} field="commissionPerUnit" />
                             </div>
                           ) : r.commissionMode === 'amount' && r.commissionValue != null ? (
-                            <span className="text-xs text-muted-foreground">
-                              舊制 {formatCurrency(r.commissionValue)}/件
-                            </span>
+                            <div className="space-y-1">
+                              <span className="text-xs text-muted-foreground">舊制固定分潤／件</span>
+                              <QuoteLines quotes={quotes} field="commissionPerUnit" />
+                            </div>
                           ) : (
                             <span className="text-xs text-muted-foreground">未設定</span>
                           )}
@@ -243,9 +283,7 @@ export default async function MerchantProductsPage(props: { params: Promise<{ id
                         <TableCell className="text-right font-semibold text-success">
                           {r.programLabel
                             ? '獨立結算'
-                            : r.companyRevenuePerUnit != null
-                            ? formatCurrency(r.companyRevenuePerUnit)
-                            : '-'}
+                            : <QuoteLines quotes={quotes} field="companyRevenuePerUnit" />}
                         </TableCell>
                         <TableCell className="text-right text-xs text-muted-foreground">
                           {r.lastRestockAt ? formatDate(r.lastRestockAt) : '-'}
