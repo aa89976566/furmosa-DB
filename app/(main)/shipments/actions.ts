@@ -58,6 +58,7 @@ import {
   shouldRecordMerchantDispatch,
 } from '@/lib/pos/shipment-dispatch-notification';
 import { customerDeliveryNote } from '@/lib/order-notes';
+import { pickingOrderItemSelect, shipmentGiftPacking } from '@/lib/shipment-picking-display';
 
 const TRANSITIONS: Record<string, string[]> = {
   pending: ['packed', 'shipped', 'cancelled'],
@@ -695,6 +696,7 @@ export type ShipmentPanelData = {
     quantity: number;
     weightGrams: number | null;
     unit: string | null;
+    giftPacking: string | null;
   }>;
   subscription: {
     subscriptionNo: string;
@@ -721,7 +723,7 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
           pickupStoreName: true,
         },
       },
-      order: true,
+      order: { include: { items: { select: pickingOrderItemSelect } } },
       subscriptionShipment: {
         include: {
           subscription: { include: { plan: true } },
@@ -787,6 +789,7 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
       quantity: item.quantity,
       weightGrams: item.weightGrams,
       unit: item.unit,
+      giftPacking: shipmentGiftPacking(item, shipment.order?.items),
     })),
     subscription: shipment.subscriptionShipment
       ? {

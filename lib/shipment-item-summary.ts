@@ -7,6 +7,7 @@ type ShipmentItemSummaryInput = {
   packSize?: number | null;
   packUnit?: string | null;
   variantLabel?: string | null;
+  giftPacking?: string | null;
 };
 
 /** 出貨清單只顯示揀貨需要的資訊；組合規格同時換算實際總件數。 */
@@ -17,8 +18,10 @@ export function shipmentItemSummary({
   packSize,
   packUnit,
   variantLabel,
+  giftPacking,
 }: ShipmentItemSummaryInput): string {
   const variant = variantLabel?.trim();
+  if (giftPacking && !variant) return `${productLabel(productName)}（贈品） ${giftPacking}`;
   const name = `${productLabel(productName, weightGrams)}${variant ? `・${variant}` : ''}`;
   const unit = packUnit?.trim();
 

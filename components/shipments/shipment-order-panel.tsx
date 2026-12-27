@@ -122,7 +122,8 @@ export function ShipmentOrderPanel({
     data.items.length > 0
       ? data.items.map((item) => ({
           key: item.id,
-          name: productLabel(item.productName, item.weightGrams),
+          name: productLabel(item.productName, item.giftPacking ? null : item.weightGrams),
+          isWeightGift: Boolean(item.giftPacking),
           sku: item.sku,
           quantity: item.quantity,
           quantityLabel: pickingQuantity(item),
@@ -131,6 +132,7 @@ export function ShipmentOrderPanel({
         }))
       : planContents.map((item, index) => ({
           key: `plan-${index}`,
+          isWeightGift: false,
           name: item.weight ? `${item.name}（${item.weight}）` : item.name,
           sku: '-',
           quantity: 1,
@@ -254,12 +256,13 @@ export function ShipmentOrderPanel({
                 key={item.key}
                 className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5 text-sm"
               >
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
                   <p className="min-w-0 font-medium break-words [overflow-wrap:anywhere]">{item.name}</p>
                   <span className="shrink-0 text-base font-semibold tabular-nums">{item.quantityLabel}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span className="font-mono">SKU：{item.sku}</span>
+                  {item.isWeightGift ? <Badge variant="secondary">贈品</Badge> : null}
                   {item.limited ? <Badge variant="warning">限量雙片裝</Badge> : null}
                   {item.limited ? <span>50g／包</span> : null}
                   {item.programLabel ? <Badge variant="outline">{item.programLabel}</Badge> : null}

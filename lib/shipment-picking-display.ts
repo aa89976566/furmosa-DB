@@ -13,7 +13,41 @@ export type PickingItem = {
   unit?: string | null;
   variantLabel?: string | null;
   contentsLabel?: string | null;
+  giftPacking?: string | null;
 };
+
+// 出貨明細沒有 isGift，必須用同張訂單的快照核對，不能只靠 SKU 或售價。
+export const pickingOrderItemSelect = {
+  productId: true, sku: true, variantKey: true, quantity: true, weightGrams: true, unit: true, isGift: true,
+} as const;
+
+type PackingLine = {
+  productId: string;
+  sku: string;
+  variantKey: string | null;
+  quantity: number;
+  weightGrams: number | null;
+  unit: string | null;
+};
+
+const gramUnit = (unit: string | null) => /^(g|克|公克)$/i.test(unit?.trim() ?? '');
+
+export function shipmentGiftPacking(
+  item: PackingLine,
+  orderItems?: readonly (PackingLine & { isGift: boolean })[],
+): string | null {
+  if (!gramUnit(item.unit) || !orderItems?.length) return null;
+  const matches = orderItems.filter(line =>
+    line.productId === item.productId && line.sku === item.sku && line.variantKey === item.variantKey &&
+    line.quantity === item.quantity && line.weightGrams === item.weightGrams && gramUnit(line.unit));
+  if (!matches.length || !matches.every(line => line.isGift)) return null;
+
+  // 人工贈品的數量為 1，克數已保存為實際分裝重量，不能由商品主檔反推。
+  const grams = item.weightGrams;
+  if (grams == null || !Number.isSafeInteger(grams) || grams <= 0) return '重量待核對';
+  if (!Number.isSafeInteger(item.quantity) || item.quantity <= 0) return '數量待核對';
+  return `${grams}g × ${item.quantity} 包`;
+}
 
 export function limitedDoublePack(item: PickingItem) {
   const flavor = item.sku ? LIMITED_FLAVORS[item.sku] : undefined;
@@ -29,6 +63,7 @@ export function limitedDoublePack(item: PickingItem) {
 export function pickingQuantity(item: PickingItem): string {
   const limited = limitedDoublePack(item);
   if (limited) return `${limited.packs} 包`;
+  if (item.giftPacking) return item.giftPacking;
   return `${item.quantity}${item.unit ? ' ' + item.unit : ''}`;
 }
 

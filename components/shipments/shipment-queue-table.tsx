@@ -79,6 +79,7 @@ export type ShipmentQueueRow = {
     sku?: string | null;
     weightGrams: number | null;
     quantity: number;
+    giftPacking?: string | null;
     packSize?: number | null;
     packUnit?: string | null;
     variantLabel?: string | null;
