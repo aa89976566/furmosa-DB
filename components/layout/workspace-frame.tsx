@@ -1,6 +1,7 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
+import { ReviewCountProvider } from '@/components/reviews/review-count-provider';
 
 /** Route markers keep workspaces focused without changing other HQ screens. */
 export function WorkspaceFrame({ children }: { children: React.ReactNode }) {
@@ -17,7 +18,7 @@ export function WorkspaceFrame({ children }: { children: React.ReactNode }) {
       data-inventory={inventory ? 'true' : undefined}
       data-review={pathname === '/reviews' || /^\/orders\/[^/]+$/.test(pathname) && pathname !== '/orders/new' ? 'true' : undefined}
     >
-      {children}
+      <ReviewCountProvider>{children}</ReviewCountProvider>
     </div>
   );
 }

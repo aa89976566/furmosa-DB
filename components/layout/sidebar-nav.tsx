@@ -36,7 +36,7 @@ export function SidebarNav({ itemExtras }: { itemExtras?: Partial<Record<string,
           <item.icon size={20} aria-hidden="true" />
           <span className="flex-1">{item.title}</span>
           {item.paths.includes('/reviews') && itemExtras?.['/reviews'] && (
-            <span aria-label="待審核">{itemExtras['/reviews']}</span>
+            <span className="shrink-0">{itemExtras['/reviews']}</span>
           )}
           <ChevronRight className="size-4" aria-hidden="true" />
         </Link>

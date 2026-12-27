@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { parseReviewReadKeys, rememberReviewKey, reviewReadStorageKey } from '@/lib/reviews/read-state';
 import {
   AlertCircle,
   ArrowRight,
@@ -38,10 +39,11 @@ function deliveryLabel(address?: string) {
   return /7-?11|全家|萊爾富|OK\s*超商/i.test(address) ? '超商取貨' : '宅配寄送';
 }
 
-function QueueItem({ item, active, onSelect }: { item: ReviewInboxItem; active: boolean; onSelect: () => void }) {
+function QueueItem({ item, active, unread, onSelect }: { item: ReviewInboxItem; active: boolean; unread: boolean; onSelect: () => void }) {
   return (
     <button type="button" aria-pressed={active} className={active ? `${styles.queueItem} ${styles.queueItemActive}` : styles.queueItem} onClick={onSelect}>
       <div className={styles.queueMeta}>
+        {unread ? <span className="size-2.5 shrink-0 rounded-full bg-red-700" role="img" aria-label="未讀" title="未讀" /> : null}
         <span className={styles.kind}>{item.kindLabel}</span>
         <span className={styles.status}>{item.statusLabel}</span>
         <time dateTime={item.createdAt.toISOString()}>{formatDateTime(item.createdAt)}</time>
@@ -59,7 +61,7 @@ function QueueItem({ item, active, onSelect }: { item: ReviewInboxItem; active: 
   );
 }
 
-function DetailPanel({ item, onBack, canManagePayment }: { item: ReviewInboxItem; onBack: () => void; canManagePayment: boolean }) {
+function DetailPanel({ item, onBack, onRead, canManagePayment }: { item: ReviewInboxItem; onBack: () => void; onRead: () => void; canManagePayment: boolean }) {
   const lines = item.lines ?? [];
   const checks = item.preview?.checks ?? [];
   const warnings = checks.filter((check) => check.tone !== 'success');
@@ -132,7 +134,7 @@ function DetailPanel({ item, onBack, canManagePayment }: { item: ReviewInboxItem
       <footer className={styles.actionBar}>
         {item.quickReview ? <OrderReviewActions key={`${item.id}-${item.quickReview.sourceHash}`} orderId={item.id} sourceHash={item.quickReview.sourceHash} payment={item.preview?.paymentStatus} canManagePayment={canManagePayment} reviewRevision={item.quickReview.reviewRevision} href={`${item.href}#oms-review`} /> : <>
         {/* Review forms must load fresh after an adjustment, including native select state. */}
-        <a href={item.href} className={styles.primaryAction}>
+        <a href={item.href} className={styles.primaryAction} onClick={onRead}>
           {item.actionLabel}<ArrowRight aria-hidden />
         </a></>}
       </footer>
@@ -140,9 +142,31 @@ function DetailPanel({ item, onBack, canManagePayment }: { item: ReviewInboxItem
   );
 }
 
-export function ReviewWorkbench({ items, counts, canManagePayment }: { items: ReviewInboxItem[]; counts: ReviewCounts; canManagePayment: boolean }) {
+export function ReviewWorkbench({ items, counts, canManagePayment, readScope }: { items: ReviewInboxItem[]; counts: ReviewCounts; canManagePayment: boolean; readScope: string | null }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
+  const [readKeys, setReadKeys] = useState<string[]>([]);
+  useEffect(() => {
+    if (!readScope) return;
+    const storageKey = reviewReadStorageKey(readScope);
+    try { setReadKeys(parseReviewReadKeys(localStorage.getItem(storageKey))); } catch { /* browser storage unavailable */ }
+    const syncReads = (event: StorageEvent) => {
+      if (event.key === storageKey) setReadKeys(parseReviewReadKeys(event.newValue));
+    };
+    window.addEventListener('storage', syncReads);
+    return () => window.removeEventListener('storage', syncReads);
+  }, [readScope]);
+  function markRead(key: string) {
+    let next = rememberReviewKey(readKeys, key);
+    if (readScope) {
+      try {
+        const storageKey = reviewReadStorageKey(readScope);
+        next = rememberReviewKey([...new Set([...readKeys, ...parseReviewReadKeys(localStorage.getItem(storageKey))])], key);
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch { /* retain in this view when storage is unavailable */ }
+    }
+    setReadKeys(next);
+  }
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     return items.filter((item) => {
@@ -156,7 +180,7 @@ export function ReviewWorkbench({ items, counts, canManagePayment }: { items: Re
   }, [filter, items, query]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const selected = filtered.find((item) => `${item.kind}-${item.id}` === selectedKey) ?? filtered[0] ?? null;
-  const total = items.length;
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
 
   return (
     <div className={styles.workbench} data-mobile-detail={selectedKey && selected ? 'true' : 'false'}>
@@ -175,10 +199,10 @@ export function ReviewWorkbench({ items, counts, canManagePayment }: { items: Re
           <aside className={styles.queue} aria-label="待審核清單">
             <header><h2>待處理佇列</h2><span>{filtered.length} 筆</span></header>
             <div className={styles.queueList}>
-              {filtered.map((item) => <QueueItem key={`${item.kind}-${item.id}`} item={item} active={selected.id === item.id && selected.kind === item.kind} onSelect={() => setSelectedKey(`${item.kind}-${item.id}`)} />)}
+              {filtered.map((item) => <QueueItem key={`${item.kind}-${item.id}`} item={item} active={selected.id === item.id && selected.kind === item.kind} unread={!readKeys.includes(`${item.kind}-${item.id}`)} onSelect={() => { setSelectedKey(`${item.kind}-${item.id}`); markRead(`${item.kind}-${item.id}`); }} />)}
             </div>
           </aside>
-          <DetailPanel item={selected} onBack={() => setSelectedKey(null)} canManagePayment={canManagePayment} />
+          <DetailPanel item={selected} onBack={() => setSelectedKey(null)} onRead={() => markRead(`${selected.kind}-${selected.id}`)} canManagePayment={canManagePayment} />
         </div>
       ) : (
         <section className={styles.empty}>沒有符合條件的待審核項目。</section>
