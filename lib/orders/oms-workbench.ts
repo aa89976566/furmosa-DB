@@ -12,14 +12,19 @@ export const OMS_FILTERS = [
 ];
 
 export const ORDER_WORK_FILTERS = [
+  { key: 'ready', label: '待出貨' },
   { key: 'all', label: '全部訂單' },
   { key: 'now', label: '待處理' },
   { key: 'waiting', label: '待付款' },
-  { key: 'ready', label: '待出貨' },
   { key: 'shipping', label: '運送中' },
   { key: 'done', label: '已完成' },
   { key: 'cancelled', label: '已取消' },
 ] as const;
+
+export function orderWorkSort(work: string): Prisma.OrderOrderByWithRelationInput[] {
+  const direction = work === 'ready' || work === 'all' || work === 'done' ? 'desc' : 'asc';
+  return [{ orderedAt: direction }, { id: direction }];
+}
 
 /**
  * Mutually exclusive staff-facing buckets.
