@@ -602,7 +602,7 @@ test('HQ merchant stock quotes and POS checkout agree for the same selected weig
     const mobileTicket = pos.getByRole('button', { name: /合計 1 件/ });
     if (await mobileTicket.isVisible()) await mobileTicket.click();
     await pos.getByRole('button', { name: '結帳', exact: true }).click();
-    await expect(pos.getByText(/已收到現金 \$150/)).toBeVisible();
+    await expect(pos.getByText(/已收到現金 \$150/).filter({ visible: true })).toBeVisible();
     await expect(pos.getByRole('button', { name: '確認完成', exact: true })).toBeVisible();
     expect(await db.merchantStockTxn.count({ where: { merchantId, productId: product.id } })).toBe(0);
     await pos.getByRole('button', { name: '確認完成', exact: true }).click();
