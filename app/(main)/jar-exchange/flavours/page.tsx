@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { PreviewPhoneDraft } from './preview-phone';
 import { JarShell, JarPanel } from '@/components/jar-exchange/jar-shell';
 import { resolveRefillHeroImage } from '@/lib/jar-exchange/refill-flavours';
 import { HQ_READ_BUSY, readHqPage } from '@/lib/hq-read-load';
@@ -43,6 +44,7 @@ export default async function RefillFlavoursAdminPage() {
       description="管理本期口味、合作店庫存與主視覺；LINE「介紹」會讀這裡的資料。"
     >
       <div className="space-y-6">
+        <PreviewPhoneDraft />
         <JarPanel>
           <div className="border-b border-border/60 px-5 py-4">
             <h2 className="text-base font-semibold text-navy">計劃設定</h2>

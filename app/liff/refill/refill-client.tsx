@@ -31,6 +31,7 @@ type Eligibility = {
   flavours: Flavour[]; openOrders: MemberPreorder[]; moreOpenOrders?: boolean;
 };
 type OrderView = {
+  previewPhoneDraft?: boolean;
   extraPaymentRestricted?: boolean;
   merchantId: string;
   canSelectAnotherFlavour: boolean;
@@ -430,7 +431,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
         return;
       }
       const wrongAmount = topup ? pay.amount !== activeOrder.extraDueAmount : pay.amount !== activeOrder.totalAmount;
-      if (((inlineReceipt || elig?.cardTrial) && pay.checkout.paymentUrl !== 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5') ||
+      if (((inlineReceipt || activeOrder.previewPhoneDraft || elig?.cardTrial) && pay.checkout.paymentUrl !== 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5') ||
           wrongAmount || pay.checkout.fields.TotalAmount !== String(pay.amount) ||
           pay.checkout.fields.CustomField1 !== activeOrder.id) {
         checkOriginal(activeOrder.id, '付款金額或訂單編號不符，請聯絡匠寵確認。');
@@ -645,9 +646,11 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
   </div>;
   if ((step === 'resume' || step === 'confirming') && order) {
     const pending = step === 'confirming';
+    const newTest = !pending && paymentAvailable && order.canPay && order.previewPhoneDraft &&
+      order.totalAmount === 129 && order.status === 'draft';
     const blocked = !pending && lookup?.id === order.id ? lookup.blocked : undefined;
     return <div className="space-y-5 text-[#173f78]">
-      <h2 className="text-2xl font-black">{pending ? REFILL_COPY.confirmingPayment : order.status === 'payment_failed' ? '付款未完成' : '接續原預購'}</h2>
+      <h2 className="text-2xl font-black">{newTest ? '確認新測試單' : pending ? REFILL_COPY.confirmingPayment : order.status === 'payment_failed' ? '付款未完成' : '接續原預購'}</h2>
       <RefillSummary item={order.requestedFlavour?.name ?? '—'} store={order.merchantName} orderType={order.orderType} amount={order.totalAmount} pending={pending} />
       <Row label="訂單編號" value={order.id} />
       {error && <LiffStatus message={error} variant="error" />}
@@ -659,8 +662,9 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
         <LiffStatus message="請勿重複付款。若已扣款但狀態尚未更新，請聯絡匠寵確認。" />
         {refresh}
       </> : <>
+        {newTest && <LiffStatus message="綠界測試站，僅限測試 Visa。付款後請等候自動返回 LINE，請勿重複付款。" />}
         {order.status === 'payment_failed' && <p className="text-sm">若已收到扣款通知，請先聯絡匠寵確認。</p>}
-        <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable} onClick={() => goToPayment(order)}>{busy ? '正在開啟綠界…' : `繼續前往綠界付款 NT$${order.totalAmount}`}</Button>
+        <Button type="button" className="min-h-14 w-full rounded-2xl bg-[#173f78] text-base font-bold text-white" disabled={busy || !paymentAvailable} onClick={() => goToPayment(order)}>{busy ? '正在開啟綠界…' : newTest ? '前往綠界測試付款 NT$129' : `繼續前往綠界付款 NT$${order.totalAmount}`}</Button>
       </>}
       {!pending && !blocked && order.canCancel && order.canSelectAnotherFlavour && !elig?.cardTrial &&
           (!elig || (elig.store.merchantId === order.merchantId && elig.flavours.some(f => f.available && f.id !== order.requestedFlavour?.id))) && (
