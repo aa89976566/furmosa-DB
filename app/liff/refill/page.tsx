@@ -58,7 +58,12 @@ export default async function LiffRefillPage(
   const inlineReceipt = receiptEntryEnabled(process.env, liffId);
   const build = inlineReceipt ? process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) : undefined;
   const direct = inlineReceipt && orderId && directReceipt(query) && typeof __RF_DIRECT_STARTER__ === 'string';
-  if (inlineReceipt && orderId) console.info(direct ? 'rf1216-entry direct' : 'rf1216-entry document');
+  if (inlineReceipt && orderId) {
+    // A navigation hint only. The authenticated order read determines payment.
+    // Do not log the order, user, LIFF state or raw URL.
+    const result = path?.endsWith('&returnType=result');
+    console.info(result ? 'rf1216-entry result' : direct ? 'rf1216-entry direct' : 'rf1216-entry document');
+  }
   const receipt = (
     <LiffRefillClient
       liffId={liffId}

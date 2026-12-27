@@ -15,7 +15,7 @@ const { createRoot } = require('react-dom/client');
 const internal = Module as typeof Module & { _load: (...args: unknown[]) => unknown };
 const originalLoad = internal._load.bind(Module);
 const callbacks: string[] = [];
-const paymentGate = { allowed: true, configured: true };
+const paymentGate = { allowed: true, configured: true, liffId: 'offline-liff' };
 let reconnectPath: string;
 internal._load = (request, ...rest) => {
   if (request === '@/components/liff/liff-shell') return {
@@ -24,7 +24,7 @@ internal._load = (request, ...rest) => {
       return props.children({ idToken: 'offline' });
     },
   };
-  if (request === '@/lib/line/liff-config') return { getLiffIdIfConfigured: () => 'offline-liff' };
+  if (request === '@/lib/line/liff-config') return { getLiffIdIfConfigured: () => paymentGate.liffId };
   if (request === '@/lib/refill/payment' || request === '@/lib/prisma' || request === '@prisma/client') {
     assert.fail(`LIFF page must not load ${request}`);
   }
@@ -108,7 +108,8 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
   const submissions: string[] = [];
   window.history.replaceState({ list: true }, '', '/liff/refill' + (searchParams.orderId === 'A' ? '?orderId=A' : ''));
   t.after(() => { window.history.replaceState(null, '', '/liff/refill'); });
-  const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' }, unavailable: false, block: '' };
+  const checkout = { amount: 30, fields: { TotalAmount: '30', CustomField1: 'A' }, unavailable: false, block: '',
+    result: 'payment_pending' };
   t.mock.method(window.HTMLFormElement.prototype, 'submit', function (this: HTMLFormElement) {
     submissions.push(String(new window.FormData(this).get('TotalAmount')));
     this.remove();
@@ -262,6 +263,13 @@ async function fixture(t: TestContext, status: string, searchParams: Record<stri
       amount: 129, checkout: { paymentUrl: 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5',
         fields: { TotalAmount: '129', CustomField1: 'B' } },
     });
+    if (paymentGate.liffId !== 'offline-liff' && url === '/api/refill/orders/B') {
+      if (checkout.result === 'login-expired') return new Response(null, {status:401});
+      return Response.json({ order: {
+        ...order, id: 'B', status: checkout.result, paymentPending: checkout.result === 'payment_pending',
+        canPay: false, canCancel: false,
+      } });
+    }
     if (url === '/api/refill/orders/B') return Response.json({ order: {
       ...order, id: 'B', orderType: 'first', deliveryMode: 'first', status: 'draft',
       totalAmount: 129, requestedFlavour: { id: 'y', name: '菜菜雞' },
@@ -1138,6 +1146,143 @@ function configurePreviewReturn(t: TestContext) {
   });
   return testApp;
 }
+
+function previewPage(t: TestContext) {
+  paymentGate.liffId = configurePreviewReturn(t);
+  process.env.VERCEL_GIT_COMMIT_REF = 'codex/rf1216';
+  t.after(() => { paymentGate.liffId = 'offline-liff'; });
+}
+
+async function submitPreview(t: TestContext) {
+  previewPage(t);
+  const view = await fixture(t, 'paid_waiting_return', {}, priorTrial);
+  await view.click(/另開一次綠界測試/);
+  assert.match(view.visible(), /交易資料傳輸中.*會員中心.*請勿重複付款/);
+  await view.click(/前往綠界付款/, true);
+  assert.equal(window.location.search, '?orderId=B');
+  assert.deepEqual(view.submissions, ['129']);
+  return view;
+}
+
+test('Preview 綠界頁離開前不搶查，從 LINE 快取回來只讀新單一次，不再送表單', async t => {
+  const view = await submitPreview(t);
+  assert.equal(view.calls.at(-1), '/api/refill/orders/B/payment');
+  assert.doesNotMatch(view.visible(), /已付款，待領取|前往綠界付款|取消這筆/);
+  await act(async () => window.dispatchEvent(new window.Event('pagehide')));
+  assert.equal(view.timers.size, 0);
+  view.checkout.result = 'paid_waiting_return';
+  await act(async () => {
+    window.dispatchEvent(new window.PageTransitionEvent('pageshow', {persisted:true}));
+    document.dispatchEvent(new window.Event('visibilitychange'));
+  });
+  assert.match(view.visible(), /已付款，待領取.*好好寵物美容.*菜菜雞.*已付款NT\$129.*預購編號B/);
+  assert.doesNotMatch(view.visible(), /更新付款狀態|綠界付款|另開一次|取消這筆/);
+  await act(async () => {
+    window.dispatchEvent(new window.Event('pagehide'));
+    window.dispatchEvent(new window.Event('pageshow'));
+  });
+  assert.deepEqual(view.calls, ['/api/refill/eligibility', '/api/refill/orders/A', '/api/refill/orders',
+    '/api/refill/orders/B/payment', '/api/refill/orders/B']);
+  assert.deepEqual(view.submissions, ['129']);
+  assert.equal(view.timers.size, 0);
+});
+
+test('Preview 手機無法開啟綠界時只查原單，切到背景暫停，返回前景立即更新', async t => {
+  let visibility = 'visible';
+  t.mock.getter(document, 'visibilityState', () => visibility as DocumentVisibilityState);
+  const view = await submitPreview(t);
+  assert.match(view.visible(), /請勿重複付款/);
+  await view.next();
+  assert.match(view.visible(), /正在確認付款/);
+  assert.equal(view.timers.size, 1);
+  visibility = 'hidden';
+  await act(async () => document.dispatchEvent(new window.Event('visibilitychange')));
+  assert.equal(view.timers.size, 0);
+  view.checkout.result = 'paid_waiting_return';
+  visibility = 'visible';
+  await act(async () => document.dispatchEvent(new window.Event('visibilitychange')));
+  await act(async () => window.dispatchEvent(new window.Event('pageshow')));
+  assert.match(view.visible(), /已付款，待領取.*預購編號B/);
+  assert.deepEqual(view.calls.slice(4), ['/api/refill/orders/B', '/api/refill/orders/B']);
+  assert.deepEqual(view.submissions, ['129']);
+  assert.equal(view.timers.size, 0);
+});
+
+test('Preview 返回時登入過期，只能重連剛送出的新單', async t => {
+  const view = await submitPreview(t);
+  view.checkout.result = 'login-expired';
+  await act(async () => window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true})));
+  assert.match(view.visible(), /登入已過期/);
+  assert.equal(document.querySelector('a')?.getAttribute('href'), '/liff/refill?orderId=B');
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.submissions,['129']);
+});
+
+test('Preview 恢復後先收到待確認，第二個顯示事件不能再查一次，逾時後回前景仍可更新', async t => {
+  let visibility = 'visible';
+  t.mock.getter(document, 'visibilityState', () => visibility as DocumentVisibilityState);
+  const view = await submitPreview(t);
+  const toggle = async (value: string) => {
+    visibility = value;
+    await act(async () => document.dispatchEvent(new window.Event('visibilitychange')));
+  };
+  await toggle('hidden');
+  await toggle('visible');
+  await act(async () => window.dispatchEvent(new window.PageTransitionEvent('pageshow', {persisted:true})));
+  assert.deepEqual(view.calls.slice(4), ['/api/refill/orders/B']);
+  for (let n = 0; n < 5; n++) await view.next();
+  assert.equal(view.timers.size, 0);
+  assert.match(view.visible(), /正在確認付款/);
+  assert.doesNotMatch(view.visible(), /已付款，待領取|前往綠界付款|取消這筆/);
+  await toggle('hidden');
+  view.checkout.result = 'paid_waiting_return';
+  await toggle('visible');
+  assert.match(view.visible(), /已付款，待領取.*預購編號B/);
+  assert.deepEqual(view.calls.slice(4), Array(7).fill('/api/refill/orders/B'));
+  assert.deepEqual(view.submissions, ['129']);
+});
+
+test('Preview 只記錄付款返回入口，不輸出查詢參數，也不將入口標記當作入帳', async t => {
+  previewPage(t);
+  const log = t.mock.method(console, 'info', () => {});
+  await page({ searchParams: Promise.resolve({orderId:'TEST1'}) });
+  await page({ searchParams: Promise.resolve({orderId:'TEST1', 'liff.state':'/?orderId=B&returnType=result'}) });
+  const view = await fixture(t, 'payment_pending', { 'liff.state': '/?orderId=A&returnType=result' }, priorTrial);
+  assert.deepEqual(log.mock.calls.map(c=>c.arguments), [['rf1216-entry document'],['rf1216-entry result']]);
+  assert.match(view.visible(), /正在確認付款/);
+  assert.doesNotMatch(view.visible(), /已付款，待領取|前往綠界付款/);
+  assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+});
+
+test('Preview 待領取畫面繪製才自動回報時間，不帶會員或訂單資料', async t => {
+  previewPage(t);
+  const frames: FrameRequestCallback[] = [];
+  const uploads: RequestInit[] = [];
+  Object.assign(window, {
+    requestAnimationFrame(fn: FrameRequestCallback) { return frames.push(fn); },
+    cancelAnimationFrame() {},
+    __rf1216EntryTimes: [1000, 1000, 1000, 1005, 1010, 1030],
+    fetch: async (target: string, opts: RequestInit) => {
+      assert.equal(target, '/api/line/liff/entry-timing');
+      uploads.push(opts);
+      return new Response(null, {status:204});
+    },
+  });
+  t.mock.method(window.performance, 'now', () => 200);
+  const view = await fixture(t, 'paid_waiting_return', {orderId:'A', returnType:'result'}, priorTrial);
+  t.after(() => {
+    for (const key of ['requestAnimationFrame','cancelAnimationFrame','__rf1216EntryTimes','fetch']) Reflect.deleteProperty(window, key);
+  });
+  assert.match(view.visible(), /已付款，待領取.*菜菜雞.*已付款NT\$129/);
+  assert.equal(uploads.length,0);
+  await act(async () => { frames.shift()!(0); frames.shift()!(0); });
+  assert.equal(uploads.length,1);
+  assert.equal(uploads[0].body,'[0,0,5,5,20,170,0,0]');
+  assert.equal(uploads[0].referrerPolicy,'origin');
+  assert.deepEqual(view.calls, ['/api/refill/orders/A']);
+  assert.deepEqual(view.submissions, []);
+});
 
 test('Preview browser return stays on the branch unless explicitly bound to the isolated test app', async t => {
   const testApp = configurePreviewReturn(t);

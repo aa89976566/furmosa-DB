@@ -44,13 +44,52 @@ type OrderView = {
   deliveredQuantity?: number | null;
   merchantName: string; requestedFlavour: { id: string; name: string; weightGrams: number } | null;
 };
-type Step = 'load' | 'eligibility-error' | 'orders' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'resume' | 'confirming' | 'review' | 'view' | 'closed' | 'error';
+type Step = 'load' | 'eligibility-error' | 'orders' | 'reconnect' | 'register' | 'store' | 'pick' | 'confirm' | 'handoff' | 'resume' | 'confirming' | 'review' | 'view' | 'closed' | 'error';
 type Lookup = { id: string; attempt: number; notice?: string; manual?: boolean; blocked?: 'stock' | 'store'; retriedRead?: boolean };
 
 // Only query our authenticated order detail endpoint. A browser return never
 // starts checkout or decides whether money was received.
 const refreshDelays = [3_000, 5_000, 10_000, 15_000, 30_000];
 const orderRequestTimeout = 45_000;
+
+// LINE can restore the old document from the back/forward cache or just
+// foreground it. Both events may fire for one return. Only resume a read,
+// never a form submission. An uninterrupted visible page keeps its deadline.
+function waitForVisibleCheckout(read: () => void, delay?: number, submitting = false) {
+  let away = document.visibilityState === 'hidden';
+  let disposed = false;
+  let timer: number | undefined;
+  function pause() {
+    away = true;
+    if (timer !== undefined) window.clearTimeout(timer);
+  }
+  function finish() {
+    if (disposed || document.visibilityState === 'hidden') return;
+    dispose();
+    read();
+  }
+  function show(event: PageTransitionEvent) {
+    // A very fast pending read can finish between visible and pageshow.
+    // Only the original form may consume a persisted show without a hide.
+    if (away || (submitting && event.persisted)) finish();
+  }
+  function visibility() {
+    if (document.visibilityState === 'hidden') pause();
+    else if (away) finish();
+  }
+  function dispose() {
+    disposed = true;
+    if (timer !== undefined) window.clearTimeout(timer);
+    window.removeEventListener('pagehide', pause);
+    window.removeEventListener('pageshow', show);
+    document.removeEventListener('visibilitychange', visibility);
+  }
+  window.addEventListener('pagehide', pause);
+  window.addEventListener('pageshow', show);
+  document.addEventListener('visibilitychange', visibility);
+  if (!away && delay !== undefined) timer = window.setTimeout(finish, delay);
+  return dispose;
+}
 
 function orderStep(order: OrderView): Step {
   if (order.paymentReview && !['paid_waiting_return', 'old_container_verified', 'completed'].includes(order.status)) {
@@ -131,14 +170,17 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
   const [order, setOrder] = useState<OrderView | null>(null);
   const [busy, setBusy] = useState(false);
   const paymentInFlight = useRef(false);
+  const stopHandoff = useRef<(() => void) | null>(null);
+  useEffect(() => () => { stopHandoff.current?.(); }, []);
   const [idempotencyKey, setIdempotencyKey] = useState(newCheckoutKey);
   const [previewPriorOrderId, setPreviewPriorOrderId] = useState<string>();
   const [timing, setTiming] = useState<EntryReport>();
 
   useEffect(() => {
-    if (!orderId || order?.id !== orderId || order.status !== 'completed' || step !== 'view' ||
+    if (!orderId || order?.id !== orderId || step !== 'view' ||
+        !(order.status === 'completed' || (inlineReceipt && order.status === 'paid_waiting_return')) ||
         typeof window.requestAnimationFrame !== 'function') return;
-    // Measure after the completed receipt gets a frame, not at a loading screen.
+    // Measure only the authenticated receipt after it has a frame.
     let active = true;
     let frame = window.requestAnimationFrame(() => {
       frame = window.requestAnimationFrame(() => markEntryClock('paint', inlineReceipt ? result => {
@@ -175,6 +217,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
     if (!lookup) return;
     let cancelled = false;
     let timer: number | undefined;
+    let stopWaiting: (() => void) | undefined;
     const { id, attempt } = lookup;
     const request = new AbortController();
     const deadline = setTimeout(() => request.abort(), orderRequestTimeout);
@@ -205,7 +248,8 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
           return;
         }
         const current = data.order as OrderView;
-        if (id === orderId && current.status === 'completed') markEntryClock('response');
+        if (id === orderId && (current.status === 'completed' ||
+            (inlineReceipt && current.status === 'paid_waiting_return'))) markEntryClock('response');
         const nextStep = orderStep(current);
         setError(nextStep === 'error' ? '暫時無法確認預購款項，請聯絡匠寵。' : (lookup.blocked && nextStep !== 'resume' ? null : lookup.notice ?? null));
         setOrder(current);
@@ -218,7 +262,11 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
           else if (current.status === 'old_container_verified') setCheckResult('已確認空罐，請向店員領取新罐。');
           else if (current.status === 'awaiting_extra_payment') setCheckResult('已查詢，仍待補差額。');
         }
-        if (pending && attempt < refreshDelays.length) {
+        if (pending && inlineReceipt) {
+          stopWaiting = waitForVisibleCheckout(() => {
+            if (!cancelled) setLookup({ id, attempt: Math.min(attempt + 1, refreshDelays.length) });
+          }, refreshDelays[attempt]);
+        } else if (pending && attempt < refreshDelays.length) {
           timer = window.setTimeout(() => setLookup({ id, attempt: attempt + 1 }), refreshDelays[attempt]);
         }
       } catch {
@@ -239,11 +287,12 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
     })();
     return () => {
       cancelled = true;
+      stopWaiting?.();
       clearTimeout(deadline);
       request.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [idToken, lookup, orderId]);
+  }, [idToken, lookup, orderId, inlineReceipt]);
 
   const showEligibility = useCallback((current: Eligibility, afterCancel = false) => {
     const open = current.openOrders;
@@ -285,7 +334,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
   }
 
   async function goToPayment(existingOrder?: OrderView) {
-    if (!paymentAvailable || paymentInFlight.current || (!existingOrder && (!selectedFlavourId || !selectedOrderType))) return;
+    if (!paymentAvailable || paymentInFlight.current || stopHandoff.current || (!existingOrder && (!selectedFlavourId || !selectedOrderType))) return;
     const topup = existingOrder?.status === 'awaiting_extra_payment';
     if (existingOrder && (checking || !existingOrder.canPay || existingOrder.paymentPending ||
         orderStep(existingOrder) !== (topup ? 'view' : 'resume'))) return;
@@ -381,7 +430,7 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
         return;
       }
       const wrongAmount = topup ? pay.amount !== activeOrder.extraDueAmount : pay.amount !== activeOrder.totalAmount;
-      if ((elig?.cardTrial && pay.checkout.paymentUrl !== 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5') ||
+      if (((inlineReceipt || elig?.cardTrial) && pay.checkout.paymentUrl !== 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5') ||
           wrongAmount || pay.checkout.fields.TotalAmount !== String(pay.amount) ||
           pay.checkout.fields.CustomField1 !== activeOrder.id) {
         checkOriginal(activeOrder.id, '付款金額或訂單編號不符，請聯絡匠寵確認。');
@@ -396,10 +445,27 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
         const input = document.createElement('input'); input.type = 'hidden'; input.name = key; input.value = value; form.appendChild(input);
       }
       document.body.appendChild(form);
+      if (inlineReceipt) {
+        const id = activeOrder.id;
+        // Arm before submit so even an immediate pagehide can pause the
+        // fallback. A full reload also lands on this exact order.
+        rememberOrder(id);
+        setLookup(null);
+        setStep('handoff');
+        stopHandoff.current = waitForVisibleCheckout(() => {
+          stopHandoff.current = null;
+          form.remove();
+          checkOriginal(id);
+        }, 8_000, true);
+      }
       form.submit();
-      // Back navigation can restore this page without remounting it.
-      checkOriginal(activeOrder.id);
+      if (!inlineReceipt) checkOriginal(activeOrder.id);
     } catch (err) {
+      if (stopHandoff.current) {
+        stopHandoff.current();
+        stopHandoff.current = null;
+        document.getElementById('refill-ecpay-checkout')?.remove();
+      }
       if (activeOrder) {
         checkOriginal(activeOrder.id, '無法確認付款頁是否已開啟，請先查詢原預購。');
       } else if (awaitingCreation) {
@@ -532,6 +598,10 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
       <Button asChild className="min-h-12 w-full rounded-full bg-[#2368b5] text-base font-bold text-white"><a href={`/liff/register?return=${encodeURIComponent('/liff/refill')}`}>補上取貨店家</a></Button>
     </div>;
   }
+  if (step === 'handoff') return <div role="status" className="space-y-3 text-[#173f78]">
+    <h2 className="text-xl font-bold">正在開啟綠界…</h2>
+    <p>回到這裡會自動查詢原單，請勿重複付款。</p>
+  </div>;
   if (step === 'load') return <p role="status" className="text-sm text-muted-foreground">
     {lookup ? checkResult || '正在讀取這筆預購…' : '幫你準備中…'}
   </p>;
@@ -711,6 +781,9 @@ function RefillFlow({ idToken, orderId, missingOrder, paymentAvailable, openPoin
     <RefillSummary item={selected?.name ?? '—'} store={elig?.store.name ?? '—'} orderType={selectedOrderType} amount={amount} />
     {error && <LiffStatus message={error} variant="error" />}
     {!paymentAvailable && <LiffStatus message="此環境目前無法線上付款。" />}
+    {inlineReceipt && paymentAvailable && !trialBlocked && <p className="text-sm leading-6">
+      付款後若停在「交易資料傳輸中」，請回到 LINE 的會員中心查看這筆預購，請勿重複付款。
+    </p>}
     {trial && paymentAvailable && <LiffStatus message={trialBlocked
       ? `測試會員 ${trial.member}｜請確認測試帳號、好好寵物美容及菜菜雞首罐。`
       : `綠界測試站｜${trial.member}。僅用測試 Visa，逐格輸入卡號，等畫面顯示發卡銀行再送出。請勿使用真卡。`} />}
