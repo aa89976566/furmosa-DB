@@ -3,6 +3,7 @@
 import { Badge } from '@/components/ui/badge';
 import { MerchantStockInlineMovement } from '@/components/merchants/merchant-stock-inline-movement';
 import type { MerchantProductTierStock } from '@/lib/merchant-product-tier-stocks';
+import type { MerchantTierSaleQuote } from '@/lib/merchant-tier-sale-quote';
 
 export type { MerchantProductTierStock };
 
@@ -12,7 +13,7 @@ export function MerchantProductsStockCell({
   productName,
   totalQuantity,
   tierStocks,
-  unitPrice,
+  tierQuotes,
   commissionPercent,
   isRefill = false,
 }: {
@@ -22,7 +23,7 @@ export function MerchantProductsStockCell({
   totalQuantity: number;
   tierStocks: MerchantProductTierStock[];
   returnTo?: string;
-  unitPrice?: number | null;
+  tierQuotes: MerchantTierSaleQuote[];
   commissionPercent?: number | null;
   isRefill?: boolean;
 }) {
@@ -55,7 +56,8 @@ export function MerchantProductsStockCell({
             tierId={tier.tierId}
             tierLabel={rows.length > 1 ? tier.label : null}
             quantity={tier.quantity}
-            unitPrice={unitPrice ?? null}
+            unitPrice={tierQuotes.find(q => q.tierId === tier.tierId)?.unitPrice ?? null}
+            commissionPerUnit={tierQuotes.find(q => q.tierId === tier.tierId)?.commissionPerUnit ?? null}
             commissionPercent={commissionPercent ?? null}
             isRefill={isRefill}
           />
