@@ -21,7 +21,8 @@ import { listActiveRefillFlavours } from '@/lib/jar-exchange/refill-flavours';
 import { REFILL_INTRO_PRODUCTS } from '@/lib/jar-exchange/refill-plan-content';
 import { resolveCustomerJarMerchantId, type CustomerStoreIdentity } from '@/lib/jar-exchange/customer-store-attribution';
 import { merchantToStoreSlug } from '@/lib/stores/sync-merchant-stores';
-import { priorCardTrialId, trialConflict, trialKey, trialPrefix } from '@/lib/refill/preview-card';
+import { phoneTrial, priorCardTrialId, trialConflict, trialKey, trialPrefix } from '@/lib/refill/preview-card';
+import { phoneSlotAvailable } from '@/lib/refill/preview-phone-stock';
 
 /**
  * Count jar ownership evidence for refill pricing.
@@ -460,6 +461,8 @@ export async function createRefillOrder(input: {
   clientAmount?: number;
   idempotencyKey?: string | null;
   previewPriorOrderId?: string;
+  /** Authenticated Preview admin action only. Never accept this from a checkout request. */
+  previewAdminId?: string;
 }) {
   const customer = await prisma.customer.findUnique({
     where: { id: input.customerId },
@@ -489,16 +492,20 @@ export async function createRefillOrder(input: {
     throw new RefillError('請選擇目前可預購的換罐品項。', 'FLAVOUR_NOT_AVAILABLE', 400);
   }
 
-  if (isPreviewCardRun() && (!previewCardMemberAllowed(customer.customerId) ||
+  const phone = phoneTrial();
+  const adminId = input.previewAdminId?.trim();
+  const staged = phone && adminId && customer.customerId === 'furmosa-9903';
+  if (isPreviewCardRun() && ((!staged && !previewCardMemberAllowed(customer.customerId)) ||
       input.requestedOrderType !== 'first' || flavour.name !== '菜菜雞' ||
       preorderStore.merchantName !== '好好寵物美容' || amountsForOrderType('first').totalAmount !== 129)) {
     throw new RefillError('本次僅開放指定測試會員預購好好寵物美容的菜菜雞首罐。', 'PREVIEW_ORDER_SCOPE', 409);
   }
 
-  const prior = priorCardTrialId();
+  const prior = phone?.prior ?? priorCardTrialId();
   if ((input.previewPriorOrderId !== undefined && (!prior || prior !== input.previewPriorOrderId)) ||
       input.idempotencyKey?.trim().startsWith(trialPrefix)) throw trialConflict();
   const separate = prior && input.previewPriorOrderId === prior;
+  if ((phone && (!separate || !staged)) || (input.previewAdminId !== undefined && (!adminId || !phone))) throw trialConflict();
   const idem = separate ? trialKey(input.customerId, prior) : input.idempotencyKey?.trim() ||
     `refill:${input.customerId}:${merchantId}:${flavour.id}:${Date.now()}`;
 
@@ -521,6 +528,10 @@ export async function createRefillOrder(input: {
       // Two tabs may generate different keys for the same checkout. Serialize
       // their active-order check before reserving a jar or creating a draft.
       await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${input.customerId} FOR NO KEY UPDATE`;
+      if (adminId) {
+        const actor = await tx.user.findUnique({ where: { id: adminId }, select: { role: true } });
+        if (actor?.role !== 'admin' || !phoneTrial()) throw trialConflict();
+      }
       const existing = await tx.refillOrder.findUnique({ where: { idempotencyKey: idem } });
       const existingMatch = existing ? reuse(existing) : null;
       if (existingMatch && existingMatch.order.status !== 'draft') return existingMatch;
@@ -530,7 +541,7 @@ export async function createRefillOrder(input: {
         return reuse(review);
       }
       if (existingMatch) return existingMatch;
-      if (separate) {
+      if (separate && !phone) {
         const source = await tx.refillOrder.findUnique({
           where: { id: prior },
           include: { payments: { select: { provider: true, purpose: true, status: true, amount: true } } },
@@ -545,12 +556,18 @@ export async function createRefillOrder(input: {
       }
       const active = await tx.refillOrder.findFirst({
         where: { ...identity, status: { in: [...REFILL_ACTIVE_STATUSES] },
-          ...(separate ? { id: { not: prior } } : {}) },
+          ...(phone ? { id: { notIn: [phone.prior, phone.lookup, phone.base] } } : separate ? { id: { not: prior } } : {}) },
         orderBy: { createdAt: 'desc' },
       });
       if (prior && (separate ? active : !active)) throw trialConflict();
       if (active) return reuse(active);
-      await assertRefillStockAvailable(tx, merchantId, flavour.id);
+      if (phone) {
+        if (!await phoneSlotAvailable(tx, phone, { customerId: input.customerId, merchantId, flavourId: flavour.id }, 'create')) {
+          throw trialConflict();
+        }
+      } else {
+        await assertRefillStockAvailable(tx, merchantId, flavour.id);
+      }
 
       const requestedAmounts = amountsForOrderType(input.requestedOrderType);
       let created = await tx.refillOrder.create({
@@ -603,10 +620,11 @@ export async function createRefillOrder(input: {
       await writeRefillAudit(tx, {
         refillOrderId: created.id,
         action: 'order_created',
-        actorType: 'customer',
-        actorId: input.customerId,
+        actorType: adminId ? 'system' : 'customer',
+        actorId: adminId ?? input.customerId,
         merchantId,
         detail: {
+          ...(adminId && { previewMobileDraft: true }),
           requestedFlavourId: flavour.id,
           requestedFlavourName: flavour.name,
           requestedOrderType: input.requestedOrderType,
@@ -665,10 +683,20 @@ export async function getCollectedRefillOrderForCustomer(orderId: string, custom
 
 export async function getRefillOrderForCustomer(orderId: string, customerId: string) {
   const order = await loadCustomerOrder(orderId, customerId);
+  const phone = phoneTrial();
+  if (phone && (order.id === phone.prior || order.id === phone.lookup || order.id === phone.base)) return serializeOrder(order);
   const state = refillPaymentState(order);
   if ((order.status === 'draft' || order.status === 'payment_failed') &&
       !hasPaymentReview(order) && await failedPreorderUnderReview(prisma, order)) {
     return { ...serializeOrder(order), canPay: false, canCancel: false, canSelectAnotherFlavour: false, paymentReview: true };
+  }
+  if (phone && order.status === 'draft') {
+    const view = serializeOrder(order);
+    const previewPhoneDraft = view.canPay && !order.paidAt && order.payments.length === 0 &&
+      order.idempotencyKey === trialKey(customerId, phone.prior) && order.orderType === 'first' &&
+      order.merchant.merchantId === 'MER-0029' && order.merchant.name === '好好寵物美容' &&
+      order.requestedFlavour?.name === '菜菜雞' && order.totalAmount === 129;
+    return { ...view, previewPhoneDraft, canPay: previewPhoneDraft, canCancel: false };
   }
   if (hasPaymentReview(order) || !state.paymentPending || !isEcpayCheckoutAllowed() || !isEcpayConfigured()) {
     return serializeOrder(order);
