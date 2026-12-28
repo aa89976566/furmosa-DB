@@ -15,15 +15,58 @@ export function readPreviewPointTap(data: unknown): string | null {
   const id = data.slice(tap.length);
   return format.test(id) ? id : null;
 }
+const messagePrefix = '查看我的點數 · P-';
+export function readPreviewPointMessage(text: unknown) {
+  if (typeof text !== 'string' || !text.startsWith(messagePrefix)) return null;
+  const id = text.slice(messagePrefix.length);
+  return format.test(id) ? id : null;
+}
+
+type PointEvent = {
+  id: string; userId: string; timestamp: number; replyToken: string; webhookEventId: string;
+};
+type SkipReason = 'other' | 'unmatched' | 'expired' | 'source' | 'inactive' | 'missing';
+const record = (input: unknown): Record<string,unknown> =>
+  input !== null && typeof input === 'object' ? input as Record<string,unknown> : {};
+
+// Call only after verifying the signature. A delivery can contain unrelated
+// events. Deduplicate valid requests with the issued card, not a delivery flag.
+export function pointMessageEvents(
+  events: readonly unknown[], now: number, begin: number, skip: (why: SkipReason) => void,
+): PointEvent[] {
+  const valid: PointEvent[] = [];
+  for (const raw of events) {
+    const event = record(raw);
+    const message = record(event.message);
+    const source = record(event.source);
+    if (event.type !== 'message' || message.type !== 'text') { skip('other'); continue; }
+    const id = readPreviewPointMessage(message.text);
+    if (!id) { skip('unmatched'); continue; }
+    if (event.mode !== 'active') { skip('inactive'); continue; }
+    if (source.type !== 'user' || typeof source.userId !== 'string' || !source.userId) {
+      skip('source'); continue;
+    }
+    const { replyToken, webhookEventId, timestamp } = event;
+    if (typeof replyToken !== 'string' || !replyToken ||
+        typeof webhookEventId !== 'string' || !webhookEventId) { skip('missing'); continue; }
+    if (typeof timestamp !== 'number' || !Number.isSafeInteger(timestamp) ||
+        timestamp < begin || now - timestamp < -1000 || now - timestamp > 60000) {
+      skip('expired'); continue;
+    }
+    valid.push({ id, userId:source.userId, timestamp, replyToken, webhookEventId });
+  }
+  return valid;
+}
+
 export function buildPreviewPointButton(id: string) {
   if (!format.test(id)) throw new Error('Invalid test card reference');
   const label = '查看我的點數';
   return buildButtonMenuFlex({
     theme: WORLD_THEME.jar, title: '我的換罐點數',
-    altText: '點數測試卡 ' + id,
-    subtitle: '好好寵物美容\n測試卡 ' + id + ' · 限用一次',
+    altText: '點數測試卡 P-' + id,
+    subtitle: '好好寵物美容\n測試卡 P-' + id + ' · 限用一次',
     items: [{ label, style: 'primary', height: 'md',
-      action: { type: 'postback', data: tap + id, displayText: label + ' · ' + id } }],
+      action: { type: 'message', text: messagePrefix + id } }],
   });
 }
 
@@ -38,10 +81,10 @@ export function previewPointResult(id: string, messages: LineReplyMessage[]): Li
   const styles = card.contents.styles as { body?: unknown } | undefined;
   if (!Array.isArray(body?.contents) || !styles?.body) throw new Error('Missing points body');
   return {
-    type: 'flex', altText: card.altText + ' · ' + id,
+    type: 'flex', altText: card.altText + ' · P-' + id,
     contents: { type: 'bubble', size: card.contents.size, styles: { body: styles.body },
       body: { ...body, contents: [...body.contents, {
-        type: 'text', text: '測試卡 ' + id, size: 'xs',
+        type: 'text', text: '測試卡 P-' + id, size: 'xs',
         color: WORLD_THEME.jar.muted, margin: 'md', wrap: true,
       }] },
     },
