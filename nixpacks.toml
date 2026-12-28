@@ -1,0 +1,10 @@
+# Production build: Next/Prisma and TypeScript are development dependencies.
+# Railway sets NODE_ENV=production during image creation, so opt in explicitly.
+[phases.install]
+cmds = ["npm ci --include=dev"]
+
+[phases.build]
+cmds = ["npm run build"]
+
+[start]
+cmd = "npm run start"

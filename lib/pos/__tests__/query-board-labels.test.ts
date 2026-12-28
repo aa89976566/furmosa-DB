@@ -28,7 +28,7 @@ describe('POS query board refill display labels', () => {
     const couponLabel = mappedLabel(navSource, /id: 'coupons',[\s\S]*?label: '([^']+)'/);
     const refillNavLabel = mappedLabel(navSource, /id: 'refill',[\s\S]*?label: '([^']+)'/);
 
-    assert.equal(couponLabel, '美容券');
+    assert.equal(couponLabel, '換罐折價券');
     assert.equal(refillNavLabel, '換罐');
   });
 });

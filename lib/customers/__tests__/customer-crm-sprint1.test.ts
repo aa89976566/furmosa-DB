@@ -28,6 +28,7 @@ describe('customer CRM sprint1 helpers', () => {
     assert.equal(refillOrderStatusLabel('payment_pending'), '待付款');
     assert.equal(refillOrderStatusLabel('awaiting_extra_payment'), '待補款 NT$30');
     assert.equal(refillOrderStatusLabel('paid_waiting_return'), '已付款 待驗舊罐');
+    assert.equal(refillOrderStatusLabel('paid_waiting_return', true), '已付款 待領取');
     assert.equal(refillOrderStatusLabel('old_container_verified'), '舊罐已驗收 待交付');
   });
 

@@ -118,6 +118,7 @@ export async function loadCustomerDetail(customerId: string) {
           },
         },
         product: { select: { id: true, name: true } },
+        requestedFlavour: { select: { name: true } },
         payments: {
           orderBy: { createdAt: 'desc' },
           take: 3,

@@ -1,3 +1,4 @@
+import { OperationTabs } from '@/components/layout/operation-tabs';
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
@@ -53,6 +54,7 @@ export default async function ShipmentsPage(
 
   return (
     <div className="grid gap-4 p-4 sm:gap-5 sm:p-6">
+      <OperationTabs section="orders" active="出貨中心" />
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4">
         <h1 className="text-xl font-semibold tracking-tight text-navy sm:text-2xl">出貨</h1>
         <div className="flex items-center gap-2">

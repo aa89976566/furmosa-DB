@@ -58,6 +58,7 @@ import {
   shouldRecordMerchantDispatch,
 } from '@/lib/pos/shipment-dispatch-notification';
 import { customerDeliveryNote } from '@/lib/order-notes';
+import { pickingOrderItemSelect, shipmentGiftPacking, type GiftPacking } from '@/lib/shipment-picking-display';
 
 const TRANSITIONS: Record<string, string[]> = {
   pending: ['packed', 'shipped', 'cancelled'],
@@ -670,6 +671,7 @@ export type ShipmentPanelData = {
     id: string;
     orderNumber: string;
     displayOrderNumber: string;
+    merchantOrderMode: string | null;
     status: string;
     shippingMethod: string;
     cvsBrand: string | null;
@@ -694,6 +696,7 @@ export type ShipmentPanelData = {
     quantity: number;
     weightGrams: number | null;
     unit: string | null;
+    giftPacking: GiftPacking | null;
   }>;
   subscription: {
     subscriptionNo: string;
@@ -720,7 +723,7 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
           pickupStoreName: true,
         },
       },
-      order: true,
+      order: { include: { items: { select: pickingOrderItemSelect } } },
       subscriptionShipment: {
         include: {
           subscription: { include: { plan: true } },
@@ -735,6 +738,8 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
   const fee = resolveShipmentFulfillmentFee({
     orderStatus: shipment.order?.status,
     shippingFeeType: shipment.order?.shippingFeeType,
+    orderSource: shipment.order?.source,
+    shippingFee: shipment.order?.shippingFee,
     jiba: shipment.orderId ? jibaSources.get(shipment.orderId) ?? null : null,
   });
   const orderEditable = shipment.order ? isOrderEditable(shipment.order) : null;
@@ -758,6 +763,7 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
           id: shipment.order.id,
           orderNumber: shipment.order.orderNumber,
           displayOrderNumber: displayOrderNumber(shipment.order),
+          merchantOrderMode: shipment.order.merchantOrderMode,
           status: shipment.order.status,
           shippingMethod: shipment.order.shippingMethod,
           cvsBrand: shipment.order.cvsBrand,
@@ -774,7 +780,7 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
         }
       : null,
     internalNotes: shipment.notes?.trim() || null,
-    fulfillmentFeeLabel: fee.fulfillmentFeeLabel,
+    fulfillmentFeeLabel: fee.isJiba ? fee.fulfillmentFeeLabel : null,
     paymentReviewHold: fee.paymentReviewHold,
     items: shipment.items.map((item) => ({
       id: item.id,
@@ -783,6 +789,7 @@ export async function fetchShipmentPanel(shipmentId: string): Promise<ShipmentPa
       quantity: item.quantity,
       weightGrams: item.weightGrams,
       unit: item.unit,
+      giftPacking: shipmentGiftPacking(item, shipment.order?.items),
     })),
     subscription: shipment.subscriptionShipment
       ? {

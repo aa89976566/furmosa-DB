@@ -8,10 +8,15 @@ import { Save, Trash2 } from 'lucide-react';
 import { useState, useTransition } from 'react';
 import { PRODUCT_UNIT_OPTIONS } from '@/lib/product-units';
 import { productCategoryLabel } from '@/lib/labels';
+import { editPurchaseSource } from '@/lib/products/purchase-source';
 import { cn } from '@/lib/utils';
+import { PurchaseFields } from '@/components/products/purchase-fields';
+import { applySupplySettings } from '@/lib/inventory/supply-settings';
 
 type ProductInput = {
   inventorySourceProductId?: string | null;
+  usesInventoryRecipe?: boolean;
+  version?: string;
   id?: string;
   productId?: string;
   sku?: string;
@@ -25,6 +30,7 @@ type ProductInput = {
   status: string;
   vendorId: string | null;
   notes: string | null;
+  purchaseUrl?: string | null;
   defaultTemperature: string | null;
   productCategory: string;
   businessTier: string | null;
@@ -52,9 +58,12 @@ export function ProductForm({
   saveAction,
   deleteAction,
   submitLabel,
+  formId,
   layout = 'default',
   productType = 'simple',
   variationCount = 0,
+  canEditUnit = false,
+  enablePurchasing = false,
 }: {
   product: ProductInput;
   vendors: VendorOption[];
@@ -64,9 +73,13 @@ export function ProductForm({
     formData: FormData,
   ) => Promise<{ ok: true } | { ok: false; error: string }> | void | Promise<void>;
   submitLabel?: string;
+  formId?: string;
   layout?: 'default' | 'studio';
   productType?: 'simple' | 'variable';
   variationCount?: number;
+  /** Only true for a standard product with no tier, balance, or ledger entry. */
+  canEditUnit?: boolean;
+  enablePurchasing?: boolean;
 }) {
   const isEdit = Boolean(product.id);
   const studio = layout === 'studio';
@@ -75,7 +88,21 @@ export function ProductForm({
   const [deleting, startDelete] = useTransition();
   const router = useRouter();
 
+  const initialPurchaseUrl = product.purchaseUrl ?? '';
+
   async function handleSave(formData: FormData) {
+    if (enablePurchasing && !isEdit) {
+      try { applySupplySettings('', String(formData.get('notes') ?? ''), formData); }
+      catch (error) {
+        window.alert(error instanceof Error ? error.message : '請確認進貨設定');
+        return;
+      }
+    }
+    if (formId) {
+      const entered = String(formData.get('purchaseUrl') ?? '').trim();
+      try { editPurchaseSource(null, entered); }
+      catch { window.alert('請輸入有效的 http 或 https 貨源連結。'); return; }
+    }
     await saveAction(formData);
     router.refresh();
   }
@@ -119,14 +146,22 @@ export function ProductForm({
 
   return (
     <div className="space-y-4">
-      <form action={handleSave} className={studio ? 'space-y-6' : 'space-y-4'}>
-        {product.productCategory === 'JAR_EXCHANGE' ? <label className="block space-y-2 text-sm font-medium">庫存來源單品
+      <form id={formId} action={handleSave} className={studio ? 'space-y-6' : 'space-y-4'}>
+        {formId && <label className="block space-y-2 text-sm font-medium">
+          貨源連結
+          <Input name="purchaseUrl" type="url" defaultValue={initialPurchaseUrl}
+            placeholder="貼上 LINE 或供應商商品網址" maxLength={2048} />
+        </label>}
+        {product.usesInventoryRecipe ? (
+          <p className="text-sm text-muted-foreground">此商品接單現做，出貨依規格配方扣原料。</p>
+        ) : product.productCategory === 'JAR_EXCHANGE' ? <label className="block space-y-2 text-sm font-medium">庫存來源單品
           <select name="inventorySourceProductId" defaultValue={product.inventorySourceProductId ?? ''} className="w-full rounded-md border bg-background p-2">
             <option value="">尚未設定（不可出貨）</option>
             {inventorySources.map(source => <option key={source.id} value={source.id}>{source.name} · {source.sku}</option>)}
           </select>
           <p className="text-sm text-muted-foreground">每罐依規格克數扣來源單品，不另建立換罐庫存。</p>
         </label> : null}
+        {product.version && <input type="hidden" name="productVersion" value={product.version} />}
         {product.id && <input type="hidden" name="id" value={product.id} />}
         <input type="hidden" name="productType" value={productType} />
         <input type="hidden" name="productCategory" value={product.productCategory} />
@@ -134,7 +169,7 @@ export function ProductForm({
           <>
             <input type="hidden" name="price" value={product.price} />
             <input type="hidden" name="cost" value={product.cost} />
-            <input type="hidden" name="unit" value={product.unit} />
+            {!canEditUnit ? <input type="hidden" name="unit" value={product.unit} /> : null}
           </>
         ) : null}
 
@@ -196,6 +231,26 @@ export function ProductForm({
             />
           </Field>
 
+          <Field label="廠商" layout={layout}>
+            <select
+              name="vendorId"
+              defaultValue={product.vendorId ?? ''}
+              className="block w-full rounded-md border bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="">— 未指定 —</option>
+              {vendors.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name} ({v.vendorId})
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          {enablePurchasing && !isEdit && <details className="rounded-xl border p-4">
+            <summary className="cursor-pointer text-sm font-semibold">進貨設定（選填）</summary>
+            <div className="mt-4"><PurchaseFields newProduct /></div>
+          </details>}
+
           <details className={cn('group/advanced rounded-xl border', studio && 'md:col-span-2')}>
             <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-semibold">
               進階設定
@@ -240,7 +295,7 @@ export function ProductForm({
             </select>
           </Field>
 
-          {!variable ? (
+          {!variable || canEditUnit ? (
             <>
               <Field label="計價單位" layout={layout}>
                 <select
@@ -259,7 +314,7 @@ export function ProductForm({
                 </select>
               </Field>
 
-              <Field label="基礎售價" required layout={layout}>
+              {!variable ? <Field label="基礎售價" required layout={layout}>
                 <Input
                   name="price"
                   type="number"
@@ -268,9 +323,9 @@ export function ProductForm({
                   defaultValue={product.price}
                   required
                 />
-              </Field>
+              </Field> : null}
 
-              <Field label="成本" layout={layout}>
+              {!variable ? <Field label="成本" layout={layout}>
                 <Input
                   name="cost"
                   type="number"
@@ -278,7 +333,7 @@ export function ProductForm({
                   step="0.01"
                   defaultValue={product.cost}
                 />
-              </Field>
+              </Field> : null}
             </>
           ) : null}
 
@@ -290,21 +345,6 @@ export function ProductForm({
               step={1}
               defaultValue={product.reorderPoint}
             />
-          </Field>
-
-          <Field label="廠商" layout={layout}>
-            <select
-              name="vendorId"
-              defaultValue={product.vendorId ?? ''}
-              className="block w-full rounded-md border bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
-            >
-              <option value="">— 未指定 —</option>
-              {vendors.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name} ({v.vendorId})
-                </option>
-              ))}
-            </select>
           </Field>
 
           <Field label="狀態" layout={layout}>
@@ -523,7 +563,7 @@ export function ProductForm({
           ) : (
             <span />
           )}
-          <SaveButton label={submitLabel ?? '儲存變更'} />
+          {!formId && <SaveButton label={submitLabel ?? '儲存變更'} />}
         </div>
       </form>
     </div>

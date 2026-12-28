@@ -71,6 +71,7 @@ describe('limited rollout write guard', () => {
     assert.equal(denyMerchantWrite('MER-0016', production)?.error, BLOCKED_REAL_STORE_MESSAGE);
     assert.equal(denyMerchantWrite('MER-0017', production)?.error, BLOCKED_REAL_STORE_MESSAGE);
     assert.equal(denyMerchantWrite('MER-0010', production)?.error, BLOCKED_REAL_STORE_MESSAGE);
+    assert.equal(denyMerchantWrite('MER-0029', production)?.error, BLOCKED_REAL_STORE_MESSAGE);
     assert.equal(denyMerchantWrite('MER-0015', production)?.error, LIMITED_TARGET_MESSAGE);
     assert.equal(denyMerchantWrite('MER-DEMO', production), null);
   });
@@ -85,6 +86,7 @@ describe('limited rollout write guard', () => {
     assert.equal(denyMerchantWrite('MER-0016', production), null);
     assert.equal(denyMerchantWrite('MER-0017', production), null);
     assert.equal(denyMerchantWrite('MER-0010', production), null);
+    assert.equal(denyMerchantWrite('MER-0029', production)?.error, LIMITED_TARGET_MESSAGE);
     assert.equal(denyMerchantWrite('MER-DEMO', production)?.error, LIMITED_TARGET_MESSAGE);
     assert.equal(denyMerchantWrite('MER-0015', production)?.error, LIMITED_TARGET_MESSAGE);
   });

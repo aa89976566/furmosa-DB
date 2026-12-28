@@ -68,7 +68,7 @@ export function CouponRedemptionWorkspace({ storeName }: { storeName: string }) 
     <main className="mx-auto w-full max-w-4xl space-y-5 px-4 py-6 md:px-8">
       <header>
         <p className="text-sm font-semibold text-primary">匠寵會員服務</p>
-        <h1 className="mt-1 text-3xl font-bold tracking-tight">美容券核銷</h1>
+        <h1 className="mt-1 text-3xl font-bold tracking-tight">換罐計畫店家折價券核銷</h1>
         <p className="mt-2 text-sm text-muted-foreground">輸入會員 LINE 顯示的折價券序號，由系統核對會員與使用資格。</p>
       </header>
 

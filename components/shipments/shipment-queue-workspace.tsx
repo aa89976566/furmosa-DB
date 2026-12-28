@@ -1,12 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { PrintRecord } from '@/components/shared/print-record';
+import { ShipmentPickingSheet } from '@/components/shipments/shipment-picking-sheet';
+import { needsShipmentCheck } from '@/lib/orders/queue-check';
+import { orderSourceLabel, paymentStatusLabel } from '@/lib/labels';
 import { usePathname, useSearchParams } from 'next/navigation';
-import {
-  ShipmentQueueTable,
-  type ShipmentQueueRow,
-} from '@/components/shipments/shipment-queue-table';
+import { ShipmentQueueTable, type ShipmentQueueRow } from '@/components/shipments/shipment-queue-table';
 import { ShipmentOrderPanel } from '@/components/shipments/shipment-order-panel';
 import { SectionBlock } from '@/components/shared/section-block';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -51,8 +51,7 @@ export function ShipmentQueueWorkspace({
 }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const firstVisibleSection =
-    sections.find((section) => section.shipments.length > 0) ?? sections[0];
+  const firstVisibleSection = sections.find((section) => section.shipments.length > 0) ?? sections[0];
   const [activeSectionKey, setActiveSectionKey] = useState(firstVisibleSection?.key ?? '');
   const [selectedShipmentId, setSelectedShipmentId] = useState<string | null>(
     initialShipmentId ?? searchParams.get('s'),
@@ -68,9 +67,7 @@ export function ShipmentQueueWorkspace({
     return map;
   }, [sections]);
 
-  const selectedShipment = selectedShipmentId
-    ? shipmentIndex.get(selectedShipmentId)
-    : undefined;
+  const selectedShipment = selectedShipmentId ? shipmentIndex.get(selectedShipmentId) : undefined;
   const [panelTitle, setPanelTitle] = useState<string | null>(null);
   const activeSection =
     sections.find((section) => section.key === activeSectionKey) ?? firstVisibleSection;
@@ -114,86 +111,107 @@ export function ShipmentQueueWorkspace({
     }
   }, [activeSectionKey, firstVisibleSection?.key, sections]);
 
-  useEffect(() => {
-    if (!selectedShipmentId) return;
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [selectedShipmentId]);
-
+  const [filter, setFilter] = useState('全部');
+  const pending = activeSection?.key === 'pending';
+  const shipments = activeSection?.shipments ?? [];
+  const flagged = shipments.filter(needsShipmentCheck);
+  const visible =
+    !pending || filter === '全部'
+      ? shipments
+      : filter === '待確認'
+        ? flagged
+        : shipments.filter((s) => !needsShipmentCheck(s));
+  const next = visible[visible.findIndex((s) => s.id === selectedShipmentId) + 1];
   return (
-    <div className="space-y-6">
-      {sections.length > 1 ? (
-        <Tabs value={activeSection?.key} onValueChange={setActiveSectionKey}>
-          <div className="overflow-x-auto pb-1">
-            <TabsList
-              aria-label="出貨階段"
-              className="h-auto min-w-full justify-start gap-1 rounded-xl border border-border/70 bg-card p-1.5 sm:min-w-0"
+    <div className="space-y-4">
+      {pending && (
+        <div className="flex flex-wrap gap-2">
+          {['全部', '無待確認提示', '待確認'].map((name, i) => (
+            <button
+              type="button"
+              key={name}
+              aria-pressed={name === filter}
+              onClick={() => {
+                setFilter(name);
+                closeDetail();
+              }}
+              className="rounded-xl border px-4 py-2 text-sm font-bold aria-pressed:bg-[#ffcf19] aria-pressed:text-black"
             >
-              {sections.map((section) => (
-                <TabsTrigger
-                  key={section.key}
-                  value={section.key}
-                  className="min-h-10 flex-1 gap-2 px-3 text-xs sm:min-w-28 sm:flex-none sm:text-sm"
-                >
-                  <span>{section.title.replace(/\s*\(\d+\)$/, '')}</span>
-                  <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground">
-                    {section.shipments.length}
-                  </span>
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
-        </Tabs>
-      ) : null}
-
-      {activeSection ? (
-        <SectionBlock
-          key={activeSection.key}
-          tone={activeSection.tone}
-          title={activeSection.title}
-          description={activeSection.description}
-        >
-          <ShipmentQueueTable
-            shipments={activeSection.shipments}
-            onSelectShipment={openShipment}
-            selectedShipmentId={selectedShipmentId}
-            queueStatus={statusFilter ?? activeSection.key}
-            queueType={typeFilter}
-            variant={activeSection.tableVariant ?? 'default'}
-          />
-        </SectionBlock>
-      ) : null}
-
-      {!selectedShipmentId ? (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-muted/20 px-6 py-8 text-center">
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <MousePointerClick className="h-5 w-5" />
-          </span>
-          <p className="text-sm font-medium text-foreground">尚未選取出貨單</p>
-          <p className="max-w-md text-xs text-muted-foreground">
-            點列表中的出貨單、訂單／訂閱編號，或整列，即可在此區開啟訂單內容。
-          </p>
+              {name} {[shipments.length, shipments.length - flagged.length, flagged.length][i]}
+            </button>
+          ))}
         </div>
-      ) : null}
+      )}
+      <div className="min-w-0">
+        <div className="min-w-0 overflow-auto">
+          {sections.length > 1 ? (
+            <Tabs value={activeSection?.key} onValueChange={setActiveSectionKey}>
+              <div className="overflow-x-auto pb-1">
+                <TabsList
+                  aria-label="出貨階段"
+                  className="h-auto min-w-full justify-start gap-1 rounded-xl border border-border/70 bg-card p-1.5 sm:min-w-0"
+                >
+                  {sections.map((section) => (
+                    <TabsTrigger
+                      key={section.key}
+                      value={section.key}
+                      className="min-h-10 flex-1 gap-2 px-3 text-xs sm:min-w-28 sm:flex-none sm:text-sm"
+                    >
+                      <span>{section.title.replace(/\s*\(\d+\)$/, '')}</span>
+                      <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground">
+                        {section.shipments.length}
+                      </span>
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </div>
+            </Tabs>
+          ) : null}
 
-      {selectedShipmentId && typeof document !== 'undefined'
-        ? createPortal(
-        <>
-          <button
-            type="button"
-            aria-label="關閉訂單內容"
-            onClick={closeDetail}
-            className="fixed inset-0 z-40 bg-navy/30 backdrop-blur-[1px]"
-          />
+          {activeSection && visible === shipments ? (
+            <SectionBlock
+              key={activeSection.key}
+              tone={activeSection.tone}
+              title={activeSection.title}
+              description={activeSection.description}
+            >
+              <ShipmentQueueTable
+                shipments={activeSection.shipments}
+                onSelectShipment={openShipment}
+                selectedShipmentId={selectedShipmentId}
+                queueStatus={statusFilter ?? activeSection.key}
+                queueType={typeFilter}
+                variant={activeSection.tableVariant ?? 'default'}
+              />
+            </SectionBlock>
+          ) : null}
+
+          {activeSection && visible !== shipments && (
+            <ShipmentQueueTable
+              shipments={visible}
+              onSelectShipment={openShipment}
+              selectedShipmentId={selectedShipmentId}
+              queueStatus={statusFilter ?? activeSection.key}
+              queueType={typeFilter}
+              variant={activeSection.tableVariant}
+            />
+          )}
+          {!selectedShipmentId ? (
+            <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-muted/20 px-6 py-8 text-center">
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                <MousePointerClick className="h-5 w-5" />
+              </span>
+              <p className="text-sm font-medium text-foreground">尚未選取出貨單</p>
+              <p className="max-w-md text-xs text-muted-foreground">
+                點列表中的出貨單、訂單／訂閱編號，或整列，即可在此區開啟訂單內容。
+              </p>
+            </div>
+          ) : null}
+        </div>
+        {selectedShipmentId ? (
           <aside
-            role="dialog"
-            aria-modal="true"
             aria-label="訂單內容"
-            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col border-l-2 border-primary/20 bg-card shadow-2xl"
+            className="fixed inset-0 z-50 flex min-w-0 flex-col overflow-auto rounded-xl border bg-card shadow-xl md:left-auto md:w-[min(740px,85vw)]"
           >
             <div className="flex flex-wrap items-start justify-between gap-3 border-b bg-primary/[0.04] px-4 py-3 sm:px-5 sm:py-4">
               <div className="flex items-start gap-3">
@@ -221,7 +239,49 @@ export function ShipmentQueueWorkspace({
                 關閉
               </button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+            {selectedShipment && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b p-3 text-sm">
+                <strong>
+                  {orderSourceLabel[selectedShipment.order?.source ?? ''] ?? '出貨單'} ·{' '}
+                  {paymentStatusLabel[selectedShipment.order?.paymentStatus ?? ''] ?? '請核對付款'}
+                </strong>
+                <PrintRecord label="列印揀貨單">
+                  <ShipmentPickingSheet
+                    label={getShipmentLabel(selectedShipment)}
+                    shipmentNumber={selectedShipment.shipmentNumber}
+                    shipping={[selectedShipment.order?.shippingMethod, selectedShipment.order?.cvsStoreName].filter(Boolean).join(' ')}
+                    shippingFeeLabel={selectedShipment.fulfillmentFeeLabel}
+                    items={selectedShipment.items}
+                    note={selectedShipment.order?.note}
+                  />
+                </PrintRecord>
+                {next && (
+                  <button
+                    type="button"
+                    className="rounded-lg bg-[#ffcf19] px-3 py-2 font-bold text-black"
+                    onClick={() => openShipment(next)}
+                  >
+                    下一筆 →
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+              {selectedShipment ? (
+                <details key={selectedShipment.id} className="rounded-lg border bg-card p-3">
+                  <summary className="cursor-pointer py-1 text-sm font-semibold">查看列印揀貨單預覽</summary>
+                  <div className="mt-3 border-t pt-3">
+                    <ShipmentPickingSheet
+                    label={getShipmentLabel(selectedShipment)}
+                    shipmentNumber={selectedShipment.shipmentNumber}
+                    shipping={[selectedShipment.order?.shippingMethod, selectedShipment.order?.cvsStoreName].filter(Boolean).join(' ')}
+                    shippingFeeLabel={selectedShipment.fulfillmentFeeLabel}
+                    items={selectedShipment.items}
+                    note={selectedShipment.order?.note}
+                  />
+                  </div>
+                </details>
+              ) : null}
               <ShipmentOrderPanel
                 key={`${selectedShipmentId}-${panelRefreshKey}`}
                 shipmentId={selectedShipmentId}
@@ -229,10 +289,8 @@ export function ShipmentQueueWorkspace({
               />
             </div>
           </aside>
-        </>,
-          document.body,
-        )
-        : null}
+        ) : null}
+      </div>
     </div>
   );
 }

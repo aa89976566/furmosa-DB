@@ -1,3 +1,4 @@
+import { adjustedSnapshot } from './hq-adjustment';
 import { checkShopifySource, mergeShopifyFulfillmentDraft, shopifySourceDraft, shopifyShippingLabel, SOURCE_REVIEW_VERSION } from './shopify-source-review';
 import { bulkConsumption } from '../inventory/bulk';
 import type { Prisma, PrismaClient } from '@prisma/client';
@@ -5,9 +6,9 @@ import { record, snapshotHash, string, type Snapshot } from '../shopify/intake-p
 import { fulfillmentPlanHash, parseFrozenFulfillmentPlan } from './fulfillment-plan';
 import { PROMOTION_GIFT_SKU } from './promotion-resolver';
 import { checkReview, reviewDraft, type ReviewDraft } from './review-policy';
-import { omsApprovalBlockers, parseOmsIssues, type OmsStatus } from './oms';
+import { omsApprovalBlockers, parseOmsIssues, type OmsIssue, type OmsStatus } from './oms';
 
-export type ReviewAction = 'check' | 'approve' | 'ship';
+export type ReviewAction = 'check' | 'approve' | 'ship' | 'reject';
 export type ReviewResultKind = 'success' | 'blocked' | 'error' | null;
 export type ReviewResult = {
   ok: boolean | null;
@@ -15,9 +16,12 @@ export type ReviewResult = {
   message: string;
   omsStatus: OmsStatus | null;
   blockers: string[];
+  issues?: OmsIssue[];
   kind: ReviewResultKind;
   next: { label: string; href: string } | null;
   uncertain?: boolean;
+  confirmedPaymentSourceHash?: string;
+  paymentRecordedNeedsReload?: boolean;
 };
 
 export function emptyReviewResult(overrides: Partial<ReviewResult> = {}): ReviewResult {
@@ -38,7 +42,7 @@ export class ReviewError extends Error {
   }
 }
 export type ReviewCommand = { orderId: string; actorId: string; sourceHash: string;
-  action: ReviewAction; draft?: ReviewDraft; sourceOnly?: boolean; pendingShipmentReview?: boolean };
+  action: ReviewAction; draft?: ReviewDraft; sourceOnly?: boolean; pendingShipmentReview?: boolean; quickApprove?: boolean; reviewRevision?: string; reason?: string };
 
 const shippingNext = (label: string) => ({ label, href: '#oms-shipping' });
 const paymentPendingNotes = [
@@ -55,6 +59,7 @@ function approveSuccess(awaitingPayment: boolean): ReviewResult {
 
 /** Shared order lock with intake: review cannot race an incoming Shopify update. */
 export async function runReview(db: PrismaClient, command: ReviewCommand) {
+  const quickApprove = command.quickApprove === true && command.action === 'approve' && command.sourceOnly === true;
   return db.$transaction(async tx => {
     const actor = await tx.user.findUnique({ where: { id: command.actorId } });
     if (!actor || !['admin', 'staff', 'inventory_reviewer'].includes(actor.role)) throw new ReviewError('需要有審核權限的 HQ 人員操作', { kind: 'error' });
@@ -65,7 +70,7 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
       ? await tx.$queryRaw<Array<{ acquired: boolean }>>`SELECT pg_try_advisory_xact_lock(hashtextextended(${`shopify:${key.externalStore}:${key.externalOrderId}`}, 0)) AS acquired`
       : [{ acquired: true }];
     if (!sourceLock?.acquired) {
-      throw new ReviewError('訂單正在與 Shopify 同步，請稍候 5 秒再按「儲存並檢查」', { kind: 'blocked' });
+      throw new ReviewError('訂單正在處理，請稍後重新整理確認結果', { kind: 'blocked' });
     }
     const order = await tx.order.findUniqueOrThrow({
       where: { id: key.id },
@@ -81,9 +86,13 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
         },
       },
     });
-    const snapshot = order.shopifySnapshot as Snapshot | null;
+    const adjustment = await tx.statusAuditLog.findFirst({ where: { entityType: 'hq_order_adjustment', entityId: order.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    let snapshot: Snapshot | null;
+    try { snapshot = order.shopifySnapshot ? adjustedSnapshot(order.shopifySnapshot as Snapshot, adjustment) : null; }
+    catch (error) { throw new ReviewError(error instanceof Error ? error.message : 'HQ 調整資料無效', { kind: 'blocked' }); }
     if (order.deletedAt) throw new ReviewError('訂單已從 HQ 刪除，請先還原後重新審核', { kind: 'error' });
     if (!snapshot || snapshotHash(snapshot) !== command.sourceHash) throw new ReviewError('訂單已更新，請重新整理後再審核', { kind: 'error' });
+    if ((command.sourceOnly || command.action === 'reject') && order.archivedAt) throw new ReviewError('訂單已封存，請先還原後再審核', { kind: 'blocked' });
     const shipmentBase = `OMS-${order.id}`;
     const activeShipments = order.shipments.filter(s => s.status !== 'cancelled');
     const existingOmsShipment = activeShipments.find(
@@ -110,25 +119,42 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
         message: '訂單已確認並已有出貨單',
         omsStatus: 'FULFILLMENT_PENDING',
         kind: 'success',
-        next: { label: '前往運輸區', href: `/shipments?s=${encodeURIComponent(existingOmsShipment.id)}` },
+        next: { label: '查看待出貨單', href: `/shipments?s=${encodeURIComponent(existingOmsShipment.id)}` },
       });
     }
+    if (quickApprove && activeShipments.length) throw new ReviewError('已有出貨單，請至出貨區處理', { kind: 'blocked' });
     if (!recoveringPending && (!['NEW', 'REVIEW', 'READY'].includes(order.omsStatus ?? '') ||
       ['cancelled', 'packed', 'shipped', 'delivered', 'completed'].includes(order.status) || activeShipments.length)) {
       throw new ReviewError('訂單已取消或已進入出貨流程，不能變更審核', { kind: 'error' });
     }
     // Conflicting same-version payload must be reconciled at source, not cleared by a reviewer.
     if (parseOmsIssues(order.omsIssueFlags)?.some(i => i.code === 'SOURCE_VERSION_UNKNOWN')) throw new ReviewError('來源版本不明或衝突，需先重新同步 Shopify', { kind: 'error' });
-    const audit = await tx.statusAuditLog.findFirst({ where: { entityType: 'oms_review', entityId: order.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    if (command.action === 'reject') {
+      const reason = command.reason?.trim();
+      if (!reason || reason.length > 500) throw new ReviewError('請選擇不通過原因，最多 500 字', { kind: 'blocked' });
+      await tx.order.update({ where: { id: order.id }, data: { omsStatus: 'REVIEW', status: 'pending_review', omsReviewedAt: null, omsReviewedById: null, omsCheckedAt: null } });
+      await tx.statusAuditLog.create({ data: { entityType: 'oms_review_decision', entityId: order.id,
+        previousStatus: order.omsStatus, newStatus: 'REVIEW', actorType: 'user', actorId: actor.id,
+        metadataJson: JSON.stringify({ action: 'reject', sourceHash: command.sourceHash, reason }) } });
+      return emptyReviewResult({ ok: true, action: 'reject', message: '已記錄不通過原因，可修改後重新送審', omsStatus: 'REVIEW', kind: 'success' });
+    }
+    let audit = await tx.statusAuditLog.findFirst({ where: { entityType: 'oms_review', entityId: order.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    if (quickApprove && command.reviewRevision !== undefined && command.reviewRevision !== (audit?.id ?? '')) throw new ReviewError('審核資料已修改，請重新整理後再通過', { kind: 'blocked' });
     let saved: Record<string, unknown> = {};
     try { saved = JSON.parse(audit?.metadataJson ?? '{}'); } catch { /* fail closed below */ }
+    // A checked HQ correction is authoritative for fulfillment only while it belongs
+    // to the current source revision and review policy. A later Shopify revision
+    // must not inherit the previous pickup/home address or delivery choice.
+    const currentSavedSourceReview = saved.schemaVersion === 1 &&
+      saved.sourceHash === command.sourceHash && saved.reviewMode === SOURCE_REVIEW_VERSION;
+    const preferSourceMethod = quickApprove && !currentSavedSourceReview;
     let draft = command.action === 'check' ? reviewDraft(command.draft) : reviewDraft(saved.draft);
     if (command.sourceOnly) {
-      const override = command.action === 'check' ? reviewDraft(command.draft) : reviewDraft(saved.draft);
-      draft = mergeShopifyFulfillmentDraft(shopifySourceDraft(snapshot), override);
-      if (command.action !== 'check' && saved.reviewMode !== SOURCE_REVIEW_VERSION) throw new ReviewError('審核規則已更新，請先儲存並檢查', { kind: 'blocked' });
+      const override = quickApprove ? reviewDraft(currentSavedSourceReview ? saved.draft : undefined) : command.action === 'check' ? reviewDraft(command.draft) : reviewDraft(saved.draft);
+      draft = mergeShopifyFulfillmentDraft(shopifySourceDraft(snapshot), override, { preferSourceMethod });
+      if (!quickApprove && command.action !== 'check' && saved.reviewMode !== SOURCE_REVIEW_VERSION) throw new ReviewError('審核規則已更新，請先儲存並檢查', { kind: 'blocked' });
     }
-    if (command.action !== 'check' && saved.sourceHash !== command.sourceHash) throw new ReviewError('請先儲存並檢查目前版本', { kind: 'blocked' });
+    if (!quickApprove && command.action !== 'check' && saved.sourceHash !== command.sourceHash) throw new ReviewError('請先儲存並檢查目前版本', { kind: 'blocked' });
     if (command.action !== 'check' && !command.sourceOnly &&
       JSON.stringify(reviewDraft(command.draft)) !== JSON.stringify(draft)) {
       throw new ReviewError('表單內容已修改，請先儲存並檢查', { kind: 'blocked' });
@@ -163,9 +189,9 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
         products.map(p => ({ ...p, available: null })),
         draft.duplicateConfirmed,
       );
-      draft = mergeShopifyFulfillmentDraft(sourceWithProducts, draft);
+      draft = mergeShopifyFulfillmentDraft(sourceWithProducts, draft, { preferSourceMethod });
 
-      if (command.action !== 'check') {
+      if (command.action !== 'check' && !quickApprove) {
         const submitted = mergeShopifyFulfillmentDraft(
           sourceWithProducts,
           reviewDraft(command.draft),
@@ -237,40 +263,46 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
       }
     }
     const now = new Date();
-    if (command.action === 'check') {
+    if (quickApprove) {
+      const blockers = omsApprovalBlockers({ omsStatus: 'REVIEW', issues: result.issues, checkedAt: now,
+        checkedSourceUpdatedAt: order.shopifySourceUpdatedAt, sourceUpdatedAt: order.shopifySourceUpdatedAt,
+        actorId: actor.id, actorCanReview: true, cancelled: Boolean(snapshot.order.cancelled_at) }, 'ship');
+      if (blockers.length) throw new ReviewError(blockers[0], { blockers, kind: 'blocked' });
+    }
+    if (command.action === 'check' || quickApprove) {
       await tx.order.update({ where: { id: order.id }, data: { omsStatus: recoveringPending ? 'FULFILLMENT_PENDING' : 'REVIEW',
         omsIssueFlags: result.issues as Prisma.InputJsonValue, omsCheckedAt: now,
         omsCheckedSourceUpdatedAt: order.shopifySourceUpdatedAt, omsReviewedAt: null, omsReviewedById: null } });
-      await tx.statusAuditLog.create({ data: { entityType: 'oms_review', entityId: order.id,
+      audit = await tx.statusAuditLog.create({ data: { entityType: 'oms_review', entityId: order.id,
         previousStatus: order.omsStatus, newStatus: 'REVIEW', actorType: 'user', actorId: actor.id,
-        metadataJson: JSON.stringify({ schemaVersion: 1, sourceHash: command.sourceHash, draft,
+        metadataJson: JSON.stringify({ schemaVersion: 1, sourceHash: command.sourceHash, beforeDraft: saved.draft ?? shopifySourceDraft(snapshot), draft,
           ...(recoveryShipment ? { pendingShipmentReview: true, shipmentId: recoveryShipment.id } : {}),
           reviewMode: command.sourceOnly ? SOURCE_REVIEW_VERSION : undefined,
           planVersion: result.plan.planVersion, rulesVersion: result.plan.rulesVersion,
           fulfillmentPlan: result.plan.frozen }) } });
       const blocking = result.issues.filter(issue => issue.severity === 'blocking').map(issue => issue.message);
-      return emptyReviewResult({
+      if (!quickApprove) return emptyReviewResult({
         ok: blocking.length === 0, action: 'check', omsStatus: 'REVIEW',
         message: blocking.length ? '已儲存，請處理上方列出的問題後重新檢查' : '檢查通過，可以確認訂單',
-        blockers: blocking, kind: blocking.length ? 'blocked' : 'success',
+        issues: result.issues, blockers: blocking, kind: blocking.length ? 'blocked' : 'success',
       });
     }
     const savedPlan = parseFrozenFulfillmentPlan(saved.fulfillmentPlan);
     if (!command.sourceOnly && (!savedPlan || fulfillmentPlanHash(savedPlan) !== result.plan.frozenHash || savedPlan.sourceHash !== command.sourceHash)) {
       throw new ReviewError('出貨計畫已變更或不完整，請重新檢查', { kind: 'error' });
     }
-    if (command.action === 'approve' && order.omsStatus === 'READY' && order.omsReviewedAt && order.omsReviewedById) {
+    if (!command.sourceOnly && command.action === 'approve' && order.omsStatus === 'READY' && order.omsReviewedAt && order.omsReviewedById) {
       return approveSuccess(result.issues.some(issue => issue.code === 'PAYMENT_PENDING'));
     }
-    const blockers = omsApprovalBlockers({ omsStatus: command.action === 'ship' || recoveringPending ? 'REVIEW' : order.omsStatus,
-      issues: result.issues, checkedAt: order.omsCheckedAt, checkedSourceUpdatedAt: order.omsCheckedSourceUpdatedAt,
+    const createsShipment = command.action === 'ship' || (command.action === 'approve' && command.sourceOnly);
+    const blockers = omsApprovalBlockers({ omsStatus: command.action === 'ship' || recoveringPending || quickApprove ? 'REVIEW' : order.omsStatus,
+      issues: result.issues, checkedAt: quickApprove ? now : order.omsCheckedAt, checkedSourceUpdatedAt: quickApprove ? order.shopifySourceUpdatedAt : order.omsCheckedSourceUpdatedAt,
       sourceUpdatedAt: order.shopifySourceUpdatedAt, actorId: actor.id, actorCanReview: true, cancelled: Boolean(snapshot.order.cancelled_at) },
-      command.action === 'ship' ? 'ship' : 'review');
+      createsShipment ? 'ship' : 'review');
     if (blockers.length) throw new ReviewError(blockers[0] ?? '無法完成審核', { blockers, kind: 'blocked' });
     const awaitingPayment = result.issues.some(issue => issue.code === 'PAYMENT_PENDING');
 
     if (recoveryShipment) {
-      if (awaitingPayment) throw new ReviewError('付款尚未完成，不能確認出貨', { kind: 'blocked' });
       await tx.order.update({ where: { id: order.id }, data: {
         omsReviewedAt: now, omsReviewedById: actor.id,
         omsIssueFlags: result.issues as Prisma.InputJsonValue, omsCheckedAt: now,
@@ -281,17 +313,17 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
           reviewAuditId: audit!.id, shipmentId: recoveryShipment.id }) } });
       return emptyReviewResult({ ok: true, action: 'approve', message: '已重新確認既有出貨單，可以回到出貨列表標記寄出',
         omsStatus: 'FULFILLMENT_PENDING', kind: 'success',
-        next: { label: '前往運輸區', href: `/shipments?s=${encodeURIComponent(recoveryShipment.id)}` } });
+        next: { label: '查看待出貨單', href: `/shipments?s=${encodeURIComponent(recoveryShipment.id)}` } });
     }
 
-    // Shopify orders with a clean, paid review enter the HQ shipment queue in the
-    // same atomic confirmation. Exceptions (including payment pending) remain in
-    // READY for a later explicit shipment action; legacy review remains two-step.
-    const createsShipment = command.action === 'ship' ||
-      (command.action === 'approve' && command.sourceOnly && !awaitingPayment);
+    if (quickApprove && createsShipment) {
+      await tx.order.update({ where: { id: order.id }, data: {
+        omsStatus: 'READY', status: 'confirmed', omsReviewedAt: now, omsReviewedById: actor.id,
+      } });
+    }
     let shipment: { id: string } | null = null;
     if (!createsShipment) {
-      await tx.order.update({ where: { id: order.id }, data: { omsStatus: 'READY', omsReviewedAt: now,
+      await tx.order.update({ where: { id: order.id }, data: { omsStatus: 'READY', ...(quickApprove ? { status: 'confirmed' } : {}), omsReviewedAt: now,
         omsReviewedById: actor.id, omsIssueFlags: result.issues as Prisma.InputJsonValue, omsCheckedAt: now } });
     } else {
       const originalSupplierSnapshots = new Map(
@@ -331,20 +363,21 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
         items: { create: result.items.map(({ productId, productName, sku, quantity, weightGrams, unit, variantKey, notes }) => (
           { productId, productName, sku, quantity, weightGrams, unit, variantKey, notes })) } } });
       await tx.order.update({ where: { id: order.id }, data: { omsStatus: 'FULFILLMENT_PENDING', status: 'confirmed',
-        omsReviewedAt: order.omsReviewedAt ?? now, omsReviewedById: order.omsReviewedById ?? actor.id,
+        omsReviewedAt: quickApprove ? now : order.omsReviewedAt ?? now,
+        omsReviewedById: quickApprove ? actor.id : order.omsReviewedById ?? actor.id,
         shippingMethod: draft.method, shippingAddress: draft.address, cvsBrand: draft.method === 'convenience' ? '7-11' : null,
         cvsStoreId: draft.storeId || null, cvsStoreName: draft.storeName || null } });
     }
-    await tx.statusAuditLog.create({ data: { entityType: 'order', entityId: order.id, previousStatus: order.omsStatus,
+    await tx.statusAuditLog.create({ data: { entityType: quickApprove ? 'oms_review_decision' : 'order', entityId: order.id, previousStatus: order.omsStatus,
       newStatus: createsShipment ? 'FULFILLMENT_PENDING' : 'READY', actorType: 'user', actorId: actor.id,
-      metadataJson: JSON.stringify({ sourceHash: command.sourceHash, reviewAuditId: audit!.id }) } });
+      metadataJson: JSON.stringify({ action: quickApprove ? 'quick_approve' : command.action, sourceHash: command.sourceHash, reviewAuditId: audit!.id }) } });
     if (!createsShipment) {
       return approveSuccess(awaitingPayment);
     }
     return emptyReviewResult({
-      ok: true, action: 'ship', message: '訂單已確認，已建立待出貨任務；尚未連接物流供應商',
+      ok: true, action: 'ship', message: '已進待出貨',
       omsStatus: 'FULFILLMENT_PENDING', kind: 'success',
-      next: shipment ? { label: '前往運輸區', href: `/shipments?s=${encodeURIComponent(shipment.id)}` } : shippingNext('查看出貨單'),
+      next: shipment ? { label: '查看待出貨單', href: `/shipments?s=${encodeURIComponent(shipment.id)}` } : shippingNext('查看出貨單'),
     });
   }, { maxWait: 2000, timeout: 20000 });
 }

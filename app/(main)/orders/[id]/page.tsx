@@ -1,3 +1,8 @@
+import { Suspense } from 'react';
+import { PurchaseWork } from '@/components/orders/purchase-work';
+import { legacyOrderCompletedByShipments } from '@/lib/order-list';
+import { HqOrderHistory } from '@/components/orders/hq-order-history';
+import { adjustedSnapshot } from '@/lib/orders/hq-adjustment';
 import { repairShopifyShipment } from '../repair-shopify-shipment';
 import { snapshotHash, type Snapshot } from '@/lib/shopify/intake-policy';
 import Link from 'next/link';
@@ -32,6 +37,7 @@ import { resolveLogisticsForOrderList } from '@/lib/logistics-display';
 import { isOrderEditable } from '@/lib/orders/build-edit-initial';
 import { replaceJibaLegacyCatnipName } from '@/lib/campaigns/jiba-two-piece/constants';
 import { canonicalProductName } from '@/lib/product-label';
+import { shipmentGiftPacking } from '@/lib/shipment-picking-display';
 import {
   loadJibaChargeSourcesByOrderIds,
   resolveShipmentFulfillmentFee,
@@ -58,8 +64,10 @@ import {
 import { updateOrderShippingFeeType } from '../actions';
 import { approveOrderForShipment } from '../actions';
 import { ShopifyIntakePanel } from '@/components/orders/shopify-intake-panel';
+import { HqAdjustmentTrigger } from '@/components/orders/hq-adjustment-trigger';
 import { OmsReviewPanel } from '@/components/orders/oms-review-panel';
 import { snapshotView, omsShipmentNotice } from '@/lib/shopify/snapshot-view';
+import { shopifyPaymentDisplay } from '@/lib/shopify/order-payment-display';
 import { currentReviewDraft } from '@/lib/orders/review-display';
 import { OMS_LABELS } from '@/lib/orders/oms';
 import { OrderDeletionForm } from '@/components/orders/order-deletion-form';
@@ -111,7 +119,10 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
       ? '訂單修改已儲存。'
       : null;
 
-  const sourceView = order.omsStatus ? snapshotView(order.shopifySnapshot) : null;
+  const adjustmentAudit = order.omsStatus ? await prisma.statusAuditLog.findFirst({ where: { entityType: 'hq_order_adjustment', entityId: order.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }) : null;
+  let effectiveSnapshot = order.shopifySnapshot;
+  try { if (order.omsStatus && effectiveSnapshot) effectiveSnapshot = adjustedSnapshot(effectiveSnapshot as Snapshot, adjustmentAudit) as typeof effectiveSnapshot; } catch { /* The review panel displays the conflict and prevents approval. */ }
+  const sourceView = order.omsStatus ? snapshotView(effectiveSnapshot) : null;
   const sourceCatalog = sourceView?.items.length
     ? await prisma.product.findMany({
         where: { status: 'active' },
@@ -134,13 +145,16 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
   const productSources = sourceView
     ? resolveShopifyProductSources(sourceView.items, sourceCatalog)
     : [];
+  const completedByShipments = legacyOrderCompletedByShipments(order);
+  const displayOrderStatus = completedByShipments ? 'completed' : order.status;
+  const displayFulfillmentStatus = completedByShipments ? 'delivered' : order.fulfillmentStatus;
   const shipmentNotice = omsShipmentNotice(order.omsStatus, order.shipments.length);
   const reviewAudit = order.omsStatus ? await prisma.statusAuditLog.findFirst({
     where: { entityType: 'oms_review', entityId: order.id },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: { metadataJson: true },
   }) : null;
-  const savedReview = order.omsStatus ? currentReviewDraft(order.shopifySnapshot, reviewAudit?.metadataJson) : null;
+  const savedReview = order.omsStatus ? currentReviewDraft(effectiveSnapshot, reviewAudit?.metadataJson) : null;
 
   const editable = isOrderEditable(order);
   const latestShipment = order.shipments[0];
@@ -177,6 +191,8 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
   const fulfillmentFee = resolveShipmentFulfillmentFee({
     orderStatus: order.status,
     shippingFeeType: order.shippingFeeType,
+    orderSource: order.source,
+    shippingFee: order.shippingFee,
     jiba: jibaSources.get(order.id) ?? null,
   });
   const isMerchantRestock = Boolean(order.merchantId && !order.customerId);
@@ -202,6 +218,39 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
 
   if (order.omsStatus) {
     const sourceItems = sourceView?.items ?? [];
+    const currency = sourceView?.currency || 'TWD';
+    const orderTotal = sourceView?.total || String(order.total);
+    const displayAmount = (amount: string | null | undefined) =>
+      amount == null || amount === '' ? '待確認' : `${currency === 'TWD' ? 'NT$' : currency} ${amount}`;
+    const originalPayment = snapshotView(order.shopifySnapshot);
+    const paymentDisplay = shopifyPaymentDisplay({
+      financialStatus: sourceView?.financialStatus ?? '',
+      hqPaymentStatus: order.paymentStatus,
+      shippingFee: sourceView?.shippingFee ?? '',
+      active: !order.deletedAt && !order.archivedAt && order.status !== 'cancelled',
+      adjusted: Boolean(adjustmentAudit && effectiveSnapshot === order.shopifySnapshot),
+      cod: order.paymentStatus === 'cod',
+    });
+    const paymentGuidance = {
+      'shipping-paid': [`運費 ${displayAmount(sourceView?.shippingFee)} 已付清`, '運費已隨訂單付款，無須再收。'],
+      free: ['結帳運費 NT$0', '訂單已付清，無須收運費。'],
+      'paid-unknown-shipping': ['訂單已付清', '來源缺少運費明細。若有追加費用，請先核對 Shopify。'],
+      pending: ['訂單付款待確認', '請先核對 Shopify 或 LINE 入帳，再確認待收金額。'],
+      review: ['先對帳，暫停催款', '請核對 Shopify 和 LINE 的實際入帳，再確認是否須補款。'],
+      cod: ['取貨時收款', '請依物流單的代收金額核對。'],
+      inactive: ['訂單已封存、取消或刪除', '可查看原始金額與付款紀錄。'],
+    }[paymentDisplay];
+    const shopifyStatus = ({
+      paid: '已付款', pending: '付款待確認', partially_paid: '部分付款',
+      authorized: '已授權，待請款', refunded: '已退款', partially_refunded: '部分退款', voided: '已作廢',
+    } as Record<string, string>)[originalPayment?.financialStatus ?? ''] || '待核對';
+    const canOpenPaymentReview = !order.deletedAt && !order.archivedAt && order.status !== 'cancelled'
+      && ['NEW', 'REVIEW', 'READY'].includes(order.omsStatus ?? '')
+      && !order.shipments.some(shipment => shipment.status !== 'cancelled')
+      && (paymentDisplay === 'pending' || paymentDisplay === 'review');
+    const hqConfirmedPayment = Boolean(adjustmentAudit && effectiveSnapshot !== order.shopifySnapshot
+      && sourceView?.financialStatus === 'paid' && originalPayment?.financialStatus !== 'paid'
+      && order.paymentStatus === 'paid');
     const sourceItemCount = sourceItems.length;
     const sourceQuantity = sourceItems.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
     const customerName = order.customer?.name || sourceView?.recipient || recipientName || '待補資料';
@@ -216,19 +265,37 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
         </div>
       </header>
       <main className="order-theme mx-auto max-w-[1440px] p-4 sm:p-7 lg:p-10">
-        <section className="flex flex-col gap-5 pb-7 sm:flex-row sm:items-end sm:justify-between">
+        <section className="flex flex-col gap-3 pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-xs font-semibold tracking-[0.2em] text-muted-foreground">SHOPIFY 訂單</p>
-            <h1 className="mt-3 text-4xl font-semibold tracking-tight">{customerName}</h1>
-            <p className="mt-3 text-base text-muted-foreground">{formatDateTime(order.orderedAt)} · {order.paymentStatus === 'paid' ? '已付款' : '付款待確認'}</p>
+            {adjustmentAudit ? <p className="mt-2 text-sm font-semibold">以下為 HQ 人工調整內容 · Shopify 原單保留</p> : null}
+            <h1 className="mt-3 text-2xl font-semibold tracking-tight">{customerName}</h1>
+            <p className="mt-2 text-sm text-muted-foreground">{formatDateTime(order.orderedAt)} · {order.paymentStatus === 'paid' ? '已付款' : '付款待確認'}</p>
           </div>
           <div className="sm:text-right">
-            <p className="text-4xl font-semibold tabular-nums">{formatCurrency(Number(order.total))}</p>
+            <p className="text-2xl font-semibold tabular-nums">{displayAmount(orderTotal)}</p>
             <p className={cn('mt-1 text-sm font-semibold', omsTask.tone === 'danger' ? 'text-[hsl(var(--coral))]' : 'text-muted-foreground')}>{omsTask.label}</p>
           </div>
         </section>
 
-        <section className={cn('flex flex-col gap-4 rounded-2xl border px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7', omsTask.tone === 'danger' && 'border-[hsl(var(--coral)/.28)] bg-[hsl(var(--coral)/.08)] text-[hsl(var(--coral))]', omsTask.tone === 'attention' && 'border-[hsl(38_70%_70%)] bg-[hsl(38_80%_95%)] text-[hsl(32_70%_28%)]', omsTask.tone === 'ready' && 'border-primary/20 bg-primary/5 text-primary', omsTask.tone === 'muted' && 'bg-muted/30')}>
+        <section aria-label="付款與運費" className="mb-4 rounded-xl border bg-card p-4 sm:p-5">
+          <h2 className="text-xl font-semibold">{paymentGuidance[0]}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{hqConfirmedPayment ? 'HQ 已核對入帳，待收 NT$0。可繼續審核出貨。' : paymentGuidance[1]}</p>
+          {canOpenPaymentReview ? <Button asChild size="sm" className="mt-3 min-h-11"><a href="#oms-review">到 HQ 核對並登記收款</a></Button> : null}
+          {paymentDisplay === 'pending' || paymentDisplay === 'review' ? (
+            <details className="mt-3 text-sm">
+              <summary className="w-fit cursor-pointer font-semibold">查看補款與對帳方式</summary>
+              <p className="mt-2">確認有待收款後，請客人到匠寵官方 LINE（@furmosa）取得匯款資訊，匯款後回報訂單編號與末五碼。</p>
+              <p className="mt-2">LINE 已收款時，請比對訂單與銀行入帳。確認全額付清後，在本頁「處理訂單」點「確認已收款」。</p>
+            </details>
+          ) : null}
+          <dl className="mt-3 grid gap-2 border-t pt-3 text-sm sm:grid-cols-2">
+            <div className="flex items-center justify-between gap-3"><dt>Shopify 付款紀錄</dt><dd className="font-medium">{shopifyStatus}</dd></div>
+            <div className="flex items-center justify-between gap-3"><dt>HQ 付款紀錄</dt><dd><StatusBadge kind="payment" value={order.paymentStatus} /></dd></div>
+          </dl>
+        </section>
+
+        <section className={cn('flex flex-col gap-4 rounded-xl border px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5', omsTask.tone === 'danger' && 'border-[hsl(var(--coral)/.28)] bg-[hsl(var(--coral)/.08)] text-[hsl(var(--coral))]', omsTask.tone === 'attention' && 'border-[hsl(38_70%_70%)] bg-[hsl(38_80%_95%)] text-[hsl(32_70%_28%)]', omsTask.tone === 'ready' && 'border-primary/20 bg-primary/5 text-primary', omsTask.tone === 'muted' && 'bg-muted/30')}>
           <div><p className="text-lg font-semibold">{order.status === 'cancelled' ? '此訂單已取消' : omsTask.label}</p><p className="mt-1 text-sm opacity-80">{order.status === 'cancelled' ? '不需要出貨，保留記錄供查核。' : omsTask.message}</p></div>
           {order.status === 'cancelled' ? <Button asChild variant="outline" className="shrink-0 border-[hsl(var(--coral)/.45)] bg-transparent text-[hsl(var(--coral))] hover:bg-[hsl(var(--coral)/.08)] hover:text-[hsl(var(--coral))]"><a href="#system-history">查看取消紀錄</a></Button> : <div className="shrink-0"><StatusBadge kind="payment" value={order.paymentStatus} /></div>}
         </section>
@@ -236,25 +303,36 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
         <div className="mt-6 grid items-start gap-6 min-[850px]:grid-cols-[minmax(0,1.65fr)_minmax(300px,.95fr)]">
           <div className="space-y-5">
             <section className="overflow-hidden rounded-2xl border bg-card">
-              <div className="flex items-center justify-between border-b px-6 py-5">
-                <div><h2 className="text-xl font-semibold">商品與備貨</h2><p className="mt-1 text-sm text-muted-foreground">{sourceItemCount} 項商品 · {sourceQuantity} 件</p></div>
-                <Badge variant="secondary" className="rounded-full px-4 py-2">{OMS_LABELS[order.omsStatus]}</Badge>
+              <div className="flex items-center justify-between border-b px-4 py-3">
+                <div><h2 className="text-lg font-semibold">商品與備貨</h2><p className="mt-1 text-sm text-muted-foreground">{sourceItemCount} 項商品 · {sourceQuantity} 件</p></div>
+                <div className="flex shrink-0 flex-col items-end gap-2"><Badge variant="secondary" className="rounded-full px-2 py-1">{OMS_LABELS[order.omsStatus]}</Badge>{!order.deletedAt && !order.archivedAt && order.status !== 'cancelled' && ['NEW', 'REVIEW', 'READY'].includes(order.omsStatus ?? '') && !order.shipments.some(s => s.status !== 'cancelled') ? <HqAdjustmentTrigger orderId={order.id} add /> : null}</div>
               </div>
               <ul className="divide-y">
               {sourceItems.map((item, index) => {
                 const productSource = productSources[index];
                 const knownSource = resolveKnownShopifySourceName(item);
                 const sourceName = productSource?.vendorName || item.vendor || knownSource?.name;
-                return <li key={index} className="p-5 sm:p-6">
+                return <li key={index} className="px-4 py-4">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0"><p className="font-semibold">{item.title}</p><p className="mt-1 text-xs text-muted-foreground">{item.variantTitle || '規格待確認'} · SKU {item.sku || '待確認'}</p></div>
-                    <span className="shrink-0 text-lg font-semibold tabular-nums">× {item.quantity ?? '—'}</span>
+                    <div className="min-w-0"><p className="font-semibold">{item.title}</p><p className="mt-1 text-xs text-muted-foreground">{item.variantTitle || '規格待確認'}</p></div>
+                    <div className="flex shrink-0 flex-col items-end gap-2"><span className="text-lg font-semibold tabular-nums">× {item.quantity ?? '—'}</span>{!order.deletedAt && !order.archivedAt && order.status !== 'cancelled' && ['NEW', 'REVIEW', 'READY'].includes(order.omsStatus ?? '') && !order.shipments.some(s => s.status !== 'cancelled') ? <HqAdjustmentTrigger orderId={order.id} index={index} variant={item.title.includes('雞排加蠟')} /> : null}</div>
                   </div>
-                  {sourceName ? <div className="mt-3 inline-flex flex-wrap items-center gap-2 rounded-lg bg-primary/[0.08] px-3 py-2 text-sm text-primary"><Package className="h-4 w-4" aria-hidden="true" /><span className="text-xs opacity-70">貨源</span>{productSource ? <Link href={`/vendors/${productSource.vendorId}`} className="font-semibold underline underline-offset-4">{sourceName}</Link> : knownSource ? <a href={knownSource.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-4">{sourceName} ↗</a> : <span className="font-semibold">{sourceName}</span>}</div> : null}
+                  <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
+                    <div className="flex gap-1"><dt className="text-muted-foreground">單價</dt><dd>{displayAmount(item.price)}</dd></div>
+                    <div className="flex gap-1"><dt className="text-muted-foreground">品項小計（折扣前）</dt><dd className="font-medium">{displayAmount(item.lineTotal)}</dd></div>
+                  </dl>
+                  <details className="mt-2 text-xs text-muted-foreground"><summary className="w-fit cursor-pointer py-1">商品詳情</summary><p className="py-2">SKU：{item.sku || '待確認'}</p>                  {sourceName ? <div className="mt-3 inline-flex flex-wrap items-center gap-2 rounded-lg bg-primary/[0.08] px-3 py-2 text-sm text-primary"><Package className="h-4 w-4" aria-hidden="true" /><span className="text-xs opacity-70">貨源</span>{productSource ? <Link href={`/vendors/${productSource.vendorId}`} className="font-semibold underline underline-offset-4">{sourceName}</Link> : knownSource ? <a href={knownSource.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-4">{sourceName} ↗</a> : <span className="font-semibold">{sourceName}</span>}</div> : null}</details>
                   {item.giftCard ? <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950"><p className="font-semibold">贈禮小卡</p><p className="mt-1">收禮毛友：{item.giftCard.recipient || '待補'}</p><p className="mt-1 whitespace-pre-wrap break-words">{item.giftCard.message || '小卡內容待補'}</p></div> : null}
                 </li>;
               })}
               </ul>
+              <dl className="space-y-2 border-t bg-muted/30 px-4 py-4 text-sm tabular-nums">
+                <div className="flex justify-between gap-3"><dt className="text-muted-foreground">商品小計</dt><dd>{displayAmount(sourceView?.subtotal)}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-muted-foreground">折扣</dt><dd>{displayAmount(sourceView?.discount)}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-muted-foreground">結帳運費</dt><dd>{displayAmount(sourceView?.shippingFee)}</dd></div>
+                <div className="flex justify-between gap-3 border-t pt-2 text-base font-semibold"><dt>訂單總額</dt><dd>{displayAmount(orderTotal)}</dd></div>
+              </dl>
+              {order.shipments.some(s => s.status !== 'cancelled') ? <p className="border-t px-5 py-3 text-sm text-muted-foreground">已有出貨單，商品調整需先處理既有出貨單。</p> : null}
               {order.status === 'cancelled' ? <p className="border-t bg-muted/30 px-5 py-3 text-sm text-muted-foreground">已取消訂單不會進入揀貨與出貨清單。</p> : null}
             </section>
 
@@ -268,12 +346,12 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
                 </div>
               </div>
             </section> : null}
-            {!order.deletedAt && !order.archivedAt && order.status !== 'cancelled' ? <OmsReviewPanel orderId={order.id} snapshot={order.shopifySnapshot} status={order.omsStatus} needsReviewRecovery={order.omsStatus === 'FULFILLMENT_PENDING' && (!order.omsReviewedAt || !order.omsReviewedById)} /> : null}
+            {!order.deletedAt && !order.archivedAt && order.status !== 'cancelled' ? <OmsReviewPanel issues={order.omsIssueFlags} externalStore={order.externalStore} orderId={order.id} snapshot={order.shopifySnapshot} status={order.omsStatus} needsReviewRecovery={order.omsStatus === 'FULFILLMENT_PENDING' && (!order.omsReviewedAt || !order.omsReviewedById)} /> : null}
             {order.status !== 'cancelled' ? <section id="oms-shipping" tabIndex={-1} aria-labelledby="oms-shipping-title" className="rounded-xl border bg-card p-5">
               <h2 id="oms-shipping-title" className="font-semibold">出貨作業</h2>
               {repairMessage ? <p role="status" className="mt-2 rounded border p-3 text-sm">{repairMessage}</p> : null}
-              {order.omsStatus === 'FULFILLMENT_PENDING' && !order.deletedAt && !order.archivedAt && order.shipments.filter(s => s.status !== 'cancelled').length === 1 && order.shipments.some(s => s.status === 'pending') ? <form action={repairShopifyShipment} className="mt-3"><input type="hidden" name="orderId" value={order.id} /><input type="hidden" name="sourceHash" value={snapshotHash(order.shopifySnapshot as Snapshot)} /><Button type="submit" variant="outline" size="sm">核對並補齊漏掉的出貨品項</Button><p className="mt-1 text-xs text-muted-foreground">依已綁定的 Shopify 規格補齊尚未出貨的品項。</p></form> : null}
-              {order.shipments.filter(shipment => shipment.status !== 'cancelled').map(shipment => <div key={shipment.id} className="mt-3 rounded-lg border p-3"><h3 className="text-sm font-semibold">HQ 實際出貨品項</h3><ul className="mt-2 space-y-3">{shipment.items.map(item => <li key={item.id} className="text-sm"><p className="font-medium">{item.productName} × {item.quantity} {item.unit || '件'}</p><p className="text-xs text-muted-foreground">SKU：{item.sku || '待核對'} · 每單位重量：{item.weightGrams ? `${item.weightGrams}g` : '未登記，請核對來源規格'}</p>{item.notes ? <p className="mt-1 whitespace-pre-line text-sm">揀貨內容：{item.notes}</p> : null}</li>)}</ul></div>)}
+              {!adjustmentAudit && order.omsStatus === 'FULFILLMENT_PENDING' && !order.deletedAt && !order.archivedAt && order.shipments.filter(s => s.status !== 'cancelled').length === 1 && order.shipments.some(s => s.status === 'pending') ? <form action={repairShopifyShipment} className="mt-3"><input type="hidden" name="orderId" value={order.id} /><input type="hidden" name="sourceHash" value={snapshotHash(order.shopifySnapshot as Snapshot)} /><Button type="submit" variant="outline" size="sm">核對並補齊漏掉的出貨品項</Button><p className="mt-1 text-xs text-muted-foreground">依已綁定的 Shopify 規格補齊尚未出貨的品項。</p></form> : null}
+              {order.shipments.filter(shipment => shipment.status !== 'cancelled').map(shipment => <div key={shipment.id} className="mt-3 rounded-lg border p-3"><h3 className="text-sm font-semibold">HQ 實際出貨品項</h3><ul className="mt-2 space-y-3">{shipment.items.map(item => <li key={item.id} className="text-sm"><p className="font-medium">{item.productName} {shipmentGiftPacking(item, order.items)?.label ?? `× ${item.quantity} ${item.unit || '件'}`}</p><p className="text-xs text-muted-foreground">SKU：{item.sku || '待核對'} · 每單位重量：{item.weightGrams ? `${item.weightGrams}g` : '未登記，請核對來源規格'}</p>{item.notes ? <p className="mt-1 whitespace-pre-line text-sm">揀貨內容：{item.notes}</p> : null}</li>)}</ul></div>)}
 
               {order.shipments.length > 0 ? (
                 <ul className="mt-3 space-y-1.5">
@@ -299,18 +377,18 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
           </div>
 
           <aside className="space-y-5 min-[850px]:sticky min-[850px]:top-5">
-            <section className="rounded-2xl border bg-card p-6">
-              <div className="flex items-center justify-between"><h2 className="text-xl font-semibold">收件與配送</h2><CopyDeliveryButton value={`${customerName} ${customerPhone}\n${shippingMethodLabel(order)}\n${deliveryAddress}`} /></div>
+            <details open className="rounded-2xl border bg-card p-6">
+              <summary className="cursor-pointer text-lg font-semibold">收件與配送</summary><div className="mt-3 flex justify-end"><CopyDeliveryButton value={`${customerName} ${customerPhone}\n${shippingMethodLabel(order)}\n${deliveryAddress}`} /></div>
               <dl className="mt-7 grid grid-cols-[76px_minmax(0,1fr)] gap-x-3 gap-y-5 text-sm">
                 <dt className="text-muted-foreground">收件人</dt><dd className="font-semibold">{customerName} · <span className="font-mono">{customerPhone}</span></dd>
-                <dt className="text-muted-foreground">配送</dt><dd className="font-semibold">{shippingMethodLabel(order)}</dd>
+                <dt className="text-muted-foreground">配送</dt><dd className="font-semibold">{order.source === 'shopify' ? `${shippingMethodLabel(order).split(' · ')[0]} · ${order.shippingFee === 0 ? '免運（NT$0）' : `結帳運費 NT$${order.shippingFee}`}` : shippingMethodLabel(order)}</dd>
                 <dt className="text-muted-foreground">地址</dt><dd className="break-words font-medium leading-7">{deliveryAddress}</dd>
               </dl>
               <div className="mt-5 border-t pt-4">
                 <p className="text-xs text-muted-foreground">運送單</p>
                 {order.shipments.length ? <ul className="mt-2 space-y-2">{order.shipments.map(shipment => <li key={shipment.id} className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-mono text-xs">{shipment.shipmentNumber}</span><Badge variant={shipmentStatusVariant[shipment.status] ?? 'secondary'}>{shipmentStatusLabel[shipment.status] ?? shipment.status}</Badge></li>)}</ul> : <p className="mt-1 text-sm text-muted-foreground">尚未建立</p>}
               </div>
-            </section>
+            </details>
           </aside>
         </div>
 
@@ -322,6 +400,8 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
           </div>
         </section>
 
+      <Suspense fallback={null}><PurchaseWork orderIds={[order.id]} /></Suspense>
+        <div className="mt-5"><HqOrderHistory orderId={order.id} /></div>
         <details id="system-history" className="group mt-5 rounded-xl border bg-card">
           <summary className="cursor-pointer list-none px-5 py-4 font-semibold sm:px-6">系統與歷程 <span className="ml-2 text-xs font-normal text-muted-foreground">訂單來源、系統狀態與管理工具</span></summary>
           <div className="space-y-4 border-t p-4 sm:p-6">
@@ -439,17 +519,18 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
           {order.omsStatus ? (
             <>
               <ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} />
-              {!order.deletedAt && <OmsReviewPanel orderId={order.id} snapshot={order.shopifySnapshot} status={order.omsStatus} />}
+              {!order.deletedAt && <OmsReviewPanel issues={order.omsIssueFlags} externalStore={order.externalStore} orderId={order.id} snapshot={order.shopifySnapshot} status={order.omsStatus} />}
             </>
           ) : (
             <div className="rounded-xl border bg-card p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <StatusBadge kind="order" value={order.status} />
+                <StatusBadge kind="order" value={displayOrderStatus} />
                 <StatusBadge kind="payment" value={order.paymentStatus} />
-                <StatusBadge kind="fulfillment" value={order.fulfillmentStatus} />
+                <StatusBadge kind="fulfillment" value={displayFulfillmentStatus} />
               </div>
               <p className="mt-3 text-sm font-medium">
-                {order.status === 'completed' || order.fulfillmentStatus === 'delivered'
+                {completedByShipments ? '此訂單的出貨單均已驗收或送達'
+                  : order.status === 'completed' || order.fulfillmentStatus === 'delivered'
                   ? '此訂單已完成'
                   : !paymentLabel && order.paymentStatus !== 'paid'
                     ? '等待付款'
@@ -470,10 +551,10 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
             <DetailBadgeRow className="mb-3">
               <StatusBadge kind="orderSource" value={order.source} />
               {order.omsStatus ? <Badge variant="secondary">{OMS_LABELS[order.omsStatus]}</Badge>
-                : <StatusBadge kind="order" value={order.status} />}
+                : <StatusBadge kind="order" value={displayOrderStatus} />}
               <StatusBadge kind="payment" value={order.paymentStatus} />
               {shipmentNotice ? <span className="text-xs text-muted-foreground">{shipmentNotice}</span>
-                : <StatusBadge kind="fulfillment" value={order.fulfillmentStatus} />}
+                : <StatusBadge kind="fulfillment" value={displayFulfillmentStatus} />}
             </DetailBadgeRow>
 
             <div className="mb-3 rounded-lg border bg-muted/20 p-3">
@@ -796,6 +877,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
                 </TableRow>
               ))}
               {order.items.map((it) => {
+                const giftPacking = shipmentGiftPacking(it, order.items);
                 const skuMissing = !it.sku?.trim();
                 const priceMissing = !it.isGift && requiresItemPrice && Number(it.unitPrice) <= 0;
                 const weightMissing = !it.isGift && (!it.weightGrams || Number(it.weightGrams) <= 0);
@@ -893,7 +975,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
                       )}
                     </TableCell>
                     <TableCell className="text-center text-sm text-muted-foreground">
-                      {it.unit ?? '-'}
+                      {giftPacking && !giftPacking.needsReview ? '包' : it.unit ?? '-'}
                     </TableCell>
                     <TableCell className="text-right font-mono">{it.quantity}</TableCell>
                     <TableCell className="text-right">
@@ -979,11 +1061,11 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
               <div className="mt-3 flex flex-wrap gap-2">
                 {paymentLabel ? <Badge variant="secondary">{paymentLabel}</Badge> : <StatusBadge kind="payment" value={order.paymentStatus} />}
                 {order.omsStatus ? <Badge variant="secondary">{OMS_LABELS[order.omsStatus]}</Badge>
-                  : <StatusBadge kind="order" value={order.status} />}
+                  : <StatusBadge kind="order" value={displayOrderStatus} />}
                 {merchantModeLabel
                   ? <Badge variant="secondary">{merchantModeLabel}</Badge>
                   : <StatusBadge kind="orderSource" value={order.source} />}
-                <StatusBadge kind="fulfillment" value={order.fulfillmentStatus} />
+                <StatusBadge kind="fulfillment" value={displayFulfillmentStatus} />
               </div>
               <dl className="mt-4 space-y-2 border-t pt-3 text-sm">
                 <div className="flex justify-between gap-4"><dt className="text-muted-foreground">訂單編號</dt><dd className="font-mono">{order.orderNumber}</dd></div>

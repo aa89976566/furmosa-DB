@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { deductLinkedRefillProductStock } from '@/lib/refill/counted-product-stock';
 import { prisma } from '@/lib/prisma';
 import { isValidJarCodeFormat, normalizeJarCode } from '@/lib/jar-exchange/codes';
-import { appendPointsLedger, getPointsBalance } from '@/lib/jar-exchange/points';
+import { getPointsBalance } from '@/lib/jar-exchange/points';
 import { assertTransition } from '@/lib/refill/transitions';
 import { RefillError } from '@/lib/refill/errors';
 import { writeRefillAudit } from '@/lib/refill/audit';
@@ -106,6 +106,7 @@ export async function listMerchantRefillOrders(merchantId: string) {
       appointment: {
         select: { startsAt: true, petName: true, serviceName: true },
       },
+      requestedFlavour: { select: { name: true } },
       customer: { select: { name: true } },
       payments: {
         where: { status: 'paid' },
@@ -121,19 +122,19 @@ export async function listMerchantRefillOrders(merchantId: string) {
     deliveryMode: o.deliveryMode,
     totalAmount: o.totalAmount,
     extraAmount: o.extraAmount,
-    petName: o.petName ?? o.appointment.petName,
+    petName: o.petName ?? o.appointment?.petName ?? null,
     customerName: o.customer.name,
-    date: formatLocalDate(o.appointment.startsAt),
-    time: formatLocalTime(o.appointment.startsAt),
-    startsAt: o.appointment.startsAt.toISOString(),
+    date: o.appointment ? formatLocalDate(o.appointment.startsAt) : '預購',
+    time: o.appointment ? formatLocalTime(o.appointment.startsAt) : '待通知',
+    startsAt: o.appointment?.startsAt.toISOString() ?? o.createdAt.toISOString(),
     createdAt: o.createdAt.toISOString(),
     paid: Boolean(o.paidAt) || o.payments.length > 0,
     oldContainerSerial: o.oldContainerSerial,
     newContainerSerial: o.newContainerSerial,
     missingContainerNote: o.missingContainerNote,
     oldContainerReturnedAt: o.oldContainerReturnedAt?.toISOString() ?? null,
-    productLabel:
-      o.deliveryMode === 'first' || o.orderType === 'first' ? '首罐' : '雞肉換罐',
+    productLabel: o.requestedFlavour?.name ??
+      (o.deliveryMode === 'first' || o.orderType === 'first' ? '首罐' : '換罐'),
   }));
 }
 
@@ -154,10 +155,15 @@ export async function completeRefillDelivery(input: {
   flavourId: string;
   quantity: number;
   emptyJarConfirmed: boolean;
+  newSerialRaw: string;
 }) {
   const quantity = Math.trunc(input.quantity);
+  const newSerial = normalizeJarCode(input.newSerialRaw);
   if (!input.flavourId || quantity < 1 || quantity > 20) {
     throw new RefillError('請選擇實際交付品項與正確數量。', 'INVALID_DELIVERY', 400);
+  }
+  if (!isValidJarCodeFormat(newSerial)) {
+    throw new RefillError('新罐序號須為 8 位數字。', 'INVALID_SERIAL', 400);
   }
 
   const storeAccess = await resolveCouponStoreForMerchant(input.merchantId);
@@ -180,7 +186,8 @@ export async function completeRefillDelivery(input: {
     if (order.status === 'completed') {
       if (
         order.deliveredFlavourId === input.flavourId &&
-        order.deliveredQuantity === quantity
+        order.deliveredQuantity === quantity &&
+        order.newContainerSerial === newSerial
       ) {
         return { outcome: 'ALREADY_COMPLETED', orderId: order.id };
       }
@@ -202,6 +209,31 @@ export async function completeRefillDelivery(input: {
     const isFirstPath = !needsEmptyJar;
     if (needsEmptyJar && !input.emptyJarConfirmed) {
       throw new RefillError('續罐需先確認已收到實體空罐。', 'NEED_EMPTY_JAR', 409);
+    }
+    if (order.oldContainerSerial && normalizeJarCode(order.oldContainerSerial) === newSerial) {
+      throw new RefillError('新罐序號不可與舊罐相同。', 'INVALID_SERIAL', 400);
+    }
+
+    await lockJarCodesForCompletion(tx, [newSerial]);
+    const newJar = await tx.jarCode.findUnique({ where: { code: newSerial } });
+    if (!newJar) throw new RefillError('找不到新罐序號。', 'SERIAL_NOT_FOUND', 404);
+    if (newJar.status !== 'unused' || newJar.redeemedByCustomerId != null) {
+      throw new RefillError('這個新罐序號已經使用或發出。', 'SERIAL_USED', 409);
+    }
+
+    const issuedAt = new Date();
+    const issued = await tx.jarCode.updateMany({
+      where: { id: newJar.id, status: 'unused', redeemedByCustomerId: null },
+      data: {
+        status: 'issued',
+        redeemedByCustomerId: order.customerId,
+        issuedAt,
+        issuedMerchantId: input.merchantId,
+        lockedByRefillOrderId: null,
+      },
+    });
+    if (issued.count !== 1) {
+      throw new RefillError('這個新罐序號已經使用或發出。', 'SERIAL_USED', 409);
     }
 
     const lockedStocks = await tx.$queryRaw<Array<{ id: string }>>`
@@ -263,6 +295,7 @@ export async function completeRefillDelivery(input: {
         oldContainerReturnedAt: !isFirstPath ? now : order.oldContainerReturnedAt,
         deliveredFlavourId: stock.flavourId,
         deliveredQuantity: quantity,
+        newContainerSerial: newSerial,
       },
     });
     if (completed.count !== 1) {
@@ -275,6 +308,7 @@ export async function completeRefillDelivery(input: {
       actorType: 'merchant',
       actorId: input.actorId,
       merchantId: input.merchantId,
+      serial: newSerial,
       detail: {
         flavourId: stock.flavourId,
         flavourName: stock.flavour.name,
@@ -735,32 +769,10 @@ export async function assignNewAndComplete(input: {
       throw new RefillError('這個序號已經使用過。', 'SERIAL_USED', 409);
     }
 
-    // Points: only exchange delivery (not first / topup-as-first)
-    let pointsAwarded = false;
-    const shouldAward =
-      !isFirstPath && fresh.orderType === 'exchange' && !fresh.pointsAwardedAt;
-
-    if (shouldAward) {
-      const existing = await tx.memberPointsLedger.findFirst({
-        where: {
-          sourceType: 'refill_completed',
-          sourceRefId: fresh.id,
-        },
-      });
-      if (!existing) {
-        await appendPointsLedger(tx, {
-          customerId: fresh.customerId,
-          sourceType: 'refill_completed',
-          sourceRefId: fresh.id,
-          pointsChange: 1,
-          note: `換罐完成 ${fresh.id}`,
-        });
-        pointsAwarded = true;
-      }
-    }
-
-    const pointsAwardedAt =
-      pointsAwarded || fresh.pointsAwardedAt ? now : fresh.pointsAwardedAt;
+    // POS 只完成實體交付。點數必須由會員在 LINE 輸入新罐 8 位序號後取得，
+    // 避免交付與序號核銷各加一次點數。
+    const pointsAwarded = false;
+    const pointsAwardedAt = fresh.pointsAwardedAt;
 
     const completed = await tx.refillOrder.updateMany({
       where: {

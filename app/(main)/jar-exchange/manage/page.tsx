@@ -36,7 +36,7 @@ export default async function JarExchangeManagePage(
       pathname="/jar-exchange/manage"
       tab={tab}
       title={tabTitle}
-      description="序號、點數流水與美容券獎勵目錄"
+      description="序號、點數流水與換罐計畫店家折價券目錄"
     >
       {tab === 'codes' ? (
         <>

@@ -804,7 +804,7 @@ describe('grooming voucher — 200/250, not a product coupon', () => {
           idempotencyKey: 'vc-2',
           existingResults: stored,
         }),
-      /不可對應不同美容券取消內容/,
+      /不可對應不同店家折價券取消內容/,
     );
   });
 
@@ -897,7 +897,7 @@ describe('grooming voucher — 200/250, not a product coupon', () => {
           idempotencyKey: 'vc-3',
           existingResults: stored,
         }),
-      /不可對應不同美容券取消內容/,
+      /不可對應不同店家折價券取消內容/,
     );
     assert.equal(canRequestVoucherCancel('merchant_staff'), true);
     assert.equal(canApproveVoucherCancel('hq'), true);

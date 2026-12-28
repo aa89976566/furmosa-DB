@@ -1,11 +1,20 @@
+import { isRefillPaymentAvailable } from '@/lib/refill/payment';
 import { getLiffIdIfConfigured } from '@/lib/line/liff-config';
+import { LiffProfileClient } from '../profile/profile-client';
 import { LiffRefillClient } from './refill-client';
 
 export const dynamic = 'force-dynamic';
 
 export default async function LiffRefillPage(
   props: {
-    searchParams?: Promise<{ storeId?: string; orderId?: string; paid?: string }>;
+    searchParams?: Promise<{
+      storeId?: string;
+      orderId?: string;
+      paid?: string;
+      view?: string;
+      mode?: string;
+      bindToken?: string;
+    }>;
   }
 ) {
   const searchParams = await props.searchParams;
@@ -18,12 +27,23 @@ export default async function LiffRefillPage(
     );
   }
 
+  if (searchParams?.view === 'profile' || searchParams?.mode === 'merchant-bind') {
+    return (
+      <LiffProfileClient
+        liffId={liffId}
+        mode={searchParams?.mode === 'merchant-bind' ? 'merchant-bind' : 'profile'}
+        bindToken={searchParams?.bindToken}
+      />
+    );
+  }
+
   return (
     <LiffRefillClient
       liffId={liffId}
       storeId={searchParams?.storeId ?? null}
       orderId={searchParams?.orderId ?? null}
       paidHint={searchParams?.paid === '1'}
+      paymentAvailable={isRefillPaymentAvailable()}
     />
   );
 }

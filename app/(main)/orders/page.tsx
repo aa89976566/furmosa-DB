@@ -1,3 +1,6 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
+import { testOrderWhere } from '@/lib/orders/test-visibility';
+import { OperationTabs } from '@/components/layout/operation-tabs';
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { prisma } from '@/lib/prisma';
@@ -13,7 +16,7 @@ import {
   totalPages,
 } from '@/lib/list-pagination';
 import { historicalOrderWhere, ORDER_LIST_INCLUDE } from '@/lib/order-list';
-import { orderListVisibleWhere, orderWorkWhere, workbenchVisibleWhere, workbenchHref, omsSourceSearchWhere } from '@/lib/orders/oms-workbench';
+import { orderListVisibleWhere, orderWorkSort, orderWorkWhere, workbenchVisibleWhere, workbenchHref, omsSourceSearchWhere } from '@/lib/orders/oms-workbench';
 import { mergeSearchWhere, orderSearchWhere } from '@/lib/site-search';
 import { ORDER_SOURCE_KEYS, ORDER_SOURCE_TABS } from '@/lib/order-hub-kinds';
 import { Plus } from 'lucide-react';
@@ -21,7 +24,7 @@ import { loadOrderWorkSummary } from '@/lib/orders/work-summary';
 import { ShopifyReconcilePanel } from '@/components/orders/shopify-reconcile-panel';
 
 const ORDER_SOURCES = ORDER_SOURCE_KEYS;
-type SearchParams = { source?: string; status?: string; q?: string; page?: string; oms?: string; work?: string; deleted?: string; archived?: string };
+type SearchParams = { tests?: string; source?: string; status?: string; q?: string; page?: string; oms?: string; work?: string; deleted?: string; archived?: string };
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -39,6 +42,7 @@ function OrdersTotalsFallback() {
 }
 
 function activeWorkFilter(searchParams: SearchParams) {
+  if (searchParams.tests === 'true') return 'tests';
   if (searchParams.archived === 'true') return 'history';
   if ((searchParams.q ?? '').trim()) return 'all';
   if (searchParams.deleted === 'true') return 'all';
@@ -88,14 +92,14 @@ async function OrdersTableSection({
   const isSearching = q.length > 0;
   const activeWork = activeWorkFilter(searchParams);
   const where: Record<string, unknown> = { AND: [
-    searchParams.archived === 'true'
-      ? historicalOrderWhere
+    activeWork === 'tests' ? { deletedAt: null, ...testOrderWhere } : searchParams.archived === 'true'
+      ? { AND: [historicalOrderWhere, operationalOrderWhere] }
       : isSearching || activeWork === 'all' || activeWork === 'cancelled'
       ? orderListVisibleWhere
       : searchParams.deleted === 'true'
         ? { deletedAt: { not: null } }
         : workbenchVisibleWhere,
-    searchParams.archived === 'true' || isSearching || activeWork === 'all' ? {} : orderWorkWhere(activeWork),
+    activeWork === 'tests' || searchParams.archived === 'true' || isSearching || activeWork === 'all' ? {} : orderWorkWhere(activeWork),
   ] };
   const sourceFilter =
     searchParams.source === 'restock' ? 'consignment' : searchParams.source;
@@ -135,7 +139,7 @@ async function OrdersTableSection({
   const orders = await prisma.order.findMany({
       where,
       include: ORDER_LIST_INCLUDE,
-      orderBy: activeWork === 'all' || activeWork === 'done' ? [{ orderedAt: 'desc' }, { id: 'desc' }] : [{ orderedAt: 'asc' }, { id: 'asc' }],
+      orderBy: orderWorkSort(activeWork),
       skip: (safePage - 1) * pageSize,
       take: pageSize,
     });
@@ -143,7 +147,7 @@ async function OrdersTableSection({
     source: searchParams.source,
     status: searchParams.status,
     q: searchParams.q,
-    work: activeWork, deleted: searchParams.deleted, archived: searchParams.archived,
+    work: activeWork, tests: searchParams.tests, deleted: searchParams.deleted, archived: searchParams.archived,
   };
 
   return (
@@ -161,7 +165,7 @@ async function OrdersTableSection({
         }
         label="筆訂單"
       />
-      <OrderListTable orders={orders} showOrderDate={isSearching} />
+      <OrderListTable orders={orders} />
       {pages > 1 ? (
         <ListPagination
           page={safePage}
@@ -192,7 +196,7 @@ export default async function OrdersPage(
     <>
       <PageHeader
         tone="orders"
-        title="訂單"
+        title={activeWork === 'ready' ? '待出貨訂單' : '訂單'}
         compact
         actions={
           <Button size="sm" asChild>
@@ -204,6 +208,7 @@ export default async function OrdersPage(
         }
       />
 
+      <OperationTabs section="orders" active={activeWork === 'all' ? '全部訂單' : ''} />
       <div className="space-y-4 p-4 sm:p-6">
         <Suspense fallback={<OrdersTotalsFallback />}><OrdersWorkSummary active={activeWork} /></Suspense>
         <div className="flex flex-wrap items-start justify-between gap-2 border-y py-3">
@@ -215,6 +220,9 @@ export default async function OrdersPage(
               {ORDER_SOURCE_TABS.map((source) => <Link key={source.key || 'all'} href={workbenchHref(searchParams, { source: source.key, page: undefined })} className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">{source.label}</Link>)}
             </div>
           </details>
+          {activeWork === 'ready' && (
+            <span className="self-center text-xs text-muted-foreground">最新下單在前</span>
+          )}
           <details className="relative ml-auto">
             <summary className="inline-flex h-9 cursor-pointer list-none items-center rounded-lg border bg-card px-3 text-sm font-medium">同步與管理</summary>
             <div className="absolute right-0 top-11 z-30 w-[min(90vw,28rem)] space-y-3 rounded-xl border bg-card p-4 shadow-lg">
@@ -223,10 +231,12 @@ export default async function OrdersPage(
                 <Link className="rounded-lg border px-3 py-2 hover:bg-muted" href="/orders?work=all">全部訂單</Link>
                 <Link className="rounded-lg border px-3 py-2 hover:bg-muted" href="/orders?archived=true">歷史訂單</Link>
               </div>
+              <Link className="block text-sm text-info hover:underline" href="/orders?tests=true">測試訂單</Link>
               <Link className="block text-sm text-info hover:underline" href="/orders?deleted=true">查看已移出的訂單</Link>
             </div>
           </details>
         </div>
+        {activeWork === 'tests' && <p className="rounded-lg bg-amber-50 p-3 text-sm text-black">測試訂單已從日常清單分開，原始紀錄保留。<Link className="underline" href="/orders?work=all">返回一般訂單</Link></p>}
         {searchParams.deleted === 'true' ? <p className="text-sm">目前顯示已移出的訂單 · <Link className="underline" href="/orders">返回一般清單</Link></p> : null}
         {searchParams.archived === 'true' ? <p className="text-sm">目前顯示歷史訂單；原始金額、付款與出貨資料均保留。 · <Link className="underline" href="/orders">返回工作清單</Link></p> : null}
 

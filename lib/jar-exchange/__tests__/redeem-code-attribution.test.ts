@@ -17,6 +17,9 @@ test('舊序號沒有發放店家時維持會員店家歸屬', () => {
   assert.equal(resolveJarCodeMerchantId(null, 'merchant-member-home'), 'merchant-member-home');
 });
 
-test('舊序號與會員都沒有店家時維持既有空值行為', () => {
-  assert.equal(resolveJarCodeMerchantId(null, null), null);
+test('舊序號與會員都沒有店家時阻止產生無法進入 POS 的孤兒點數', () => {
+  assert.throws(
+    () => resolveJarCodeMerchantId(null, null),
+    /先補上合作店家/,
+  );
 });

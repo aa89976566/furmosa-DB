@@ -3,27 +3,27 @@ import { join } from 'node:path';
 import { FURMOSA_BRAND_LINKS } from '@/lib/line/brand-links';
 import {
   CHAOS_DIALOGUE,
-  CHAOS_ITEMS,
   JAR_ENTER_BLOCKED_GUEST,
   JAR_ENTER_HINT_REGISTERED,
   JAR_FLOW_STORY,
-  WILD_INTRO,
-  WORLD_HUB_LABELS,
-  WORLD_HUB_TAGLINE,
-  buildHomeItems,
   buildJarHubItems,
-  type WorldHubId,
   type WorldMenuItem,
 } from '@/lib/line/brand-worlds';
 import {
   BRAND_SURFACE,
-  GROOMING_THEME,
   WORLD_THEME,
   type WorldTheme,
 } from '@/lib/line/card-theme';
 import { buildJarDialogueBubble } from '@/lib/line/jar-dialogue-shell';
-import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
+import {
+  getLiffUrlIfConfigured,
+  getMemberCenterLiffUrlIfConfigured,
+} from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
+import {
+  rewardProgress,
+  type JarDepositSnapshot,
+} from '@/lib/line/jar-deposit-copy';
 import type { LineReplyMessage } from '@/lib/line/reply';
 
 /**
@@ -432,160 +432,263 @@ function menuFromItems(opts: {
   });
 }
 
-/** 聊天內備援：四格入口 */
+/**
+ * 換罐主導覽：對齊已確認的官網黃藍視覺。
+ * 不再沿用綠色狗鼻背景；功能入口維持完整，避免改版時遺失既有能力。
+ */
+function buildJarNavigationMenu(opts: {
+  items: WorldMenuItem[];
+  primaryId?: string;
+}): LineReplyMessage {
+  const blue = '#2F6FBB';
+  const blueSoft = '#EAF3FF';
+  const yellow = '#FFD348';
+  const cream = '#FFFAF0';
+  const ink = '#17335B';
+  const muted = '#5C7090';
+  const border = '#8BB6ED';
+
+  const rows = opts.items.map((item) => {
+    const action: CardAction = item.uri
+      ? { type: 'uri', uri: item.uri }
+      : item.message
+        ? { type: 'message', text: item.message }
+        : { type: 'postback', data: `jd=${item.id}`, displayText: item.label };
+    const isPrimary = item.id === opts.primaryId;
+    const componentAction =
+      action.type === 'postback'
+        ? {
+            type: 'postback' as const,
+            data: action.data,
+            displayText: action.displayText ?? item.label,
+          }
+        : action.type === 'uri'
+          ? { type: 'uri' as const, uri: action.uri }
+          : { type: 'message' as const, text: action.text };
+
+    return {
+      type: 'box',
+      layout: 'horizontal',
+      paddingAll: '13px',
+      margin: 'sm',
+      cornerRadius: '12px',
+      borderWidth: 'light',
+      borderColor: isPrimary ? blue : border,
+      backgroundColor: isPrimary ? blue : '#FFFFFF',
+      action: componentAction,
+      contents: [
+        {
+          type: 'text',
+          text: item.label,
+          size: 'sm',
+          weight: 'bold',
+          color: isPrimary ? '#FFFFFF' : ink,
+          flex: 1,
+          wrap: true,
+        },
+        {
+          type: 'text',
+          text: item.uri ? '↗' : '›',
+          size: 'md',
+          weight: 'bold',
+          color: isPrimary ? '#FFFFFF' : blue,
+          align: 'end',
+          flex: 0,
+        },
+      ],
+    };
+  });
+
+  return {
+    type: 'flex',
+    altText: '換罐計畫｜從這裡開始',
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      styles: {
+        body: { backgroundColor: cream },
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '0px',
+        backgroundColor: cream,
+        contents: [
+          {
+            type: 'box',
+            layout: 'vertical',
+            height: '10px',
+            backgroundColor: yellow,
+            contents: [{ type: 'filler' }],
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            paddingAll: '18px',
+            spacing: 'sm',
+            contents: [
+              {
+                type: 'text',
+                text: '換罐計畫',
+                size: 'xs',
+                weight: 'bold',
+                color: blue,
+              },
+              {
+                type: 'text',
+                text: '從這裡開始',
+                size: 'xl',
+                weight: 'bold',
+                color: ink,
+                wrap: true,
+              },
+              {
+                type: 'text',
+                text: '開戶、存序號、查紀錄，都在同一條路上。',
+                size: 'sm',
+                color: muted,
+                wrap: true,
+                margin: 'xs',
+              },
+              {
+                type: 'box',
+                layout: 'vertical',
+                margin: 'md',
+                paddingAll: '10px',
+                cornerRadius: '12px',
+                backgroundColor: blueSoft,
+                contents: [
+                  {
+                    type: 'text',
+                    text: '空罐先別丟。你今天想處理哪一件事？',
+                    size: 'sm',
+                    color: ink,
+                    wrap: true,
+                  },
+                ],
+              },
+              ...rows,
+            ],
+          },
+        ],
+      },
+    },
+  };
+}
+
+/** 聊天內備援：與正式 Rich Menu 同一組六個入口。 */
 export function buildThreeWorldsMenuMessages(opts?: { body?: string }): LineReplyMessage[] {
-  const intro = opts?.body ?? '下面四格，想晃哪格點哪格。';
-  const worlds: Array<{ id: WorldHubId; label: string }> = [
-    { id: 'chaos', label: WORLD_HUB_LABELS.chaos },
-    { id: 'jar', label: WORLD_HUB_LABELS.jar },
-    { id: 'wild', label: WORLD_HUB_LABELS.wild },
-  ];
+  const intro = opts?.body ?? '想做什麼，從這裡開始。';
+  const refillUrl = getLiffUrlIfConfigured('refill');
   return [
-    { type: 'text', text: intro },
     buildButtonMenuFlex({
       altText: '匠寵入口',
-      theme: WORLD_THEME.chaos,
+      theme: WORLD_THEME.jar,
       title: '匠寵',
-      subtitle: '由上往下點，不用左右滑。',
-      items: worlds.map((w) => ({
-        label: w.label,
-        action: {
-          type: 'postback',
-          data: `jd=hub_${w.id}`,
-          displayText: WORLD_HUB_LABELS[w.id],
-        },
-        style: 'secondary' as const,
-      })),
+      subtitle: intro,
+      items: [
+        { label: '買零食', action: { type: 'message', text: '線上購物' }, style: 'primary' },
+        { label: '換罐／買第一罐', action: refillUrl
+          ? { type: 'uri', uri: refillUrl }
+          : { type: 'message', text: '換罐計畫' }, style: 'primary' },
+        { label: '會員中心', action: { type: 'message', text: '會員中心' }, style: 'primary' },
+        { label: '輸入序號', action: { type: 'message', text: '輸入序號' }, style: 'primary' },
+        { label: '點數折價券', action: { type: 'message', text: '點數折價券' }, style: 'primary' },
+        { label: '申請合作', action: { type: 'message', text: '申請合作' }, style: 'primary' },
+      ],
     }),
-  ];
-}
-
-/** 回家：官網＋IG */
-export function buildHomeHubMessages(opts?: { body?: string }): LineReplyMessage[] {
-  const links = FURMOSA_BRAND_LINKS;
-  const theme = WORLD_THEME.wild;
-  const items = buildHomeItems().map((item) => {
-    if (item.id === 'wild_web') return { ...item, uri: links.website() };
-    if (item.id === 'wild_ig') return { ...item, uri: links.instagram() };
-    return item;
-  });
-  return [
-    {
-      type: 'text',
-      text: opts?.body ?? WILD_INTRO,
-    },
-    menuFromItems({
-      altText: WORLD_HUB_LABELS.wild,
-      theme,
-      title: WORLD_HUB_LABELS.wild,
-      subtitle: WORLD_HUB_TAGLINE.wild,
-      items,
-      primaryId: 'wild_web',
-    }),
-  ];
-}
-
-/** 預約美容：coming soon（封面＋短文，不塞按鈕選單） */
-export const GROOMING_SOON_COPY = `系統還在吹毛。
-很快就能直接在這裡約。`;
-
-export function groomingSoonCoverUrl(): string {
-  return lineAssetUrl('/line/grooming/soon-cover.jpg');
-}
-
-export function buildGroomingSoonMessages(_line?: string): LineReplyMessage[] {
-  const cover = groomingSoonCoverUrl();
-  return [
-    {
-      type: 'image',
-      originalContentUrl: cover,
-      previewImageUrl: cover,
-    },
-    {
-      type: 'text',
-      text: GROOMING_SOON_COPY,
-    },
   ];
 }
 
 export function buildWorldHubMessages(
-  hub: WorldHubId,
+  hub: 'jar',
   opts?: { registered?: boolean; body?: string },
 ): LineReplyMessage[] {
   const registered = opts?.registered ?? false;
   const theme = WORLD_THEME[hub];
 
-  if (hub === 'jar') {
-    // 與一起野放相同：只回選單卡；LIFF 就緒時第三鍵「線上預購換罐」
-    const hubCfg = buildJarHubItems(registered, {
-      refillLiffUrl: getLiffUrlIfConfigured('refill'),
-    });
-    const messages: LineReplyMessage[] = [];
-    if (opts?.body) {
-      messages.push({ type: 'text', text: opts.body });
-    }
-    messages.push(
-      menuFromItems({
-        altText: WORLD_HUB_LABELS.jar,
-        theme,
-        title: WORLD_HUB_LABELS.jar,
-        subtitle: WORLD_HUB_TAGLINE.jar,
-        items: hubCfg.items,
-        primaryId: hubCfg.primaryId || undefined,
-        dogFrame: true,
-      }),
-    );
-    return messages;
-  }
-
-  if (hub === 'chaos') {
-    // 一起野放：只回按鈕卡，不另發開場長文
-    const messages: LineReplyMessage[] = [];
-    if (opts?.body) {
-      messages.push({ type: 'text', text: opts.body });
-    }
-    messages.push(
-      menuFromItems({
-        altText: WORLD_HUB_LABELS.chaos,
-        theme,
-        title: WORLD_HUB_LABELS.chaos,
-        subtitle: WORLD_HUB_TAGLINE.chaos,
-        items: CHAOS_ITEMS,
-      }),
-    );
-    return messages;
-  }
-
-  return buildHomeHubMessages({
-    body: opts?.body ?? WILD_INTRO,
+  const hubCfg = buildJarHubItems(registered, {
+    registerLiffUrl: getLiffUrlIfConfigured('register'),
+    refillLiffUrl: getLiffUrlIfConfigured('refill'),
+    profileLiffUrl: getMemberCenterLiffUrlIfConfigured(),
   });
+  const messages: LineReplyMessage[] = [];
+  if (opts?.body) messages.push({ type: 'text', text: opts.body });
+  messages.push(buildJarNavigationMenu({
+    items: hubCfg.items,
+    primaryId: hubCfg.primaryId || undefined,
+  }));
+  return messages;
 }
 
 /** 未開戶擋序號：垂直按鈕 */
 export function buildRegisterGateMessages(
-  text: string = JAR_ENTER_BLOCKED_GUEST,
+  text?: string,
+  opts?: {
+    registerLiffUrl?: string | null;
+    returnIntent?: 'enter_code' | 'profile' | 'refill';
+    reason?: 'enter_code' | 'profile' | 'savings';
+    mode?: 'register' | 'complete_store';
+  },
 ): LineReplyMessage[] {
   const theme = WORLD_THEME.jar;
+  const mode = opts?.mode ?? 'register';
+  const reason = opts?.reason ?? 'enter_code';
+  const title = mode === 'complete_store' ? '補上合作店家' : '先幫毛孩開戶';
+  const subtitle = text ?? (
+    mode === 'complete_store'
+      ? '會員資料已找到，只要選擇合作店家，就能接著使用預購、點數與折價券。'
+      : reason === 'profile'
+        ? '完成會員註冊後，就能查看會員資料、毛孩資料、綁定店家、預購與換罐紀錄。'
+        : reason === 'savings'
+          ? '完成會員註冊後，就能查看換罐點數與店家折價券。'
+          : JAR_ENTER_BLOCKED_GUEST
+  );
+  const registerLiffUrl =
+    opts && 'registerLiffUrl' in opts
+      ? opts.registerLiffUrl?.trim() || null
+      : getLiffUrlIfConfigured('register');
+  const returnUrl = registerLiffUrl && opts?.returnIntent
+    ? appendRegisterReturnIntent(registerLiffUrl, opts.returnIntent)
+    : registerLiffUrl;
   return [
     buildButtonMenuFlex({
-      altText: '先幫毛孩開戶',
+      altText: title,
       theme,
-      title: '先幫毛孩開戶',
-      subtitle: text.replace(/\n/g, ' '),
+      title,
+      subtitle: subtitle.replace(/\n/g, ' '),
       dogFrame: true,
       items: [
         {
-          label: LINE_BTN.registerNow,
-          action: {
-            type: 'postback',
-            data: 'jd=jar_reg&next=enter',
-            displayText: LINE_BTN.registerNow,
-          },
+          label: mode === 'complete_store' ? '補上合作店家' : LINE_BTN.registerNow,
+          action: returnUrl
+            ? { type: 'uri', uri: returnUrl }
+            : {
+                type: 'postback',
+                data: 'jd=jar_reg&next=enter',
+                displayText: LINE_BTN.registerNow,
+              },
           style: 'primary',
         },
       ],
     }),
   ];
+}
+
+function appendRegisterReturnIntent(
+  registerLiffUrl: string,
+  intent: 'enter_code' | 'profile' | 'refill',
+): string {
+  const url = new URL(registerLiffUrl);
+  if (intent === 'enter_code') {
+    url.searchParams.set('next', 'enter_code');
+  } else {
+    url.searchParams.set(
+      'return',
+      intent === 'profile' ? '/liff/refill?view=profile' : '/liff/refill',
+    );
+  }
+  return url.toString();
 }
 
 /** 什麼是換罐：相容舊入口；店家已在主選單，這裡不再重複 */
@@ -659,26 +762,36 @@ export function buildEnterCodePromptMessages(): LineReplyMessage[] {
 export function buildJarStartMessages(opts: {
   registered: boolean;
   customerName?: string | null;
+  registerLiffUrl?: string | null;
   refillLiffUrl?: string | null;
 }): LineReplyMessage[] {
   const theme = WORLD_THEME.jar;
 
   if (!opts.registered) {
+    const rawRegisterLiffUrl =
+      'registerLiffUrl' in opts
+        ? opts.registerLiffUrl?.trim() || null
+        : getLiffUrlIfConfigured('register');
+    const registerLiffUrl = rawRegisterLiffUrl
+      ? appendRegisterReturnIntent(rawRegisterLiffUrl, 'refill')
+      : null;
     return [
       buildButtonMenuFlex({
         altText: '開始換罐・先開戶',
         theme,
         title: '開始換罐',
-        subtitle: '先幫毛孩開好戶，罐底序號才能記進名下。',
+        subtitle: '到店換罐可先查合作店。開戶後就能登錄序號、查點數。',
         dogFrame: true,
         items: [
           {
             label: '幫毛孩開戶',
-            action: {
-              type: 'postback',
-              data: 'jd=jar_reg&next=enter',
-              displayText: '幫毛孩開戶',
-            },
+            action: registerLiffUrl
+              ? { type: 'uri', uri: registerLiffUrl }
+              : {
+                  type: 'postback',
+                  data: 'jd=jar_reg&next=enter',
+                  displayText: '幫毛孩開戶',
+                },
             style: 'primary',
           },
           {
@@ -696,32 +809,35 @@ export function buildJarStartMessages(opts: {
     ];
   }
 
-  const name = opts.customerName?.trim();
-  const items: MenuButtonItem[] = [
+  const items: MenuButtonItem[] = [];
+  const refillUrl = opts.refillLiffUrl?.trim();
+  if (refillUrl) {
+    items.push({
+      label: '線上預購換罐',
+      action: { type: 'uri', uri: refillUrl },
+      style: 'primary',
+    });
+  }
+  items.push(
+    {
+      label: '到店換罐｜查看合作店',
+      action: { type: 'message', text: '查看合作店' },
+      style: 'primary',
+    },
     {
       label: '輸入序號',
       action: { type: 'message', text: '輸入序號' },
       style: 'primary',
     },
-  ];
-  const refillUrl = opts.refillLiffUrl?.trim();
-  if (refillUrl) {
-    items.push({
-      label: '我要換罐',
-      action: { type: 'uri', uri: refillUrl },
-      style: 'secondary',
-    });
-  }
-  items.push(
     {
       label: '我的會員',
       action: { type: 'message', text: '我的會員' },
-      style: 'secondary',
+      style: 'primary',
     },
     {
       label: '看本期口味',
       action: { type: 'message', text: '看本期口味' },
-      style: 'link',
+      style: 'primary',
     },
   );
 
@@ -730,11 +846,145 @@ export function buildJarStartMessages(opts: {
       altText: '開始換罐',
       theme,
       title: '開始換罐',
-      subtitle: name
-        ? `${name} 已開戶，選下一步就好。`
-        : '已開戶，選下一步就好。',
+      subtitle: '先線上預購，再到綁定合作店領取；續罐記得帶完整空罐。',
       dogFrame: true,
       items,
+    }),
+  ];
+}
+
+/**
+ * 會員中心只回這張卡，不再接舊版「野放／美容／回家」導覽。
+ * 主要下一步與換罐入口共用同一套藍色按鈕。
+ */
+export function buildMemberHubMessages(
+  snapshot: JarDepositSnapshot,
+  opts?: { refillLiffUrl?: string | null },
+): LineReplyMessage[] {
+  const { progressLine } = rewardProgress(snapshot.pointsBalance, snapshot);
+  const refillUrl = opts?.refillLiffUrl?.trim();
+  const identity = snapshot.petName
+    ? `${snapshot.customerName}・${snapshot.petName}`
+    : snapshot.customerName;
+  const store = snapshot.storeName?.trim() || '尚未顯示綁定合作店';
+  const coupon = typeof snapshot.availableCouponCount === 'number'
+    ? `可用折價券：${snapshot.availableCouponCount} 張`
+    : null;
+  const subtitle = [
+    identity,
+    `綁定店家：${store}`,
+    `目前點數：${snapshot.pointsBalance}`,
+    `累積換罐：${snapshot.jarsDeposited} 罐`,
+    coupon,
+    progressLine,
+  ].filter(Boolean).join('\n');
+
+  return [
+    buildButtonMenuFlex({
+      altText: '我的會員',
+      theme: WORLD_THEME.jar,
+      title: '我的會員',
+      subtitle,
+      dogFrame: true,
+      items: [
+        {
+          label: '線上預購換罐',
+          action: refillUrl
+            ? { type: 'uri', uri: refillUrl }
+            : { type: 'message', text: '線上預購換罐' },
+          style: 'primary',
+        },
+        {
+          label: '輸入序號',
+          action: { type: 'message', text: '輸入序號' },
+          style: 'primary',
+        },
+        {
+          label: '換罐紀錄',
+          action: { type: 'postback', data: 'jd=jar_history', displayText: '換罐紀錄' },
+          style: 'primary',
+        },
+      ],
+    }),
+  ];
+}
+
+/**
+ * 點數與折價券使用獨立卡片，不再重複整張會員中心。
+ * 兌換仍沿用既有二次確認流程，避免誤觸直接扣點。
+ */
+export function buildPointsCouponsMessages(
+  snapshot: JarDepositSnapshot,
+): LineReplyMessage[] {
+  const { progressLine, milestone } = rewardProgress(snapshot.pointsBalance, snapshot);
+  const store = snapshot.storeName?.trim() || '尚未綁定合作店家';
+  const couponCount = snapshot.availableCouponCount ?? 0;
+  const canRedeem = snapshot.canRedeemGrooming === true || snapshot.pointsBalance >= milestone;
+  const items: MenuButtonItem[] = [];
+
+  if (canRedeem) {
+    items.push({
+      label: '兌換 NT$200 折價券',
+      action: { type: 'postback', data: 'jd=cp_groom', displayText: '兌換 NT$200 折價券' },
+      style: 'primary',
+    });
+  }
+  items.push(
+    {
+      label: '我的折價券',
+      action: { type: 'postback', data: 'jd=cp_list', displayText: '我的折價券' },
+      style: 'primary',
+    },
+    {
+      label: '換罐紀錄',
+      action: { type: 'postback', data: 'jd=jar_history', displayText: '換罐紀錄' },
+      style: 'primary',
+    },
+  );
+
+  return [
+    buildButtonMenuFlex({
+      altText: '點數折價券',
+      theme: WORLD_THEME.jar,
+      title: '點數折價券',
+      subtitle: [
+        `目前點數：${snapshot.pointsBalance}`,
+        `累積換罐：${snapshot.jarsDeposited} 罐`,
+        `可用折價券：${couponCount} 張`,
+        `綁定店家：${store}`,
+        `${milestone} 點可兌換 NT$200 店家折價券`,
+        progressLine,
+      ].join('\n'),
+      dogFrame: true,
+      items,
+    }),
+  ];
+}
+
+/** 合作申請只顯示合作說明，不再附加整份主選單或會員入口。 */
+export function buildPartnerApplyMessages(): LineReplyMessage[] {
+  return [
+    buildButtonMenuFlex({
+      altText: '申請合作',
+      theme: WORLD_THEME.jar,
+      title: '申請合作',
+      subtitle: [
+        '直接在對話框留下資料，匠寵會由真人接續確認。',
+        '',
+        '1. 店家名稱與所在區域',
+        '2. 聯絡人與電話',
+        '3. 想合作的方式（進貨／寄賣／換罐計畫）',
+        '',
+        '送出資料不會自動建立店家，也不會更動既有會員綁定。',
+      ].join('\n'),
+      dogFrame: true,
+      items: [
+        {
+          label: '聯繫匠寵',
+          action: { type: 'postback', data: 'jd=partner_support', displayText: '聯繫匠寵' },
+          style: 'primary',
+        },
+      ],
     }),
   ];
 }

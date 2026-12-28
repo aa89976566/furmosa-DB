@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { allocateCommonCost, receiptAverageCost, type PurchaseCostLine } from './purchase-cost';
+import { checkDirectDocument } from './vendor-batch-receipt';
+import { inventoryUnit } from './workbench';
 
 export type PurchaseAttachmentInput = { fileName: string; mimeType: string; data: Buffer };
 export type PostPurchaseReceiptInput = {
@@ -18,6 +20,7 @@ export type PostPurchaseReceiptInput = {
   items: PurchaseCostLine[];
   attachments: PurchaseAttachmentInput[];
   allowCountedUnits?: boolean;
+  checkedVendorBatch?: boolean;
   purchaseOrderId?: string | null;
   sourceOrderId?: string;
   submissionKey?: string;
@@ -70,6 +73,7 @@ export async function postPurchaseReceipt(db: PrismaClient, input: PostPurchaseR
       if (existing.submissionHash !== submissionHash) throw new Error('這次提交已入庫，但內容不同；請先查看進貨紀錄');
       return existing;
     }
+    await checkDirectDocument(tx, input.vendorId, input.supplierDocumentNumber);
     return postPurchaseReceiptInTransaction(tx, input, {
     receiptNumber,
     transactionSuffix: suffix,
@@ -102,10 +106,11 @@ export async function postPurchaseReceiptInTransaction(
     const localReceiptNumber = generated?.receiptNumber ?? `PUR-${localDate}-${localSuffix}`;
     const products = await tx.product.findMany({
       where: { id: { in: input.items.map((item) => item.productId) }, status: { not: 'inactive' } },
-      select: { id: true, name: true, unit: true, averageCostPerGram: true },
+      select: { id: true, name: true, unit: true, averageCostPerGram: true, cost: true },
     });
     if (products.length !== input.items.length) throw new Error('部分商品不存在或已停用');
-    const incompatible = products.find(product => product.unit !== 'g' && !(input.allowCountedUnits && product.unit === '隻'));
+    const incompatible = products.find(product => product.unit !== 'g' && !(input.allowCountedUnits && product.unit === '隻')
+      && !(input.checkedVendorBatch && input.sourceOrderId && inventoryUnit(product.unit) === product.unit));
     if (incompatible) throw new Error(`${incompatible.name} 的商品單位不支援此入庫流程，請先確認庫存規格`);
 
     const receipt = await tx.purchaseReceipt.create({
@@ -136,6 +141,9 @@ export async function postPurchaseReceiptInTransaction(
       if (!Number.isSafeInteger(item.rawAmountCents) || (input.sourceOrderId ? item.rawAmountCents < 0 : item.rawAmountCents <= 0)) throw new Error('品項金額必須大於 0');
       const product = products.find((row) => row.id === item.productId)!;
       const unit = product.unit;
+      if (item.expectedUnit != null && item.expectedUnit !== unit) {
+        throw new Error(`${product.name} 的商品單位與採購單不一致，請先確認庫存規格`);
+      }
       const balances = await tx.inventoryBalance.findMany({ where: { productId: item.productId } });
       if (balances.some((balance) => balance.quantity !== 0 && balance.unit !== unit)) {
         throw new Error(`${product.name} 的現有庫存單位尚未確認為 ${unit}，請先完成盤點`);
@@ -145,21 +153,23 @@ export async function postPurchaseReceiptInTransaction(
       const landedAmountCents = item.rawAmountCents + allocatedCostCents;
       if (landedAmountCents < 0) throw new Error(`${product.name} 分攤後成本不可為負數`);
       // Receipt quantity and cost columns use the linked transaction's unit.
-      const lastCountReceipt = unit === '隻' ? await tx.purchaseReceiptItem.findFirst({
+      const lastCountReceipt = unit !== 'g' ? await tx.purchaseReceiptItem.findFirst({
         where: { productId: item.productId, inventoryTransaction: { unit } },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: { newAverageCostPerGram: true },
       }) : null;
       const storedAverage = unit === 'g' ? product.averageCostPerGram : lastCountReceipt?.newAverageCostPerGram;
       const previousAverage = storedAverage == null
-        ? previousStockGrams > 0 ? item.openingAverageCostPerGram : 0
+        ? previousStockGrams > 0
+          ? item.openingAverageCostPerGram
+          : unit !== 'g' && previousStockGrams < 0 ? product.cost : 0
         : Number(storedAverage);
       if (previousAverage == null) {
         throw new Error(`${product.name} 已有舊庫存，請填寫首次建檔平均成本/${unit}`);
       }
       let costing;
       try {
-        costing = receiptAverageCost({ previousStockGrams, previousAverageCostPerGram: previousAverage, receivedGrams: item.quantityGrams, landedAmountCents });
+        costing = receiptAverageCost({ previousStockGrams, previousAverageCostPerGram: previousAverage, receivedGrams: item.quantityGrams, landedAmountCents }, unit);
       } catch (error) {
         const detail = error instanceof Error ? error.message : '成本異常';
         throw new Error(`${product.name} 目前 ${previousStockGrams} ${unit}，本次 ${item.quantityGrams} ${unit}，${detail}，請先完成盤點`);

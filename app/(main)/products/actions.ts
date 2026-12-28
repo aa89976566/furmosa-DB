@@ -16,6 +16,7 @@ import {
   productCommercialTermsChanged,
 } from '@/lib/products/commercial-terms-input';
 import { allocateNextProductIdentity } from '@/lib/products/product-id';
+import { applySupplySettings, preserveSupplySettings } from '@/lib/inventory/supply-settings';
 
 const VALID_CATEGORIES = [
   'staple_food',
@@ -87,6 +88,12 @@ export async function createProduct(formData: FormData) {
   const vendorId = toNullableString(formData.get('vendorId'));
   const commercialTerms = parseProductCommercialTerms(formData, 'STANDARD');
 
+  const notes = preserveSupplySettings(null, toNullableString(formData.get('notes')));
+  const setSupply = formData.has('purchaseFields');
+  if (setSupply) {
+    const actor = await getCurrentUser();
+    if (!actor || !['admin', 'warehouse'].includes(actor.role)) throw new Error('需要管理員或倉管權限');
+  }
   let created: { id: string } | null = null;
   for (let attempt = 0; attempt < 3 && created == null; attempt += 1) {
     const { productId, sku } = await allocateNextProductIdentity(prisma);
@@ -105,7 +112,7 @@ export async function createProduct(formData: FormData) {
           reorderPoint: Math.max(0, toInt(formData.get('reorderPoint'), 10)),
           status: parseStatus(formData.get('status')),
           vendorId,
-          notes: toNullableString(formData.get('notes')),
+          notes: setSupply ? applySupplySettings(sku, notes, formData) || null : notes,
           defaultTemperature: parseTemperature(formData.get('defaultTemperature')),
           ...commercialTerms,
           commercialTermsVersion: 1,
@@ -118,6 +125,7 @@ export async function createProduct(formData: FormData) {
   if (created == null) throw new Error('無法產生可用的商品編號');
 
   revalidatePath('/products');
+  revalidatePath('/inventory/supply');
   revalidatePath('/vendors');
   if (vendorId) revalidatePath(`/vendors/${vendorId}`);
   redirect(`/products/${created.id}`);
@@ -138,8 +146,11 @@ export async function updateProduct(formData: FormData) {
       cost: true,
       unit: true,
       vendorId: true,
+      updatedAt: true,
+      notes: true,
       productCategory: true,
       inventorySourceProductId: true,
+      priceTiers: { where: { bundleComponents: { some: {} } }, select: { id: true }, take: 1 },
       businessTier: true,
       defaultConsignmentCommissionMode: true,
       defaultConsignmentCommissionValue: true,
@@ -148,15 +159,26 @@ export async function updateProduct(formData: FormData) {
       wholesaleEnabled: true,
       jarExchangeEnabled: true,
       commercialTermsVersion: true,
+      _count: {
+        select: {
+          priceTiers: true,
+          inventoryBalances: true,
+          inventoryTransactions: true,
+        },
+      },
     },
   });
   if (!existing) throw new Error('找不到商品');
+  if (formData.get('productVersion') !== existing.updatedAt.toISOString()) {
+    throw new Error('商品已變更，請重新整理核對後再儲存');
+  }
   const inventorySourceProductId = toNullableString(formData.get('inventorySourceProductId'));
   if (existing.productCategory === 'JAR_EXCHANGE' && inventorySourceProductId !== existing.inventorySourceProductId) {
     const user = await getCurrentUser();
     if (!user || !['admin', 'warehouse'].includes(user.role)) throw new Error('你沒有設定庫存來源的權限');
   }
   if (existing.productCategory === 'JAR_EXCHANGE' && inventorySourceProductId) {
+    if (existing.priceTiers.length > 0) throw new Error('已使用配方扣庫存，不能再設定單一庫存來源');
     const source = await prisma.product.findFirst({ where: { id: inventorySourceProductId, productCategory: 'STANDARD', status: 'active', inventorySourceProductId: null, unit: { in: ['g', '克', '公克'] } } });
     if (!source || source.id === id) throw new Error('庫存來源必須是以克計量的一般單品');
   }
@@ -176,13 +198,19 @@ export async function updateProduct(formData: FormData) {
       ? Number(existing.cost)
       : toNumber(formData.get('cost'));
   if (cost < 0) throw new Error('成本不可為負數');
-  const unit =
-    productType === 'variable'
-      ? existing.unit
-      : String(formData.get('unit') ?? '件').trim() || '件';
+  // A unit is immutable after the first sales tier, inventory balance, or
+  // ledger entry. The UI applies the same gate; this server-side check makes
+  // a forged form submission equally harmless.
+  const mayEditUnit = existing.productCategory === 'STANDARD'
+    && existing._count.priceTiers === 0
+    && existing._count.inventoryBalances === 0
+    && existing._count.inventoryTransactions === 0;
+  const unit = mayEditUnit
+    ? String(formData.get('unit') ?? existing.unit).trim() || existing.unit
+    : existing.unit;
 
   await prisma.product.update({
-    where: { id },
+    where: { id, updatedAt: existing.updatedAt },
     data: {
       name,
       category: parseCategory(formData.get('category')),
@@ -193,7 +221,7 @@ export async function updateProduct(formData: FormData) {
       reorderPoint: Math.max(0, toInt(formData.get('reorderPoint'), 10)),
       status: parseStatus(formData.get('status')),
       vendorId: newVendorId,
-      notes: toNullableString(formData.get('notes')),
+      notes: preserveSupplySettings(existing.notes, toNullableString(formData.get('notes')), formData.get('purchaseUrl')),
       defaultTemperature: parseTemperature(formData.get('defaultTemperature')),
       ...commercialTerms,
       commercialTermsVersion,
@@ -203,6 +231,7 @@ export async function updateProduct(formData: FormData) {
 
   revalidatePath('/products');
   revalidatePath(`/products/${id}`);
+  revalidatePath('/inventory/supply');
   revalidatePath('/vendors');
   if (existing.vendorId) revalidatePath(`/vendors/${existing.vendorId}`);
   if (newVendorId) revalidatePath(`/vendors/${newVendorId}`);

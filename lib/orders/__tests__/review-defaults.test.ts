@@ -65,6 +65,16 @@ test('辨識 Shopify 7-11 常見代碼與不同連字號，不覆蓋明確宅配
   })).method, 'home');
 });
 
+test('7-11 門市地址優先於籠統的宅配寄送標籤', () => {
+  const source = snapshot({
+    shipping_lines: [{ code: 'HOME', title: '宅配寄送' }],
+    shipping_address: { name: '測試客戶', phone: '0900000000', city: '台中市', address1: '北區青島路二段16號(超商)', address2: '268176 明青門市(UNIMARTC2C)' },
+  });
+  assert.deepEqual(deliveryDefaults(source), {
+    method: 'convenience', temperature: '', storeId: '268176', storeName: '明青門市',
+  });
+});
+
 test('Ako 門市字串從地址拆成店號與名稱，履約地址不重複包含門市', () => {
   const source = snapshot({
     shipping_lines: [{ code: '711_PICKUP', title: '7-11 取貨常溫' }],

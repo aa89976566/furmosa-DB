@@ -7,7 +7,7 @@ describe('POS_NAV', () => {
   it('opens the shared sales entry from the first navigation destination', () => {
     assert.deepEqual(
       POS_NAV.map((item) => item.label),
-      ['收銀', '庫存', '換罐', '美容券', '紀錄', '對帳'],
+      ['收銀', '庫存', '換罐', '換罐折價券', '紀錄', '對帳'],
     );
     assert.equal(POS_NAV[0]?.href, '/pos/sell');
     assert.equal(POS_NAV[1]?.href, '/pos/stock');

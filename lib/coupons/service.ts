@@ -5,7 +5,7 @@ import { generateUniqueFurmosaCouponCode, normalizeCouponCode } from '@/lib/coup
 import {
   GROOMING_COUPON_POINTS,
   GROOMING_COUPON_VALIDITY_DAYS,
-  getGroomingCouponDiscountForStore,
+  getRefillStoreCouponDiscount,
   getGroomingCouponTypeForDiscount,
   type CouponStatus,
 } from '@/lib/coupons/constants';
@@ -127,7 +127,7 @@ export async function redeemGroomingCouponForCustomer(
     customer.storeName ?? (storeId ? await resolvePartnerStoreLabel(storeId) : null);
 
   if (!storeId || !storeName) {
-    return { ok: false, error: '尚未綁定合作美容院，請聯絡客服' };
+    return { ok: false, error: '尚未綁定合作店家，請聯絡匠寵協助設定' };
   }
 
   const balance = await getPointsBalance(prisma, customerId);
@@ -146,7 +146,7 @@ export async function redeemGroomingCouponForCustomer(
 
       const couponCode = await generateUniqueFurmosaCouponCode();
       const expiresAt = addDays(new Date(), GROOMING_COUPON_VALIDITY_DAYS);
-      const discountAmount = getGroomingCouponDiscountForStore(storeId, storeName);
+      const discountAmount = getRefillStoreCouponDiscount(storeId, storeName);
 
       const coupon = await tx.groomingCoupon.create({
         data: {
@@ -167,7 +167,7 @@ export async function redeemGroomingCouponForCustomer(
         sourceType: 'grooming_coupon_redemption',
         sourceRefId: coupon.id,
         pointsChange: -GROOMING_COUPON_POINTS,
-        note: `兌換美容折價券 ${couponCode}`,
+        note: `兌換換罐計畫店家折價券 ${couponCode}`,
       });
 
       return {

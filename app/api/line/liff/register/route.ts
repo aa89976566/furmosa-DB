@@ -1,7 +1,17 @@
 import { NextResponse } from 'next/server';
 import { registerOrUpdateLineCustomer } from '@/lib/line/liff-customer';
+import { runAfterReply } from '@/lib/line/defer';
+import { buildMainMenuMessages } from '@/lib/line/flex-menu';
+import { buildEnterCodePromptMessages } from '@/lib/line/flex-hubs';
+import { pushLineMessages } from '@/lib/line/push';
 import type { PetSpeciesCode } from '@/lib/customers/pet-fields';
 import { PET_SPECIES_CODES } from '@/lib/customers/pet-fields';
+import { isSignupStoreId } from '@/lib/stores/signup-stores';
+import {
+  createRefillLineSession,
+  REFILL_LINE_SESSION_COOKIE,
+  refillLineSessionCookieOptions,
+} from '@/lib/refill/line-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,15 +22,15 @@ type Body = {
   petSpecies?: string;
   petSpeciesOther?: string | null;
   petName?: string;
-  petBreed?: string | null;
-  petAgeYears?: number | string | null;
-  petBirthday?: string | null;
+  signupStore?: string;
+  next?: string;
 };
 
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as Body;
     const idToken = body.idToken?.trim();
+    const nextIntent = body.next === 'enter_code' ? 'enter_code' : null;
     if (!idToken) {
       return NextResponse.json({ error: '缺少登入資訊，請從 LINE 重新開啟' }, { status: 400 });
     }
@@ -30,18 +40,9 @@ export async function POST(req: Request) {
       rawSpecies && PET_SPECIES_CODES.includes(rawSpecies as PetSpeciesCode)
         ? (rawSpecies as PetSpeciesCode)
         : null;
-
-    let petAgeYears: number | null = null;
-    if (body.petAgeYears !== null && body.petAgeYears !== undefined && body.petAgeYears !== '') {
-      const n = parseInt(String(body.petAgeYears), 10);
-      if (Number.isFinite(n) && n >= 0 && n <= 50) petAgeYears = n;
-    }
-
-    let petBirthday: Date | null = null;
-    const dob = (body.petBirthday ?? '').trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(dob)) {
-      const d = new Date(`${dob}T12:00:00.000Z`);
-      if (!Number.isNaN(d.getTime())) petBirthday = d;
+    const signupStore = (body.signupStore ?? '').trim();
+    if (!signupStore || !(await isSignupStoreId(signupStore))) {
+      return NextResponse.json({ error: '請選擇有效的合作店家' }, { status: 400 });
     }
 
     const result = await registerOrUpdateLineCustomer({
@@ -51,16 +52,44 @@ export async function POST(req: Request) {
       petSpecies,
       petSpeciesOther: petSpecies === 'other' ? (body.petSpeciesOther?.trim() || null) : null,
       petName: (body.petName ?? '').trim() || null,
-      petBreed: (body.petBreed ?? '').trim().slice(0, 80) || null,
-      petAgeYears,
-      petBirthday,
+      signupStore,
+      petBreed: null,
+      petAgeYears: null,
+      petBirthday: null,
     });
 
-    return NextResponse.json({
+    if (result.isNew || nextIntent === 'enter_code') {
+      const followupMessages =
+        nextIntent === 'enter_code'
+          ? buildEnterCodePromptMessages()
+          : buildMainMenuMessages({
+              registered: true,
+              body: '加入完成！已經幫你把 LINE 和匠寵會員連在一起了。想先去哪裡？',
+            });
+      runAfterReply(
+        pushLineMessages(
+          result.lineUserId,
+          followupMessages,
+          { expand: false },
+        ).then((pushResult) => {
+          if (!pushResult.ok && !pushResult.skipped) {
+            console.error('[line/liff/register] welcome menu push failed', pushResult.error);
+          }
+        }),
+      );
+    }
+
+    const response = NextResponse.json({
       ok: true,
       isNew: result.isNew,
       message: result.isNew ? '註冊完成！之後直接傳 8 位序號就能存罐入帳。' : '資料已更新。',
     });
+    response.cookies.set(
+      REFILL_LINE_SESSION_COOKIE,
+      await createRefillLineSession(idToken, result.lineUserId),
+      refillLineSessionCookieOptions(),
+    );
+    return response;
   } catch (e) {
     const message = e instanceof Error ? e.message : '註冊失敗';
     return NextResponse.json({ error: message }, { status: 400 });

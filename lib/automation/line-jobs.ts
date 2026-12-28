@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { pushLineText } from '@/lib/line/push';
 import { prisma } from '@/lib/prisma';
 import {
   notifyRefillCompleted,
@@ -58,6 +59,15 @@ export async function enqueueRefillCompletedNotification(
 
 async function deliver(type: string, payload: Prisma.JsonValue) {
   const data = payload as Record<string, unknown>;
+  if (type === AUTOMATION_JOB_TYPES.lineShopPaidLine) {
+    if (typeof data.lineUserId !== 'string' || typeof data.orderNumber !== 'string' ||
+        typeof data.amount !== 'number' || !Number.isSafeInteger(data.amount) || data.amount < 1) {
+      throw new Error('LINE 購物付款通知資料不完整');
+    }
+    const result = await pushLineText(data.lineUserId, `訂單 ${data.orderNumber} 已收到 NT$${data.amount.toLocaleString('zh-TW')}，我們會接續處理。`);
+    if (!result.ok) throw new Error(result.error);
+    return;
+  }
   const refillOrderId = String(data.refillOrderId ?? '');
   if (!refillOrderId) throw new Error('自動作業缺少 refillOrderId');
 

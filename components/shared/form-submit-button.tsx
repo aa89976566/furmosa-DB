@@ -8,7 +8,9 @@ export function FormSubmitButton({ children, pendingLabel = '儲存中…' }: {
   pendingLabel?: string;
 }) {
   const { pending } = useFormStatus();
-  return <Button size="lg" type="submit" disabled={pending} aria-busy={pending}>
-    <span role="status" aria-live="polite">{pending ? pendingLabel : children}</span>
+  const label = pending ? pendingLabel : children;
+  return <Button size="lg" type="submit" disabled={pending} aria-busy={pending}
+    aria-label={typeof label === 'string' ? label : undefined}>
+    <span role="status" aria-live="polite">{label}</span>
   </Button>;
 }

@@ -14,6 +14,7 @@ import { formatDate, formatRelative } from '@/lib/format';
 import { resolveLogisticsFromShipment } from '@/lib/logistics-display';
 import { parsePlanContents } from '@/lib/plan-contents';
 import { shipmentItemSummary } from '@/lib/shipment-item-summary';
+import { limitedDoublePack, type GiftPacking } from '@/lib/shipment-picking-display';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { VirtualCardList } from '@/components/shared/virtualized-rows';
@@ -55,7 +56,10 @@ export type ShipmentQueueRow = {
   customer: { id: string; name: string } | null;
   order: {
     id: string;
+    source?: string;
     orderNumber: string;
+    total: number;
+    orderedAt: string;
     displayOrderNumber: string;
     omsStatus: OmsStatus | null;
     status: string;
@@ -72,8 +76,10 @@ export type ShipmentQueueRow = {
   inventoryWarnings?: string[];
   items: Array<{
     productName: string;
+    sku?: string | null;
     weightGrams: number | null;
     quantity: number;
+    giftPacking?: GiftPacking | null;
     packSize?: number | null;
     packUnit?: string | null;
     variantLabel?: string | null;
@@ -187,7 +193,7 @@ function buildQueueRowView(s: ShipmentQueueRow): QueueRowView {
   const productLines =
     s.items.length > 0
       ? s.items.map((item) => ({
-          label: shipmentItemSummary(item),
+          label: limitedDoublePack(item) ? `${item.productName} ×${item.quantity} 包` : shipmentItemSummary(item),
           contentsLabel: item.contentsLabel,
         }))
       : isSub && planContents.length > 0
@@ -272,6 +278,45 @@ function EmptyQueueState() {
   );
 }
 
+const orderTimeFormatter = new Intl.DateTimeFormat('zh-TW', {
+  timeZone: 'Asia/Taipei',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function ShipmentOrderTime({ orderedAt }: { orderedAt?: string }) {
+  if (!orderedAt) return <span className="text-xs text-muted-foreground">—</span>;
+
+  return (
+    <time dateTime={orderedAt} className="block whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+      {orderTimeFormatter.format(new Date(orderedAt))}
+    </time>
+  );
+}
+
+const orderTotalFormatter = new Intl.NumberFormat('zh-TW', {
+  style: 'currency',
+  currency: 'TWD',
+  maximumFractionDigits: 2,
+});
+
+function ShipmentOrderTotal({ order }: { order: ShipmentQueueRow['order'] }) {
+  if (!order) return null;
+
+  return (
+    <p className="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-xs">
+      <span className="text-muted-foreground">訂單總額</span>
+      <span className="font-semibold tabular-nums text-foreground">
+        {orderTotalFormatter.format(order.total)}
+      </span>
+    </p>
+  );
+}
+
 function ShipmentQueueCard({
   view,
   variant,
@@ -310,6 +355,10 @@ function ShipmentQueueCard({
         )}
       />
 
+      <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+        <span>訂單建立時間</span>
+        <ShipmentOrderTime orderedAt={shipment.order?.orderedAt} />
+      </div>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -337,6 +386,7 @@ function ShipmentQueueCard({
             ) : null}
           </div>
           <p className="mt-1 text-sm font-medium text-foreground">{partyLabel}</p>
+          <ShipmentOrderTotal order={shipment.order} />
           <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
             出貨單 {shortNumber}
           </p>
@@ -420,7 +470,7 @@ export function ShipmentQueueTable({
 
   return (
     <>
-      <div className="md:hidden">
+      <div className="xl:hidden">
         <VirtualCardList
           items={views}
           estimateSize={320}
@@ -439,14 +489,15 @@ export function ShipmentQueueTable({
         />
       </div>
 
-      <div className="hidden max-h-[36rem] overflow-auto rounded-xl border border-border/70 md:block">
-        <Table className="min-w-[56rem] table-fixed">
+      <div className="hidden max-h-[36rem] overflow-auto rounded-xl border border-border/70 xl:block">
+        <Table className="min-w-[60rem] table-fixed">
           <TableHeader className="sticky top-0 z-10 bg-card">
             <TableRow>
-              <TableHead className="w-[16rem]">訂單</TableHead>
+              <TableHead className="w-[8rem]">訂單建立時間</TableHead>
+              <TableHead className="w-[10rem]">訂單</TableHead>
               <TableHead>商品</TableHead>
-              <TableHead className="w-[20rem]">配送</TableHead>
-              <TableHead className="w-[13rem]">操作</TableHead>
+              <TableHead className="w-[14rem]">配送</TableHead>
+              <TableHead className="w-[10rem]">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -464,6 +515,9 @@ export function ShipmentQueueTable({
                   onClick={() => onSelectShipment(shipment)}
                   title={`${orderLabel} · ${partyLabel}`}
                 >
+                  <TableCell className="py-3">
+                    <ShipmentOrderTime orderedAt={shipment.order?.orderedAt} />
+                  </TableCell>
                   <TableCell
                     className={cn(
                       'relative py-3',
@@ -478,6 +532,7 @@ export function ShipmentQueueTable({
                       {orderLabel}
                     </span>
                     <p className="mt-1 text-sm font-medium text-foreground">{partyLabel}</p>
+                    <ShipmentOrderTotal order={shipment.order} />
                     <div className="mt-1 flex flex-wrap items-center gap-1">
                       <Badge variant="outline" className="h-4 px-1 text-[9px] font-normal">
                         {shipmentDisplayKindLabel[shipment.displayKind]}

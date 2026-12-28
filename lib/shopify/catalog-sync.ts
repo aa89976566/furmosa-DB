@@ -10,7 +10,9 @@ export type ShopifyCatalogVariant = {
 export type ShopifyCatalogProduct = {
   id: string;
   title: string;
-  status: 'ACTIVE' | 'DRAFT' | 'ARCHIVED';
+  status: 'ACTIVE' | 'DRAFT' | 'ARCHIVED' | 'UNLISTED';
+  publishedAt?: string | null;
+  content?: { description: string; imageUrl: string | null; productType: string; fields: Record<string, string> };
   variants: ShopifyCatalogVariant[];
 };
 
@@ -33,6 +35,8 @@ export type HqCatalogProduct = {
   status: string;
   price: number;
   sourceSku: string | null;
+  description?: string | null;
+  imageUrl?: string | null;
   priceTiers: HqCatalogTier[];
 };
 
@@ -53,6 +57,8 @@ export type CatalogProductUpdate = {
   name: string;
   price: number;
   status: 'active' | 'draft' | 'inactive';
+  description?: string;
+  imageUrl?: string | null;
 };
 
 export type CatalogSyncPlan = {
@@ -84,7 +90,7 @@ function numericVariantId(value: string) {
 
 function hqStatus(status: ShopifyCatalogProduct['status']): CatalogProductUpdate['status'] {
   if (status === 'ACTIVE') return 'active';
-  if (status === 'DRAFT') return 'draft';
+  if (status === 'DRAFT' || status === 'UNLISTED') return 'draft';
   return 'inactive';
 }
 
@@ -117,10 +123,12 @@ export function planShopifyHqCatalogSync(
 ): CatalogSyncPlan {
   const conflicts: CatalogSyncPlan['conflicts'] = [];
   const shopifyBySku = new Map<string, Array<{ product: ShopifyCatalogProduct; variant: ShopifyCatalogVariant }>>();
+  const shopifyById = new Map<string, { product: ShopifyCatalogProduct; variant: ShopifyCatalogVariant }>();
   const blankShopifyVariants: CatalogSyncPlan['blankShopifyVariants'] = [];
 
   for (const product of shopifyProducts) {
     for (const variant of product.variants) {
+      shopifyById.set(numericVariantId(variant.id), { product, variant });
       const sku = fold(variant.sku);
       if (!sku) {
         blankShopifyVariants.push({
@@ -159,6 +167,16 @@ export function planShopifyHqCatalogSync(
   for (const product of hqProducts) {
     const active = product.priceTiers.filter((tier) => tier.status !== 'archived');
     for (const tier of active) {
+      // Once bound, a SKU rename must never move this tier to another variant.
+      if (tier.shopifyVariantId) {
+        const bound = shopifyById.get(numericVariantId(tier.shopifyVariantId));
+        if (bound && fold(bound.variant.sku) && (shopifyBySku.get(fold(bound.variant.sku)!)?.length ?? 0) === 1) {
+          candidates.push({ hqProduct: product, tier, shopifyProduct: bound.product, variant: bound.variant });
+        } else {
+          conflicts.push({ code: 'BOUND_VARIANT_UNAVAILABLE', message: `HQ 規格 ${tier.id} 的已綁定 Shopify 規格不存在或 SKU 不唯一，需確認後再同步`, ids: [tier.id, tier.shopifyVariantId] });
+        }
+        continue;
+      }
       const identities = new Set(
         [tier.sku, tier.shopifySku, canonicalTierSku(product.sourceSku, tier, active.length), verifiedHqTierSku(product, tier)]
           .map(fold)
@@ -213,13 +231,14 @@ export function planShopifyHqCatalogSync(
 
   const accepted = candidates.filter((candidate) => !blockedTierIds.has(candidate.tier.id));
   const tierUpdates: CatalogTierUpdate[] = accepted.flatMap(({ hqProduct, tier, shopifyProduct, variant }) => {
+    // Unlisted products are readable identities, but must not trigger writes.
+    if (shopifyProduct.status === 'UNLISTED') return [];
     const sku = fold(variant.sku)!;
     const shopifyVariantId = numericVariantId(variant.id);
     if (
       fold(tier.sku) === sku
       && fold(tier.shopifySku) === sku
       && tier.shopifyVariantId?.trim() === shopifyVariantId
-      && tier.price === variant.price
       && tier.status === 'active'
     ) return [];
     return [{
@@ -229,7 +248,7 @@ export function planShopifyHqCatalogSync(
       sku,
       shopifySku: sku,
       shopifyVariantId,
-      price: variant.price,
+      price: tier.price,
       status: 'active',
     }];
   });
@@ -246,14 +265,17 @@ export function planShopifyHqCatalogSync(
     const shopifyIds = new Set(rows.map((row) => row.shopifyProduct.id));
     if (shopifyIds.size !== 1) continue;
     const shopifyProduct = rows[0]!.shopifyProduct;
+    if (shopifyProduct.status === 'UNLISTED') continue;
     const update = {
       productId: product.id,
       shopifyProductId: shopifyProduct.id,
       name: shopifyProduct.title,
-      price: Math.min(...rows.map((row) => row.variant.price)),
+      price: product.price,
       status: hqStatus(shopifyProduct.status),
+      ...(shopifyProduct.content ? { description: shopifyProduct.content.description, imageUrl: shopifyProduct.content.imageUrl } : {}),
     } satisfies CatalogProductUpdate;
-    if (product.name !== update.name || product.status !== update.status || product.price !== update.price) {
+    if (product.name !== update.name || product.status !== update.status || product.price !== update.price ||
+      (shopifyProduct.content && (product.description !== update.description || product.imageUrl !== update.imageUrl))) {
       productUpdates.push(update);
     }
     const matchedTierIds = new Set(rows.map((row) => row.tier.id));

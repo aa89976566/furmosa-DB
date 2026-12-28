@@ -8,6 +8,7 @@ import {
   isZhuwoPartnerStore,
   formatLineStorePickerLabel,
   buildPostBindPointsHint,
+  getRefillStoreCouponDiscount,
   getRefillRewardPolicyForStore,
 } from '@/lib/coupons/store-discount';
 
@@ -94,7 +95,8 @@ describe('grooming coupon store discount', () => {
     });
     assert.match(zhuwo, /8 碼/);
     assert.match(zhuwo, /豬窩 中和店/);
-    assert.match(zhuwo, /250 元/);
+    assert.match(zhuwo, /NT\$200/);
+    assert.doesNotMatch(zhuwo, /洗澡|美容/);
     assert.match(zhuwo, /累積點數/);
 
     const other = buildPostBindPointsHint({
@@ -102,7 +104,12 @@ describe('grooming coupon store discount', () => {
       storeName: '柒沐寵物美容',
     });
     assert.match(other, /柒沐寵物美容/);
-    assert.match(other, /200 元/);
+    assert.match(other, /NT\$200/);
+  });
+
+  it('uses the same NT$200 store coupon for every refill partner', () => {
+    assert.equal(getRefillStoreCouponDiscount('zhuwo_zhonghe', '豬窩 中和店'), 200);
+    assert.equal(getRefillStoreCouponDiscount('mer_0014', '柒沐寵物美容'), 200);
   });
 
   it('maps discount amount to coupon type', () => {

@@ -9,15 +9,11 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
       idToken?: string;
-      appointmentId?: string;
-      storeId?: string;
     };
     const customer = await requireRefillCustomer(body.idToken ?? '');
     const data = await getRefillEligibility({
       customerId: customer.customerId,
       customerName: customer.name,
-      appointmentId: body.appointmentId,
-      storeId: body.storeId,
     });
     return NextResponse.json(data);
   } catch (e) {

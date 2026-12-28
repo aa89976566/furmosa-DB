@@ -25,22 +25,44 @@ function shop(overrides: Partial<ShopifyCatalogProduct> = {}): ShopifyCatalogPro
   };
 }
 
-test('exact unique SKUs bind identities, prices and archive only obsolete tiers', () => {
+test('exact unique SKUs bind identities, preserve HQ prices and archive only obsolete tiers', () => {
   const plan = planShopifyHqCatalogSync([shop()], [hq()]);
   assert.equal(plan.conflicts.length, 0);
   assert.deepEqual(plan.tierUpdates.map((row) => [row.tierId, row.sku, row.shopifyVariantId, row.price]), [
-    ['tier-30', 'FD-11-30G', '30', 175],
-    ['tier-50', 'FD-11-50G', '50', 300],
+    ['tier-30', 'FD-11-30G', '30', 100],
+    ['tier-50', 'FD-11-50G', '50', 200],
   ]);
   assert.deepEqual(plan.tierArchives.map((row) => row.tierId), ['tier-old']);
   assert.deepEqual(plan.productUpdates[0], {
-    productId: 'hq-product-1', shopifyProductId: 'gid://shopify/Product/1', name: '雞肉丁凍乾', price: 175, status: 'active',
+    productId: 'hq-product-1', shopifyProductId: 'gid://shopify/Product/1', name: '雞肉丁凍乾', price: 100, status: 'active',
   });
 });
 
 test('draft Shopify product maps to HQ draft without deleting history', () => {
   const plan = planShopifyHqCatalogSync([shop({ status: 'DRAFT' })], [hq()]);
   assert.equal(plan.productUpdates[0]?.status, 'draft');
+});
+
+test('bound variant survives a SKU rename and never rebinds using an old SKU', () => {
+  const tier = { ...hq().priceTiers[0]!, sku: 'OLD', shopifyVariantId: '30' };
+  const source = shop({ variants: [
+    { id: 'gid://shopify/ProductVariant/30', title: '30g', sku: 'NEW', price: 175 },
+    { id: 'gid://shopify/ProductVariant/99', title: 'other', sku: 'OLD', price: 99 },
+  ] });
+  const plan = planShopifyHqCatalogSync([source], [hq({ priceTiers: [tier] })]);
+  assert.equal(plan.tierUpdates[0]?.shopifyVariantId, '30');
+  assert.equal(plan.tierUpdates[0]?.sku, 'NEW');
+  const missing = planShopifyHqCatalogSync([shop({ variants: [source.variants[1]!] })], [hq({ priceTiers: [tier] })]);
+  assert.equal(missing.tierUpdates.length, 0);
+  assert.ok(missing.conflicts.some(row => row.code === 'BOUND_VARIANT_UNAVAILABLE'));
+});
+
+test('content update carries only storefront fields, never cost, stock or commercial terms', () => {
+  const source = shop({ content: { description: '新介紹', imageUrl: 'https://cdn.shopify.com/new.png', productType: '食品', fields: {} } });
+  const plan = planShopifyHqCatalogSync([source], [hq()]);
+  assert.equal(plan.productUpdates[0]?.description, '新介紹');
+  assert.equal(plan.productUpdates[0]?.imageUrl, source.content!.imageUrl);
+  assert.deepEqual(Object.keys(plan.productUpdates[0]!).sort(), ['description', 'imageUrl', 'name', 'price', 'productId', 'shopifyProductId', 'status']);
 });
 
 test('duplicate Shopify SKU blocks automatic binding', () => {
@@ -141,6 +163,16 @@ test('an already synchronized catalog produces no repeated writes', () => {
   assert.equal(plan.tierArchives.length, 0);
 });
 
+test('price-only Shopify differences never generate inbound HQ price updates', () => {
+  const product = hq({ name: '雞肉丁凍乾', price: 250, priceTiers: [
+    { ...hq().priceTiers[0]!, sku: 'FD-11-30G', shopifySku: 'FD-11-30G', shopifyVariantId: '30', price: 250 },
+    { ...hq().priceTiers[1]!, shopifySku: 'FD-11-50G', shopifyVariantId: '50', price: 350 },
+  ] });
+  const result = planShopifyHqCatalogSync([shop()], [product]);
+  assert.deepEqual(result.tierUpdates, []);
+  assert.deepEqual(result.productUpdates, []);
+});
+
 
 test('verified legacy HQ aliases bind only their exact dimension to the live Shopify SKU', () => {
   const product = hq({
@@ -165,4 +197,11 @@ test('verified legacy HQ aliases bind only their exact dimension to the live Sho
   ]);
   assert.equal(plan.unmatchedHqTiers.length, 0);
   assert.equal(plan.unmatchedShopifyVariants.length, 0);
+});
+
+test('unlisted Shopify products never change HQ status, identity or archive tiers', () => {
+  const plan = planShopifyHqCatalogSync([shop({ status: 'UNLISTED' })], [hq()]);
+  assert.deepEqual(plan.productUpdates, []);
+  assert.deepEqual(plan.tierUpdates, []);
+  assert.deepEqual(plan.tierArchives, []);
 });

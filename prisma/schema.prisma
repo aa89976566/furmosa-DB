@@ -1,5 +1,51 @@
 // Furmosa HQ - Prisma schema
 
+// Public animal source data only. No adopter/customer information.
+model AdoptionSourceRecord {
+  id                String   @id @default(cuid())
+  source            String
+  sourceId          String   @map("source_id")
+  sourceUrl         String   @map("source_url")
+  region            String   @default("")
+  sourceStatus      String   @default("待確認") @map("source_status")
+  published         Boolean  @default(false)
+  data              Json
+  contentHash       String   @default("") @map("content_hash")
+  lastSeenAt        DateTime @default(now()) @map("last_seen_at")
+  lastCheckedAt     DateTime? @map("last_checked_at")
+  nextCheckAt       DateTime @default(now()) @map("next_check_at")
+  missingCount      Int      @default(0) @map("missing_count")
+  consecutiveErrors Int      @default(0) @map("consecutive_errors")
+  lastError         String?  @map("last_error")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@unique([source, sourceId])
+  @@index([source, nextCheckAt])
+  @@index([source, published])
+  @@map("adoption_source_records")
+}
+
+model AdoptionSyncRun {
+  id          String   @id @default(cuid())
+  source      String
+  origin      String
+  status      String   @default("running")
+  leaseKey    String?  @unique @map("lease_key")
+  leaseUntil  DateTime? @map("lease_until")
+  startedAt   DateTime @default(now()) @map("started_at")
+  finishedAt  DateTime? @map("finished_at")
+  listComplete Boolean @default(false) @map("list_complete")
+  discovered  Int      @default(0)
+  checked     Int      @default(0)
+  changed     Int      @default(0)
+  errors      Json
+
+  @@index([source, startedAt])
+  @@index([source, listComplete, finishedAt])
+  @@map("adoption_sync_runs")
+}
+
 // Isolated business outreach ledger; no relation to operational customer/order data.
 model OutreachContact {
   id             String            @id @default(cuid())
@@ -352,11 +398,12 @@ model MemberPointsLedger {
 model RefillOrder {
   id                     String    @id @default(cuid())
   customerId             String    @map("customer_id")
-  appointmentId          String    @map("appointment_id")
+  appointmentId          String?   @map("appointment_id")
   merchantId             String    @map("merchant_id")
   petName                String?   @map("pet_name")
   productId              String?   @map("product_id")
   deliveredFlavourId     String?   @map("delivered_flavour_id")
+  requestedFlavourId     String?   @map("requested_flavour_id")
   deliveredQuantity      Int?      @map("delivered_quantity")
   /// first | exchange
   orderType              String    @map("order_type")
@@ -380,18 +427,21 @@ model RefillOrder {
   updatedAt              DateTime  @updatedAt @map("updated_at")
 
   customer       Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  appointment    Appointment      @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  appointment    Appointment?     @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
   merchant       Merchant         @relation(fields: [merchantId], references: [id], onDelete: Restrict)
   product          Product?         @relation(fields: [productId], references: [id], onDelete: SetNull)
-  deliveredFlavour RefillFlavour?   @relation(fields: [deliveredFlavourId], references: [id], onDelete: SetNull)
+  requestedFlavour RefillFlavour?   @relation("RequestedRefillFlavour", fields: [requestedFlavourId], references: [id], onDelete: SetNull)
+  deliveredFlavour RefillFlavour?   @relation("DeliveredRefillFlavour", fields: [deliveredFlavourId], references: [id], onDelete: SetNull)
   payments       PaymentOrder[]
   auditLogs      RefillAuditLog[]
   lockedJarCodes JarCode[]        @relation("JarCodeLockedByRefill")
+  financialEvents FinancialEvent[]
 
   @@index([customerId, status])
   @@index([merchantId, status])
   @@index([appointmentId])
   @@index([deliveredFlavourId])
+  @@index([requestedFlavourId])
   @@index([status, createdAt])
   @@map("refill_orders")
 }
@@ -592,6 +642,7 @@ model Merchant {
   refillOrders          RefillOrder[]
   jarCodesIssued        JarCode[]                  @relation("JarCodesIssuedAt")
   jarCodesReturned      JarCode[]                  @relation("JarCodesReturnedAt")
+  financialEvents       FinancialEvent[]
 }
 
 /// 店家營運設定（勿把 feature flags 繼續塞進 Merchant）
@@ -700,6 +751,8 @@ model Warehouse {
   purchaseReceipts      PurchaseReceipt[]
   purchaseOrders        PurchaseOrder[]
   stocktakeAdjustments  StocktakeAdjustment[]
+  variantBalances ProductVariantInventoryBalance[]
+  variantTransactions ProductVariantInventoryTransaction[]
 }
 
 model Product {
@@ -793,9 +846,21 @@ model ProductPriceTier {
   /// 唯一識別鍵；優先沿用規格 SKU，避免服務方案因相同單位而互相衝突。
   variantKey                String  @default("") @map("variant_key")
 
+  /// Optional shared piece-count pool; a source must itself own its balance.
+  inventorySourceTierId String? @map("inventory_source_tier_id")
+  inventorySourceTier ProductPriceTier? @relation("VariantStockSource", fields: [inventorySourceTierId], references: [id], onDelete: Restrict, map: "tier_inventory_source_fk")
+  inventoryConsumers ProductPriceTier[] @relation("VariantStockSource")
+
+  inventoryPolicy String @default("shared") @map("inventory_policy")
+  inventoryUnit String? @map("inventory_unit")
+  inventoryEnabledAt DateTime? @map("inventory_enabled_at")
+  variantBalances ProductVariantInventoryBalance[]
+  variantTransactions ProductVariantInventoryTransaction[]
+
   bundleComponents ProductBundleComponent[]
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
+  @@index([inventorySourceTierId], map: "tier_inventory_source_idx")
   @@unique([productId, weightGrams, unit, unitQty, variantKey])
   @@index([productId])
   @@index([status])
@@ -1469,6 +1534,7 @@ model Order {
   deletionReason            String?    @map("deletion_reason")
   status                    String     @default("draft") // draft / confirmed / packed / shipped / delivered / completed / cancelled
   paymentStatus             String     @default("unpaid") // unpaid / partial / paid / cod / refunded
+  paidAt                    DateTime?  @map("paid_at")
   shippingFeeType           String     @default("unpaid") // free 包郵 / prepaid 已付費 / unpaid 不包郵 / cod 運費貨到付款
   fulfillmentStatus         String     @default("pending") // pending / packed / shipped / delivered / returned
   customerId                String?
@@ -1501,9 +1567,12 @@ model Order {
   items             OrderItem[]
   merchantStockTxns MerchantStockTxn[]
   shipments         Shipment[]
+  financialEvents   FinancialEvent[]
+  lineShopPayment   LineShopPayment?
 
   @@unique([externalStore, externalOrderId])
   @@index([source])
+  @@index([source, paymentStatus, paidAt])
   @@index([status])
   @@index([orderedAt])
   @@index([subscriptionId])
@@ -1515,6 +1584,72 @@ model Order {
   @@index([omsReviewedById])
   @@index([archivedAt])
   @@index([archivedById])
+}
+
+/// A LINE order selects one payment channel. The provider identifiers are unique for callback deduplication.
+model LineShopPayment {
+  id              String   @id @default(cuid())
+  orderId         String   @unique @map("order_id")
+  lineUserId      String   @map("line_user_id")
+  merchantTradeNo String   @unique @map("merchant_trade_no")
+  providerTradeNo String?  @unique @map("provider_trade_no")
+  amount          Int
+  status          String   @default("ready") // ready / card_open / transfer / paid
+  expiresAt       DateTime @map("expires_at")
+  paidAt          DateTime? @map("paid_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  order    Order                    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  attempts LineShopPaymentAttempt[]
+
+  @@map("line_shop_payments")
+}
+
+model LineShopPaymentAttempt {
+  id              String    @id @default(cuid())
+  paymentId       String    @map("payment_id")
+  merchantTradeNo String    @unique @map("merchant_trade_no")
+  status          String    @default("opened") // opened / closed_unpaid / paid
+  checkedAt       DateTime? @map("checked_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  payment LineShopPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId, createdAt])
+  @@map("line_shop_payment_attempts")
+}
+
+/// 跨 LINE 購物、換罐、寄賣與進貨的不可覆寫財務事件。
+/// 更正只能新增一筆 reversesEvent，不可修改或刪除既有事件。
+model FinancialEvent {
+  id               String    @id @default(cuid())
+  orderId          String?   @map("order_id")
+  refillOrderId    String?   @map("refill_order_id")
+  merchantId       String?   @map("merchant_id")
+  sourceKind       String    @map("source_kind")
+  eventType        String    @map("event_type")
+  amountTwd        Int       @map("amount_twd")
+  currency         String    @default("TWD")
+  idempotencyKey   String    @unique @map("idempotency_key")
+  occurredAt       DateTime  @map("occurred_at")
+  actorType        String    @map("actor_type")
+  actorId          String?   @map("actor_id")
+  metadata         Json
+  reversesEventId  String?   @unique @map("reverses_event_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  order         Order?           @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  refillOrder   RefillOrder?     @relation(fields: [refillOrderId], references: [id], onDelete: Restrict)
+  merchant      Merchant?        @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  reversesEvent FinancialEvent?  @relation("FinancialEventReversal", fields: [reversesEventId], references: [id], onDelete: Restrict)
+  reversedBy    FinancialEvent[] @relation("FinancialEventReversal")
+
+  @@index([orderId, occurredAt])
+  @@index([refillOrderId, occurredAt])
+  @@index([merchantId, occurredAt])
+  @@index([sourceKind, eventType, occurredAt])
+  @@map("financial_events")
 }
 
 model OrderItem {
@@ -2009,7 +2144,8 @@ model RefillFlavour {
 
   stocks    MerchantRefillStock[]
   stockTxns       RefillStockTxn[]
-  deliveredOrders RefillOrder[]
+  requestedOrders RefillOrder[] @relation("RequestedRefillFlavour")
+  deliveredOrders RefillOrder[] @relation("DeliveredRefillFlavour")
 
   @@index([isActive, sortOrder])
   @@map("refill_flavours")
@@ -2133,4 +2269,34 @@ model ProductBundleComponent {
   componentProduct Product @relation(fields: [componentProductId], references: [id], onDelete: Restrict)
   @@id([tierId, componentProductId])
   @@index([componentProductId])
+}
+
+model ProductVariantInventoryBalance {
+  tierId String
+  warehouseId String
+  quantity Int @default(0)
+  unit String
+  updatedAt DateTime @updatedAt
+  tier ProductPriceTier @relation(fields: [tierId], references: [id], onDelete: Restrict)
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  @@id([tierId, warehouseId])
+}
+
+model ProductVariantInventoryTransaction {
+  id String @id
+  eventKey String @unique
+  tierId String
+  warehouseId String
+  quantity Int
+  unit String
+  type String
+  reference String
+  sourceSnapshot Json
+  reversesId String? @unique
+  createdAt DateTime @default(now())
+  tier ProductPriceTier @relation(fields: [tierId], references: [id], onDelete: Restrict)
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  reverses ProductVariantInventoryTransaction? @relation("VariantReversal", fields: [reversesId], references: [id], onDelete: Restrict)
+  reversal ProductVariantInventoryTransaction? @relation("VariantReversal")
+  @@index([reference])
 }

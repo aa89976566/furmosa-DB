@@ -449,9 +449,9 @@ describe('assignNewAndComplete 完成交付併發防護（mock，非 PostgreSQL 
     assert.equal(seq.slice(0, firstTx).includes('tx.queryRaw'), false);
   });
 
-  it('罐鎖在訂單鎖之後、點數 advisory 之前，而且多罐都依 id 排序', async () => {
+  it('罐鎖在訂單鎖之後，而且 POS 完成交付不建立點數 advisory lock', async () => {
     await complete();
-    assert.deepEqual(rawKinds(), ['order', 'jar', 'points']);
+    assert.deepEqual(rawKinds(), ['order', 'jar']);
     const first = jarLockSqls();
     assert.equal(first.length, 1);
     assert.match(first[0].text, /FROM "jar_codes"/);
@@ -478,16 +478,16 @@ describe('assignNewAndComplete 完成交付併發防護（mock，非 PostgreSQL 
     assert.equal(second.length, 1);
     assert.deepEqual(second[0].params, ['44444444', '33333333']);
     assert.equal(second[0].text.match(/ORDER BY "id"\s+FOR UPDATE/)?.[0], firstClause);
-    assert.deepEqual(rawKinds(), ['order', 'jar', 'points']);
+    assert.deepEqual(rawKinds(), ['order', 'jar']);
   });
 
-  it('換罐完成會各寫一次舊罐、新罐與訂單，並只通知一次', async () => {
+  it('換罐完成只交付新舊罐與訂單，點數等待會員輸入新罐序號', async () => {
     const result = await complete();
     assert.deepEqual(result, {
       ok: true,
       status: 'completed',
-      pointsAwarded: true,
-      pointsBalance: 1,
+      pointsAwarded: false,
+      pointsBalance: 0,
     });
     const oldWrite = writes.find((item) => item.model === 'jar-old');
     const newWrite = writes.find((item) => item.model === 'jar-new');
@@ -503,16 +503,13 @@ describe('assignNewAndComplete 完成交付併發防護（mock，非 PostgreSQL 
     assert.equal(state.jars.find((item) => item.code === OLD_CODE)?.status, 'returned');
     assert.equal(state.jars.find((item) => item.code === NEW_CODE)?.status, 'issued');
     assert.equal(state.jars.find((item) => item.code === NEW_CODE)?.redeemedByCustomerId, CUSTOMER);
-    assert.equal(state.ledger.length, 1);
-    assert.equal(state.ledger[0].sourceType, 'refill_completed');
-    assert.equal(state.ledger[0].sourceRefId, ORDER);
-    assert.equal(state.ledger[0].pointsChange, 1);
+    assert.equal(state.ledger.length, 0);
     assert.equal(state.audits.length, 1);
     assert.equal(state.audits[0].action, 'refill_completed');
     assert.equal(notifications.length, 1);
     const created = notifications[0].create as Row;
     assert.equal(created.jobKey, `line:refill-completed:${ORDER}`);
-    assert.equal((created.payload as Row).pointsAwarded, true);
+    assert.equal((created.payload as Row).pointsAwarded, false);
     assert.equal(seq.filter((name) => name === 'tx.automationJob.upsert').length, 1);
     assert.equal(seq.includes('automationJob.upsert'), false);
   });
@@ -696,7 +693,7 @@ describe('assignNewAndComplete 完成交付併發防護（mock，非 PostgreSQL 
     assert.equal(notifications.length, 1);
     await complete();
     assert.equal(notifications.length, 1);
-    assert.equal(state.ledger.length, 1);
+    assert.equal(state.ledger.length, 0);
     assert.equal(state.audits.length, 1);
   });
 

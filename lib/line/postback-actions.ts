@@ -1,4 +1,4 @@
-import { GROOMING_COUPON_POINTS, getGroomingCouponDiscountForStore } from '@/lib/coupons/constants';
+import { GROOMING_COUPON_POINTS, getRefillStoreCouponDiscount } from '@/lib/coupons/constants';
 import {
   listCouponsForCustomer,
   redeemGroomingCouponForCustomer,
@@ -12,7 +12,6 @@ import {
 } from '@/lib/line/brand-worlds';
 import {
   handleJibaUnboxPostback,
-  startJibaUnboxIntro,
 } from '@/lib/line/campaigns/jiba-unbox/flow';
 import {
   buildCouponListMessages,
@@ -21,7 +20,6 @@ import {
 } from '@/lib/line/coupon-menu';
 import {
   formatHistoryStatusMessage,
-  formatVaultStatusMessage,
   rewardProgress,
 } from '@/lib/line/jar-deposit-copy';
 import {
@@ -30,21 +28,19 @@ import {
 } from '@/lib/line/flex-menu';
 import {
   buildEnterCodePromptMessages,
-  buildEventsCenterMessages,
-  buildFrogProjectMessages,
-  buildHomeHubMessages,
   buildJarExplainTopicMessages,
+  buildMemberHubMessages,
   buildJarStartMessages,
   buildRegisterGateMessages,
-  buildWorldHubMessages,
 } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import { LINE_BTN } from '@/lib/line/line-copy';
-import {
-  handleRegisterPostback,
-  startRegisterFlow,
-} from '@/lib/line/register-from-chat';
-import { clearLineChatSession, getLineChatSession } from '@/lib/line/chat-session';
+import { showClubMenu } from './club-switch';
+import { menuTabReply } from './menu-tabs';
+import { adaptLegacyLineEntry } from '@/lib/line/legacy-intent-adapter';
+import { resolveLineMemberContext } from '@/lib/line/member-context';
+import { handleRegisterPostback } from '@/lib/line/register-from-chat';
+import { clearLineChatSession } from '@/lib/line/chat-session';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { replyLineTextWithMenu, replyMenuHub } from '@/lib/line/reply-menu';
 import { replyTriggerOnce } from '@/lib/line/trigger-throttle';
@@ -55,6 +51,52 @@ import {
 import { buildPartnerStoresMessages } from '@/lib/line/partner-stores-flex';
 import { listPartnerStoresFromDb } from '@/lib/stores/partner-stores';
 import { prisma } from '@/lib/prisma';
+import {
+  addLineShopItem,
+  currentShopHomeMessages,
+  refreshedShopMessages,
+  buildLineShopCartMessages,
+  changeLineShopCartQuantity,
+  getLineShopCartMessages,
+  isLineShopVariantCheckoutReady,
+  listCheckoutReadyLineShopProducts,
+  pauseLineShopForNavigation,
+  startLineShopCheckout,
+  selectLineShopBankTransfer,
+} from '@/lib/line/shop-checkout';
+import { findLineShopProduct, type LineShopListing } from '@/lib/line/shop-catalog';
+import {
+  buildShopFallbackMessages,
+  CATEGORY_LABELS,
+  buildShopProductDetailMessages,
+  buildShopProductMessages,
+  shopCategoryQuickReplies,
+} from '@/lib/line/shop-flex';
+
+function parseShopCategory(value: string | null): LineShopListing | null {
+  return value && Object.hasOwn(CATEGORY_LABELS, value) ? value as LineShopListing : null;
+}
+
+async function replyShopCategory(
+  replyToken: string,
+  category: LineShopListing,
+  page = 1,
+) {
+  try {
+    const products = await listCheckoutReadyLineShopProducts(category);
+    if (category === 'group_buy' && !products.length) {
+      await replyShopCategory(replyToken, 'weekly');
+      return;
+    }
+    await replyLineMessage(
+      replyToken,
+      buildShopProductMessages(category, products, { page }),
+    );
+  } catch (err) {
+    console.error('[line/shop] catalog unavailable', err);
+    await replyLineMessage(replyToken, buildShopFallbackMessages(category));
+  }
+}
 
 async function loadVaultSnapshot(
   customer: NonNullable<Awaited<ReturnType<typeof findCustomerByLineUserId>>>,
@@ -97,48 +139,6 @@ function resolveCustomerStore(
   return { storeId, storeName };
 }
 
-async function leaveJibaIfNeeded(lineUserId: string) {
-  try {
-    const chat = await getLineChatSession(lineUserId);
-    if (chat?.flow === 'jiba_unbox') {
-      await clearLineChatSession(lineUserId);
-    }
-  } catch (err) {
-    console.error('[line] clear jiba session failed', err);
-  }
-}
-
-async function replyChaosItem(
-  replyToken: string,
-  lineUserId: string,
-  itemId: string,
-  registered: boolean,
-) {
-  // 使用者主動點按鈕：一定要回，不可被 24h 節流靜默吃掉
-  // 開箱任務：完整雞霸開箱對話（封面圖＋選項＋狀態機）
-  if (itemId === 'chaos_unbox') {
-    await startJibaUnboxIntro(replyToken, lineUserId);
-    return;
-  }
-
-  // 離開開箱暫存，避免卡在狀態機裡
-  await leaveJibaIfNeeded(lineUserId);
-
-  // 嗷嗚計劃／舊青蛙鍵 → 青蛙誰在怕（獨立專案）
-  if (itemId === 'chaos_aowu' || itemId === 'chaos_frog') {
-    await replyLineMessage(replyToken, buildFrogProjectMessages({ registered }));
-    return;
-  }
-
-  // 活動中心 → 邀請丟想法
-  if (itemId === 'chaos_events') {
-    await replyLineMessage(replyToken, buildEventsCenterMessages({ registered }));
-    return;
-  }
-
-  await replyLineMessage(replyToken, buildWorldHubMessages('chaos', { registered }));
-}
-
 export async function handleLinePostback(
   replyToken: string,
   lineUserId: string,
@@ -146,6 +146,165 @@ export async function handleLinePostback(
 ): Promise<void> {
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
+  if (action === 'fm_club' || action === 'fm_card') {
+    const context = await resolveLineMemberContext(lineUserId).catch(() => null);
+    if (!context) {
+      await replyLineText(replyToken, '目前無法查詢會員資料，請稍後再試，不用重新註冊。');
+      return;
+    }
+    const linked = Boolean(context.customer);
+    if (action === 'fm_club' && await showClubMenu(lineUserId, linked)) return;
+    if (context.customer) {
+      const snapshot = await loadVaultSnapshot(context.customer);
+      await replyLineMessage(replyToken, buildMemberHubMessages(snapshot, {
+        refillLiffUrl: getLiffUrlIfConfigured('refill'),
+      }));
+    } else {
+      await replyLineMessage(replyToken, [{
+        type: 'text', text: '歡迎加入匠子俱樂部！首次使用請選「免費註冊」。已有官網會員請選「申請綁定」，由客服協助核對，不用重複開戶。',
+        quickReply: { items: [
+          { type: 'action', action: { type: 'message', label: '免費註冊', text: '加入會員' } },
+          { type: 'action', action: { type: 'postback', label: '申請綁定', data: 'jd=fm_bind', displayText: '申請綁定' } },
+        ] },
+      }]);
+    }
+    return;
+  }
+  const tabReply = menuTabReply(action);
+  if (tabReply) {
+    await replyLineMessage(replyToken, tabReply);
+    return;
+  }
+
+  const legacyEntry = adaptLegacyLineEntry({ type: 'postback', value: data });
+  if (legacyEntry) {
+    await clearLineChatSession(lineUserId).catch((err) => {
+      console.error('[line] clear session on legacy entry failed', err);
+    });
+    const member = await resolveLineMemberContext(lineUserId).catch((err) => {
+      console.error('[line] find member on legacy entry failed', err);
+      return { state: 'guest' as const, customer: null, storeId: null, storeName: null };
+    });
+    if (legacyEntry.intent === 'refill_plan') {
+      await replyLineMessage(
+        replyToken,
+        await buildJarExplainTopicMessages('intro', { registered: member.state !== 'guest' }),
+        { lineUserId },
+      );
+    } else {
+      await replyMenuHub(replyToken, lineUserId, {
+        body: '舊版選單已更新，請從這裡選擇要使用的功能。',
+        registered: member.state !== 'guest',
+        alwaysReplyBody: true,
+      });
+    }
+    return;
+  }
+
+  if (action === 'shop_browse' || action === 'shop_support') {
+    await pauseLineShopForNavigation(lineUserId);
+    if (action === 'shop_browse') {
+      await replyLineMessage(replyToken, await currentShopHomeMessages());
+    } else {
+      await replyLineText(replyToken, '請直接在這裡留言，客服會在這個對話回覆你。要接著下單時，可從購物車繼續結帳。');
+    }
+    return;
+  }
+  if (action === 'partner_support') {
+    await replyLineText(
+      replyToken,
+      '請直接在這裡留下店家名稱、所在區域、聯絡人、電話，以及想合作的方式。匠寵會由真人在這個對話接續確認。',
+    );
+    return;
+  }
+  if (action === 'shop_weekly') {
+    await replyShopCategory(replyToken, 'weekly');
+    return;
+  }
+  if (action === 'shop_home') {
+    const resume = await getLineShopCartMessages(lineUserId, true);
+    await replyLineMessage(replyToken, [...resume, ...await currentShopHomeMessages()]);
+    return;
+  }
+  if (action === 'shop_category' || action === 'shop_more') {
+    const category = parseShopCategory(params.get('category'));
+    if (!category) {
+      await replyLineMessage(replyToken, await currentShopHomeMessages());
+      return;
+    }
+    const page = action === 'shop_more'
+      ? Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1)
+      : 1;
+    await replyShopCategory(replyToken, category, page);
+    return;
+  }
+
+  if (action === 'shop_product') {
+    const variantId = params.get('variant') ?? '';
+    const category = parseShopCategory(params.get('category')) ?? 'all';
+    try {
+      const product = await findLineShopProduct(variantId, category);
+      if (!product || !await isLineShopVariantCheckoutReady(variantId)) {
+        await replyShopCategory(replyToken, category);
+        return;
+      }
+      await replyLineMessage(replyToken, buildShopProductDetailMessages(product, category));
+    } catch (err) {
+      console.error('[line/shop] product detail unavailable', err);
+      await replyLineMessage(replyToken, await currentShopHomeMessages());
+    }
+    return;
+  }
+
+  if (action === 'shop_cart' || action === 'shop_cart_qty') {
+    const page = Number.parseInt(params.get('page') ?? '1', 10) || 1;
+    let notice: string | undefined;
+    if (action === 'shop_cart_qty') {
+      try {
+        notice = await changeLineShopCartQuantity(
+          lineUserId, params.get('variant') ?? '',
+          Number(params.get('from') ?? NaN), Number(params.get('to') ?? NaN),
+        );
+      } catch (error) {
+        console.error('[line/shop] quantity update failed', error);
+        notice = '剛剛無法更新數量，請稍後再試。';
+      }
+    }
+    const cart = await getLineShopCartMessages(lineUserId, false, page);
+    await replyLineMessage(replyToken, notice ? [{ type: 'text', text: notice }, ...cart] : cart);
+    return;
+  }
+
+  if (action === 'shop_add') {
+    const variantId = params.get('variant') ?? '';
+    const category = parseShopCategory(params.get('category')) ?? 'all';
+    try {
+      const result = await addLineShopItem(lineUserId, variantId, category);
+      if (!result.ok) {
+        if ('refresh' in result && result.refresh) {
+          await replyLineMessage(replyToken, await refreshedShopMessages());
+          return;
+        }
+        await replyLineMessage(replyToken, [{
+          type: 'text', text: result.error, quickReply: { items: shopCategoryQuickReplies() },
+        }]);
+        return;
+      }
+      await replyLineMessage(replyToken, buildLineShopCartMessages(result.draft));
+    } catch (err) {
+      console.error('[line/shop] add item failed', err);
+      await replyLineMessage(replyToken, buildShopFallbackMessages('all'));
+    }
+    return;
+  }
+  if (action === 'shop_pay_transfer') {
+    await selectLineShopBankTransfer(replyToken, lineUserId, params.get('id') ?? '');
+    return;
+  }
+  if (action === 'shop_checkout') {
+    await startLineShopCheckout(replyToken, lineUserId);
+    return;
+  }
 
   if (await handleRegisterPostback(replyToken, lineUserId, params)) return;
 
@@ -154,28 +313,15 @@ export async function handleLinePostback(
     return;
   }
 
-  // Hub 選單不依開戶狀態：先回再不查會員，縮短感知延遲
-  if (action === 'hub_jar') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('jar'), { lineUserId });
-    return;
-  }
-  if (action === 'hub_chaos') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('chaos'), {
-      lineUserId,
-    });
-    return;
-  }
-  if (action === 'hub_wild' || action === 'hub_home') {
-    await replyLineMessage(replyToken, buildHomeHubMessages(), { lineUserId });
-    return;
-  }
-
-  let customer: Awaited<ReturnType<typeof findCustomerByLineUserId>> = null;
+  let member: Awaited<ReturnType<typeof resolveLineMemberContext>> = {
+    state: 'guest', customer: null, storeId: null, storeName: null,
+  };
   try {
-    customer = await findCustomerByLineUserId(lineUserId);
+    member = await resolveLineMemberContext(lineUserId);
   } catch (err) {
     console.error('[line] findCustomerByLineUserId failed', err);
   }
+  const customer = member.customer;
   const registered = Boolean(customer);
 
   if (action === 'jar_explain' || action === 'jar_explain_intro') {
@@ -208,17 +354,42 @@ export async function handleLinePostback(
   }
 
   if (action === 'jar_reg' || action === 'reg') {
-    const resumeAfter = params.get('next') === 'enter' ? 'enter_code' : null;
-    await startRegisterFlow(replyToken, lineUserId, { resumeAfter });
+    if (customer) {
+      await replyLineMessage(
+        replyToken,
+        buildJarStartMessages({
+          registered: true,
+          customerName: customer.name,
+          registerLiffUrl: getLiffUrlIfConfigured('register'),
+          refillLiffUrl: getLiffUrlIfConfigured('refill'),
+        }),
+      );
+      return;
+    }
+    await replyLineMessage(
+      replyToken,
+      buildRegisterGateMessages('點一下就會打開新版開戶頁。', {
+        registerLiffUrl: getLiffUrlIfConfigured('register'),
+      }),
+    );
     return;
   }
 
   if (action === 'jar_start') {
+    if (member.state === 'member_missing_store') {
+      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+        mode: 'complete_store',
+        registerLiffUrl: getLiffUrlIfConfigured('register'),
+        returnIntent: 'refill',
+      }));
+      return;
+    }
     await replyLineMessage(
       replyToken,
       buildJarStartMessages({
         registered,
         customerName: customer?.name ?? null,
+        registerLiffUrl: getLiffUrlIfConfigured('register'),
         refillLiffUrl: getLiffUrlIfConfigured('refill'),
       }),
     );
@@ -227,7 +398,9 @@ export async function handleLinePostback(
 
   if (action === 'jar_enter') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST));
+      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST, {
+        returnIntent: 'enter_code',
+      }));
       return;
     }
     await replyLineMessage(replyToken, buildEnterCodePromptMessages());
@@ -236,11 +409,24 @@ export async function handleLinePostback(
 
   if (action === 'jar_vault' || action === 'vault' || action === 'jar_member') {
     if (!customer) {
-      await replyLineMessage(replyToken, buildRegisterGateMessages(JAR_ENTER_BLOCKED_GUEST));
+      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+        returnIntent: 'profile',
+        reason: 'profile',
+      }));
       return;
     }
     const snapshot = await loadVaultSnapshot(customer);
-    await replyLineText(replyToken, formatVaultStatusMessage(snapshot));
+    const messages = buildMemberHubMessages(snapshot, {
+      refillLiffUrl: getLiffUrlIfConfigured('refill'),
+    });
+    if (member.state === 'member_missing_store') {
+      messages.push(...buildRegisterGateMessages(undefined, {
+        mode: 'complete_store',
+        registerLiffUrl: getLiffUrlIfConfigured('register'),
+        returnIntent: 'profile',
+      }));
+    }
+    await replyLineMessage(replyToken, messages);
     return;
   }
 
@@ -251,21 +437,6 @@ export async function handleLinePostback(
     }
     const snapshot = await loadVaultSnapshot(customer);
     await replyLineText(replyToken, formatHistoryStatusMessage(snapshot));
-    return;
-  }
-
-  if (action?.startsWith('chaos_')) {
-    await replyChaosItem(replyToken, lineUserId, action, registered);
-    return;
-  }
-
-  // 舊鍵 → 導到正確世界（不混制度／活動）
-  if (action === 'activity' || action === 'unbox') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('chaos', { registered }));
-    return;
-  }
-  if (action === 'contact') {
-    await replyLineMessage(replyToken, buildWorldHubMessages('wild', { registered }));
     return;
   }
 
@@ -286,7 +457,11 @@ export async function handleLinePostback(
     }
     const { storeId, storeName } = resolveCustomerStore(customer);
     if (!storeId || !storeName) {
-      await replyLineText(replyToken, '還沒綁合作店，跟我們說一聲幫你補。');
+      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+        mode: 'complete_store',
+        registerLiffUrl: getLiffUrlIfConfigured('register'),
+        returnIntent: 'profile',
+      }));
       return;
     }
     const stats = await getJarExchangeStatsForCustomer(customer.id);
@@ -304,7 +479,7 @@ export async function handleLinePostback(
         storeId,
         storeName,
         pointsBalance: stats.pointsBalance,
-        discountAmount: getGroomingCouponDiscountForStore(storeId, storeName),
+        discountAmount: getRefillStoreCouponDiscount(storeId, storeName),
       }),
     );
     return;
@@ -367,7 +542,7 @@ export async function handleLinePostback(
 
   await replyTriggerOnce(lineUserId, 'menu_fallback', async () => {
     await replyMenuHub(replyToken, lineUserId, {
-      body: '下面四格：一起野放／預約美容／換罐計劃／回家。',
+      body: '從下方選單可以進入線上購物、換罐計畫、會員點數或申請合作。',
       registered,
       alwaysReplyBody: false,
     });

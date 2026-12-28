@@ -29,7 +29,7 @@ export async function GET() {
   const ctx = await context();
   if (!ctx) return NextResponse.json({ ok: false, error: '請先登入 POS' }, { status: 401 });
   if (!ctx.store) {
-    return NextResponse.json({ ok: false, error: '此店家尚未完成美容券綁定' }, { status: 403 });
+    return NextResponse.json({ ok: false, error: '此店家尚未完成換罐計畫折價券綁定' }, { status: 403 });
   }
 
   const rows = await prisma.groomingCoupon.findMany({
@@ -55,7 +55,7 @@ export async function POST(request: Request) {
   const ctx = await context();
   if (!ctx) return NextResponse.json({ ok: false, error: '請先登入 POS' }, { status: 401 });
   if (!ctx.store) {
-    return NextResponse.json({ ok: false, error: '此店家尚未完成美容券綁定' }, { status: 403 });
+    return NextResponse.json({ ok: false, error: '此店家尚未完成換罐計畫折價券綁定' }, { status: 403 });
   }
 
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));

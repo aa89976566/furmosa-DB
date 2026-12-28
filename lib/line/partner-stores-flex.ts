@@ -9,6 +9,7 @@ import {
   buildJarDialogueBubble,
   withJarDialogueBackground,
 } from '@/lib/line/jar-dialogue-shell';
+import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import type { LineReplyMessage } from '@/lib/line/reply';
 
 const THEME = {
@@ -27,7 +28,7 @@ const REGION_BEAT: Record<string, string> = {
   台北據點: '市區裡也有願意幫你收空罐、換新口味的店。',
   北桃竹據點: '北北桃竹若你家附近有點名，開戶時選它就對了。',
   中南部據點: '換罐不限北部，毛孩走到哪，空罐也能回來。',
-  其他據點: '以下是目前加入換罐計劃的合作美容店。',
+  其他據點: '以下是目前加入換罐計劃的合作店家。',
 };
 
 function text(
@@ -71,9 +72,10 @@ function storeRow(name: string) {
 }
 
 function introBubble(storeCount: number): Record<string, unknown> {
+  const registerLiffUrl = getLiffUrlIfConfigured('register');
   return buildJarDialogueBubble({
     bodyContents: [
-      text('合作美容店', { size: 'lg', weight: 'bold' }),
+      text('合作店家', { size: 'lg', weight: 'bold' }),
       text('空罐回來的地方。', {
         size: 'md',
         weight: 'bold',
@@ -96,11 +98,17 @@ function introBubble(storeCount: number): Record<string, unknown> {
         style: 'primary',
         height: 'sm',
         color: THEME.accent,
-        action: {
-          type: 'message',
-          label: '幫毛孩開戶',
-          text: '幫毛孩開戶',
-        },
+        action: registerLiffUrl
+          ? {
+              type: 'uri',
+              label: '幫毛孩開戶',
+              uri: registerLiffUrl,
+            }
+          : {
+              type: 'message',
+              label: '幫毛孩開戶',
+              text: '幫毛孩開戶',
+            },
       },
     ],
   });
@@ -188,7 +196,7 @@ export function buildPartnerStoresMessages(
   return [
     {
       type: 'flex',
-      altText: `合作美容店（${stores.length} 間）`,
+      altText: `合作店家（${stores.length} 間）`,
       contents: {
         type: 'carousel',
         contents: bubbles,

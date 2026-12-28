@@ -13,6 +13,7 @@ export async function POST(req: Request, props: { params: Promise<{ id: string }
       flavourId?: string;
       quantity?: number;
       emptyJarConfirmed?: boolean;
+      newSerial?: string;
     };
     const result = await completeRefillDelivery({
       orderId: params.id,
@@ -21,6 +22,7 @@ export async function POST(req: Request, props: { params: Promise<{ id: string }
       flavourId: body.flavourId ?? '',
       quantity: body.quantity ?? 0,
       emptyJarConfirmed: body.emptyJarConfirmed === true,
+      newSerialRaw: body.newSerial ?? '',
     });
     return NextResponse.json(result);
   } catch (e) {

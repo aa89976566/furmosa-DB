@@ -4,7 +4,10 @@ import { appendPointsLedger } from '@/lib/jar-exchange/points';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { recordJarExchangeSaleOnRedeem } from '@/lib/jar-exchange/revenue';
 import { resolveCustomerJarMerchantId } from '@/lib/jar-exchange/customer-store-attribution';
-import { resolveJarCodeMerchantId } from '@/lib/jar-exchange/merchant-attribution';
+import {
+  MissingJarMerchantAttributionError,
+  resolveJarCodeMerchantId,
+} from '@/lib/jar-exchange/merchant-attribution';
 import { runAfterReply } from '@/lib/line/defer';
 import { revalidatePath } from 'next/cache';
 
@@ -17,6 +20,16 @@ export type RedeemJarCodeResult =
       ledgerId: string;
     }
   | { ok: false; error: string; status: number };
+
+export function canCustomerRedeemJar(
+  jar: { status: string; redeemedByCustomerId: string | null },
+  customerId: string,
+): boolean {
+  return (
+    (jar.status === 'unused' && jar.redeemedByCustomerId == null) ||
+    (jar.status === 'issued' && jar.redeemedByCustomerId === customerId)
+  );
+}
 
 export async function redeemJarCode(
   customerId: string,
@@ -49,6 +62,9 @@ export async function redeemJarCode(
         if (!row) throw new JarExchangeError('序號不存在', 404);
         if (row.status === 'used') throw new JarExchangeError('序號已使用', 409);
         if (row.status === 'expired') throw new JarExchangeError('序號已過期', 409);
+        if (!canCustomerRedeemJar(row, customerId)) {
+          throw new JarExchangeError('這個序號目前不能登錄', 409);
+        }
 
         const resolvedMerchantId = resolveJarCodeMerchantId(
           row.issuedMerchantId,
@@ -56,7 +72,13 @@ export async function redeemJarCode(
         );
 
         const claimed = await tx.jarCode.updateMany({
-          where: { id: row.id, status: 'unused' },
+          where: {
+            id: row.id,
+            OR: [
+              { status: 'unused', redeemedByCustomerId: null },
+              { status: 'issued', redeemedByCustomerId: customerId },
+            ],
+          },
           data: {
             status: 'used',
             redeemedByCustomerId: customerId,
@@ -122,6 +144,9 @@ export async function redeemJarCode(
   } catch (e) {
     if (e instanceof JarExchangeError) {
       return { ok: false, error: e.message, status: e.status };
+    }
+    if (e instanceof MissingJarMerchantAttributionError) {
+      return { ok: false, error: e.message, status: 409 };
     }
     throw e;
   }

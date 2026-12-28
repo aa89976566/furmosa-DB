@@ -5,6 +5,7 @@ import {
   formatRefillSize,
   parseOptionalRefillWeight,
   REFILL_INTRO_COPY,
+  REFILL_INTRO_PRODUCTS,
   REFILL_PLAN_FAQ,
   REFILL_PLAN_RULES,
   DEFAULT_REFILL_FLAVOURS,
@@ -20,13 +21,10 @@ describe('refill plan content', () => {
     assert.match(REFILL_PLAN_RULES.stockDisclaimer, /庫存/);
   });
 
-  it('has seven default flavours', () => {
-    assert.equal(DEFAULT_REFILL_FLAVOURS.length, 7);
+  it('has the three current refill products', () => {
+    assert.equal(DEFAULT_REFILL_FLAVOURS.length, 3);
     assert.equal(formatFlavourLabel('牛肉凍乾', 20), '牛肉凍乾｜20g');
-    assert.deepEqual(
-      DEFAULT_REFILL_FLAVOURS.find((flavour) => flavour.code === 'pig-ear-30'),
-      { code: 'pig-ear-30', name: '豬耳朵條', weightGrams: 30, sortOrder: 7 },
-    );
+    assert.deepEqual(DEFAULT_REFILL_FLAVOURS.map((item) => item.name), ['棒棒牛', '菜菜雞', '脆脆鴨']);
   });
 
   it('FAQ covers price, empty jar, serial, points', () => {
@@ -41,9 +39,29 @@ describe('refill plan content', () => {
   });
 
   it('intro CTA labels are concrete', () => {
-    assert.equal(REFILL_INTRO_COPY.ctaStart, '開始換罐');
+    assert.equal(REFILL_INTRO_COPY.ctaStart, '線上預購換罐');
     assert.equal(REFILL_INTRO_COPY.ctaFlavours, '看本期口味');
     assert.equal(REFILL_INTRO_COPY.ctaStores, '查看合作店');
+  });
+
+  it('keeps the approved three-product public introduction', () => {
+    assert.deepEqual(
+      REFILL_INTRO_PRODUCTS.map(({ name, size }) => ({ name, size })),
+      [
+        { name: '棒棒牛', size: '5條／罐' },
+        { name: '菜菜雞', size: '5條／罐' },
+        { name: '脆脆鴨', size: '27g／罐' },
+      ],
+    );
+    assert.match(REFILL_INTRO_PRODUCTS[0].description, /鴨喉嚨.*牛肉.*蔬菜凍乾/);
+    assert.match(REFILL_INTRO_PRODUCTS[1].description, /鴨喉嚨.*雞肉.*蔬菜凍乾.*低溫烘乾/);
+    assert.match(REFILL_INTRO_PRODUCTS[2].description, /鴨喉 12g.*鴨肺 15g/);
+    assert.ok(REFILL_INTRO_PRODUCTS.every((item) => item.fulfillmentNote === '預訂後製作・依合作店供應'));
+    assert.equal(REFILL_INTRO_COPY.pointsHeadline, '每瓶新罐輸入 8 位序號，累積 1 點');
+    assert.match(REFILL_INTRO_COPY.pointsReward, /10 點.*NT\$200/);
+    assert.match(REFILL_INTRO_COPY.notes.join('\n'), /第一罐與續罐.*8 位序號.*1 點/);
+    assert.doesNotMatch(REFILL_INTRO_COPY.notes.join('\n'), /首罐不計點/);
+    assert.match(REFILL_INTRO_COPY.notes.join('\n'), /同一間店家/);
   });
 });
 

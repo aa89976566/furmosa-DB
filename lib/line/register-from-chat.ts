@@ -1,7 +1,10 @@
+import { showClubMenu } from './club-switch';
+import { runAfterReply } from './defer';
 import { createCustomerRecord } from '@/lib/customers/create-customer';
 import { resolvePetSpeciesLabel, type PetSpeciesCode } from '@/lib/customers/pet-fields';
 import { ensureJarExchangeService } from '@/lib/jar-exchange/services';
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
+import { resolveLineMemberContext } from '@/lib/line/member-context';
 import {
   clearLineChatSession,
   getLineChatSession,
@@ -15,7 +18,7 @@ import {
   buildRegisterConfirmMessages,
   buildStorePickerMessages,
 } from '@/lib/line/flex-menu';
-import { buildEnterCodePromptMessages, buildJarStartMessages, buildWorldHubMessages } from '@/lib/line/flex-hubs';
+import { buildEnterCodePromptMessages, buildJarStartMessages, buildRegisterGateMessages, buildWorldHubMessages } from '@/lib/line/flex-hubs';
 import { getLiffUrlIfConfigured } from '@/lib/line/liff-config';
 import {
   LINE_BTN,
@@ -125,8 +128,17 @@ export async function startRegisterFlow(
   lineUserId: string,
   opts?: { resumeAfter?: RegisterResumeAfter | null },
 ) {
-  const existing = await findCustomerByLineUserId(lineUserId);
+  const member = await resolveLineMemberContext(lineUserId);
+  const existing = member.customer;
   if (existing) {
+    if (member.state === 'member_missing_store') {
+      await replyLineMessage(replyToken, buildRegisterGateMessages(undefined, {
+        mode: 'complete_store',
+        registerLiffUrl: getLiffUrlIfConfigured('register'),
+        returnIntent: opts?.resumeAfter === 'enter_code' ? 'enter_code' : 'refill',
+      }));
+      return;
+    }
     if (opts?.resumeAfter === 'enter_code') {
       await replyLineMessage(replyToken, [
         {
@@ -143,6 +155,7 @@ export async function startRegisterFlow(
       buildJarStartMessages({
         registered: true,
         customerName: existing.name,
+        registerLiffUrl: getLiffUrlIfConfigured('register'),
         refillLiffUrl: getLiffUrlIfConfigured('refill'),
       }),
     );
@@ -384,6 +397,7 @@ export async function handleRegisterPostback(
         petBirthday: null,
       });
       await ensureJarExchangeService(prisma, created.id);
+      runAfterReply(showClubMenu(lineUserId, true, true));
       const resumeAfter = draft.resumeAfter;
       await clearLineChatSession(lineUserId);
 

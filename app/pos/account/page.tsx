@@ -17,12 +17,12 @@ export default async function PosAccountPage() {
   const account = await loadPosAccount(session.merchantId, session.username);
   const settings = await ensureMerchantSettings(session.merchantId);
   const heading = storeHeading({ name: account.storeName, city: account.storeCity });
-  const liffUrl = getLiffUrlIfConfigured('profile');
+  const liffUrl = getLiffUrlIfConfigured('refill');
   const bindToken = liffUrl
     ? await createMerchantLineBindToken(session.merchantId)
     : null;
   const lineBindUrl = liffUrl && bindToken
-    ? `${liffUrl}?${new URLSearchParams({ mode: 'merchant-bind', bindToken })}`
+    ? `${liffUrl}?${new URLSearchParams({ view: 'profile', mode: 'merchant-bind', bindToken })}`
     : null;
 
   return (

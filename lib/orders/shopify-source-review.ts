@@ -11,11 +11,22 @@ import type { OmsIssue } from './oms';
 export const SOURCE_REVIEW_VERSION = 'shopify-source-v1';
 
 /** Keep Shopify product lines authoritative while allowing HQ to correct fulfillment fields. */
-export function mergeShopifyFulfillmentDraft(source: ReturnType<typeof shopifySourceDraft>, override: ReturnType<typeof reviewDraft>) {
-  // When changing stores, an explicitly cleared ID must not restore the old store's ID.
-  const storeId = override.storeId || (override.storeName && override.storeName !== source.storeName ? '' : source.storeId);
-  const storeName = override.storeName || source.storeName;
-  const method = override.method || source.method || (storeName || storeId ? 'convenience' : '');
+export function mergeShopifyFulfillmentDraft(
+  source: ReturnType<typeof shopifySourceDraft>,
+  override: ReturnType<typeof reviewDraft>,
+  options: { preferSourceMethod?: boolean } = {},
+) {
+  // Inbox quick-approval must follow an explicit current Shopify delivery method.
+  // This prevents an old saved 7-11 draft from blocking a later宅配 order.
+  const method = options.preferSourceMethod && source.method ? source.method : override.method || source.method ||
+    (override.storeName || override.storeId || source.storeName || source.storeId ? 'convenience' : '');
+  const sourceMethod = source.method || (source.storeName || source.storeId ? 'convenience' : '');
+  const sameMethod = method === sourceMethod || !sourceMethod;
+  // A store from the source order only applies to the same pickup method and store.
+  const storeName = method === 'convenience' ? override.storeName || (sameMethod ? source.storeName : '') : '';
+  const storeId = method === 'convenience'
+    ? override.storeId || (sameMethod && storeName === source.storeName ? source.storeId : '')
+    : '';
   const temperature = override.temperature || source.temperature;
   const lines = source.lines.map(line => ({
     ...line,
@@ -28,7 +39,7 @@ export function mergeShopifyFulfillmentDraft(source: ReturnType<typeof shopifySo
     temperature,
     recipient: override.recipient || source.recipient,
     phone: override.phone || source.phone,
-    address: override.address || source.address,
+    address: override.address || (sameMethod ? source.address : ''),
     storeId,
     storeName,
     duplicateConfirmed: override.duplicateConfirmed,
@@ -41,7 +52,7 @@ export function shopifySourceDraft(snapshot: Snapshot, products: ReviewProduct[]
   const delivery = deliveryDefaults(snapshot);
   const rows = sourceFulfillmentLines(snapshot);
   const lines = rows.map(row => {
-    const decision = matchShopifyLineToTier({ variant_id: row.variant_id, sku: string(row.sku), title: string(row.title) }, toTierCatalog(products));
+    const decision = matchShopifyLineToTier({ variant_id: row.variant_id, sku: string(row.sku), title: string(row.title), variant_title: string(row.variant_title) }, toTierCatalog(products));
     const product = decision.outcome === 'match' ? products.find(entry => entry.id === decision.productId) : undefined;
     return {
       productId: product?.status === 'active' ? product.id : '',

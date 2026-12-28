@@ -1,6 +1,7 @@
 export const GROOMING_COUPON_DISCOUNT_ZHUWO = 250;
 export const GROOMING_COUPON_DISCOUNT_DEFAULT = 200;
 export const REFILL_REWARD_POINTS = 10;
+export const REFILL_STORE_COUPON_DISCOUNT = 200;
 
 export type RefillRewardPolicy = {
   points: number;
@@ -50,6 +51,14 @@ export function getGroomingCouponDiscountForStore(
   return getRefillRewardPolicyForStore(storeId, storeName).discountAmount;
 }
 
+/** 新版換罐計畫固定回饋：所有合作店均為 NT$200 店家折價券。 */
+export function getRefillStoreCouponDiscount(
+  _storeId: string,
+  _storeName?: string | null,
+): number {
+  return REFILL_STORE_COUPON_DISCOUNT;
+}
+
 export function getGroomingCouponTypeForDiscount(amount: number): string {
   return `grooming_${amount}`;
 }
@@ -76,17 +85,17 @@ export function formatLineStorePickerLabel(name: string, _slug?: string): string
   return name.trim();
 }
 
-/** 開戶綁定後：提醒傳序號累點，並告知該門市可折金額 */
+/** 開戶綁定後：提醒傳序號累點，並告知該門市可用的換罐回饋 */
 export function buildPostBindPointsHint(opts: {
   storeId: string;
   storeName?: string | null;
   pointsToRedeem?: number;
 }): string {
   const points = opts.pointsToRedeem ?? 10;
-  const amount = getGroomingCouponDiscountForStore(opts.storeId, opts.storeName);
+  const amount = getRefillStoreCouponDiscount(opts.storeId, opts.storeName);
   const store = opts.storeName?.trim() || '你綁定的合作門市';
   return [
     `罐底那串 8 碼傳上來，就能幫毛孩累積點數喔～`,
-    `存滿 ${points} 點，在「${store}」洗澡美容可折 ${amount} 元（依你綁定的門市）。`,
+    `存滿 ${points} 點，可兌換「${store}」的 NT$${amount} 店家折價券。`,
   ].join('\n');
 }

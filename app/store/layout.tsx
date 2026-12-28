@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
   title: '店家驗證 · Furmosa',
-  description: '合作美容院優惠券核銷',
+  description: '換罐計畫店家折價券核銷',
 };
 
 export default function StoreLayout({ children }: { children: React.ReactNode }) {

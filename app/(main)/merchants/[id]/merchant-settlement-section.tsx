@@ -1,5 +1,6 @@
 'use client';
 
+import { PrintRecord } from '@/components/shared/print-record';
 import { useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
@@ -69,6 +70,7 @@ type PastSettlement = {
 
 export function MerchantSettlementSection({
   merchantId,
+  merchantName,
   defaultFrom,
   defaultTo,
   currentFrom,
@@ -83,6 +85,7 @@ export function MerchantSettlementSection({
   showPastSettlements = true,
 }: {
   merchantId: string;
+  merchantName?: string;
   defaultFrom: string;
   defaultTo: string;
   currentFrom: string | null;
@@ -97,7 +100,7 @@ export function MerchantSettlementSection({
   previewBasePath?: string;
   showPastSettlements?: boolean;
 }) {
-  const [showDetail, setShowDetail] = useState(false);
+  const [showDetail, setShowDetail] = useState(true);
   const formAction = previewBasePath ?? `/merchants/${merchantId}/settlement`;
   const merchantOwesUs = preview?.merchantOwesUs ?? 0;
 
@@ -230,6 +233,13 @@ export function MerchantSettlementSection({
             </div>
           </div>
 
+          <PrintRecord label="列印對帳預覽">
+            <h1>{merchantName??merchantId} · 寄賣對帳試算</h1>
+            <p>{currentFrom??defaultFrom} 至 {currentTo??defaultTo}</p>
+            {preview.lines.map(line=><p key={line.txnId}>{line.txnNumber} · {line.productName} × {line.quantity} · 銷售 {formatCurrency(line.grossSales)} · 分潤 {formatCurrency(line.commissionAmount)}</p>)}
+            <p>銷售 {formatCurrency(preview.cashCollected)} · 分潤 {formatCurrency(preview.commissionAmount)} · 換罐補貼 {formatCurrency(rewardPayout)} · 運費 {formatCurrency(shippingFee)}</p>
+            <p>店家應返還公司 {formatCurrency(merchantOwesUs)}</p>
+          </PrintRecord>
           {/* 展開明細 */}
           <button
             type="button"

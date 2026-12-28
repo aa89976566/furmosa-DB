@@ -39,6 +39,8 @@ describe('buildPartnerStoresMessages', () => {
     assert.match(raw, /新北據點/);
     assert.match(raw, /豬窩 板橋店/);
     assert.match(raw, /幫毛孩開戶/);
+    assert.match(raw, /合作店家/);
+    assert.doesNotMatch(raw, /合作美容店/);
     assert.doesNotMatch(raw, /錯誤店家/);
     assert.doesNotMatch(raw, /勿交付/);
   });

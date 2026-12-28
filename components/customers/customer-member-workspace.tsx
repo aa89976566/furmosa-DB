@@ -118,7 +118,7 @@ function CouponsList({ data, limit }: { data: CustomerDetailData; limit?: number
       {rows.map((row) => (
         <li key={row.id} className="flex min-w-0 items-start justify-between gap-3 py-3 first:pt-1">
           <div className="min-w-0">
-            <p className="truncate text-sm font-medium">美容折價券 · {formatCurrency(row.discountAmount)}</p>
+            <p className="truncate text-sm font-medium">換罐計畫店家折價券 · {formatCurrency(row.discountAmount)}</p>
             <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{row.couponCode}</p>
             <p className="mt-1 text-xs text-muted-foreground">
               {formatDateTime(row.createdAt)}{row.redeemedAt ? ` · ${row.redeemedStore ?? '店家'}核銷 ${formatDateTime(row.redeemedAt)}` : ` · 有效至 ${formatDateTime(row.expiresAt)}`}
@@ -175,8 +175,8 @@ function OperationsSummary({ data }: { data: CustomerDetailData }) {
           <ul className="mt-2 divide-y divide-border text-sm">
             {data.openRefillOrders.slice(0, 2).map((order) => (
               <li key={order.id} className="py-3">
-                <p className="font-medium">{refillOrderTypeLabel(order.orderType)} · {order.product?.name ?? '未指定商品'}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{refillOrderStatusLabel(order.status)} · NT${formatNumber(order.totalAmount)}</p>
+                <p className="font-medium">{refillOrderTypeLabel(order.orderType)} · {order.requestedFlavour?.name ?? order.product?.name ?? '未指定商品'}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{refillOrderStatusLabel(order.status, order.orderType === 'first' || order.deliveryMode === 'first')} · NT${formatNumber(order.totalAmount)}</p>
               </li>
             ))}
           </ul>

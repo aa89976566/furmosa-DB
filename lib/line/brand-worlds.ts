@@ -57,9 +57,9 @@ export const WILD_INTRO = `歡迎回家～
 /** 換罐說明：點按鈕後的對話氣泡（台灣毛爸媽口吻） */
 export const JAR_EXPLAIN_DIALOGUE = {
   intro: [
-    '零食罐吃完先別丟喔，空罐還能幫毛孩存點數～',
-    '罐底那串 8 碼傳上來，點數就會進你家毛孩名下。',
-    '存滿 10 點就能換美容折價，金額依你開戶綁定的合作門市喔。',
+    '第一罐 NT$129，不用帶空罐；目前有棒棒牛、菜菜雞、脆脆鴨三款。',
+    '吃完後保留完整空罐，帶回原合作店家，就能用 NT$99 續罐；店家當期有供應的口味都可以改選。',
+    '第一罐與續罐領取後都要輸入罐底 8 位序號，每瓶新罐累積 1 點。集滿 10 點，可在累積點數的同一間合作店家兌換 NT$200 折價券。',
   ],
   /** @deprecated 流程改走 JAR_FLOW_STORY_STEPS（無圖故事卡） */
   flow: [
@@ -69,7 +69,7 @@ export const JAR_EXPLAIN_DIALOGUE = {
   faq: [
     '毛爸媽常問這幾題～',
     '一定要開戶嗎？要喔，開好戶序號才能進帳。一個 LINE 目前一戶一檔。',
-    '想換店？開戶店就是折價店，要改跟我們說一聲就好。序號打錯再傳對的；用過的不能重複。點數本身不過期，折價券兌換後有 30 天使用期。',
+    '點數與折價券限累積點數的同一間店家使用。序號打錯可以再傳正確的；用過的序號不能重複。點數本身不過期，折價券兌換後有 30 天使用期。',
   ],
 } as const;
 
@@ -82,36 +82,36 @@ export const JAR_FLOW_STORY = {
   subtitle: '從第一罐開始，一路變成日常。',
   steps: [
     {
-      act: '1. 第一次買一罐',
-      beat: '先買第一罐（NT$129）。',
+      act: '1. 線上預購第一罐',
+      beat: '從棒棒牛、菜菜雞、脆脆鴨選一款。第一罐 NT$129，不用帶空罐。',
     },
     {
-      act: '2. 加入會員',
-      beat: '掃 QR Code 加 LINE，幫毛孩開一個會員。',
+      act: '2. 幫毛孩開戶',
+      beat: '用 LINE 幫毛孩建立會員資料，之後就能查預購、換罐與點數紀錄。',
     },
     {
-      act: '3. 輸入瓶底序號',
-      beat: '把瓶底 8 碼數字輸入，這樣就會記錄這罐是您的。',
+      act: '3. 選擇合作店家',
+      beat: '選一間方便領取的合作店家；之後的點數與折價券都記在同一間店。',
     },
     {
-      act: '4. 毛孩去美容',
-      beat: '到合作美容店洗澡或美容時，記得把空罐一起帶去。',
+      act: '4. 線上付款',
+      beat: '確認品項並完成付款，等店家通知後再到店領取。',
     },
     {
-      act: '5. 線上付款',
-      beat: '美容店確認預約後，LINE 會收到 NT$99 的付款連結。',
+      act: '5. 吃完保留完整空罐',
+      beat: '空罐先不要丟，下次換罐要帶回同一間合作店家。',
     },
     {
-      act: '6. 到店換新罐',
-      beat: '店家收回空罐、核對瓶底序號，直接拿一罐新的回家。',
+      act: '6. 線上預購續罐',
+      beat: '續罐價 NT$99。先選下一罐，再帶完整空罐到店。',
     },
     {
-      act: '7. 一直循環',
-      beat: '每次帶空罐，就能用 NT$99 換一罐新的，不用一直買 NT$129。',
+      act: '7. 到店完成換罐',
+      beat: '店家確認並收回空罐後，交付預購的新罐。',
     },
     {
-      act: '8. 還有集點',
-      beat: '每換一次就集 1 點；集滿 10 點，可折抵合作美容店 NT$200。',
+      act: '8. 完成後累積 1 點',
+      beat: '第一罐與續罐領取後，輸入新罐罐底 8 位序號可累積 1 點；滿 10 點可在同一間店兌換 NT$200 折價券。',
     },
   ],
 } as const;
@@ -128,24 +128,6 @@ export const BRAND_STORY = `匠寵 Furmosa。
 好好照顧肚子，也把循環變成一件日常小事。
 
 隨時歡迎進來坐坐喔。`;
-
-/** 預約美容：好玩的「還沒好」文案（禁止「建設中」） */
-export const GROOMING_SOON_LINES = [
-  '洗澡水還在放，再一下下喔。',
-  '美容師快到了，請毛孩再等等～',
-  '還在幫前一位吹毛，馬上就好。',
-  '毛巾還在轉，美容師也在準備中。',
-  '水花有點大——再等一下下就輪到你們。',
-  '剪刀還在磨，漂亮這件事急不得，謝謝耐心喔。',
-] as const;
-
-export function pickGroomingSoonLine(seed?: number): string {
-  const i =
-    typeof seed === 'number'
-      ? Math.abs(seed) % GROOMING_SOON_LINES.length
-      : Math.floor(Math.random() * GROOMING_SOON_LINES.length);
-  return GROOMING_SOON_LINES[i]!;
-}
 
 /**
  * 一起野放：三鍵
@@ -218,8 +200,12 @@ export const CHAOS_COPY: Record<string, string> = Object.fromEntries(
  * 順序：什麼是換罐計劃？→ 開戶 →（有 LIFF）線上預購換罐 → 輸入序號（highlight）→ 點數換折價 → 毛爸媽常問
  */
 export function buildJarHubItems(
-  _registered: boolean,
-  opts?: { refillLiffUrl?: string | null },
+  registered: boolean,
+  opts?: {
+    registerLiffUrl?: string | null;
+    refillLiffUrl?: string | null;
+    profileLiffUrl?: string | null;
+  },
 ): {
   items: WorldMenuItem[];
   primaryId: string;
@@ -230,48 +216,76 @@ export function buildJarHubItems(
       id: 'jar_explain_intro',
       mark: '',
       label: '什麼是換罐計劃？',
-      subtitle: '空罐怎麼變成下一罐，先看這頁就懂。',
+      subtitle: '第一罐 $129，帶完整空罐可用 $99 續罐。',
       heroKey: 'jar-explain',
       message: '什麼是換罐計劃？',
     },
-    {
+  ];
+
+  if (!registered) {
+    items.push({
       id: 'jar_reg',
       mark: '',
       label: '幫毛孩開戶',
-      subtitle: '開好戶，罐底序號才能進你家毛孩名下。',
+      subtitle: '選好合作店家，會員就會連到該店 POS。',
       heroKey: 'jar-reg',
-      message: '幫毛孩開戶',
-    },
-  ];
-
-  const refillUrl = opts?.refillLiffUrl?.trim();
-  if (refillUrl) {
-    items.push({
-      id: 'jar_refill_pay',
-      mark: '',
-      label: '線上預購換罐',
-      subtitle: '預約確認後，在這裡付換罐款、預購下一罐。',
-      heroKey: 'jar-explain',
-      uri: refillUrl,
+      ...(opts?.registerLiffUrl?.trim()
+        ? { uri: opts.registerLiffUrl.trim() }
+        : { message: '幫毛孩開戶' }),
     });
+  }
+
+  if (registered) {
+    const refillUrl = opts?.refillLiffUrl?.trim();
+    if (refillUrl) {
+      items.push({
+        id: 'jar_refill_pay',
+        mark: '',
+        label: '換罐／買第一罐',
+        subtitle: '選好口味並完成付款，再到綁定合作店領取。',
+        heroKey: 'jar-explain',
+        uri: refillUrl,
+      });
+    }
+
+    items.push(
+      {
+        id: 'jar_enter',
+        mark: '',
+        label: '輸入序號',
+        subtitle: '領到新罐後，傳罐底 8 碼累積點數。',
+        heroKey: 'jar-enter',
+        message: '輸入序號',
+      },
+      {
+        id: 'jar_member',
+        mark: '',
+        label: '我的會員與紀錄',
+        subtitle: '查毛孩資料、綁定店家、點數與預購紀錄。',
+        heroKey: 'jar-vault',
+        ...(opts?.profileLiffUrl?.trim()
+          ? { uri: opts.profileLiffUrl.trim() }
+          : { message: '我的會員與紀錄' }),
+      },
+      {
+        id: 'redeem_coupon',
+        mark: '',
+        label: '點數換折價',
+        subtitle: '集滿 10 點，換綁定合作店 NT$200 折價券。',
+        heroKey: 'jar-vault',
+        message: '點數換折價',
+      },
+    );
   }
 
   items.push(
     {
-      id: 'jar_enter',
+      id: 'jar_stores',
       mark: '',
-      label: '輸入序號',
-      subtitle: '罐底那串 8 碼傳上來，就記進去囉。',
-      heroKey: 'jar-enter',
-      message: '輸入序號',
-    },
-    {
-      id: 'redeem_coupon',
-      mark: '',
-      label: '點數換折價',
-      subtitle: '存滿點數，換成合作店美容折價券。',
-      heroKey: 'jar-vault',
-      message: '點數換折價',
+      label: '查看合作店',
+      subtitle: '查看可加入與領取換罐的合作店家。',
+      heroKey: 'jar-reg',
+      message: '查看合作店',
     },
     {
       id: 'jar_faq',
@@ -284,8 +298,8 @@ export function buildJarHubItems(
   );
 
   return {
-    // 輸入序號固定主色 highlight
-    primaryId: 'jar_enter',
+    // 第一次進來先看懂計畫；輸入與會員操作留在下一層
+    primaryId: 'jar_explain_intro',
     body: '',
     items,
   };

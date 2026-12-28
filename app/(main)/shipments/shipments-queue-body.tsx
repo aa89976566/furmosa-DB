@@ -1,5 +1,8 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import Link from 'next/link';
 import { headers } from 'next/headers';
+import { Suspense } from 'react';
+import { PurchaseWork } from '@/components/orders/purchase-work';
 import { prisma } from '@/lib/prisma';
 import { ShipmentQueueWorkspace } from '@/components/shipments/shipment-queue-workspace';
 import type { ShipmentQueueRow } from '@/components/shipments/shipment-queue-table';
@@ -13,6 +16,7 @@ import {
   resolveShipmentFulfillmentFee,
 } from '@/lib/campaigns/jiba-two-piece/shipment-charge';
 import { canonicalProductName } from '@/lib/product-label';
+import { pickingOrderItemSelect, shipmentGiftPacking } from '@/lib/shipment-picking-display';
 import {
   activeShipmentQueueWhere,
   dedupeShipmentsByOrder,
@@ -33,7 +37,7 @@ import {
 import { mergeSearchWhere, shipmentSearchWhere } from '@/lib/site-search';
 import type { Prisma } from '@prisma/client';
 import { cn } from '@/lib/utils';
-import { shipmentInventoryAdvisories } from '@/lib/inventory/shipment-advisory';
+import { shipmentInventoryAdvisories, shipmentRecipeStock } from '@/lib/inventory/shipment-advisory';
 import { normalizeStoredShopifyRecipient } from '@/lib/shopify/recipient-name';
 import { displayOrderNumber } from '@/lib/orders/display-order-number';
 import { resolveShopifyBundleDisplay } from '@/lib/shopify/bundle-contents';
@@ -56,6 +60,7 @@ const queueTierSelect = {
   weightGrams: true,
   unit: true,
   unitQty: true,
+  ...shipmentRecipeStock.select,
 } as const;
 
 const queueBalanceSelect = {
@@ -82,11 +87,14 @@ const shipmentInclude = {
     select: {
       id: true,
       orderNumber: true,
+      total: true,
+      orderedAt: true,
       source: true,
       externalOrderName: true,
       status: true,
       paymentStatus: true,
       shippingFeeType: true,
+      shippingFee: true,
       shippingMethod: true,
       cvsBrand: true,
       cvsStoreId: true,
@@ -94,13 +102,16 @@ const shipmentInclude = {
       note: true,
       omsStatus: true,
       merchantOrderMode: true,
+      items: { select: pickingOrderItemSelect },
     },
   },
   items: {
     select: {
       productId: true,
       productName: true,
+      sku: true,
       quantity: true,
+      unit: true,
       weightGrams: true,
       variantKey: true,
       notes: true,
@@ -244,7 +255,10 @@ function toQueueRow(
     order: s.order
       ? {
           id: s.order.id,
+          source: s.order.source,
           orderNumber: s.order.orderNumber,
+          total: Number(s.order.total),
+          orderedAt: s.order.orderedAt.toISOString(),
           displayOrderNumber: displayOrderNumber(s.order),
           omsStatus: s.order.omsStatus,
           status: s.order.status,
@@ -274,8 +288,10 @@ function toQueueRow(
         : null;
       return {
         productName: canonicalProductName(item.productName),
+        sku: item.sku,
         weightGrams: item.weightGrams,
         quantity: item.quantity,
+        giftPacking: shipmentGiftPacking(item, s.order?.items),
         packSize: tier?.unitQty ?? null,
         packUnit: tier?.unit ?? null,
         variantLabel: bundle?.variantLabel ?? null,
@@ -326,7 +342,7 @@ export async function ShipmentsQueueBody({
           status: { in: ['pending', 'packed'] },
           OR: [
             { orderId: null },
-            { order: { status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
+            { order: { ...operationalOrderWhere, status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
           ],
         }
       : status && SHIPMENT_STATUSES.includes(status as never)
@@ -334,7 +350,7 @@ export async function ShipmentsQueueBody({
             status,
             OR: [
               { orderId: null },
-              { order: { status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
+              { order: { ...operationalOrderWhere, status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
             ],
           }
         : activeShipmentQueueWhere;
@@ -352,7 +368,7 @@ export async function ShipmentsQueueBody({
       status: { in: ['pending', 'packed', 'shipped', 'delivered', 'received'] },
       OR: [
         { orderId: null },
-        { order: { status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
+        { order: { ...operationalOrderWhere, status: { notIn: [...SHIPMENT_QUEUE_HIDDEN_ORDER_STATUSES] } } },
       ],
     },
     kindFilter,
@@ -465,6 +481,8 @@ export async function ShipmentsQueueBody({
           resolveShipmentFulfillmentFee({
             orderStatus: s.order?.status,
             shippingFeeType: s.order?.shippingFeeType,
+            orderSource: s.order?.source,
+            shippingFee: s.order?.shippingFee,
             jiba: s.orderId ? jibaCharges.get(s.orderId) ?? null : null,
           }),
           enrichment,
@@ -536,6 +554,7 @@ export async function ShipmentsQueueBody({
         </p>
       ) : null}
 
+      {status === 'pending' && <Suspense fallback={null}><PurchaseWork orderIds={[...new Set(rawShipments.flatMap(s => s.orderId ? [s.orderId] : []))]} /></Suspense>}
       <ShipmentQueueWorkspace
         sections={workspaceSections}
         statusFilter={status}

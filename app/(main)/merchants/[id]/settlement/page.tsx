@@ -25,6 +25,7 @@ export default async function MerchantSettlementPage(
     <div className="space-y-6 p-6">
       <MerchantSettlementSection
         merchantId={data.merchant.id}
+        merchantName={data.merchant.name}
         defaultFrom={data.defaultFrom}
         defaultTo={data.defaultTo}
         currentFrom={data.currentFrom}

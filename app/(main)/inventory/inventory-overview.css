@@ -90,3 +90,76 @@
  .inventory-mobile-more > div > * { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 10px; }
  .inventory-mobile-nav:has(button:disabled) { position: static; }
 }
+
+/* Inventory lookup and replenishment */
+.inventory-reference[data-detail=true] { max-width: 1040px; margin-inline: auto; }
+.inventory-reference[data-detail=true] > [aria-label='庫存摘要'],
+.inventory-reference[data-detail=true] .inventory-actions > :not(.stock-count) { display:none; }
+.inventory-reference .inventory-heading { align-items:center; }
+.inventory-reference .inventory-heading h1 { font-size:clamp(22px,3vw,32px); margin-right:auto; }
+.inventory-reference nav.stock-tabs[aria-label='庫存流程'] { display:flex; gap:clamp(12px,4vw,48px); border-bottom:1px solid #d5dcd7; }
+.stock-tabs > * { display:flex; gap:6px; align-items:center; min-height:48px; border-bottom:3px solid transparent; color:#4e6059; font-size:16px; }
+.stock-tabs [aria-pressed=true] { color:#094f3a; border-color:currentColor; font-weight:700; }
+.stock-tabs span { background:#fff0c9; color:#835200; border-radius:20px; padding:1px 9px; font-size:14px; }
+.stock-search { display:grid; grid-template-columns:auto minmax(0,1fr) 44px 44px; gap:10px; }
+.stock-search > button,.stock-search > select,.stock-search input:not([hidden]) { border:1px solid #cdd7d1; background:white; border-radius:10px; min-height:44px; min-width:0; }
+.stock-search > button { display:grid; place-items:center; }
+.stock-search > select { padding:0 12px; }
+.stock-search > button[aria-expanded=true] { background:#e2f2eb; }
+.restock-detail { --ink:#074f39; display:grid; gap:18px; font-size:16px; overflow-wrap:anywhere; }
+.restock-detail article { min-width:0; background:#fff; border:1px solid #dce1dc; border-radius:18px; padding:clamp(16px,2.4vw,28px); box-shadow:0 2px 6px #14281c05; }
+.stock-intro { display:grid; grid-template-columns: minmax(120px,22%) minmax(0,1fr); gap:18px 24px; align-items:center; }
+.stock-photo { grid-row:span 2; background:#f7f6f2; border-radius:14px; overflow:hidden; aspect-ratio:1; display:grid; place-items:center; }
+.stock-photo img { width:100%; height:100%; object-fit:contain; min-height:0; }
+.stock-title,.stock-copy,.stock-draft-head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+.stock-title > div { flex:1; min-width:130px; }
+.stock-title h2 { font-size:clamp(21px,2.6vw,32px); font-weight:700; line-height:1.35; }
+.stock-title p { color:#617069; margin-top:5px; }
+.inventory-reference .stock-title [data-stock-badge] { font-size:14px; border-radius:30px; padding:6px 12px; background:#edf6f1; color:#09503b; }
+.inventory-reference .stock-title :is([data-stock-badge=low],[data-stock-badge=zero],[data-stock-badge=negative]) { background:#fff1cf; color:#8d5505; }
+.stock-intro dl,.stock-actions,.stock-meta { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); }
+.stock-intro dl { background:#f0f5f1; border-radius:12px; padding:18px 0; }
+.stock-intro dl div { padding:0 12%; }
+.stock-intro dl div + div,.stock-meta span + span { border-left:1px solid #cbd7d1; }
+.stock-intro dt,.stock-meta,.stock-copy span,.stock-hint { color:#53645d; }
+.stock-intro dd { font-size:clamp(25px,3.8vw,42px); font-weight:700; font-variant-numeric:tabular-nums; line-height:1.25; }
+.stock-intro small { font-size:16px; margin-left:5px; }
+.stock-intro dl div:last-child,.stock-meta :is(b,a),.stock-draft-head b { color:var(--ink); }
+.stock-meta { margin:20px 0 12px; }
+.stock-meta span,.stock-actions a,.stock-copy button,.stock-draft-head h3,.stock-message label { display:flex; align-items:center; gap:9px; }
+.stock-meta span { flex-wrap:wrap; }
+.stock-meta span + span { padding-left:6%; }
+.stock-meta a { text-decoration:underline; }
+.stock-hint,.stock-copy span { font-size:14px; }
+.stock-actions { border-top:1px solid #e4e9e5; margin-top:18px; padding-top:18px; gap:12px; }
+.stock-actions a,.stock-copy button { justify-content:center; border-radius:10px; border:1px solid var(--ink); min-height:48px; font-weight:600; color:var(--ink); padding:0 12px; }
+.stock-actions .stock-primary { color:white; background:var(--ink); }
+.stock-actions a:hover,.stock-copy button:hover { box-shadow:0 0 0 3px #14573a1f; }
+.stock-draft-head h3 { font-size:19px; font-weight:700; }
+.stock-draft-head b { background:#e4f2e9; padding:4px 12px; border-radius:20px; font-size:14px; }
+.stock-message { background:#f2f7f3; padding:16px; margin:16px 0; border-radius:10px; }
+.stock-message label { flex-wrap:wrap; margin-top:8px; }
+.stock-message input { width:90px; border:1px solid #b9c9c0; padding:8px; border-radius:7px; }
+.restock-detail summary,.restock-detail details button,.stock-message button { display:block; min-height:44px; cursor:pointer; color:var(--ink); }
+.restock-detail button:disabled { opacity:.5; cursor:default; }
+.restock-detail textarea { width:100%; min-height:100px; }
+@media(max-width:767px) {
+  .inventory-reference[data-detail=true] .inventory-actions { display:flex; }
+  .inventory-reference[data-detail=true] .inventory-heading { gap:10px; }
+  .inventory-reference[data-detail=true] .inventory-back { display:none; }
+  .inventory-reference nav.stock-tabs[aria-label='庫存流程'] { justify-content:space-between; gap:4px; }
+  .stock-tabs > * { font-size:13px; gap:2px; }
+  .stock-tabs span { font-size:12px; padding:1px 5px; }
+  .stock-search { grid-template-columns: minmax(0,1fr) 44px 44px; gap:6px; }
+  .stock-search > select { grid-column:1/-1; }
+  .stock-intro { grid-template-columns:78px minmax(0,1fr); gap:14px; }
+  .stock-photo { grid-row:auto; }
+  .stock-intro dl { grid-column:1/-1; }
+  .stock-intro dl div { padding:0 6%; }
+  .stock-intro dt,.stock-intro small,.stock-meta,.stock-actions a,.stock-title p { font-size:13px; }
+  .stock-actions a { padding:0 3px; gap:4px; }
+  .stock-meta span { gap:5px; }
+  .stock-meta b,.stock-meta a { width:100%; }
+  .stock-copy button { width:100%; }
+  .stock-draft-head h3 { font-size:16px; }
+}

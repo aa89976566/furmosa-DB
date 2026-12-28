@@ -26,6 +26,7 @@ export function MerchantStockInlineMovement({
   quantity,
   unitPrice,
   commissionPercent,
+  commissionPerUnit,
   isRefill = false,
   compact = false,
 }: {
@@ -37,6 +38,7 @@ export function MerchantStockInlineMovement({
   quantity: number;
   unitPrice: number | null;
   commissionPercent: number | null;
+  commissionPerUnit?: number | null;
   isRefill?: boolean;
   /** 手機卡片用較大控件 */
   compact?: boolean;
@@ -71,10 +73,16 @@ export function MerchantStockInlineMovement({
     if (delta == null || delta === 0) return null;
     if (delta < 0 && activeReason === 'sale') {
       const qty = Math.abs(delta);
+      if (commissionPerUnit === null || (commissionPerUnit !== undefined && unitPrice == null)) {
+        return '售價或分潤待核對，請先確認規格及店家規則';
+      }
       const price = unitPrice ?? 0;
       const pct = commissionPercent ?? 0;
-      const commission = (price * pct * qty) / 100;
-      return `記為現場售出 ${qty} 件・分潤約 ${formatCurrency(commission)}`;
+      const commission = commissionPerUnit === undefined ? (price * pct * qty) / 100 : commissionPerUnit * qty;
+      const precise = (amount: number) => new Intl.NumberFormat('zh-TW', {
+        style: 'currency', currency: 'TWD', minimumFractionDigits: 0, maximumFractionDigits: 2,
+      }).format(amount);
+      return `記為現場售出 ${qty} 件・售價 ${precise(price)}／件・分潤 ${precise(commission)}`;
     }
     if (delta < 0) {
       const label =
@@ -84,7 +92,7 @@ export function MerchantStockInlineMovement({
     const label =
       STOCK_INCREASE_REASON_OPTIONS.find((o) => o.value === activeReason)?.label ?? '增加';
     return `記為${label}・不計銷售`;
-  }, [delta, activeReason, unitPrice, commissionPercent]);
+  }, [delta, activeReason, unitPrice, commissionPercent, commissionPerUnit]);
 
   const qtyClass =
     quantity === 0

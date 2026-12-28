@@ -8,16 +8,9 @@ import {
 import { fetchProductProgramLabels } from '@/app/(main)/shipments/product-program-actions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { limitedDoublePack, pickingQuantity, limitedPickingTotal } from '@/lib/shipment-picking-display';
 import { JIBA_PAYMENT_REVIEW_LABEL } from '@/lib/campaigns/jiba-two-piece/payment';
-import { paymentStatusLabel } from '@/lib/labels';
+import { shipmentPaymentSummary } from '@/lib/orders/shipment-payment-summary';
 import { formatPlanContents } from '@/lib/plan-contents';
 import { productLabel } from '@/lib/product-label';
 import { resolveLogisticsFromShipment } from '@/lib/logistics-display';
@@ -25,7 +18,7 @@ import {
   shipmentStatusLabel,
   shipmentDisplayStatus,
   shipmentStatusVariant,
-  shipmentTypeLabel,
+  shipmentDetailTypeLabel,
 } from '@/lib/shipment';
 import { ClipboardList, Loader2, MapPin, Package, Pencil, Phone, StickyNote, Truck } from 'lucide-react';
 import Link from 'next/link';
@@ -110,7 +103,11 @@ export function ShipmentOrderPanel({
   }
 
   const paymentReviewHold = data.paymentReviewHold;
+  const payment = data.order
+    ? shipmentPaymentSummary(data.order, data.status, paymentReviewHold)
+    : null;
   const displayStatus = shipmentDisplayStatus(data.status, data.order?.status);
+  const quantityNeedsReview = data.items.some(item => item.giftPacking?.needsReview);
   const totalQty = data.items.reduce((sum, item) => sum + item.quantity, 0);
   const logistics = resolveLogisticsFromShipment({
     type: data.type,
@@ -126,22 +123,27 @@ export function ShipmentOrderPanel({
     data.items.length > 0
       ? data.items.map((item) => ({
           key: item.id,
-          name: productLabel(item.productName, item.weightGrams),
+          name: productLabel(item.productName, item.giftPacking ? null : item.weightGrams),
+          isWeightGift: item.giftPacking?.confirmedGift,
           sku: item.sku,
           quantity: item.quantity,
-          unit: item.unit,
+          quantityLabel: pickingQuantity(item),
+          limited: limitedDoublePack(item),
           programLabel: programLabelsBySku[item.sku] ?? null,
         }))
       : planContents.map((item, index) => ({
           key: `plan-${index}`,
+          isWeightGift: false,
           name: item.weight ? `${item.name}（${item.weight}）` : item.name,
           sku: '-',
           quantity: 1,
-          unit: '-',
+          quantityLabel: '1',
+          limited: null,
           programLabel: null,
         }));
   const displayQty =
     data.items.length > 0 ? totalQty : planContents.length > 0 ? planContents.length : 0;
+  const limitedTotal = limitedPickingTotal(data.items);
   const orderLabel =
     data.order?.displayOrderNumber || data.subscription?.subscriptionNo || data.shipmentNumber;
   const partyLabel =
@@ -162,7 +164,7 @@ export function ShipmentOrderPanel({
             出貨單 {data.shipmentNumber}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary">{shipmentTypeLabel[data.type] ?? data.type}</Badge>
+            <Badge variant="secondary">{shipmentDetailTypeLabel(data.type, data.order?.merchantOrderMode)}</Badge>
             <Badge variant={shipmentStatusVariant[displayStatus] ?? 'secondary'}>
               {shipmentStatusLabel[displayStatus] ?? displayStatus}
             </Badge>
@@ -193,6 +195,22 @@ export function ShipmentOrderPanel({
         </div>
       </div>
 
+      {payment && data.order ? (
+        <section aria-label="付款與運費" className={`rounded-lg border p-4 ${payment.tone === 'paid' ? 'border-success/30 bg-success/5' : 'bg-card'}`}>
+          <h3 className="text-lg font-semibold">{payment.title}</h3>
+          <p className="mt-1 text-sm text-muted-foreground">{payment.note}</p>
+          <dl className="mt-3 space-y-3 text-sm">
+            <PanelRow label="訂單總額" value={payment.total} />
+            <PanelRow label="運費" value={data.fulfillmentFeeLabel ?? payment.shipping} />
+          </dl>
+          {payment.tone === 'review' && (
+            <Button asChild size="sm" variant="outline" className="mt-3 min-h-11">
+              <Link href={`/orders/${data.order.id}`}>在 HQ 訂單核對款項</Link>
+            </Button>
+          )}
+        </section>
+      ) : null}
+
       {data.order?.note ? (
         <section className="rounded-lg border border-amber-200 bg-amber-50 p-4">
           <h3 className="flex items-center gap-2 text-sm font-semibold text-amber-950">
@@ -218,7 +236,43 @@ export function ShipmentOrderPanel({
         </section>
       ) : null}
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-4">
+        <section className="min-w-0 rounded-lg border bg-card p-4">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <Package className="h-4 w-4 text-info" />
+            出貨品項
+            <span className="text-xs font-normal text-muted-foreground">
+              {displayItems.length} 項 · {limitedTotal ? `共 ${limitedTotal.packs} 包` : quantityNeedsReview ? '份量待核對' : `共 ${displayQty} 件`}
+            </span>
+          </h3>
+          {data.subscription && data.items.length === 0 ? (
+            <p className="mt-2 text-xs text-muted-foreground">
+              訂閱方案：{data.subscription.planName ?? '未命名方案'}
+              {planContents.length > 0 ? ` · ${formatPlanContents(planContents)}` : ''}
+            </p>
+          ) : null}
+          <ul className="mt-4 space-y-2">
+            {displayItems.map((item) => (
+              <li
+                key={item.key}
+                className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5 text-sm"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                  <p className="min-w-0 font-medium break-words [overflow-wrap:anywhere]">{item.name}</p>
+                  <span className="max-w-full break-words text-base font-semibold tabular-nums">{item.quantityLabel}</span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                  <span className="font-mono">SKU：{item.sku}</span>
+                  {item.isWeightGift ? <Badge variant="secondary">贈品</Badge> : null}
+                  {item.limited ? <Badge variant="warning">限量雙片裝</Badge> : null}
+                  {item.limited ? <span>50g／包</span> : null}
+                  {item.programLabel ? <Badge variant="outline">{item.programLabel}</Badge> : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+
         <section className="min-w-0 rounded-lg border bg-card p-4">
           <h3 className="flex items-center gap-2 text-sm font-semibold">
             <Truck className="h-4 w-4 text-info" />
@@ -256,82 +310,7 @@ export function ShipmentOrderPanel({
                 </span>
               }
             />
-            {data.order ? (
-              <>
-                <PanelRow
-                  label="付款"
-                  value={paymentStatusLabel[data.order.paymentStatus] ?? data.order.paymentStatus}
-                />
-                <PanelRow
-                  label="運費"
-                  value={data.fulfillmentFeeLabel ?? data.order.shippingFeeType}
-                />
-              </>
-            ) : null}
           </dl>
-        </section>
-
-        <section className="min-w-0 rounded-lg border bg-card p-4">
-          <h3 className="flex items-center gap-2 text-sm font-semibold">
-            <Package className="h-4 w-4 text-info" />
-            出貨品項
-            <span className="text-xs font-normal text-muted-foreground">
-              {displayItems.length} 項 · 共 {displayQty} 件
-            </span>
-          </h3>
-          {data.subscription && data.items.length === 0 ? (
-            <p className="mt-2 text-xs text-muted-foreground">
-              訂閱方案：{data.subscription.planName ?? '未命名方案'}
-              {planContents.length > 0 ? ` · ${formatPlanContents(planContents)}` : ''}
-            </p>
-          ) : null}
-          <ul className="mt-4 space-y-2 md:hidden">
-            {displayItems.map((item) => (
-              <li
-                key={item.key}
-                className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5 text-sm"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <p className="min-w-0 font-medium break-words [overflow-wrap:anywhere]">{item.name}</p>
-                  <span className="shrink-0 text-base font-semibold tabular-nums">×{item.quantity}</span>
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                  <span className="font-mono">{item.sku}</span>
-                  {item.programLabel ? <Badge variant="outline">{item.programLabel}</Badge> : null}
-                </div>
-              </li>
-            ))}
-          </ul>
-          <Table className="mt-4 hidden md:table">
-            <TableHeader>
-              <TableRow>
-                <TableHead>商品</TableHead>
-                <TableHead>SKU</TableHead>
-                <TableHead>計劃</TableHead>
-                <TableHead className="text-right">數量</TableHead>
-                <TableHead className="text-center">單位</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {displayItems.map((item) => (
-                <TableRow key={item.key}>
-                  <TableCell className="text-sm font-medium">{item.name}</TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
-                    {item.sku}
-                  </TableCell>
-                  <TableCell>
-                    {item.programLabel ? <Badge variant="outline">{item.programLabel}</Badge> : '—'}
-                  </TableCell>
-                  <TableCell className="text-right font-mono font-semibold">
-                    {item.quantity}
-                  </TableCell>
-                  <TableCell className="text-center text-sm text-muted-foreground">
-                    {item.unit ?? '-'}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
         </section>
       </div>
 

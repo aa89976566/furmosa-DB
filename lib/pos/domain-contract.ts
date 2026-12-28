@@ -297,7 +297,7 @@ export function parseRestockShipmentStatus(value: unknown): RestockShipmentStatu
   return parseAllowListValue(value, RESTOCK_SHIPMENT_STATUSES, '補貨出貨狀態');
 }
 export function parseVoucherStatus(value: unknown): VoucherStatus {
-  return parseAllowListValue(value, VOUCHER_STATUSES, '美容券狀態');
+  return parseAllowListValue(value, VOUCHER_STATUSES, '店家折價券狀態');
 }
 export function parseCancellationRequestStatus(value: unknown): CancellationRequestStatus {
   return parseAllowListValue(value, CANCELLATION_REQUEST_STATUSES, '取消申請狀態');
@@ -309,7 +309,7 @@ export function parsePosActor(value: unknown): PosActor {
   return parseAllowListValue(value, POS_ACTORS, '角色');
 }
 export function parseVoucherTier(value: unknown): GroomingVoucherFaceTier {
-  return parseAllowListValue(value, GROOMING_VOUCHER_FACE_TIERS, '美容券面額層級');
+  return parseAllowListValue(value, GROOMING_VOUCHER_FACE_TIERS, '店家折價券面額層級');
 }
 export function parseInventoryOpKind(value: unknown): InventoryOpKind {
   return parseAllowListValue(value, INVENTORY_OP_KINDS, '庫存操作');
@@ -1221,7 +1221,7 @@ export function refundReversalLedger(
 }
 
 // ---------------------------------------------------------------------------
-// 美容券
+// 店家折價券（內部仍沿用既有 voucher 欄位以相容歷史資料）
 // ---------------------------------------------------------------------------
 
 export type VoucherSubsidyLedger = {
@@ -1281,7 +1281,7 @@ export function groomingVoucherFaceTwd(tier: unknown): TwdInteger {
   const parsed = parseVoucherTier(tier);
   if (parsed === 'zhuwo_250') return GROOMING_VOUCHER_FACE_ZHUWO_TWD;
   if (parsed === 'standard_200') return GROOMING_VOUCHER_FACE_STANDARD_TWD;
-  throw new Error('美容券面額層級不在 allow-list，未知或大小寫不符');
+  throw new Error('店家折價券面額層級不在 allow-list，未知或大小寫不符');
 }
 
 export function assertServiceStrictlyExceedsVoucher(
@@ -1291,7 +1291,7 @@ export function assertServiceStrictlyExceedsVoucher(
   assertTwdInteger(serviceTotalTwd, '服務總額');
   assertTwdInteger(voucherFaceTwd, '券額');
   if (serviceTotalTwd <= voucherFaceTwd) {
-    throw new Error('服務總額必須嚴格大於美容券面額');
+    throw new Error('消費總額必須嚴格大於店家折價券面額');
   }
 }
 
@@ -1341,10 +1341,10 @@ export function requestVoucherCancellation(input: {
   const voucherId = assertRequiredContractText(input.voucherId, '取消申請 voucherId');
   const voucherStatus = parseVoucherStatus(input.voucherStatus);
   if (voucherStatus !== 'redeemed') {
-    throw new Error('只有已核銷的美容券可由店家提出爭議取消');
+    throw new Error('只有已核銷的店家折價券可由店家提出爭議取消');
   }
   if (!canRequestVoucherCancel(input.actor)) {
-    throw new Error('只有店家可以提出美容券取消申請');
+    throw new Error('只有店家可以提出折價券取消申請');
   }
   return {
     requestId,
@@ -1403,7 +1403,7 @@ export function decideVoucherCancellation(input: {
 }): VoucherCancellationDecision {
   const actor = parsePosActor(input.actor);
   if (actor !== 'hq') {
-    throw new Error('只有 HQ 才能核准或拒絕美容券取消');
+    throw new Error('只有 HQ 才能核准或拒絕店家折價券取消');
   }
 
   const requestId = assertRequiredContractText(input.request.requestId, 'requestId');
@@ -1436,7 +1436,7 @@ export function decideVoucherCancellation(input: {
   const prior = input.existingResults.find((row) => row.idempotencyKey === idempotencyKey);
   if (prior) {
     if (prior.fingerprint !== fingerprint) {
-      throw new Error('同一 idempotencyKey 不可對應不同美容券取消內容');
+      throw new Error('同一 idempotencyKey 不可對應不同店家折價券取消內容');
     }
     return {
       requestStatus: prior.requestStatus,

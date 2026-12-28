@@ -84,6 +84,10 @@ export default async function PosRefillDetailPage(props: { params: Promise<{ id:
             <DetailRow label="付款時間" value={dateTime(order.paidAt)} />
             <DetailRow label="完成時間" value={dateTime(order.completedAt)} />
             <DetailRow
+              label="預購品項"
+              value={order.requestedItem ? formatFlavourLabel(order.requestedItem.name, order.requestedItem.weightGrams) : '舊訂單未指定'}
+            />
+            <DetailRow
               label="交付品項"
               value={order.deliveredItem ? `${formatFlavourLabel(order.deliveredItem.name, order.deliveredItem.weightGrams)} × ${order.deliveredItem.quantity}` : '尚未交付'}
             />

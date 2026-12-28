@@ -273,7 +273,7 @@ export function DashboardKpiOverview({ kpis }: { kpis: DashboardKpis }) {
           <MetricKpi
             title="近 7 天兌換人數"
             value={formatNumber(kpis.weekJarPointsRedeemedMemberCount)}
-            description="有扣點流水的不重複會員（獎勵／美容券兌換）"
+            description="有扣點流水的不重複會員（獎勵／換罐計畫店家折價券兌換）"
             icon={Gift}
             accent="info"
             href="/jar-exchange/manage?tab=rewards"
@@ -287,7 +287,7 @@ export function DashboardKpiOverview({ kpis }: { kpis: DashboardKpis }) {
             href="/jar-exchange/manage?tab=ledger"
           />
           <MetricKpi
-            title="本月美容券成本"
+            title="本月換罐計畫店家折價券成本"
             value={formatCurrency(kpis.monthGroomingCouponCost)}
             description="行銷成本 · 非銷售收入"
             icon={Wallet}

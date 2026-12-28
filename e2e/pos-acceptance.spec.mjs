@@ -89,7 +89,7 @@ test('historical receipt review closes without stock writes and a genuinely new 
     await hq.getByLabel('Email', { exact: true }).fill(hqEmail);
     await hq.getByLabel('密碼', { exact: true }).fill(hqPassword);
     await hq.getByRole('button', { name: '登入', exact: true }).click();
-    await expect(hq.getByRole('heading', { name: '營運首頁', exact: true })).toBeVisible();
+    await expect(hq.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
     await hq.goto(`http://localhost:3000/shipments/${old.id}`);
     await hq.getByRole('checkbox', { name: '已確認本批貨已包含於現有庫存或後續盤點，不再新增數量' }).check();
     await hq.getByLabel('核對說明', { exact: true }).fill('CI確認已納入現場盤點');
@@ -129,14 +129,58 @@ test('production monitor request boundary works against the isolated application
 
 test('HQ login reaches data workspaces without a rendered error or unavailable counts', async ({ page }) => {
   test.setTimeout(180_000);
+  const actor = await db.user.findUniqueOrThrow({ where: { email: hqEmail }, select: { id: true } });
+  // Disposable CI data only. Compare exact personal and other-role assignments.
+  const key = randomUUID();
+  const personalTitle = 'CI本人任務-' + key;
+  const roleTitle = 'CI跨角色任務-' + key;
+  await db.task.create({ data: {
+    taskId: 'CI-TASK-' + key, title: personalTitle, assigneeId: actor.id, status: 'todo', priority: 'urgent',
+  } });
   await page.goto('/login');
   await page.getByLabel('Email', { exact: true }).fill(hqEmail);
   await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
   await page.getByRole('button', { name: '登入', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '營運首頁', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '我的今日工作' })).toContainText(personalTitle);
+  await page.getByRole('link', { name: '工作入口', exact: true }).click();
+  const directory = page.getByRole('region', { name: '工作入口', exact: true });
+  await expect(directory).toBeVisible();
+  const filter = directory.getByRole('searchbox', { name: '搜尋工作入口' });
+  await filter.fill('官網會員');
+  await expect(directory.getByRole('link', { name: /查官網顧客名單/ })).toHaveAttribute('href', /shopify\.com\/store\/[^/]+\/customers$/);
+  await filter.fill('文章');
+  await expect(directory.getByRole('link', { name: /編輯文章/ })).toHaveAttribute('href', /\/content\/articles$/);
+  await page.getByRole('navigation', { name: 'Dashboard 顯示模式' }).getByRole('link', { name: '今日工作' }).click();
+  const team = page.getByRole('navigation', { name: '任務看板視角' });
+  await expect(team.getByRole('link', { name: /^我的工作/ })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'CI隔離HQ管理員 的工作', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: personalTitle, exact: true })).toBeVisible();
+  // Publish a card to CC through the real form; the personal view must not include it.
+  await page.getByRole('button', { name: '發布任務', exact: true }).click();
+  await page.getByLabel('任務名稱', { exact: true }).fill(roleTitle);
+  await page.getByLabel('發布任務的負責人', { exact: true }).selectOption('role:cc');
+  await page.getByRole('button', { name: '發布', exact: true }).click();
+  await expect.poll(async () => await db.task.count({ where: { title: roleTitle, reference: 'hq:role:cc', assigneeId: null, status: 'todo' } })).toBe(1);
+  await expect(page.getByRole('button', { name: '發布', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: roleTitle, exact: true })).toHaveCount(0);
+  await team.getByRole('link', { name: /^全公司/ }).click();
+  await expect(team.getByRole('link', { name: /^全公司/ })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: personalTitle, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: roleTitle, exact: true })).toBeVisible();
+  await team.getByRole('link', { name: /^CC/ }).click();
+  await expect(page.getByRole('heading', { name: 'CC｜專案／行政' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: personalTitle, exact: true })).toHaveCount(0);
+  await expect(page.locator('#column-todo').getByRole('heading', { name: roleTitle, exact: true })).toBeVisible();
+  await page.getByLabel(roleTitle + '的工作階段', { exact: true }).selectOption('in_progress');
+  await expect.poll(async () => (await db.task.findFirstOrThrow({ where: { title: roleTitle } })).status).toBe('in_progress');
+  await expect(page.locator('#column-in_progress').getByRole('heading', { name: roleTitle, exact: true })).toBeVisible();
+  await team.getByRole('link', { name: /^佳君/ }).click();
+  await expect(page.getByRole('heading', { name: '佳君｜內容與社群' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: roleTitle, exact: true })).toHaveCount(0);
   // A successful HTTP response alone does not prove streamed page content loaded.
   for (const [path, heading] of [
-    ['/orders', '訂單'], ['/reviews', '待審核'], ['/products', '產品管理'],
+    ['/orders', '訂單'], ['/reviews', '待審核'], ['/products', '商品管理'],
     ['/inventory', '庫存總覽'], ['/restock-requests', '補貨申請'],
   ]) {
     await test.step(path, async () => {
@@ -165,12 +209,12 @@ test('merchant service pages expose usable controls without creating business re
   await expect(page.getByRole('heading', { name: '店內商品', exact: true })).toBeVisible();
   for (const [path, heading] of [
     ['/pos/stock', '庫存'], ['/pos/refill', '換罐計畫'],
-    ['/pos/coupons', '美容券核銷'], ['/pos/settle', '對帳'],
+    ['/pos/coupons', '換罐計畫店家折價券核銷'], ['/pos/settle', '對帳'],
   ]) {
     await test.step(path, async () => {
       await page.goto(path);
       if (path === '/pos/coupons') {
-        await expect(page.getByRole('heading', { name: '尚未開通美容券核銷', exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { name: '尚未開通換罐計畫店家折價券核銷', exact: true })).toBeVisible();
         // Bind only this synthetic CI merchant; never bypass store resolution.
         await db.store.create({ data: {
           slug: merchantCode.trim().toLowerCase().replace(/-/g, '_'),
@@ -303,7 +347,7 @@ test(`HQ ${orderMode} dispatch updates its row and stage counts without a manual
   await page.getByLabel('Email', { exact: true }).fill(hqEmail);
   await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
   await page.getByRole('button', { name: '登入', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '營運首頁', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
   await page.goto('/shipments?status=pending&type=customer_order');
   const stages = page.getByRole('navigation', { name: '出貨階段', exact: true });
   const pending = stages.getByRole('link', { name: /^待出貨/ }).locator('span').last();
@@ -313,7 +357,7 @@ test(`HQ ${orderMode} dispatch updates its row and stage counts without a manual
   const pendingBefore = Number(await pending.innerText());
   const shippedBefore = Number(await shipped.innerText());
   const row = testInfo.project.name === 'mobile'
-    ? page.locator('.md\\:hidden').locator('div.cursor-pointer').filter({ hasText: orderNumber })
+    ? page.locator('.xl\\:hidden').locator('div.cursor-pointer').filter({ hasText: orderNumber })
     : page.getByRole('row').filter({ hasText: orderNumber });
   await expect(row).toBeVisible();
   const statusApi = `**/api/shipments/${shipment.id}/status`;
@@ -361,3 +405,210 @@ test(`HQ ${orderMode} dispatch updates its row and stage counts without a manual
 });
 }
 
+
+test('HQ scent inventory renders separate balances and immutable reversals on desktop and mobile', async ({ page }) => {
+  test.setTimeout(180_000);
+  const key=randomUUID();
+  const wh=await db.warehouse.upsert({ where:{code:'WH-MAIN'}, update:{}, create:{code:'WH-MAIN',name:'CI主倉'} });
+  const product=await db.product.create({data:{
+    productId:'CI-WAX-'+key,sku:'CI-WAX-'+key,name:'CI四款香氣 '+key,
+    category:'other',productCategory:'STANDARD',status:'draft',unit:'組',price:399,cost:230,
+    priceTiers:{create:['牡丹','杜桑','經典迪奧','琥珀與薰衣草'].map((variantName,i)=>({
+      variantName,unit:'組',unitQty:1,price:399,cost:230,status:'active',
+      inventoryPolicy:'variant',inventoryUnit:'顆',inventoryEnabledAt:new Date(Date.now()-60000),
+      variantBalances:{create:{warehouseId:wh.id,quantity:20,unit:'顆'}},
+      variantTransactions:{create:{id:randomUUID(),eventKey:'CI-WAX-'+key+'-'+i,
+        warehouseId:wh.id,quantity:20,unit:'顆',type:'opening',reference:'CI opening '+key,sourceSnapshot:{quantity:20}}},
+    }))},
+  },include:{priceTiers:true}});
+  await page.goto('/login');
+  await page.getByLabel('Email',{exact:true}).fill(hqEmail);
+  await page.getByLabel('密碼',{exact:true}).fill(hqPassword);
+  await page.getByRole('button',{name:'登入',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'今日營運',exact:true})).toBeVisible();
+  await page.goto('/products/'+product.id);
+  await expect(page.getByRole('heading',{name:product.name,exact:true})).toBeVisible();
+  const balanceRow=name=>page.getByRole('row').filter({has:page.getByRole('cell',{name,exact:true})}).filter({has:page.getByRole('cell',{name:'20 顆',exact:true})});
+  for(const name of ['牡丹','杜桑','經典迪奧','琥珀與薰衣草']) await expect(balanceRow(name)).toHaveCount(1);
+  const peony=product.priceTiers.find(t=>t.variantName==='牡丹');
+  const shipment=await db.shipment.create({data:{
+    shipmentNumber:'CI-WAX-S-'+key,type:'customer_order',status:'shipped',hqInventoryEligible:true,
+    items:{create:{productId:product.id,productName:product.name,sku:product.sku,quantity:1,unit:'組',variantKey:peony.id}},
+  }});
+  await page.reload();
+  await expect(page.getByRole('row').filter({has:page.getByRole('cell',{name:'牡丹',exact:true})}).filter({has:page.getByRole('cell',{name:'19 顆',exact:true})})).toHaveCount(1);
+  for(const name of ['杜桑','經典迪奧','琥珀與薰衣草']) await expect(balanceRow(name)).toHaveCount(1);
+  await db.shipment.update({where:{id:shipment.id},data:{status:'cancelled'}});
+  await page.reload();
+  await expect(balanceRow('牡丹')).toHaveCount(1);
+  await page.getByText('規格庫存異動紀錄',{exact:true}).click();
+  await expect(page.getByRole('cell',{name:'出貨扣帳',exact:true})).toBeVisible();
+  await expect(page.getByRole('cell',{name:'取消／退貨回補',exact:true})).toBeVisible();
+  expect(await db.productVariantInventoryTransaction.count({where:{tierId:peony.id,type:'return_in'}})).toBe(1);
+  expect(await db.inventoryBalance.count({where:{productId:product.id}})).toBe(0);
+  await page.goto('/inventory?q='+encodeURIComponent(product.name));
+  const overview=page.getByRole('table',{name:'香氣庫存總覽',exact:true});
+  await expect(overview).toBeVisible();
+  for(const name of ['牡丹','杜桑','經典迪奧','琥珀與薰衣草']) await expect(overview.getByRole('row').filter({has:page.getByRole('cell',{name,exact:true})}).getByRole('cell',{name:'20 顆',exact:true})).toBeVisible();
+  await expect(overview.getByRole('button')).toHaveCount(0);
+  await page.goto('/products?q='+encodeURIComponent(product.name));
+  await expect(page.getByText(/牡丹 20 顆/)).toBeVisible();
+});
+
+test('HQ 訂單與出貨直達待出貨，跨來源依下單時間由新到舊', async ({ page }, testInfo) => {
+  const key = randomUUID();
+  const last = await db.order.aggregate({ _max: { orderedAt: true } });
+  const base = Math.max(Date.now(), last._max.orderedAt?.getTime() ?? 0);
+  const fields = { status: 'confirmed', fulfillmentStatus: 'pending', subtotal: 100, total: 100 };
+  // Insert the older order last so sorting by creation time would fail.
+  const newest = await db.order.create({ data: {
+    ...fields, orderNumber: 'LINE-' + key, source: 'line', paymentStatus: 'unpaid',
+    orderedAt: new Date(base + 120000),
+  } });
+  const earlier = await db.order.create({ data: {
+    ...fields, orderNumber: 'SHOP-' + key, source: 'shopify', paymentStatus: 'paid',
+    omsStatus: 'READY', orderedAt: new Date(base + 60000),
+  } });
+
+  await page.goto('/login');
+  await page.getByLabel('Email', { exact: true }).fill(hqEmail);
+  await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+  await page.goto('/orders?work=all&source=shopify&page=2');
+  await expect(page.getByRole('heading', { name: '訂單', exact: true })).toBeVisible();
+  if (testInfo.project.name === 'mobile') {
+    await page.getByRole('button', { name: '開啟選單', exact: true }).click();
+  }
+  await page.getByRole('navigation', { name: '主要功能' }).getByRole('link', { name: /^訂單與出貨/ }).click();
+  await expect(page).toHaveURL(/\/orders\?work=ready$/);
+  await expect(page.getByRole('heading', { name: '待出貨訂單' })).toBeVisible();
+  const stages = page.getByRole('navigation', { name: '訂單工作階段' });
+  const ready = stages.getByRole('link', { name: /^待出貨/ });
+  await expect(ready).toHaveAttribute('aria-current', 'page');
+  await expect(ready).toBeInViewport({ ratio: 0.95 });
+  const rows = page.getByRole('region', { name: '訂單列表' }).getByRole('article');
+  await expect(rows.nth(0)).toContainText(newest.orderNumber);
+  await expect(rows.nth(0)).toContainText('未付款');
+  await expect(rows.nth(1)).toContainText(earlier.orderNumber);
+  await stages.getByRole('link', { name: /^全部訂單/ }).click();
+  await expect(page).toHaveURL(/\/orders\?work=all$/);
+});
+
+ 
+test('HQ review badges show a new restock, clear only its unread dot, and retain the pending count', async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.goto('/login');
+  await page.getByLabel('Email', { exact: true }).fill(hqEmail);
+  await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+  const count = async () => {
+    const response = await page.request.get('/api/reviews/count');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).total;
+  };
+  const before = await count();
+  const product = await db.product.findFirstOrThrow({ where: { name: restockProductName }, include: { priceTiers: true } });
+  const merchantUser = await db.merchantUser.findUniqueOrThrow({ where: { username } });
+  const tier = product.priceTiers.find(t => t.weightGrams === 30);
+  expect(tier).toBeTruthy();
+  // Safe, disposable CI data only; no real store application is modified.
+  const request = await db.restockRequest.create({ data: {
+    merchantId, requestedByMerchantUserId: merchantUser.id, requestType: 'SELF_SELECT', status: 'submitted',
+    items: { create: { productId: product.id, requestedQuantity: 1, approvedQuantity: 1, weightGrams: 30, variantKey: tier.id } },
+  } });
+  const badge = page.locator('[data-testid="review-pending-count"]:visible').first();
+  try {
+    await expect(badge).toContainText(String(before + 1), { timeout: 45_000 });
+    await expect(badge).toHaveCSS('background-color', 'rgb(220, 38, 38)');
+    await page.goto('/reviews');
+    const row = page.locator('button[aria-pressed]').filter({ hasText: merchantName });
+    await expect(row).toBeVisible();
+    await expect(row.getByRole('img', { name: '未讀' })).toBeVisible();
+    await expect(row.getByRole('img', { name: '未讀' })).toHaveCSS('background-color', 'rgb(220, 38, 38)');
+    await row.click();
+    const back = page.getByRole('button', { name: '返回待審核清單' });
+    if (await back.isVisible()) await back.click();
+    await expect(row.getByRole('img', { name: '未讀' })).toHaveCount(0);
+    await expect(row).toContainText('待審核');
+    await expect(badge).toContainText(String(before + 1));
+    await page.reload();
+    await expect(row).toBeVisible();
+    await expect(row.getByRole('img', { name: '未讀' })).toHaveCount(0);
+    const unchanged = await db.restockRequest.findUniqueOrThrow({ where: { id: request.id } });
+    expect(unchanged.status).toBe('submitted');
+    expect(unchanged.shipmentId).toBeNull();
+    expect(await count()).toBe(before + 1);
+    await db.restockRequest.update({ where: { id: request.id }, data: { status: 'rejected' } });
+    if (before === 0) await expect(badge).toHaveCount(0, { timeout: 45_000 });
+    else await expect(badge).toContainText(String(before), { timeout: 45_000 });
+  } finally {
+    await db.restockRequest.delete({ where: { id: request.id } });
+  }
+});
+
+test('HQ merchant stock quotes and POS checkout agree for the same selected weight', async ({ page, browser }, testInfo) => {
+  const key = randomUUID();
+  const name = 'CI規格售價鴨肺 ' + key;
+  const product = await db.product.create({ data: {
+    productId: 'CI-TIER-PRICE-' + key, sku: 'CI-TIER-PRICE-' + key, name,
+    category: 'treats', productCategory: 'STANDARD', status: 'active', price: 90, unit: '包',
+    priceTiers: { create: [
+      { weightGrams: 30, unit: 'g', unitQty: 30, price: 90 },
+      { weightGrams: 50, unit: 'g', unitQty: 50, price: 150 },
+    ] },
+  }, include: { priceTiers: true } });
+  const a = product.priceTiers.find(t => t.weightGrams === 30);
+  const b = product.priceTiers.find(t => t.weightGrams === 50);
+  await db.merchantProductRule.create({ data: {
+    merchantId, productId: product.id, suggestedPrice: 90, commissionMode: 'percent', commissionValue: 20,
+  } });
+  await db.merchantStock.createMany({ data: [
+    { merchantId, productId: product.id, tierId: a.id, quantity: 4 },
+    { merchantId, productId: product.id, tierId: b.id, quantity: 1 },
+  ] });
+  await page.goto('/login');
+  await page.getByLabel('Email', { exact: true }).fill(hqEmail);
+  await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+  await page.goto('/merchants/' + merchantId + '/products');
+  const row = testInfo.project.name === 'mobile'
+    ? page.locator('article').filter({ has: page.getByRole('link', { name, exact: true }) })
+    : page.getByRole('row').filter({ has: page.getByRole('link', { name, exact: true }) });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText(/30g[^$]*\$90/);
+  await expect(row).toContainText(/50g[^$]*\$150/);
+  await expect(row).toContainText(/(?:50g|店家)\s*\$30/);
+  await expect(row).toContainText(/(?:50g|匠寵)\s*\$120/);
+  await row.getByRole('button', { name: /1\s*清點/ }).click();
+  await row.getByRole('spinbutton').fill('0');
+  await expect(row.getByText(/售價 \$150／件・分潤 \$30/)).toBeVisible();
+  await row.getByRole('button', { name: '取消', exact: true }).click();
+  // POS has a separate session, and only CI synthetic records are written.
+  const context = await browser.newContext({ viewport: page.viewportSize() });
+  try {
+    const pos = await context.newPage();
+    await pos.goto('http://localhost:3000/pos/login');
+    await pos.getByLabel('帳號', { exact: true }).fill(username);
+    await pos.getByLabel('密碼', { exact: true }).fill(password);
+    await pos.getByRole('button', { name: '登入', exact: true }).click();
+    await expect(pos.getByRole('heading', { name: '店內商品', exact: true })).toBeVisible();
+    await pos.getByRole('textbox', { name: '搜尋商品', exact: true }).fill(name + ' 50克');
+    const add = pos.getByRole('button', { name: /^加入 CI規格售價鴨肺/ });
+    await expect(add).toHaveCount(1);
+    await add.click();
+    const mobileTicket = pos.getByRole('button', { name: /合計 1 件/ });
+    if (await mobileTicket.isVisible()) await mobileTicket.click();
+    await pos.getByRole('button', { name: '結帳', exact: true }).click();
+    await expect(pos.getByText(/已收到現金 \$150/).filter({ visible: true })).toBeVisible();
+    await expect(pos.getByRole('button', { name: '確認完成', exact: true })).toBeVisible();
+    expect(await db.merchantStockTxn.count({ where: { merchantId, productId: product.id } })).toBe(0);
+    await pos.getByRole('button', { name: '確認完成', exact: true }).click();
+    await expect(pos.getByText('已收款', { exact: true }).filter({ visible: true })).toBeVisible();
+    const sale = await db.merchantStockTxn.findFirstOrThrow({ where: { merchantId, productId: product.id, type: 'sale' } });
+    expect(sale).toMatchObject({ tierId: b.id, quantity: -1, unitPrice: 150, commissionAmount: 30, companyRevenue: 120 });
+    expect((await db.merchantStock.findUniqueOrThrow({ where: { merchantId_productId_tierId: { merchantId, productId: product.id, tierId: a.id } } })).quantity).toBe(4);
+  } finally { await context.close(); }
+});

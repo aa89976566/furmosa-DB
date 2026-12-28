@@ -11,7 +11,7 @@ export const REFILL_PLAN_RULES = {
   /** 必須一罐空罐換一罐新品 */
   oneForOneRequired: true,
   /** 口味／庫存更新節奏文案 */
-  flavourUpdateCadence: '每兩週更新',
+  flavourUpdateCadence: '依合作店實際供應狀況更新',
   stockDisclaimer: '依合作店當期庫存為準',
   serialDigits: 8,
   pointsPerJar: 1,
@@ -33,12 +33,12 @@ export const REFILL_PLAN_FAQ: RefillPlanFaqItem[] = [
   {
     id: 'price-first',
     question: '第一罐多少錢？',
-    answer: '第一罐 NT$129。',
+    answer: '第一罐 NT$129，不用帶空罐。',
   },
   {
     id: 'price-exchange',
     question: '換罐多少錢？',
-    answer: '下次美容帶回一個匠寵空罐，可用 NT$99 換一罐新口味。',
+    answer: '吃完後帶回一個完整的匠寵空罐並完成到店換罐，就能用 NT$99 續罐；可改選店家當期供應的其他口味。',
   },
   {
     id: 'no-empty',
@@ -48,7 +48,7 @@ export const REFILL_PLAN_FAQ: RefillPlanFaqItem[] = [
   {
     id: 'choose-flavour',
     question: '可以自己選口味嗎？',
-    answer: '可以從預約店家當期有庫存的口味中選擇。各店品項每兩週更新。',
+    answer: '可以從所選店家當期可供應的品項中選擇，實際可預購品項以換罐頁為準。',
   },
   {
     id: 'serial-where',
@@ -58,92 +58,70 @@ export const REFILL_PLAN_FAQ: RefillPlanFaqItem[] = [
   {
     id: 'how-points',
     question: '如何集點？',
-    answer: '建立毛孩帳號後，於官方 LINE 輸入罐底序號，每個有效序號累積 1 點。',
+    answer: '第一罐與續罐都有新罐序號；領取後輸入罐底 8 位序號，每瓶新罐累積 1 點。',
   },
   {
     id: 'ten-points',
     question: '集滿 10 點可以做什麼？',
-    answer: '可於帳號綁定的合作美容店折抵美容費：一般合作店 NT$200，豬窩各門市 NT$250。折抵由匠寵補貼店家。',
+    answer: '可在累積點數的同一間合作店家兌換 NT$200 店家折價券。',
   },
   {
     id: 'points-share',
     question: '不同店家的點數可以共用嗎？',
-    answer: '折價使用規則依帳號綁定的合作店為準；開戶完成後會顯示你綁定的店家。',
+    answer: '不共用。點數與折價券限在累積點數的同一間店家使用。',
   },
   {
     id: 'all-seven',
     question: '目前有哪些換罐口味？',
-    answer: '本期新口味為脆脆鴨、菜菜雞、棒棒牛。舊口味仍保留，實際可選品項依各合作店當期庫存為準。',
-  },
-];
-
-export type RefillIntroStep = {
-  no: string;
-  title: string;
-  body: string;
-};
-
-export const REFILL_INTRO_STEPS: RefillIntroStep[] = [
-  {
-    no: '01',
-    title: '先帶一罐回家',
-    body: '第一罐 NT$129，於合作美容店取貨。',
-  },
-  {
-    no: '02',
-    title: '吃完留下空罐',
-    body: '下次預約美容時，把空罐一起帶回來。',
-  },
-  {
-    no: '03',
-    title: 'NT$99 換新口味',
-    body: '店家確認空罐後，交付本期可選的新罐。',
-  },
-  {
-    no: '04',
-    title: '輸入瓶底序號',
-    body: '每罐累積 1 點，滿 10 點折 NT$200 美容費。',
+    answer: '目前介紹三款：棒棒牛、菜菜雞、脆脆鴨。實際可預購品項以換罐頁為準。',
   },
 ];
 
 export const REFILL_INTRO_COPY = {
-  flexTitle: '匠寵換罐計劃',
-  headline: '吃完，不用說再見。',
-  bodyLines: [
-    '第一罐 NT$129。',
-    '下次美容帶回空罐，',
-    'NT$99 就能換一罐新口味。',
-    '',
-    '每個瓶底都有專屬 8 位序號。',
-    '加入官方 LINE、建立毛孩帳號，',
-    '輸入序號即可累積 1 點。',
-    '',
-    '集滿 10 點，',
-    '可在綁定的合作美容店',
-    '折抵 NT$200 美容費。',
-  ],
-  tags: ['7 種口味', '每兩週更新', '合作店取貨'] as const,
-  flavourSectionTitle: '這期想吃哪一罐？',
-  flavourSectionLead: [
-    '目前共有 7 種口味，',
-    '各合作店可選品項每兩週更新一次。',
-    '',
-    '依合作店當期庫存為準。',
-  ],
-  ctaStart: '開始換罐',
+  flexTitle: '換罐計畫',
+  flavourSectionTitle: '目前可預購的換罐品項',
+  priceHeadline: '第一罐 NT$129；帶完整空罐續罐 NT$99',
+  pointsHeadline: '每瓶新罐輸入 8 位序號，累積 1 點',
+  pointsReward: '集滿 10 點，兌換 NT$200 店家折價券',
+  notes: [
+    '第一罐與續罐都要輸入罐底 8 位序號，每瓶新罐累積 1 點',
+    '點數與折價券限同一間店家使用',
+    '三款都含鴨喉嚨；菜菜雞也有鴨喉嚨',
+  ] as const,
+  altText:
+    '換罐計畫｜第一罐 NT$129，不用帶空罐；吃完帶完整空罐回原店，棒棒牛、菜菜雞、脆脆鴨可依供應口味用 NT$99 續罐。第一罐與續罐領取後輸入罐底 8 位序號，每瓶新罐累積 1 點；集滿 10 點兌換 NT$200 店家折價券。',
+  ctaStart: '線上預購換罐',
   ctaFlavours: '看本期口味',
   ctaStores: '查看合作店',
 } as const;
 
-/** 預設七種口味（seed／後備；正式顯示以 DB isActive 為準） */
+/** LINE 對外介紹用的三款換罐內容；不參與 SKU、庫存或資格判斷。 */
+export const REFILL_INTRO_PRODUCTS = [
+  {
+    name: '棒棒牛',
+    size: '5條／罐',
+    description: '鴨喉嚨包覆牛肉，外層裹蔬菜凍乾',
+    fulfillmentNote: '預訂後製作・依合作店供應',
+  },
+  {
+    name: '菜菜雞',
+    size: '5條／罐',
+    description: '鴨喉嚨搭配雞肉與蔬菜凍乾，低溫烘乾',
+    fulfillmentNote: '預訂後製作・依合作店供應',
+  },
+  {
+    name: '脆脆鴨',
+    size: '27g／罐',
+    description: '鴨喉 12g＋鴨肺 15g，低溫烘烤',
+    fulfillmentNote: '預訂後製作・依合作店供應',
+  },
+] as const;
+
+/** 舊版預設口味（seed／後備；正式顯示以 DB isActive 為準） */
 export const DEFAULT_REFILL_FLAVOURS = [
-  { code: 'veggie-25', name: '蔬果凍乾', weightGrams: 25, sortOrder: 1 },
-  { code: 'beef-20', name: '牛肉凍乾', weightGrams: 20, sortOrder: 2 },
-  { code: 'chicken-20', name: '雞肉凍乾', weightGrams: 20, sortOrder: 3 },
-  { code: 'crystal-fish-10', name: '水晶魚凍乾', weightGrams: 10, sortOrder: 4 },
-  { code: 'anchovy-15', name: '丁香魚凍乾', weightGrams: 15, sortOrder: 5 },
-  { code: 'duck-throat-15', name: '鴨喉嚨凍乾', weightGrams: 15, sortOrder: 6 },
-  { code: 'pig-ear-30', name: '豬耳朵條', weightGrams: 30, sortOrder: 7 },
+  { code: 'bang-bang-beef', name: '棒棒牛', weightGrams: 0, sortOrder: 1 },
+  { code: 'veggie-chicken', name: '菜菜雞', weightGrams: 0, sortOrder: 2 },
+  { code: 'crispy-duck', name: '脆脆鴨', weightGrams: 27, sortOrder: 3 },
 ] as const;
 
 export function formatFlavourLabel(name: string, weightGrams: number): string {

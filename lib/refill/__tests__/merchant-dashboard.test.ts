@@ -5,6 +5,8 @@ import {
   maskJarCode,
 } from '@/lib/refill/merchant-dashboard';
 import { isGroomingCouponReward } from '@/lib/jar-exchange/redeem-reward';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 describe('merchant refill dashboard', () => {
   it('POS 只顯示序號末四碼', () => {
@@ -31,5 +33,26 @@ describe('merchant refill dashboard', () => {
       isGroomingCouponReward({ rewardType: 'grooming_coupon', pointsRequired: 5 }),
       false,
     );
+  });
+
+  it('POS 交易紀錄只採實際發出或回收店家，不用開戶店家猜測', () => {
+    const source = readFileSync(resolve(process.cwd(), 'lib/refill/merchant-dashboard.ts'), 'utf8');
+    const transactionQuery = source.slice(source.indexOf('const where: Prisma.JarCodeWhereInput'), source.indexOf('const now = new Date()'));
+    assert.match(transactionQuery, /returnedMerchantId/);
+    assert.match(transactionQuery, /issuedMerchantId/);
+    assert.doesNotMatch(transactionQuery, /signupStore|storeName|customerFallback/);
+  });
+
+  it('POS 交付必須把新罐序號綁定訂單，但不在交付時加點', () => {
+    const workspace = readFileSync(resolve(process.cwd(), 'components/pos/refill-workspace.tsx'), 'utf8');
+    const route = readFileSync(resolve(process.cwd(), 'app/api/merchant/refill-orders/[id]/complete/route.ts'), 'utf8');
+    const service = readFileSync(resolve(process.cwd(), 'lib/refill/merchant.ts'), 'utf8');
+    assert.match(workspace, /newSerial/);
+    assert.match(route, /newSerialRaw/);
+    assert.match(service, /newContainerSerial: newSerial/);
+    assert.match(service, /issuedMerchantId: input\.merchantId/);
+    assert.match(service, /redeemedByCustomerId: order\.customerId/);
+    const delivery = service.slice(service.indexOf('export async function completeRefillDelivery'), service.indexOf('const LOOKUP_STATUSES'));
+    assert.doesNotMatch(delivery, /appendPointsLedger/);
   });
 });

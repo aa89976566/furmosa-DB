@@ -2,7 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 
-/** Compact chrome only on the inventory workbench; other HQ screens retain their layout. */
+/** Route markers keep workspaces focused without changing other HQ screens. */
 export function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const inventory = pathname === '/inventory';
@@ -13,7 +13,9 @@ export function WorkspaceFrame({ children }: { children: React.ReactNode }) {
       className="group/shell flex min-h-screen"
       data-dashboard={pathname === '/dashboard' ? 'true' : undefined}
       data-order-workbench={orderWorkbench ? 'true' : undefined}
+      data-product-detail={/^\/products\/(?!new$|health$|shopify-audit$|shopify-candidates$)[^/]+$/.test(pathname) ? 'true' : undefined}
       data-inventory={inventory ? 'true' : undefined}
+      data-review={pathname === '/reviews' || /^\/orders\/[^/]+$/.test(pathname) && pathname !== '/orders/new' ? 'true' : undefined}
     >
       {children}
     </div>

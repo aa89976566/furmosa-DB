@@ -13,7 +13,7 @@ export const INTERNAL_PARTNER_STORE_SLUGS = new Set([
 export const INTERNAL_MERCHANT_IDS = new Set(['MER-OTHER', 'MER-REFILL']);
 
 const INTERNAL_PARTNER_NAME_RE =
-  /錯誤店家|勿交付|換罐測試店|（測試）|\[測試\]|test\s*store/i;
+  /錯誤店家|勿交付|換罐測試店|換罐驗收店|（測試）|\[測試\]|test\s*store/i;
 
 export function isCustomerFacingPartnerStore(store: {
   slug: string;

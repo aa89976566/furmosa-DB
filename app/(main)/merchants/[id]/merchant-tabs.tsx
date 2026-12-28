@@ -30,7 +30,7 @@ export function MerchantTabs({ merchantId, tabs }: { merchantId: string; tabs: T
                 className={cn(
                   'inline-flex items-center gap-1.5 border-b-2 px-3 py-3 text-sm font-medium transition-colors',
                   isActive
-                    ? 'border-primary text-foreground'
+                    ? 'border-[#ffcf19] font-bold text-foreground'
                     : 'border-transparent text-muted-foreground hover:text-foreground',
                 )}
               >

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { getLiffIdIfConfigured } from '@/lib/line/liff-config';
 import {
   handleEcpayCallback,
   parseEcpayFormBody,
@@ -27,12 +28,23 @@ async function handleReturn(req: Request) {
     console.error('[ecpay.return]', e);
   }
 
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? '').replace(/\/$/, '');
-  const target = orderId
-    ? `${appUrl}/liff/refill?orderId=${encodeURIComponent(orderId)}&paid=1`
-    : `${appUrl}/liff/refill?paid=1`;
+  const previewHost = process.env.VERCEL_BRANCH_URL;
+  const appUrl = process.env.VERCEL_ENV === 'preview' &&
+    previewHost && /^[a-z0-9-]+\.vercel\.app$/.test(previewHost)
+    ? `https://${previewHost}`
+    : process.env.VERCEL_ENV === 'preview'
+      ? new URL(req.url).origin
+      : (process.env.NEXT_PUBLIC_APP_URL ?? '').replace(/\/$/, '');
+  const liffId = process.env.VERCEL_ENV === 'preview'
+    ? null
+    : getLiffIdIfConfigured('refill') ?? getLiffIdIfConfigured('register');
+  const target = new URL(liffId
+    ? `https://liff.line.me/${liffId}`
+    : `${appUrl || new URL(req.url).origin}/liff/refill`);
+  if (orderId) target.searchParams.set('orderId', orderId);
+  target.searchParams.set('paid', '1');
 
-  return NextResponse.redirect(target || '/liff/refill?paid=1', 303);
+  return NextResponse.redirect(target, 303);
 }
 
 export async function GET(req: Request) {

@@ -29,7 +29,7 @@ export const POS_NAV: readonly PosNavItem[] = [
   {
     id: 'coupons',
     href: '/pos/coupons',
-    label: '美容券',
+    label: '換罐折價券',
     match: (p) => p === '/pos/coupons' || p.startsWith('/pos/coupons/'),
   },
   {

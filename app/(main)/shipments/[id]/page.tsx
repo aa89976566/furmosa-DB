@@ -27,7 +27,7 @@ import { paymentStatusLabel } from '@/lib/labels';
 import {
   shipmentStatusLabel,
   shipmentStatusVariant,
-  shipmentTypeLabel,
+  shipmentDetailTypeLabel,
   nextStatuses,
   timelineSteps,
 } from '@/lib/shipment';
@@ -36,7 +36,7 @@ import { cn } from '@/lib/utils';
 import { ShipmentStatusActions } from '@/components/shipments/shipment-status-actions';
 import { parsePlanContents } from '@/lib/plan-contents';
 import { resolveShipActionCarrierDefaults } from '@/lib/merchant-shipping-defaults';
-import { shipmentInventoryAdvisories } from '@/lib/inventory/shipment-advisory';
+import { shipmentInventoryAdvisories, shipmentRecipeStock } from '@/lib/inventory/shipment-advisory';
 import { normalizeStoredShopifyRecipient } from '@/lib/shopify/recipient-name';
 import { displayOrderNumber } from '@/lib/orders/display-order-number';
 import {
@@ -74,7 +74,7 @@ export default async function ShipmentDetailPage(
           product: {
             include: {
               inventorySourceProduct: { include: { inventoryBalances: { where: { warehouse: { code: 'WH-MAIN' } } } } },
-              priceTiers: true,
+              priceTiers: { include: shipmentRecipeStock.select },
               inventoryBalances: {
                 where: { warehouse: { code: 'WH-MAIN' } },
                 take: 1,
@@ -92,6 +92,8 @@ export default async function ShipmentDetailPage(
   const fee = resolveShipmentFulfillmentFee({
     orderStatus: shipment.order?.status,
     shippingFeeType: shipment.order?.shippingFeeType,
+    orderSource: shipment.order?.source,
+    shippingFee: shipment.order?.shippingFee,
     jiba: shipment.orderId ? jibaSources.get(shipment.orderId) ?? null : null,
   });
   const paymentReviewHold = fee.paymentReviewHold;
@@ -141,7 +143,7 @@ export default async function ShipmentDetailPage(
         title={`出貨單 ${shipment.shipmentNumber}`}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary">{shipmentTypeLabel[shipment.type] ?? shipment.type}</Badge>
+            <Badge variant="secondary">{shipmentDetailTypeLabel(shipment.type, shipment.order?.merchantOrderMode)}</Badge>
             <Badge variant={shipmentStatusVariant[shipment.status] ?? 'secondary'}>
               {shipmentStatusLabel[shipment.status] ?? shipment.status}
             </Badge>
@@ -267,7 +269,7 @@ export default async function ShipmentDetailPage(
 
         <SectionCard title="收件 / 物流資訊" className="lg:col-span-1">
           <dl className="space-y-2 text-sm">
-            <Row label="類型" value={shipmentTypeLabel[shipment.type] ?? shipment.type} />
+            <Row label="類型" value={shipmentDetailTypeLabel(shipment.type, shipment.order?.merchantOrderMode)} />
             <Row
               label="目的地"
               value={

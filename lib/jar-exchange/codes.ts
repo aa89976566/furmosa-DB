@@ -64,7 +64,7 @@ export async function generateUniqueJarCodes(
   return out;
 }
 
-/** 美容券優惠碼（維持英數） */
+/** 換罐計畫店家折價券優惠碼（維持英數） */
 const COUPON_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export function generateCouponCode(): string {

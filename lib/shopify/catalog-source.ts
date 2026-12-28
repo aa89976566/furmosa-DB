@@ -6,6 +6,13 @@ const CATALOG_QUERY = `query CatalogProducts($first: Int!, $after: String) {
       id
       title
       status
+      publishedAt
+      description
+      productType
+      featuredMedia { ... on MediaImage { image { url } } }
+      metafields(first: 30, keys: ["furmosa.food_source", "furmosa.storage_and_feeding", "furmosa.suitable_for", "furmosa.not_suitable_for", "furmosa.material_details", "furmosa.dimensions", "furmosa.package_contents", "furmosa.play_guide", "furmosa.cleaning_care", "furmosa.country_of_origin", "custom.procurement_record", "custom.hq_catalog_profile"]) {
+        nodes { namespace key value }
+      }
       variants(first: 100) {
         nodes { id title sku price }
         pageInfo { hasNextPage endCursor }
@@ -22,6 +29,11 @@ type CatalogResponse = {
         id?: unknown;
         title?: unknown;
         status?: unknown;
+        publishedAt?: unknown;
+        description?: string;
+        productType?: string;
+        featuredMedia?: { image?: { url?: string } } | null;
+        metafields?: { nodes?: Array<{ namespace: string; key: string; value: string }> };
         variants?: {
           nodes?: Array<{ id?: unknown; title?: unknown; sku?: unknown; price?: unknown }>;
           pageInfo?: { hasNextPage?: unknown };
@@ -41,7 +53,7 @@ function requiredText(value: unknown, field: string) {
 }
 
 function productStatus(value: unknown): ShopifyCatalogProduct['status'] {
-  if (value === 'ACTIVE' || value === 'DRAFT' || value === 'ARCHIVED') return value;
+  if (value === 'ACTIVE' || value === 'DRAFT' || value === 'ARCHIVED' || value === 'UNLISTED') return value;
   throw new CatalogSourceError('Shopify 商品狀態不完整');
 }
 
@@ -90,6 +102,13 @@ export async function fetchShopifyCatalog(
         id: requiredText(row.id, 'product id'),
         title: requiredText(row.title, 'title'),
         status: productStatus(row.status),
+        ...(typeof row.publishedAt === 'string' || row.publishedAt === null ? { publishedAt: row.publishedAt } : {}),
+        ...(typeof row.description === 'string' ? { content: {
+          description: row.description,
+          productType: row.productType ?? '',
+          imageUrl: row.featuredMedia?.image?.url ?? null,
+          fields: Object.fromEntries((row.metafields?.nodes ?? []).map(field => [`${field.namespace}.${field.key}`, field.value])),
+        } } : {}),
         variants: (row.variants?.nodes ?? []).map((variant) => {
           const price = Number(variant.price);
           if (!Number.isFinite(price) || price < 0) throw new CatalogSourceError('Shopify variant price 資料不完整');

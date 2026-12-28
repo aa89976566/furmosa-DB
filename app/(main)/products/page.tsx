@@ -1,3 +1,4 @@
+import { OperationTabs } from '@/components/layout/operation-tabs';
 import { refillPriceLabel } from '@/lib/refill/constants';
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
@@ -58,6 +59,9 @@ export default async function ProductsPage(
         priceTiers: {
           select: {
             price: true,
+            inventoryPolicy: true, inventoryUnit: true, variantName: true,
+            variantBalances: { select: { quantity: true } },
+            inventorySourceTier: { select: { variantBalances: { select: { quantity: true } } } },
             status: true,
             sku: true,
             shopifySku: true,
@@ -74,7 +78,13 @@ export default async function ProductsPage(
   ]);
 
   const rows: ProductManagementRow[] = products.map((product) => {
-    const onHand = product.inventoryBalances.reduce((sum, balance) => sum + balance.quantity, 0);
+    const variantTiers = product.priceTiers.filter(t => t.inventoryPolicy === 'variant');
+    const onHand = variantTiers.length
+      ? variantTiers.reduce((sum,t) => sum+(t.inventorySourceTier?.variantBalances ?? t.variantBalances).reduce((n,b)=>n+b.quantity,0),0)
+      : product.inventoryBalances.reduce((sum, balance) => sum + balance.quantity, 0);
+    const inventorySummary = variantTiers.length
+      ? variantTiers.map(t => `${t.variantName ?? t.sku ?? '規格'}${t.inventorySourceTier ? '（共用）' : ''} ${(t.inventorySourceTier?.variantBalances ?? t.variantBalances).length ? (t.inventorySourceTier?.variantBalances ?? t.variantBalances).reduce((sum,b)=>sum+b.quantity,0)+' '+(t.inventoryUnit ?? '') : '尚未開帳'}`).join(' ／ ')
+      : undefined;
     const activeTiers = product.priceTiers.filter((tier) => tier.status !== 'archived');
     return {
       id: product.id,
@@ -90,8 +100,8 @@ export default async function ProductsPage(
       priceRange: product.productCategory === 'JAR_EXCHANGE' ? refillPriceLabel() : activeTiers.length > 0
         ? formatPriceRange(activeTiers.map((tier) => tier.price))
         : formatCurrency(Number(product.price)),
-      onHand,
-      lowStock: onHand <= product.reorderPoint,
+      onHand, inventorySummary,
+      lowStock: variantTiers.length ? variantTiers.some(t => !(t.inventorySourceTier?.variantBalances ?? t.variantBalances).length || (t.inventorySourceTier?.variantBalances ?? t.variantBalances).reduce((sum,b)=>sum+b.quantity,0) <= product.reorderPoint) : onHand <= product.reorderPoint,
       readiness: deriveProductReadiness({
         consignmentEnabled: product.consignmentEnabled,
         wholesaleEnabled: product.wholesaleEnabled,
@@ -105,7 +115,7 @@ export default async function ProductsPage(
   return (
     <>
       <PageHeader
-        title="產品管理"
+        title="商品管理"
         description={
           q || status
             ? `篩選結果 ${products.length} 筆 · 資料庫共 ${totalAll} 個商品`
@@ -134,6 +144,7 @@ export default async function ProductsPage(
           </>
         }
       />
+      <OperationTabs section="products" active="全部商品" />
       <div className="min-w-0 p-4 sm:p-6">
         <ProductManagementList rows={rows} initialQuery={q} />
       </div>

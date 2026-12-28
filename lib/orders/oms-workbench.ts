@@ -1,6 +1,7 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import { Prisma } from '@prisma/client';
 import { OMS_STATUSES, OMS_LABELS, type OmsStatus } from './oms';
-import { activeOrderWhere } from '../order-list';
+import { activeOrderWhere, completedOrderShipmentsWhere, legacyReadyOrderWhere } from '../order-list';
 import { hrefWithPage } from '../list-pagination';
 
 export const OMS_FILTERS = [
@@ -11,14 +12,19 @@ export const OMS_FILTERS = [
 ];
 
 export const ORDER_WORK_FILTERS = [
+  { key: 'ready', label: '待出貨' },
   { key: 'all', label: '全部訂單' },
   { key: 'now', label: '待處理' },
   { key: 'waiting', label: '待付款' },
-  { key: 'ready', label: '待出貨' },
   { key: 'shipping', label: '運送中' },
   { key: 'done', label: '已完成' },
   { key: 'cancelled', label: '已取消' },
 ] as const;
+
+export function orderWorkSort(work: string): Prisma.OrderOrderByWithRelationInput[] {
+  const direction = work === 'ready' || work === 'all' || work === 'done' ? 'desc' : 'asc';
+  return [{ orderedAt: direction }, { id: direction }];
+}
 
 /**
  * Mutually exclusive staff-facing buckets.
@@ -54,9 +60,8 @@ export function orderWorkWhere(value?: string): Prisma.OrderWhereInput {
         shipments: { some: { status: { in: ['pending', 'packed'] } } },
       },
       {
-        omsStatus: null,
-        status: { in: ['confirmed', 'packed'] },
-        fulfillmentStatus: { in: ['pending', 'packed'] },
+        ...legacyReadyOrderWhere,
+        NOT: completedOrderShipmentsWhere,
       },
     ],
   };
@@ -82,6 +87,7 @@ export function orderWorkWhere(value?: string): Prisma.OrderWhereInput {
           { fulfillmentStatus: 'delivered' },
         ],
       },
+      { ...legacyReadyOrderWhere, ...completedOrderShipmentsWhere },
     ],
   };
   return {};
@@ -91,18 +97,21 @@ export function orderWorkWhere(value?: string): Prisma.OrderWhereInput {
 export const orderListVisibleWhere: Prisma.OrderWhereInput = {
   deletedAt: null,
   archivedAt: null,
+  ...operationalOrderWhere,
 };
 
 /** Every enrolled order stays visible, including cancelled/refunded exceptions. Legacy behavior is unchanged. */
 export const workbenchVisibleWhere: Prisma.OrderWhereInput = {
   deletedAt: null,
   archivedAt: null,
+  ...operationalOrderWhere,
   OR: [{ omsStatus: { not: null } }, { AND: [{ omsStatus: null }, activeOrderWhere] }],
 };
 /** Conservative problem bucket includes warnings and incomplete checks, not only red blockers. */
 export const omsProblemsWhere: Prisma.OrderWhereInput = {
   deletedAt: null,
   archivedAt: null,
+  ...operationalOrderWhere,
   omsStatus: { not: null },
   OR: [ { omsCheckedAt: null }, { omsIssueFlags: { equals: Prisma.DbNull } },
     { omsIssueFlags: { equals: Prisma.JsonNull } }, { NOT: { omsIssueFlags: { equals: [] } } } ],

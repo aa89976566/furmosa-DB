@@ -5,10 +5,12 @@ import { Button } from '@/components/ui/button';
 import { ArrowLeft } from 'lucide-react';
 import { VendorForm } from '../[id]/vendor-form';
 import { createVendor } from '../actions';
+import { vendorSheetAccess } from '../[id]/sheet-access';
 
 export const dynamic = 'force-dynamic';
 
-export default function NewVendorPage() {
+export default async function NewVendorPage() {
+  const access = await vendorSheetAccess();
   return (
     <>
       <PageHeader
@@ -25,6 +27,7 @@ export default function NewVendorPage() {
       <div className="p-6">
         <SectionCard title="基本資料" className="max-w-2xl">
           <VendorForm
+            editSheets={access.edit}
             vendor={{
               name: '',
               contactName: null,

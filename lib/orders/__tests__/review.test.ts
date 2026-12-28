@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { adjustedSnapshot } from '../hq-adjustment';
 import { describe, it, test } from 'node:test';
 import type { PrismaClient } from '@prisma/client';
 import { record, shopifySnapshot, snapshotHash } from '../../shopify/intake-policy';
@@ -172,14 +173,14 @@ function fakeDb(source = snapshot) {
       },
       findFirst: async () => [...order.shipments].reverse().find((row: any) => row.status !== 'cancelled') ?? null,
     },
-    statusAuditLog: { findFirst: async () => audits.filter(a => a.entityType === 'oms_review').at(-1) ?? null,
+    statusAuditLog: { findFirst: async ({ where }: any) => audits.filter(a => a.entityType === where.entityType).at(-1) ?? null,
       create: async ({ data }: any) => { const a = { id: `a${audits.length}`, ...data }; audits.push(a); return a; } },
   };
   const db = { $transaction: async (fn: any) => fn(tx) } as PrismaClient;
-  const run = (action: 'check' | 'approve' | 'ship', overrides = {}) => runReview(db, {
+  const run = (action: 'check' | 'approve' | 'ship' | 'reject', overrides = {}) => runReview(db, {
     orderId: 'o1', actorId: 'u1', sourceHash: snapshotHash(source), action, draft, ...overrides,
   });
-  return { run, get order() { return order; }, get shipmentCreates() { return shipmentCreates; },
+  return { db, run, get order() { return order; }, get shipmentCreates() { return shipmentCreates; },
     get audits() { return audits; },
     setStock: (n: number) => { stock = n; }, setRole: (value: string) => { role = value; } };
 }
@@ -312,13 +313,13 @@ describe('OMS review transaction contract', () => {
     assert.equal(f.shipmentCreates, 1, 'replacement confirmation is also idempotent');
   });
 
-  it('unpaid order with cancelled shipment can be reviewed without creating another shipment', async () => {
+  it('unpaid order with cancelled shipment stays in review without another shipment', async () => {
     const source = shopifySnapshot({ ...raw, financial_status: 'pending' });
     const f = fakeDb(source);
     f.order.shipments.push({ id: 'old', shipmentNumber: 'OMS-o1', status: 'cancelled' });
     await f.run('check', { sourceOnly: true });
-    const result = await f.run('approve', { sourceOnly: true });
-    assert.equal(result.omsStatus, 'READY');
+    await assert.rejects(f.run('approve', { sourceOnly: true }), /付款/);
+    assert.equal(f.order.omsStatus, 'REVIEW');
     assert.equal(f.shipmentCreates, 0);
     assert.equal(f.order.shipments[0].status, 'cancelled');
     await assert.rejects(() => f.run('ship', { sourceOnly: true }), ReviewError);
@@ -441,26 +442,13 @@ describe('OMS review action result contract', () => {
     assert.deepEqual(passed.blockers, []);
   });
 
-  it('lets unpaid orders become READY and reports payment still pending', async () => {
+  it('keeps unpaid orders in review from the detail page', async () => {
     const f = fakeDb(unpaidSnapshot);
     await f.run('check', { sourceOnly: true });
-    const approved = await f.run('approve', { sourceOnly: true });
-    assert.equal(approved.ok, true);
-    assert.equal(f.order.omsStatus, 'READY');
-    assert.equal(approved.message, '已確認訂單');
-    assert.ok(approved.blockers.includes('等待 Shopify 付款完成'));
-    assert.ok(approved.blockers.includes('Shopify 付款完成後訂單會回到待審核，需重新檢查並確認'));
-    assert.equal(approved.kind, 'success');
-    assert.deepEqual(approved.next, { label: '前往運送資訊', href: '#oms-shipping' });
-    assert.deepEqual(serializable(approved), approved);
-    await assert.rejects(
-      f.run('ship', { sourceOnly: true }),
-      (error: unknown) => {
-        assert.ok(error instanceof ReviewError);
-        assert.ok(error.blockers.some(message => message.includes('付款')));
-        return true;
-      },
-    );
+    const checks = f.audits.length;
+    await assert.rejects(f.run('approve', { sourceOnly: true }), /付款/);
+    assert.equal(f.order.omsStatus, 'REVIEW');
+    assert.equal(f.audits.length, checks);
     assert.equal(f.shipmentCreates, 0);
   });
 
@@ -543,6 +531,31 @@ describe('OMS review action result contract', () => {
 });
 
 
+test('changing delivery method does not reuse the previous address or pickup store', () => {
+  const home = reviewDraft({ method: 'home', address: '原宅配地址' });
+  const pickup = reviewDraft({ method: 'convenience', address: '原門市地址', storeName: '原門市', storeId: '123456' });
+
+  const pickupDraft = mergeShopifyFulfillmentDraft(home, reviewDraft({ method: 'convenience' }));
+  assert.equal(pickupDraft.method, 'convenience');
+  assert.equal(pickupDraft.address, '');
+  assert.equal(pickupDraft.storeName, '');
+
+  const homeDraft = mergeShopifyFulfillmentDraft(pickup, reviewDraft({ method: 'home', address: '新宅配地址' }));
+  assert.equal(homeDraft.method, 'home');
+  assert.equal(homeDraft.address, '新宅配地址');
+  assert.equal(homeDraft.storeId, '');
+  assert.equal(homeDraft.storeName, '');
+});
+
+test('quick approval follows an explicit current Shopify home delivery method', () => {
+  const source = reviewDraft({ method: 'home', recipient: 'A', phone: '0912345678', address: '宅配地址' });
+  const stalePickup = reviewDraft({ method: 'convenience', recipient: 'A', phone: '0912345678', address: '舊門市地址', storeId: '123456', storeName: '舊門市' });
+  const merged = mergeShopifyFulfillmentDraft(source, stalePickup, { preferSourceMethod: true });
+  assert.equal(merged.method, 'home');
+  assert.equal(merged.storeId, '');
+  assert.equal(merged.storeName, '');
+});
+
 test('infers convenience shipping from a saved store name when Shopify method is blank', () => {
   const merged = mergeShopifyFulfillmentDraft(
     reviewDraft({ method: '', storeName: '', storeId: '', recipient: 'A', phone: '0912345678', address: 'X' }),
@@ -613,4 +626,176 @@ test('rechecking cannot approve changed shipment quantities or an already shippe
   f.order.shipments.push({ ...f.order.shipments[0], id: 'second-pending' });
   await assert.rejects(f.run('check', { ...command, pendingShipmentReview: true }), /僅能重新核對/);
   assert.equal(f.shipmentCreates, 1);
+});
+
+test('HQ adjustment controls reviewed shipment quantities without changing Shopify snapshot', async () => {
+  const { adjustedSnapshot } = await import('../hq-adjustment');
+  const f = fakeDb();
+  const adjustment = { id: 'adjustment-1', entityType: 'hq_order_adjustment', metadataJson: JSON.stringify({ version: 1, sourceHash: snapshotHash(snapshot), reason: '客人減少單價增加數量', after: {
+    lines: [{ sku: 'A', title: '商品', quantity: 2, price: '50.05', requires_shipping: true }], subtotal: '100.10', shippingFee: '60.00', total: '160.10',
+  } }) };
+  f.audits.push(adjustment);
+  const effective = adjustedSnapshot(snapshot, adjustment);
+  await assert.rejects(f.run('check', { sourceOnly: true }), /已更新/);
+  await f.run('check', { sourceOnly: true, sourceHash: snapshotHash(effective) });
+  await f.run('approve', { sourceOnly: true, sourceHash: snapshotHash(effective) });
+  assert.equal(f.shipmentCreates, 1);
+  assert.equal(f.order.shipments[0].items.create[0].quantity, 2);
+  assert.deepEqual(f.order.shopifySnapshot, snapshot);
+});
+
+
+describe('inbox one-click review decisions', () => {
+  const complete = shopifySnapshot({ ...raw, shipping_address: { name: '測試', phone: '0912345678', address1: '測試地址' }, shipping_lines: [{ title: '黑貓宅配' }] });
+  it('creates exactly one pending shipment for duplicate approval requests', async () => {
+    const f = fakeDb(complete);
+    const result = await f.run('approve', { sourceOnly: true, quickApprove: true });
+    assert.equal(result.ok, true);
+    assert.equal(f.order.omsStatus, 'FULFILLMENT_PENDING');
+    assert.equal(f.order.status, 'confirmed');
+    const repeated = await f.run('approve', { sourceOnly: true, quickApprove: true });
+    assert.equal(repeated.next?.href, result.next?.href);
+    assert.equal(f.shipmentCreates, 1);
+    assert.equal(f.order.shipments[0].status, 'pending');
+    assert.ok(f.audits.some(a => a.entityType === 'oms_review'));
+    assert.ok(f.audits.some(a => a.metadataJson.includes('quick_approve')));
+  });
+  it('keeps unpaid, stale and unauthorized orders blocked', async () => {
+    const unpaid = fakeDb({ ...complete, order: { ...complete.order, financial_status: 'pending' } });
+    await assert.rejects(unpaid.run('approve', { sourceOnly: true, quickApprove: true }), /付款/);
+    assert.equal(unpaid.audits.length, 0);
+    assert.equal(unpaid.shipmentCreates, 0);
+    const stale = fakeDb(complete);
+    await assert.rejects(stale.run('approve', { sourceOnly: true, quickApprove: true, sourceHash: 'stale' }), /已更新/);
+    stale.setRole('warehouse');
+    await assert.rejects(stale.run('approve', { sourceOnly: true, quickApprove: true }), /權限/);
+  });
+  it('records rejection and invalidates readiness without deleting the order', async () => {
+    const f = fakeDb(complete);
+    await f.run('check', { sourceOnly: true });
+    const result = await f.run('reject', { reason: '缺貨' });
+    assert.equal(result.ok, true);
+    assert.equal(f.order.omsStatus, 'REVIEW');
+    assert.equal(f.order.status, 'pending_review');
+    assert.equal(f.order.omsReviewedAt, null);
+    assert.equal(f.order.omsCheckedAt, null);
+    assert.equal(f.shipmentCreates, 0);
+    assert.equal(JSON.parse(f.audits.at(-1).metadataJson).reason, '缺貨');
+    assert.equal(f.audits.at(-1).entityType, 'oms_review_decision');
+    await assert.rejects(f.run('reject', { reason: '' }), /原因/);
+    await f.run('approve', { sourceOnly: true, quickApprove: true });
+    assert.equal(f.order.omsStatus, 'FULFILLMENT_PENDING');
+    assert.equal(f.shipmentCreates, 1);
+  });
+  it('cannot reject orders already in fulfillment or archived', async () => {
+    const f = fakeDb(complete);
+    await f.run('check', { sourceOnly: true });
+    await f.run('approve', { sourceOnly: true });
+    await assert.rejects(f.run('reject', { reason: '客人取消' }), /出貨流程/);
+    const archived = fakeDb(complete);
+    archived.order.archivedAt = new Date();
+    await assert.rejects(archived.run('approve', { sourceOnly: true, quickApprove: true }), /封存/);
+    await assert.rejects(archived.run('reject', { reason: '缺貨' }), /封存/);
+  });
+});
+
+
+test('quick review preserves saved HQ delivery and rejects legacy OMS-null orders', async () => {
+  const f = fakeDb();
+  await f.run('check', { sourceOnly: true, draft });
+  await f.run('approve', { sourceOnly: true, quickApprove: true });
+  assert.equal(f.order.omsStatus, 'FULFILLMENT_PENDING');
+  const saved = JSON.parse(f.audits.findLast(a => a.entityType === 'oms_review').metadataJson);
+  assert.equal(saved.draft.address, draft.address);
+  assert.equal(f.shipmentCreates, 1);
+  assert.equal(f.order.shipments[0].recipientAddress, draft.address);
+  const legacy = fakeDb();
+  legacy.order.omsStatus = null;
+  await assert.rejects(legacy.run('approve', { sourceOnly: true, quickApprove: true }), /不適用 Shopify OMS/);
+  await assert.rejects(legacy.run('reject', { reason: '缺貨' }), /不適用 Shopify OMS/);
+  assert.equal(legacy.audits.length, 0);
+});
+
+
+test('review and quick approval retain an explicitly saved HQ home delivery over original 7-11', async () => {
+  const source = shopifySnapshot({ ...raw,
+    total_price: '100.10', total_shipping_price_set: { shop_money: { amount: '0.00' } },
+    shipping_address: { name: '測試', phone: '0912345678', address1: '原門市地址' },
+    shipping_lines: [{ title: '7-11', code: '711' }],
+    note_attributes: [{ name: 'cvs_store_id', value: '123456' }, { name: 'cvs_store_name', value: '原門市' }],
+  });
+  for (const quickApprove of [false, true]) {
+    const f = fakeDb(source);
+    const corrected = { ...draft, method: 'home', address: 'HQ 確認的宅配地址' };
+    const check = await f.run('check', { sourceOnly: true, draft: corrected });
+    assert.equal(check.ok, true);
+    assert.equal(f.shipmentCreates, 0);
+    const saved = f.audits.filter(a => a.entityType === 'oms_review').at(-1)!;
+    const hydrated = currentReviewDraft(source, saved.metadataJson)!;
+    assert.equal(hydrated.method, 'home');
+    assert.equal(hydrated.address, corrected.address);
+    assert.equal(hydrated.storeId, '');
+    assert.equal(hydrated.storeName, '');
+    const final = await f.run('approve', { sourceOnly: true, quickApprove, reviewRevision: saved.id, draft: hydrated });
+    assert.equal(final.ok, true);
+    assert.equal(f.order.shippingMethod, 'home');
+    assert.equal(f.order.shippingAddress, corrected.address);
+    assert.equal(f.order.cvsStoreName, null);
+    assert.equal(f.order.cvsStoreId, null);
+    assert.equal(f.order.shipments[0].carrier, '黑貓');
+    assert.equal(f.order.shipments[0].recipientAddress, corrected.address);
+    assert.equal(f.order.omsStatus, 'FULFILLMENT_PENDING');
+    assert.deepEqual(f.order.shopifySnapshot, source);
+    await f.run('approve', { sourceOnly: true, quickApprove, draft: hydrated });
+    assert.equal(f.shipmentCreates, 1);
+  }
+});
+
+test('quick approval does not carry an old HQ delivery override across a Shopify source change', async () => {
+  const previous = shopifySnapshot({ ...raw,
+    shipping_address: { name: '測試', phone: '0912345678', address1: '舊宅配地址' },
+    shipping_lines: [{ title: '黑貓宅配' }],
+  });
+  const f = fakeDb(previous);
+  await f.run('check', { sourceOnly: true, draft: { ...draft, method: 'home', address: '舊 HQ 地址' } });
+  const next = shopifySnapshot({ ...raw, updated_at: '2026-08-31T01:00:00Z',
+    shipping_address: { name: '測試', phone: '0912345678', address1: '新門市地址' },
+    shipping_lines: [{ title: '7-11', code: '711' }],
+    note_attributes: [{ name: 'cvs_store_id', value: '654321' }, { name: 'cvs_store_name', value: '新門市' }],
+  });
+  f.order.shopifySnapshot = next;
+  f.order.shopifySourceUpdatedAt = new Date('2026-08-31T01:00:00Z');
+  await assert.rejects(f.run('approve', { sourceOnly: true, quickApprove: true }), /已更新/);
+  const result = await f.run('approve', { sourceOnly: true, quickApprove: true, sourceHash: snapshotHash(next) });
+  assert.equal(result.ok, true);
+  assert.equal(f.order.shippingMethod, 'convenience');
+  assert.equal(f.order.cvsStoreName, '新門市');
+  assert.equal(f.order.shipments[0].carrier, '7-11');
+  assert.notEqual(f.order.shippingAddress, '舊 HQ 地址');
+  assert.equal(f.shipmentCreates, 1);
+});
+
+test('one-click approval rejects a delivery edit made after the inbox was loaded', async () => {
+  const f = fakeDb();
+  await f.run('check', { sourceOnly: true, draft });
+  await assert.rejects(f.run('approve', { sourceOnly: true, quickApprove: true, reviewRevision: '' }), /審核資料已修改/);
+  assert.equal(f.order.omsStatus, 'REVIEW');
+  assert.equal(f.shipmentCreates, 0);
+});
+
+test('待審核人工確認已付清後可直接通過，未付款仍阻擋且只建立待出貨單', async () => {
+  const { saveReviewPayment } = await import('../hq-adjustment-service');
+  const source = shopifySnapshot({ ...raw, financial_status: 'pending', shipping_address: { name: '測試', phone: '0912345678', address1: '測試地址' }, shipping_lines: [{ title: '黑貓宅配' }] });
+  const f = fakeDb(source);
+  await assert.rejects(f.run('approve', { sourceOnly: true, quickApprove: true }), /付款/);
+  await f.run('check', { sourceOnly: true, draft: { ...draft, address: 'HQ 更正地址' } });
+  const paymentResult = await saveReviewPayment(f.db, { actorId: 'u1', orderId: 'o1', sourceHash: snapshotHash(source), payment: 'paid' });
+  const effective = adjustedSnapshot(source, f.audits.filter(a => a.entityType === 'hq_order_adjustment').at(-1)!);
+  assert.equal(paymentResult.sourceHash, snapshotHash(effective));
+  assert.equal(paymentResult.reviewRevision, f.audits.filter(a => a.entityType === 'oms_review').at(-1)!.id);
+  const result = await f.run('approve', { sourceOnly: true, quickApprove: true, sourceHash: paymentResult.sourceHash, reviewRevision: paymentResult.reviewRevision });
+  assert.equal(result.ok, true); assert.equal(f.order.omsStatus, 'FULFILLMENT_PENDING'); assert.equal(f.shipmentCreates, 1);
+  assert.equal(f.order.paymentStatus, 'paid'); assert.deepEqual(f.order.shopifySnapshot, source);
+  const review = f.audits.filter(a => a.entityType === 'oms_review').at(-1)!;
+  assert.equal(JSON.parse(review.metadataJson).draft.address, 'HQ 更正地址');
 });

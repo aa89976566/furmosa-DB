@@ -1,8 +1,10 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Prisma } from '@prisma/client';
-import { OMS_FILTERS, ORDER_WORK_FILTERS, orderListVisibleWhere, orderWorkWhere, omsFilterWhere, omsProblemsWhere, taiwanToday, workbenchHref, workbenchVisibleWhere, omsSourceSearchWhere } from '../oms-workbench';
+import { OMS_FILTERS, ORDER_WORK_FILTERS, orderListVisibleWhere, orderWorkSort, orderWorkWhere, omsFilterWhere, omsProblemsWhere, taiwanToday, workbenchHref, workbenchVisibleWhere, omsSourceSearchWhere } from '../oms-workbench';
 import { OMS_STATUSES } from '../oms';
+import { legacyOrderCompletedByShipments } from '../../order-list';
 import { mergeSearchWhere, orderSearchWhere } from '../../site-search';
 
 describe('OMS workbench read-only queries', () => {
@@ -14,9 +16,19 @@ describe('OMS workbench read-only queries', () => {
     assert.deepEqual(workbenchVisibleWhere.OR?.[0], { omsStatus: { not: null } });
     assert.match(JSON.stringify(workbenchVisibleWhere.OR?.[1]), /cancelled/);
   });
+  it('puts ready first and sorts by order time with a stable tie breaker for all sources', () => {
+    assert.deepEqual(ORDER_WORK_FILTERS.map((item) => item.label), ['待出貨', '全部訂單', '待處理', '待付款', '運送中', '已完成', '已取消']);
+    for (const work of ['ready', 'all', 'done']) {
+      assert.deepEqual(orderWorkSort(work), [{ orderedAt: 'desc' }, { id: 'desc' }]);
+    }
+    for (const work of ['now', 'waiting', 'shipping', 'cancelled', 'history', 'tests']) {
+      assert.deepEqual(orderWorkSort(work), [{ orderedAt: 'asc' }, { id: 'asc' }]);
+    }
+    assert.ok(orderWorkWhere('ready').OR?.some(branch => branch.omsStatus === null));
+    assert.equal(workbenchHref({ work: 'ready', page: '2' }, { source: 'line' }), '/orders?work=ready&source=line');
+  });
   it('keeps unreviewed orders actionable regardless of payment', () => {
-    assert.deepEqual(ORDER_WORK_FILTERS.map((item) => item.label), ['全部訂單', '待處理', '待付款', '待出貨', '運送中', '已完成', '已取消']);
-    assert.deepEqual(orderListVisibleWhere, { deletedAt: null, archivedAt: null });
+    assert.deepEqual(orderListVisibleWhere, { deletedAt: null, archivedAt: null, ...operationalOrderWhere });
     assert.deepEqual(orderWorkWhere('cancelled'), { status: 'cancelled' });
     const now = JSON.stringify(orderWorkWhere('now'));
     assert.match(now, /NEW/);
@@ -35,6 +47,36 @@ describe('OMS workbench read-only queries', () => {
     assert.doesNotMatch(shipping, /FULFILLMENT_PENDING/);
     assert.match(done, /FULFILLED/);
     assert.match(done, /delivered/);
+  });
+  it('moves legacy orders with completed shipments from ready to done using the same receipt filter', () => {
+    const ready = orderWorkWhere('ready').OR?.find(where => where.omsStatus === null);
+    assert.deepEqual(ready, {
+      omsStatus: null,
+      status: { in: ['confirmed', 'packed'] },
+      fulfillmentStatus: { in: ['pending', 'packed'] },
+      NOT: { shipments: {
+        some: { status: { in: ['delivered', 'received'] } },
+        every: { status: { in: ['delivered', 'received', 'cancelled'] } },
+      } },
+    });
+    const { NOT, ...legacyReadyFields } = ready!;
+    assert.ok(orderWorkWhere('done').OR?.some(where => {
+      return JSON.stringify(where) === JSON.stringify({ ...legacyReadyFields, ...NOT });
+    }));
+  });
+  it('shows a legacy order as completed only once every active shipment is completed', () => {
+    const order = { omsStatus: null, status: 'confirmed', fulfillmentStatus: 'pending' };
+    const completed = (statuses: string[], fields = {}) => legacyOrderCompletedByShipments({
+      ...order, ...fields, shipments: statuses.map(status => ({ status })),
+    });
+    assert.equal(completed(['received']), true);
+    assert.equal(completed(['delivered', 'received', 'cancelled']), true);
+    for (const statuses of [[], ['cancelled'], ['received', 'pending'], ['received', 'shipped'], ['received', 'packed']]) {
+      assert.equal(completed(statuses), false);
+    }
+    assert.equal(completed(['received'], { omsStatus: 'FULFILLMENT_PENDING' }), false);
+    assert.equal(completed(['received'], { status: 'cancelled' }), false);
+    assert.equal(completed(['received'], { fulfillmentStatus: 'returned' }), false);
   });
   it('includes uninspected, null and nonempty issue flags, not only red flags', () => {
     assert.deepEqual(omsProblemsWhere.OR, [{ omsCheckedAt: null },
@@ -62,4 +104,14 @@ describe('OMS workbench read-only queries', () => {
     assert.match(JSON.stringify(merged), /shipping_address/);
     assert.match(JSON.stringify(merged), /externalOrderName/);
   });
+});
+
+it('separates test fixtures from the live list and legacy queues without matching customer notes by substring', () => {
+  const criteria = JSON.stringify(orderListVisibleWhere.NOT);
+  assert.match(criteria, /oms-fixture-/);
+  assert.match(criteria, /PREVIEW-/);
+  assert.match(criteria, /OMS-TEST-/);
+  assert.doesNotMatch(criteria, /"contains":/);
+  assert.deepEqual(workbenchVisibleWhere.NOT, orderListVisibleWhere.NOT);
+  assert.match(JSON.stringify(workbenchVisibleWhere.OR), /"omsStatus":null/);
 });

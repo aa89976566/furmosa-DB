@@ -1,10 +1,16 @@
+import { operationalOrderWhere } from '@/lib/orders/test-visibility';
+import { cache } from 'react';
 import { prisma } from '@/lib/prisma';
 import { formatDate } from '@/lib/format';
 import { APP_STATUS } from '@/lib/campaigns/jiba-two-piece/constants';
 import { isMissingCampaignTableError } from '@/lib/campaigns/jiba-two-piece/missing-table';
 import { activeOrderWhere } from '@/lib/order-list';
 import { restockStatusLabelForHq } from '@/lib/restock-request/constants';
+import { snapshotHash, string } from '@/lib/shopify/intake-policy';
 import { snapshotView } from '@/lib/shopify/snapshot-view';
+import { currentReviewDraft } from '@/lib/orders/review-display';
+import { adjustedSnapshot } from '@/lib/orders/hq-adjustment';
+import type { Snapshot } from '@/lib/shopify/intake-policy';
 
 export const REVIEW_KINDS = ['shopify_order', 'ugc', 'restock', 'partner'] as const;
 export type ReviewKind = (typeof REVIEW_KINDS)[number];
@@ -19,9 +25,17 @@ export type ReviewInboxItem = {
   createdAt: Date;
   statusLabel: string;
   actionLabel: string;
+  supportsOrderDeletion?: boolean;
+  quickReview?: { sourceHash: string; reviewRevision: string };
+  rejectionReason?: string;
   lines?: string[];
   moreLabel?: string;
   preview?: {
+    reference?: string;
+    adjusted?: boolean;
+    paymentLabel?: string;
+    paymentStatus?: string;
+    shippingLabel?: string;
     customer?: string;
     amount?: string;
     phone?: string;
@@ -142,10 +156,19 @@ export function shopifyReviewTitle(order: {
   return `${formatDate(order.orderedAt)} · ${name} · ${reference}`;
 }
 
+export function reviewSnapshotView(snapshot: unknown, adjustment: { id: string; metadataJson: string | null } | null) {
+  try {
+    const effective = snapshot && adjustment ? adjustedSnapshot(snapshot as Snapshot, adjustment) : snapshot;
+    return { source: snapshotView(effective), effective, adjusted: Boolean(adjustment), conflict: false };
+  } catch {
+    return { source: snapshotView(snapshot), effective: snapshot, adjusted: false, conflict: true };
+  }
+}
+
 async function loadPendingOrders(): Promise<ReviewInboxItem[]> {
   const orders = await prisma.order.findMany({
     where: {
-      ...activeOrderWhere,
+      ...activeOrderWhere, ...operationalOrderWhere,
       status: 'pending_review',
       OR: [{ omsStatus: null }, { omsStatus: { in: ['NEW', 'REVIEW', 'READY'] } }],
     },
@@ -160,14 +183,35 @@ async function loadPendingOrders(): Promise<ReviewInboxItem[]> {
       customer: { select: { name: true } },
       items: { select: { productName: true }, take: 4 },
       omsStatus: true,
-      _count: { select: { shipments: true } },
+      omsReviewedAt: true,
+      _count: { select: { shipments: { where: { status: { not: 'cancelled' } } } } },
     },
     orderBy: { orderedAt: 'desc' },
     take: 80,
   });
 
+  // Fetch the latest record of each kind in one round trip; never mix their revisions.
+  const omsOrderIds = orders.filter(order => order.omsStatus).map(order => order.id);
+  const history = omsOrderIds.length ? await prisma.statusAuditLog.findMany({
+    where: { entityType: { in: ['hq_order_adjustment', 'oms_review_decision', 'oms_review'] }, entityId: { in: omsOrderIds } },
+    distinct: ['entityId', 'entityType'],
+    orderBy: [{ entityId: 'asc' }, { entityType: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
+    select: { id: true, entityId: true, entityType: true, metadataJson: true },
+  }) : [];
+  const adjustments = history.filter(audit => audit.entityType === 'hq_order_adjustment');
+  const decisions = history.filter(audit => audit.entityType === 'oms_review_decision');
+  const reviewAudits = history.filter(audit => audit.entityType === 'oms_review');
+  const reviewByOrder = new Map(reviewAudits.map(audit => [audit.entityId, audit]));
+  const decisionByOrder = new Map(decisions.map(audit => [audit.entityId, audit.metadataJson]));
+  const adjustmentByOrder = new Map(adjustments.map(audit => [audit.entityId, audit]));
   return orders.map((order) => {
-    const source = snapshotView(order.shopifySnapshot);
+    const { source, effective, adjusted, conflict } = reviewSnapshotView(order.shopifySnapshot, adjustmentByOrder.get(order.id) ?? null);
+    const fulfillment = currentReviewDraft(effective, reviewByOrder.get(order.id)?.metadataJson);
+    let rejectionReason: string | undefined;
+    try {
+      const decision = JSON.parse(decisionByOrder.get(order.id) ?? '{}');
+      if (!conflict && effective && !order.omsReviewedAt && decision.action === 'reject' && decision.sourceHash === snapshotHash(effective as Snapshot)) rejectionReason = decision.reason;
+    } catch { /* Invalid decisions do not change order state. */ }
     const title = shopifyReviewTitle({
       orderNumber: order.orderNumber,
       externalOrderName: order.externalOrderName,
@@ -178,12 +222,15 @@ async function loadPendingOrders(): Promise<ReviewInboxItem[]> {
     return {
       id: order.id,
       kind: 'shopify_order' as const,
+      rejectionReason,
+      quickReview: order.source === 'shopify' && Boolean(order.omsStatus) && order._count.shipments === 0 && effective && !conflict ? { sourceHash: snapshotHash(effective as Snapshot), reviewRevision: reviewByOrder.get(order.id)?.id ?? '' } : undefined,
+      supportsOrderDeletion: order.source === 'shopify' && Boolean(order.omsStatus),
       kindLabel: order.source === 'shopify' ? KIND_LABEL.shopify_order : '訂單待審核',
       title,
-      subtitle: orderContentSummary(order),
+      subtitle: orderContentSummary(adjusted ? { ...order, items: [], shopifySnapshot: effective } : order),
       href: `/orders/${order.id}`,
       createdAt: order.orderedAt ?? order.createdAt,
-      statusLabel:
+      statusLabel: rejectionReason ? '不通過・待處理' :
         order.omsStatus === 'READY' && order._count.shipments === 0
           ? '已確認・待建出貨單'
           : '待審核',
@@ -196,13 +243,19 @@ async function loadPendingOrders(): Promise<ReviewInboxItem[]> {
           ? `…另 ${source.items.length - MAX_LINES} 項`
           : undefined,
       preview: {
-        customer: source?.recipient.trim() || order.customer?.name?.trim() || undefined,
+        adjusted,
+        paymentStatus: string((effective as Snapshot | null)?.order.financial_status),
+        paymentLabel: ({ paid: '已付款', pending: '未付款', authorized: '待請款', partially_paid: '部分付款', refunded: '已退款', partially_refunded: '部分退款', voided: '已作廢' } as Record<string, string>)[string((effective as Snapshot | null)?.order.financial_status)] || '付款待確認',
+        reference: order.externalOrderName?.trim() || source?.name.trim() || order.orderNumber,
+        shippingLabel: fulfillment?.method === 'convenience' ? `7-11 ${fulfillment.storeName}` : fulfillment?.method === 'home' ? '黑貓宅配' : undefined,
+        customer: fulfillment?.recipient || source?.recipient.trim() || order.customer?.name?.trim() || undefined,
         amount: source?.total
           ? `${source.currency === 'TWD' || !source.currency ? 'NT$' : `${source.currency} `}${source.total}`
           : undefined,
-        phone: source?.phone || undefined,
-        address: source?.address || undefined,
+        phone: fulfillment?.phone || source?.phone || undefined,
+        address: fulfillment?.address || source?.address || undefined,
         checks: [
+          ...(conflict ? [{ label: 'HQ 調整待重新核對', detail: '來源訂單已更新或調整紀錄無效，請開啟審核確認', tone: 'warning' as const }] : []),
           {
             label: source?.recipient ? '收件人完整' : '收件人待確認',
             detail: source?.recipient ? '已取得收件姓名' : '來源訂單沒有收件姓名',
@@ -402,11 +455,12 @@ async function countPendingPartnerApplications() {
 }
 
 /** 側欄／首頁用的待審核筆數，不載入明細。 */
-export async function countReviewInbox(): Promise<Record<ReviewKind, number>> {
+// React cache deduplicates sidebar, mobile navigation and page reads within one request only.
+export const countReviewInbox = cache(async function countReviewInbox(): Promise<Record<ReviewKind, number>> {
   const [shopify_order, restock, ugc, partner] = await Promise.all([
     prisma.order.count({
       where: {
-        ...activeOrderWhere,
+        ...activeOrderWhere, ...operationalOrderWhere,
         status: 'pending_review',
         OR: [{ omsStatus: null }, { omsStatus: { in: ['NEW', 'REVIEW', 'READY'] } }],
       },
@@ -418,7 +472,7 @@ export async function countReviewInbox(): Promise<Record<ReviewKind, number>> {
     countPendingPartnerApplications(),
   ]);
   return { shopify_order, restock, ugc, partner };
-}
+});
 
 export async function loadReviewInbox(): Promise<{
   items: ReviewInboxItem[];

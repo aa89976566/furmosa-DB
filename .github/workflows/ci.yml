@@ -91,6 +91,17 @@ jobs:
             mcr.microsoft.com/playwright:v1.56.1-noble \
             npx --no-install playwright test --config playwright.pos.config.mjs
 
+      - name: Preserve HQ picking acceptance evidence (CI fixtures only)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hq-picking-acceptance-evidence
+          path: |
+            test-results/pos/**/hq-picking-*.png
+            test-results/pos/**/hq-picking-print.pdf
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Preserve POS browser failure evidence
         if: failure()
         uses: actions/upload-artifact@v4

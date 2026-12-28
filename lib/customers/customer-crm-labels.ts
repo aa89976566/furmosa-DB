@@ -11,14 +11,14 @@ export function isOpenRefillStatus(status: string): boolean {
   return (CUSTOMER_OPEN_REFILL_STATUSES as readonly string[]).includes(status);
 }
 
-export function refillOrderStatusLabel(status: string): string {
+export function refillOrderStatusLabel(status: string, firstJar = false): string {
   switch (status) {
     case 'draft':
       return '草稿';
     case 'payment_pending':
       return '待付款';
     case 'paid_waiting_return':
-      return '已付款 待驗舊罐';
+      return firstJar ? '已付款 待領取' : '已付款 待驗舊罐';
     case 'old_container_verified':
       return '舊罐已驗收 待交付';
     case 'awaiting_extra_payment':

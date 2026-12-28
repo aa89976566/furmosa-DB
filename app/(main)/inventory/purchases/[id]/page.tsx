@@ -1,5 +1,6 @@
 import { fillReceiptMetadata } from '../metadata-actions';
 import { FormSubmitButton } from '@/components/shared/form-submit-button';
+import { vendorJournalId } from '@/lib/inventory/vendor-batch-store';
 import { getCurrentUser } from '@/lib/auth';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -23,6 +24,12 @@ export default async function PurchaseReceiptDetailPage(props: { params: Promise
   } });
   if (!receipt) notFound();
   const user = await getCurrentUser();
+  const sourceNumber = receipt.sourceOrder?.supplierDocumentNumber;
+  const batchId = receipt.vendorId && sourceNumber && user && ['admin', 'warehouse'].includes(user.role)
+    ? vendorJournalId(receipt.vendorId, 'order', sourceNumber) : null;
+  const batch = batchId ? await prisma.statusAuditLog.findUnique({
+    where: { id: batchId }, select: { entityType: true, entityId: true },
+  }).catch(() => null) : null;
   const canFill = !!user && ['admin','warehouse','finance'].includes(user.role);
   const vendors = canFill && !receipt.vendorId ? await prisma.vendor.findMany({ where: { status: 'active' }, select: { id: true, name: true }, orderBy: { name: 'asc' } }) : [];
   const changeRows = await prisma.purchaseReceiptMetadataChange.findMany({ where: { receiptId: id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21 });
@@ -49,8 +56,11 @@ export default async function PurchaseReceiptDetailPage(props: { params: Promise
 
       {query.created ? <p role="status" className="rounded-xl border border-primary/20 bg-primary/10 px-4 py-3 text-sm font-medium text-primary">進貨已完成，庫存與平均成本已同步更新。</p> : null}
       {query.received ? <p role="status" className="rounded-xl border border-primary/20 bg-primary/10 px-4 py-3 text-sm font-medium text-primary">實收已確認，庫存與平均成本只更新一次。</p> : null}
-      {receipt.sourceOrder ? <p className="text-sm">來源進貨單：<Link className="text-primary underline" href={`/inventory/purchase-orders/${receipt.sourceOrder.id}`}>{receipt.sourceOrder.orderNumber}</Link></p> : null}
-      <Card className="grid gap-4 p-5 md:grid-cols-4"><div><p className="text-xs text-muted-foreground">進貨日期</p><p className="font-medium">{formatPurchaseDate(receipt.receiptDate)}</p></div><div><p className="text-xs text-muted-foreground">供應商單號</p><p className="font-medium">{receipt.supplierDocumentNumber ?? receipt.sourceOrder?.supplierDocumentNumber ?? '—'}</p></div><div><p className="text-xs text-muted-foreground">入庫人員</p><p className="font-medium">{receipt.createdBy.name}</p></div><div><p className="text-xs text-muted-foreground">入庫時間（台灣）</p><p className="font-medium">{formatPurchaseTime(receipt.postedAt)}</p></div></Card>
+      {receipt.sourceOrder ? <p className="text-sm">來源採購單 <Link className="text-primary underline" href={`/inventory/purchase-orders/${receipt.sourceOrder.id}`}>{receipt.sourceOrder.orderNumber}</Link></p> : null}
+      {batch?.entityType === 'hq_vendor_batch' && batch.entityId === receipt.vendorId && <Button asChild variant="outline">
+        <a href={'/inventory/supply?tab=vendors&vendor=' + encodeURIComponent(batch.entityId) + '#batch-' + batchId}>回叫貨批次查看入庫進度</a>
+      </Button>}
+      <Card className="grid gap-4 p-5 md:grid-cols-4 [overflow-wrap:anywhere]"><div><p className="text-xs text-muted-foreground">進貨日期</p><p className="font-medium">{formatPurchaseDate(receipt.receiptDate)}</p></div><div><p className="text-xs text-muted-foreground">供應商單號</p><p className="font-medium">{receipt.supplierDocumentNumber ?? receipt.sourceOrder?.supplierDocumentNumber ?? '—'}</p></div><div><p className="text-xs text-muted-foreground">入庫人員</p><p className="font-medium">{receipt.createdBy.name}</p></div><div><p className="text-xs text-muted-foreground">入庫時間（台灣）</p><p className="font-medium">{formatPurchaseTime(receipt.postedAt)}</p></div></Card>
       <Card className="overflow-x-auto"><table className="w-full min-w-[900px] text-sm"><thead className="border-b bg-muted/40 text-left"><tr>{['商品','實收','原料金額','費用分攤','到岸成本','本批單位成本','原平均單位成本','新平均單位成本','入庫後'].map(h => <th key={h} className="p-3">{h}</th>)}</tr></thead><tbody className="divide-y">{receipt.items.map(item => <tr key={item.id}><td className="p-3 font-medium">{item.product.name}<span className="block text-xs text-muted-foreground">{item.product.sku}</span></td><td className="p-3">{formatNumber(item.quantityGrams)} {item.inventoryTransaction.unit ?? 'g'}</td><td className="p-3">{formatPurchaseMoney(Number(item.rawAmount))}</td><td className="p-3">{formatPurchaseMoney(Number(item.allocatedCost))}</td><td className="p-3">{formatPurchaseMoney(Number(item.landedAmount))}</td><td className="p-3">NT${Number(item.costPerGram).toFixed(4)}</td><td className="p-3">NT${Number(item.previousAverageCostPerGram).toFixed(4)}</td><td className="p-3 font-semibold">NT${Number(item.newAverageCostPerGram).toFixed(4)}</td><td className="p-3">{formatNumber(item.resultingStockGrams)} {item.inventoryTransaction.unit ?? 'g'}</td></tr>)}</tbody></table></Card>
       <div className="grid gap-5 lg:grid-cols-2"><Card className="space-y-2 p-5"><h2 className="font-semibold">費用摘要</h2>{[['商品小計',receipt.subtotal],['運費',receipt.shippingCost],['包材費',receipt.packagingCost],['加工費',receipt.processingCost],['稅額',receipt.taxAmount],['折扣',Number(receipt.discountAmount) * -1],['本次總成本',receipt.totalAmount]].map(([label,value]) => <div key={String(label)} className="flex justify-between border-b py-2 last:border-0"><span>{String(label)}</span><span className="font-medium">{formatPurchaseMoney(Number(value))}</span></div>)}</Card><Card className="space-y-3 p-5"><h2 className="font-semibold">單據附件</h2>{receipt.attachments.length ? receipt.attachments.map(file => <Button key={file.id} variant="outline" className="w-full justify-between" asChild><a href={`/inventory/purchases/${receipt.id}/attachments/${file.id}`} target="_blank" rel="noreferrer"><span className="truncate">{file.fileName}</span><span>{Math.ceil(file.sizeBytes/1024)} KB</span></a></Button>) : <p className="text-sm text-muted-foreground">本次未上傳單據。</p>}</Card></div>
       {receipt.note ? <Card className="p-5"><h2 className="font-semibold">備註</h2><p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{receipt.note}</p></Card> : null}
