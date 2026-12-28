@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPointsCouponsMessages } from '../flex-hubs';
+import { recordReceiptSource, timeLineEvent, recordLineReply } from '../webhook-timing';
+import { buildJarAlreadyCreditedFlex, buildJarSuccessFlex, buildPointsCouponsMessages } from '../flex-hubs';
 import {
   buildPreviewPointButton, newPreviewPointCardId, previewPointResult,
-  previewReceiptPair, receiptTapEvents, processReceiptTaps, receiptClaim,
+  previewReceiptPair, receiptTapEvents, processReceiptTaps, receiptClaim, trackedReceipt, readReceiptAction,
   readPreviewPointTap, takePreviewPointCard, readPreviewPointMessage, pointMessageEvents,
 } from '../preview-point-trace';
 
@@ -140,4 +141,39 @@ test('按來源分開保留兩筆計時，其他會員、頻道、舊卡及對�
     receiptClaim('window','repeat',ids.repeat,'bot','other'),
   ]) assert.notEqual(rows.get(wrong.id), wrong.entityId);
   assert.throws(() => receiptClaim('window','repeat',ids.repeat,'bot',''));
+});
+
+test('保留集點回覆原文及按鈕樣式，區分兩條同時處理的計時且不記卡號', async t => {
+  const balances = {pointsBalance: 2, totalPointsBalance: 2};
+  const cards = [buildJarSuccessFlex({...balances,pointsEarned:1}),buildJarAlreadyCreditedFlex(balances)];
+  const logs: Record<string,unknown>[] = [];
+  t.mock.method(console,'info', (_tag:string, row: Record<string,unknown>) => { logs.push(row); });
+  const preview = { APP_ENV:'preview', VERCEL_ENV:'preview', VERCEL_GIT_COMMIT_REF:'codex/rf1216' };
+  const emit = async (card: typeof cards[number], i:number, env: typeof preview) => {
+    const source = i === 0 ? 'earned' : 'repeat';
+    const initial = JSON.stringify(card);
+    const tracked = trackedReceipt(card,source,'AB12CD34');
+    assert.equal(JSON.stringify(card),initial);
+    assert.ok(tracked.type === 'flex' && card.type === 'flex');
+    assert.equal(tracked.altText,card.altText);
+    assert.deepEqual(tracked.contents.body,card.contents.body);
+    const {action,...styles} = (tracked.contents.footer as {contents:{action:{data:string}}[]}).contents[0];
+    const {action:original,...normal} = (card.contents.footer as {contents:{action:{type:string}}[]}).contents[0];
+    assert.equal(original.type,'message');
+    assert.deepEqual(styles,normal);
+    const parsed = readReceiptAction(action.data);
+    assert.equal(parsed?.receipt,source);
+    return timeLineEvent(performance.now(),'postback',async () => {
+      recordReceiptSource(parsed!.receipt);
+      await new Promise(resolve => setImmediate(resolve));
+      recordLineReply('accepted');
+      return 'handled';
+    },Date.now()-50,env);
+  };
+  await Promise.all(cards.map((card,i) => emit(card,i,preview)));
+  assert.deepEqual(logs.map(row=>row.receiptSource).sort(),['earned','repeat']);
+  assert.ok(logs.every(row=>typeof row.eventToAcceptedMs==='number'));
+  await emit(cards[0],0,{ ...preview, VERCEL_ENV:'production' });
+  assert.equal('receiptSource' in logs[2],false);
+  assert.doesNotMatch(JSON.stringify(logs),/AB12CD34|previewCard/);
 });

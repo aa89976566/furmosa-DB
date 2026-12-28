@@ -36,6 +36,31 @@ export type ReceiptSource = typeof receiptSources[number];
 export type ReceiptTap = PointEvent & { receipt: ReceiptSource };
 const receiptLabel = '查看我的點數';
 
+// Normal receipts retain their content and balances. The Preview-only caller
+// selects the tracked action. The button data is never displayed to customers.
+export function trackedReceipt(card: LineReplyMessage, receipt: ReceiptSource, id = newPreviewPointCardId()) {
+  if (card.type !== 'flex' || card.contents.type !== 'bubble' || !format.test(id)) return card;
+  const footer = card.contents.footer as { contents: { action: Record<string,unknown> }[] } | undefined;
+  const button = footer?.contents?.[0];
+  if (!footer || footer.contents.length !== 1 || button?.action?.label !== receiptLabel ||
+      button.action.type !== 'message' || button.action.text !== receiptLabel) return card;
+  const action = { type: 'postback', label: receiptLabel, displayText: receiptLabel,
+    data: tap + id + '&receipt=' + receipt };
+  return { ...card, contents: { ...card.contents, footer: { ...footer,
+    contents: [{ ...button, action }] } } };
+}
+
+export function readReceiptAction(data: unknown) {
+  if (typeof data !== 'string') return null;
+  for (const receipt of receiptSources) {
+    const suffix = '&receipt=' + receipt;
+    if (!data.endsWith(suffix)) continue;
+    const id = readPreviewPointTap(data.slice(0, -suffix.length));
+    if (id) return { id, receipt };
+  }
+  return null;
+}
+
 export function previewReceiptPair(balances: Parameters<typeof buildJarAlreadyCreditedFlex>[0]) {
   const ids = { earned: newPreviewPointCardId(), repeat: newPreviewPointCardId() };
   if (ids.earned === ids.repeat) throw new Error('Duplicate receipt reference');
@@ -45,16 +70,13 @@ export function previewReceiptPair(balances: Parameters<typeof buildJarAlreadyCr
       : buildJarAlreadyCreditedFlex(balances);
     if (card.type !== 'flex' || card.contents.type !== 'bubble') throw new Error('Invalid receipt bubble');
     const body = card.contents.body as { contents: { text: string }[] };
-    const footer = card.contents.footer as { contents: { action: Record<string,unknown> }[] };
-    const button = footer.contents[0];
     const start = body.contents[1]?.text.indexOf('本店目前點數');
-    if (footer.contents.length !== 1 || button?.action.label !== receiptLabel ||
-        start == null || start < 0) throw new Error('Receipt layout changed');
+    if (start == null || start < 0) throw new Error('Receipt layout changed');
     card.altText = body.contents[0].text = earned ? '集點成功・示範（未加點）' : '已集過・示範（未加點）';
     body.contents[1].text = body.contents[1].text.slice(start);
-    button.action = { type: 'postback', label: receiptLabel, displayText: receiptLabel,
-      data: tap + ids[receipt] + '&receipt=' + receipt };
-    return card;
+    const result = trackedReceipt(card, receipt, ids[receipt]);
+    if (result === card) throw new Error('Receipt button changed');
+    return result;
   });
   return { ids, messages };
 }
@@ -77,15 +99,7 @@ export function receiptTapEvents(
 ): ReceiptTap[] {
   return pointEvents(events, now, begin, skip, event => {
     if (event.type !== 'postback') return 'other';
-    const data = record(event.postback).data;
-    if (typeof data !== 'string') return 'unmatched';
-    for (const receipt of receiptSources) {
-      const suffix = '&receipt=' + receipt;
-      if (!data.endsWith(suffix)) continue;
-      const id = readPreviewPointTap(data.slice(0, -suffix.length));
-      if (id) return { id, receipt };
-    }
-    return 'unmatched';
+    return readReceiptAction(record(event.postback).data) ?? 'unmatched';
   });
 }
 

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { getLineChatSession } from '@/lib/line/chat-session';
-import { timeLineRead } from '@/lib/line/webhook-timing';
+import { recordReceiptSource, timeLineRead } from '@/lib/line/webhook-timing';
+import { readReceiptAction, trackedReceipt, type ReceiptSource } from './preview-point-trace';
+import { isIsolatedPreview } from '@/lib/refill/preview-payment-reconciliation';
 import { previewOrdersIntent } from './receipt-launch';
 import { getStorePointsBalance } from '@/lib/jar-exchange/store-points';
 import { redeemJarCode } from '@/lib/jar-exchange/redeem-code';
@@ -95,6 +97,16 @@ const PERSONAL_MENU_ACTIONS = new Set([
 const PRIVATE_MENU_HINT = '請在匠寵的一對一聊天室查詢會員、訂單或購物車。';
 const privateMenu = (action: string) => PERSONAL_MENU_ACTIONS.has(action) || previewOrdersIntent(action);
 
+// Only the isolated test branch may opt into the hidden receipt action.
+function traceReceiptButtons() {
+  return process.env.VERCEL_ENV === 'preview' && process.env.LINE_LOGIN_CHANNEL_ID?.trim() === '2011004252'
+    && previewOrdersIntent('fm_refill_orders') && isIsolatedPreview();
+}
+
+function receiptForChat(card: ReturnType<typeof buildJarSuccessFlex>, source: ReceiptSource) {
+  return traceReceiptButtons() ? trackedReceipt(card, source) : card;
+}
+
 async function replyPoints(replyToken: string, lineUserId: string) {
   const [snapshot] = await Promise.all([
     readLinePointsCard(lineUserId),
@@ -148,7 +160,11 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       await replyLineText(pb.replyToken, '請在匠寵的一對一聊天室查看點數與折價券。');
       return;
     }
-    if (action === 'cp_points') return replyPoints(pb.replyToken, lineUserId);
+    if (action === 'cp_points') {
+      const receipt = traceReceiptButtons() && readReceiptAction(pb.postback.data);
+      if (receipt) recordReceiptSource(receipt.receipt);
+      return replyPoints(pb.replyToken, lineUserId);
+    }
     await handleLinePostback(pb.replyToken, lineUserId, pb.postback.data);
     return;
   }
@@ -455,9 +471,9 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
             current.customer.signupStore !== customer.signupStore) {
           return replyLineMessage(replyToken, memberReadRetry('savings'));
         }
-        await replyLineMessage(replyToken, [buildJarAlreadyCreditedFlex({
+        await replyLineMessage(replyToken, [receiptForChat(buildJarAlreadyCreditedFlex({
           pointsBalance: snapshot.storePointsBalance, totalPointsBalance: snapshot.pointsBalance,
-        })]);
+        }), 'repeat')]);
         return;
       }
       await replyLineText(replyToken, result.error);
@@ -471,9 +487,9 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     // The transaction already returned the new balance. Do not query another
     // snapshot or send a second receipt after the point has been recorded.
     await replyLineMessage(replyToken, [
-      buildJarSuccessFlex({
+      receiptForChat(buildJarSuccessFlex({
         pointsEarned: result.pointsEarned, pointsBalance: result.balanceAfter, totalPointsBalance: result.totalBalanceAfter,
-      }),
+      }), 'earned'),
     ]);
     return;
   }

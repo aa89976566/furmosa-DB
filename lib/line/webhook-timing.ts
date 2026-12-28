@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 type Outcome = 'handled' | 'duplicate' | 'claim_failed' | 'handler_failed';
 type Timing = {
   started: number;
+  receiptSource?: 'earned' | 'repeat';
   firstReadMs?: number;
   lastReadMs?: number;
   readFailed?: boolean;
@@ -16,6 +17,11 @@ const elapsed = (t: Timing) => Math.round(performance.now() - t.started);
 type Phase = 'claimStart' | 'claimed' | 'loaded' | 'handling';
 const delta = (end?: number, start?: number) =>
   end !== undefined && start !== undefined ? end - start : undefined;
+
+export function recordReceiptSource(source: 'earned' | 'repeat') {
+  const t = context.getStore();
+  if (t && (source === 'earned' || source === 'repeat')) t.receiptSource = source;
+}
 
 export function hasAcceptedLineReply() {
   return context.getStore()?.reply === 'accepted';
@@ -51,6 +57,7 @@ export function timeLineEvent(
         readFailed: t.readFailed, replyStartedMs: t.replyStartedMs, acceptedMs: t.acceptedMs,
         attempts: t.attempts, reply: t.reply, totalMs: elapsed(t),
         ...(preview ? {
+          ...(t.receiptSource ? { receiptSource: t.receiptSource } : {}),
           eventToPostMs,
           claimMs: delta(phases.claimed, phases.claimStart),
           loadMs: delta(phases.loaded, phases.claimStart),
