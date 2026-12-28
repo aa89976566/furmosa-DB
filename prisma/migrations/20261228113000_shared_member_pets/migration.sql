@@ -21,3 +21,15 @@ CREATE TABLE member_pet_bindings (
 ALTER TABLE member_pet_books ENABLE ROW LEVEL SECURITY;
 ALTER TABLE member_pet_bindings ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON member_pet_books, member_pet_bindings FROM PUBLIC;
+
+-- Supabase may grant privileges to these roles by default. Local CI has neither.
+DO $pet_access$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    REVOKE ALL ON member_pet_books, member_pet_bindings FROM anon;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON member_pet_books, member_pet_bindings FROM authenticated;
+  END IF;
+END
+$pet_access$;

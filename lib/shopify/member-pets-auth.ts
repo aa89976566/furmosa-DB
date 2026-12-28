@@ -14,13 +14,16 @@ const agent = 'FurmosaMemberPets/1.0';
 
 export function petConfig() {
   const client = process.env.MEMBER_PETS_SHOPIFY_CLIENT_ID?.trim();
-  const origin = process.env.MEMBER_PETS_ORIGIN?.trim();
+  // Vercel assigns the exact preview origin only after the deployment is created.
+  const previewHost = process.env.VERCEL_URL;
+  const isPreview = process.env.VERCEL_ENV === 'preview';
+  const origin = isPreview && previewHost ? 'https://' + previewHost : process.env.MEMBER_PETS_ORIGIN?.trim();
   const key = process.env.MEMBER_PETS_SESSION_KEY?.trim();
   if (process.env.MEMBER_PETS_ENABLED !== 'true' || !client || !origin || !key ||
       !/^[a-f0-9]{64}$/i.test(key)) return null;
   // Never construct a callback URL from the Host or forwarded headers.
-  if (process.env.VERCEL_ENV === 'preview') {
-    if (!process.env.VERCEL_URL || origin !== 'https://' + process.env.VERCEL_URL) return null;
+  if (isPreview) {
+    if (!previewHost || !/^[a-z0-9-]+\.vercel\.app$/.test(previewHost)) return null;
   } else if (process.env.VERCEL || origin !== targets.production.origin) return null;
   return { origin, client, key: Buffer.from(key, 'hex'), callback: origin + PET_LOGIN };
 }

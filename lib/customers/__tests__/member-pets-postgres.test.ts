@@ -13,6 +13,7 @@ test('shared pet books in isolated PostgreSQL', async t => {
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec('CREATE TABLE "Customer" (id TEXT PRIMARY KEY); INSERT INTO "Customer" VALUES (\'member\');');
+  await db.exec('CREATE ROLE anon; CREATE ROLE authenticated; ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO anon, authenticated;');
   await db.exec(await readFile('prisma/migrations/20261228113000_shared_member_pets/migration.sql', 'utf8'));
   const line = 'test-line';
   const shop = 'gid://shopify/Customer/1001';
@@ -49,6 +50,11 @@ test('shared pet books in isolated PostgreSQL', async t => {
     assert.equal((await pets(line)).pets[0].estimatedAge, 11);
     assert.deepEqual((await pets(web)).pets, []);
     assert.deepEqual((await db.query('SELECT id FROM member_pet_books')).rows, []);
+    const privileges = await db.query(`
+      SELECT grantee FROM information_schema.role_table_grants
+      WHERE table_name IN ('member_pet_books','member_pet_bindings') AND grantee IN ('anon','authenticated')
+    `);
+    assert.deepEqual(privileges.rows, []);
     assert.equal((await db.query("SELECT relname FROM pg_class WHERE relname IN ('member_pet_books','member_pet_bindings') AND relrowsecurity")).rows.length, 2);
   });
   await t.test('two populated books, stale review, identity switch and rollback', async () => {

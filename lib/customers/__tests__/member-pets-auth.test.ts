@@ -64,6 +64,14 @@ test('shop login, scoped access, and consent use verified identities only', asyn
     MEMBER_PETS_ORIGIN: 'https://invalid.example', MEMBER_PETS_SESSION_KEY: randomBytes(32).toString('hex') });
   assert.equal(petConfig(), null);
   process.env.MEMBER_PETS_ORIGIN = origin;
+  process.env.VERCEL_ENV = 'preview';
+  assert.equal(petConfig(), null);
+  process.env.VERCEL_URL = 'invalid.example';
+  assert.equal(petConfig(), null);
+  process.env.VERCEL_URL = 'furmosa-test.vercel.app';
+  assert.equal(petConfig()?.callback, 'https://furmosa-test.vercel.app' + PET_LOGIN);
+  delete process.env.VERCEL_ENV;
+  delete process.env.VERCEL_URL;
   const cfg = petConfig()!;
   const begin = await get(login);
   assert.equal(begin.status, 303);
