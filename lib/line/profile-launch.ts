@@ -11,9 +11,9 @@ export function profileEntry(query: URLSearchParams) {
   return /^(?:\/?\?)?view=profile$/.test(query.get('liff.state') ?? '') ? 'primary' : null;
 }
 
-export function requestDashboard(idToken: string, signal: AbortSignal) {
+export function requestDashboard(idToken: string, signal: AbortSignal, progressive = false) {
   return fetch('/api/line/liff/me', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: progressive ? 'application/x-ndjson' : 'application/json' },
     cache: 'no-store', mode: 'same-origin', redirect: 'error', referrerPolicy: 'origin',
     body: JSON.stringify({ idToken, includeRewards: false }), signal,
   });
@@ -30,8 +30,15 @@ export function prepareProfile(sdk: ReadSdk) {
   startEntryClock(primary, 'profile');
   rememberPath(path, testRefillId, primary);
   const request = new AbortController();
+  if (primary && typeof window.fetch === 'function') {
+    // Hide the cold start behind the existing redirect, never wait on it.
+    void window.fetch('/api/line/liff/me', { method: 'HEAD', credentials: 'omit', cache: 'no-store',
+      mode: 'same-origin', redirect: 'error', referrerPolicy: 'no-referrer', priority: 'low',
+      signal: request.signal }).catch(() => {});
+  }
   let pending: { token: string; response: Promise<Response> } | undefined;
   let timeout: number | undefined;
+  let timedOut = false;
   function discard() {
     pending = undefined;
     request.abort();
@@ -59,8 +66,12 @@ export function prepareProfile(sdk: ReadSdk) {
       // Begin the same verified read while React loads. Only one consumer,
       // in this document with the same current identity. No persisted balance.
       markEntryClock('read');
-      timeout = window.setTimeout(discard, 30_000);
-      const response = requestDashboard(token, request.signal).then(result => {
+      timeout = window.setTimeout(() => {
+        timedOut = true;
+        discard();
+        if (window.__rf1216ProfileClock) stopEntryClock('read-timeout');
+      }, 30_000);
+      const response = requestDashboard(token, request.signal, true).then(result => {
         if (!request.signal.aborted) markEntryClock('response');
         return result;
       });
@@ -78,6 +89,8 @@ export function prepareProfile(sdk: ReadSdk) {
   return {
     path, primary, ready,
     take(idToken: string, signal: AbortSignal) {
+      // A late mount must offer a manual retry, never silently begin a second read.
+      if (timedOut) return Promise.reject(new Error('會員查詢逾時'));
       const result = pending;
       if (!result) return;
       pending = undefined;

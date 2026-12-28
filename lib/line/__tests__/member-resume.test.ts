@@ -358,6 +358,49 @@ test('聊天與 LIFF 共用四個返回入口，補店與註冊不混用，不�
     await assert.rejects(getLineMemberDashboard('offline'), /稍後再試/);
     lostProfile = false;
   });
+  await t.test('隔離版先送已核對的餘額，歷史讀取延遲時仍只有一次查點', async t => {
+    const endpoint = load('@/app/api/line/liff/me/route') as typeof import('@/app/api/line/liff/me/route');
+    const { testRefillId } = load('../receipt-launch');
+    const prev = process.env;
+    process.env = { ...prev, VERCEL_ENV:'preview', APP_ENV:'preview', VERCEL_GIT_COMMIT_REF:'codex/rf1216',
+      LINE_LIFF_ID_REFILL:testRefillId };
+    t.after(() => { process.env = prev; });
+    const open = () => endpoint.POST(new Request('https://example.invalid/api/line/liff/me', {
+      method:'POST', headers:{ Accept:'application/x-ndjson' },
+      body:JSON.stringify({ idToken:'offline', includeRewards:false }),
+    }));
+    member = registered;
+    current = 'progress';
+    const before = pointsReads;
+    assert.equal(endpoint.HEAD().status, 204);
+    assert.equal(pointsReads, before);
+    let finish!: () => void;
+    const history = new Promise<never[]>(resolve => { finish = () => resolve([]); });
+    const blocked = t.mock.method(db.jarCode, 'findMany', () => history);
+    const response = await open();
+    assert.match(response.headers.get('cache-control')!, /no-store/);
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    assert.deepEqual(JSON.parse(decoder.decode((await reader.read()).value)), {
+      balance:{ storeName:store.name, pointsBalance:3, totalPointsBalance:3 },
+    });
+    finish();
+    blocked.mock.restore();
+    assert.equal(JSON.parse(decoder.decode((await reader.read()).value)).dashboard.customerCode, registered.customerId);
+    assert.equal((await reader.read()).done, true);
+    assert.equal(pointsReads, before + 1);
+    changedBinding = true;
+    assert.equal((await open()).status, 400);
+    changedBinding = false;
+    for (const customer of [null,missing]) {
+      member = customer;
+      assert.match((await open()).headers.get('content-type')!, /application\/json/);
+    }
+    member = registered;
+    process.env.VERCEL_GIT_COMMIT_REF = 'different';
+    assert.equal(endpoint.HEAD().status,404);
+    assert.match((await open()).headers.get('content-type')!, /application\/json/);
+  });
   await t.test('過期註冊表單再次送出不覆寫已有會員與店家', async () => {
     const { registerOrUpdateLineCustomer } = load('../liff-customer') as typeof import('../liff-customer');
     current = 'stale-form';

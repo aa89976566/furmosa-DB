@@ -186,7 +186,13 @@ export async function moreMemberPreorders(idToken: string, after: string) {
   return memberPreorders(customer.id, 'recent', after);
 }
 
-export async function getLineMemberDashboard(idToken: string) {
+export type MemberBalance = {
+  storeName: string;
+  pointsBalance: number;
+  totalPointsBalance: number;
+};
+
+export async function getLineMemberDashboard(idToken: string, onBalance?: (balance: MemberBalance) => void) {
   const timer = previewReadTime('profile');
   const customer = await dashboardCustomer(idToken);
   if (!customer) {
@@ -196,7 +202,7 @@ export async function getLineMemberDashboard(idToken: string) {
   timer.mark('member');
   // Start the bound-store check as soon as the profile is confirmed. It does
   // not depend on order history, serials or points, which can take longer.
-  const profile = prisma.customer.findUnique({
+  const identity = prisma.customer.findUnique({
     where: { id: customer.id },
     select: {
       name: true,
@@ -211,11 +217,14 @@ export async function getLineMemberDashboard(idToken: string) {
       storeName: true,
       signupStore: true,
     },
-  }).then(async full => {
+  }).then(full => {
     if (!full) throw new Error('目前無法讀取會員資料，請稍後再試。');
     if (full.storeId !== customer.storeId || full.signupStore !== customer.signupStore) {
       throw new Error('合作店家資料已更新，請重新查詢。');
     }
+    return full;
+  });
+  const profile = identity.then(async full => {
     const storeId = full.storeId?.trim() || full.signupStore?.trim() || null;
     const hasStoreBinding = Boolean(full.storeId || full.signupStore || full.storeName?.trim());
     const storeReferenceOnly = hasStoreBinding && !storeId;
@@ -225,9 +234,19 @@ export async function getLineMemberDashboard(idToken: string) {
     ]);
     return { full, storeName, hasStoreBinding, storeReferenceOnly, storeUnavailable };
   });
+  // Only surface verified balances. No second balance lookup and no order,
+  // voucher or serial history on the critical path to the points card.
+  const balances = Promise.all([identity, readLineDashboardStats(customer)]).then(([full, stats]) => {
+    const store = full.storeId?.trim();
+    const signup = full.signupStore?.trim();
+    if (onBalance && full.storeName?.trim() && (store || signup) && (!store || !signup || store === signup)) {
+      onBalance({ storeName: full.storeName, pointsBalance: stats.storePointsBalance, totalPointsBalance: stats.pointsBalance });
+    }
+    return stats;
+  });
   const [details, stats, recentCodes, recentPreorders, coupons] = await Promise.all([
     profile,
-    readLineDashboardStats(customer),
+    balances,
     prisma.jarCode.findMany({
       where: { redeemedByCustomerId: customer.id, status: 'used' },
       orderBy: { redeemedAt: 'desc' },

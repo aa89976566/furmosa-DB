@@ -5,12 +5,12 @@ import {
   isLineWebhookConfigured,
 } from '@/lib/line/config';
 import { runAfterReply } from '@/lib/line/defer';
-import { handleLineWebhookEvent, type LineWebhookEvent } from '@/lib/line/handle-event';
+import type { LineWebhookEvent } from '@/lib/line/handle-event';
 import { showLineLoadingAnimation } from '@/lib/line/loading';
 import { replyLineFallback } from '@/lib/line/reply';
 import { verifyLineSignature } from '@/lib/line/verify-signature';
 import { acceptSharedLineEvent, claimLineWebhookEvent, releaseLineWebhookEvent } from '@/lib/line/webhook-dedupe';
-import { timeLineEvent } from '@/lib/line/webhook-timing';
+import { hasAcceptedLineReply, timeLineEvent } from '@/lib/line/webhook-timing';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,15 +39,32 @@ function shouldShowLoading(event: LineWebhookEvent): boolean {
   return !FAST_SHOP_ACTION_RE.test(event.message.text?.trim() ?? '');
 }
 
+// Node exposes some CommonJS bundles under default only.
+type HandlerModule = typeof import('@/lib/line/handle-event');
+function getHandler(module: HandlerModule & { default?: HandlerModule }) {
+  return module.handleLineWebhookEvent ?? module.default?.handleLineWebhookEvent;
+}
+
 function processLineWebhookEvent(event: LineWebhookEvent, eventId: string | undefined, started: number): Promise<void> {
-  return timeLineEvent(started, event.type, async () => {
+  return timeLineEvent(started, event.type, async mark => {
     if (!eventId) {
       await replyLineFallback(eventReplyToken(event), '這次操作資料不完整，請重新點一次。');
       return 'claim_failed';
     }
+    // Load the conversation modules while the durable receipt is in flight.
+    // Even on an import failure or redelivery, only the winner may reply.
+    mark('claimStart');
+    const claim = acceptSharedLineEvent(eventId);
+    const handler = import('@/lib/line/handle-event').then(module => {
+      mark('loaded');
+      return getHandler(module);
+    }).catch(() => undefined);
     try {
-      if (!await acceptSharedLineEvent(eventId)) return 'duplicate';
+      const acquired = await claim;
+      mark('claimed');
+      if (!acquired) return 'duplicate';
     } catch {
+      mark('claimed');
       // No handler ran. A new attempt can check the same receipt safely.
       releaseLineWebhookEvent(eventId);
       await replyLineFallback(eventReplyToken(event), '目前無法處理，請稍後再試。');
@@ -58,14 +75,19 @@ function processLineWebhookEvent(event: LineWebhookEvent, eventId: string | unde
       if (uid) runAfterReply(showLineLoadingAnimation(uid, 20));
     }
     try {
+      const handleLineWebhookEvent = await handler;
+      if (!handleLineWebhookEvent) throw new Error('LINE handler unavailable');
+      mark('handling');
       await handleLineWebhookEvent(event);
       return 'handled';
     } catch {
       // A committed write may precede a failed reply. Never run it twice.
-      await replyLineFallback(eventReplyToken(event), '目前無法確認操作結果，請先查看會員中心或我的訂單，勿重複付款或兌換。');
+      if (!hasAcceptedLineReply()) {
+        await replyLineFallback(eventReplyToken(event), '目前無法確認操作結果，請先查看會員中心或我的訂單，勿重複付款或兌換。');
+      }
       return 'handler_failed';
     }
-  });
+  }, 'timestamp' in event ? event.timestamp : undefined);
 }
 
 export async function POST(req: Request) {
@@ -124,9 +146,9 @@ export async function GET() {
     (async () => {
       try {
         const { prisma } = await import('@/lib/prisma');
-        await prisma.$queryRaw`SELECT 1`;
+        await Promise.all([prisma.$queryRaw`SELECT 1`, import('@/lib/line/handle-event')]);
       } catch (err) {
-        console.error('[line/webhook] warm db failed');
+        console.error('[line/webhook] warmup failed');
       }
     })(),
   );

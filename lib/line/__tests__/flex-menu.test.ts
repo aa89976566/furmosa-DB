@@ -13,6 +13,8 @@ import {
   buildEventsCenterMessages,
   buildJarExplainTopicMessages,
   buildJarStartMessages,
+  buildJarAlreadyCreditedFlex,
+  buildJarSuccessFlex,
   buildMemberHubMessages,
   buildPointsCouponsMessages,
   buildPartnerApplyMessages,
@@ -401,6 +403,22 @@ describe('訪客／缺店家／完整會員入口矩陣', () => {
 });
 
 describe('換罐說明', () => {
+  it('首次與重複登錄都直接顯示本店和全部點數，兌換只按本店進度', () => {
+    for (const totalPointsBalance of [2, 12]) {
+      const balances = { pointsBalance: 2, totalPointsBalance };
+      for (const message of [buildJarSuccessFlex({ ...balances, pointsEarned: 1 }), buildJarAlreadyCreditedFlex(balances)]) {
+        const card = flexFrom([message]);
+        const text = JSON.stringify(card.contents);
+        assert.match(text, /本店目前點數：2 點/);
+        assert.ok(text.includes(`全部點數：${totalPointsBalance} 點`));
+        assert.match(text, /再集 8 點即可兌換 NT\$200 店家折價券/);
+        assert.doesNotMatch(text, /目前可兌|jd=cp_groom/);
+        assert.equal(countButtons(card), 1);
+        assert.match(text, /jd=cp_points/);
+      }
+    }
+  });
+
   it('三個說明按鈕（店家改在主選單，不重複）', () => {
     const msgs = buildJarExplainMessages();
     assert.equal(msgs.length, 1);

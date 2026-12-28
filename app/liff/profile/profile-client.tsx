@@ -4,7 +4,7 @@ import { MemberPreorderList, formatMemberDate, type InlineReceipt } from '../ref
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { LiffShell } from '@/components/liff/liff-shell';
-import { nextCouponProgress } from '@/lib/line/member-dashboard';
+import { memberRewardProgress, nextCouponProgress } from '@/lib/line/member-dashboard';
 import { markEntryClock } from '@/lib/line/preview-entry-clock';
 import { LiffStatus } from '@/components/liff/liff-status';
 import { MemberRetry, useMemberDashboard } from '../register/member-query';
@@ -95,13 +95,36 @@ function MerchantBindBody({
   );
 }
 
+function BalanceCard({ dashboard, missingStore }: {
+  dashboard: { pointsBalance: number; totalPointsBalance?: number; storeReferenceOnly?: boolean;
+    rewardProgress: ReturnType<typeof memberRewardProgress> };
+  missingStore: boolean;
+}) {
+  return (
+    <section className="rounded-xl border-2 border-[#8cbaf2] bg-[#eef6ff] p-4 shadow-[4px_5px_0_#ffd84d]">
+      <h2 className="text-sm font-medium text-muted-foreground">本店罐罐點數</h2>
+      <div className="mt-1 flex items-end justify-between gap-3">
+        <p className="text-3xl font-bold tabular-nums text-primary">{dashboard.pointsBalance}<span className="ml-1 text-sm font-medium">點</span></p>
+        <p className="text-right text-xs font-medium text-[#315d91]">{missingStore ? '補上合作店家後可集點' : dashboard.storeReferenceOnly ? '原店資料待確認' : dashboard.rewardProgress.label}</p>
+      </div>
+      <div className="mt-3 h-2 overflow-hidden rounded-full bg-white">
+        <div className="h-full rounded-full bg-[#ffd447]" style={{ width: `${Math.min(100, dashboard.pointsBalance * 100 / dashboard.rewardProgress.target)}%` }} />
+      </div>
+      {dashboard.totalPointsBalance != null &&
+        <p className="mt-2 text-sm text-[#315d91]">全部點數：{dashboard.totalPointsBalance} 點（各店分開計算）</p>}
+      {dashboard.rewardProgress.canRedeem && !missingStore && !dashboard.storeReferenceOnly &&
+        <p className="mt-2 text-sm text-[#315d91]">{nextCouponProgress(dashboard.pointsBalance)}</p>}
+    </section>
+  );
+}
+
 export function ProfileBody({ idToken, intent, inlineReceipt }: {
   idToken: string; intent: 'profile' | 'savings' | 'enter_code'; inlineReceipt?: InlineReceipt;
 }) {
-  const { dashboard, error, retry, slow } = useMemberDashboard(idToken, intent === 'profile' && !inlineReceipt);
+  const { dashboard, balance, error, retry, slow } = useMemberDashboard(idToken, intent === 'profile' && !inlineReceipt);
+  const balanceVisible = !!balance || (dashboard?.registered && dashboard.totalPointsBalance != null);
   useEffect(() => {
-    if (!window.__rf1216ProfileClock || intent !== 'profile' || !dashboard?.registered ||
-        dashboard.totalPointsBalance == null) return;
+    if (!window.__rf1216ProfileClock || intent !== 'profile' || !balanceVisible || error) return;
     // Measure the rendered balances, never the loading message or SDK completion.
     let frame = window.requestAnimationFrame(() => {
       frame = window.requestAnimationFrame(() => {
@@ -109,8 +132,12 @@ export function ProfileBody({ idToken, intent, inlineReceipt }: {
       });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [dashboard, intent]);
+  }, [balanceVisible, intent, error]);
   if (error) return <MemberRetry readOnly reconnectPath={memberEntries[intent].path} expired={error === 'expired'} retry={retry} />;
+  if (!dashboard && balance) return <div className="space-y-5">
+    <BalanceCard dashboard={{ ...balance, rewardProgress: memberRewardProgress(balance.pointsBalance) }} missingStore={false} />
+    <p role="status" className="text-sm text-muted-foreground">{balance.storeName} · 正在載入會員紀錄…</p>
+  </div>;
   if (!dashboard) return <p role="status" className="text-sm text-muted-foreground">
     {slow ? '正在讀取會員資料，請稍候，不用重新整理。' : '正在讀取會員資料…'}
   </p>;
@@ -163,6 +190,7 @@ export function ProfileBody({ idToken, intent, inlineReceipt }: {
   return (
     <div className="space-y-5">
       {storeNotice}
+      <BalanceCard dashboard={dashboard} missingStore={missingStore} />
       {intent === 'profile' && <section className="rounded-xl border bg-card p-4 shadow-sm">
         <h2 className="text-sm font-medium text-muted-foreground">會員</h2>
         <p className="mt-1 text-lg font-semibold">{dashboard.name}</p>
@@ -179,21 +207,6 @@ export function ProfileBody({ idToken, intent, inlineReceipt }: {
         </div>
         {completeStore}
       </section>}
-
-      <section className="rounded-xl border-2 border-[#8cbaf2] bg-[#eef6ff] p-4 shadow-[4px_5px_0_#ffd84d]">
-        <h2 className="text-sm font-medium text-muted-foreground">本店罐罐點數</h2>
-        <div className="mt-1 flex items-end justify-between gap-3">
-          <p className="text-3xl font-bold tabular-nums text-primary">{dashboard.pointsBalance}<span className="ml-1 text-sm font-medium">點</span></p>
-          <p className="text-right text-xs font-medium text-[#315d91]">{missingStore ? '補上合作店家後可集點' : dashboard.storeReferenceOnly ? '原店資料待確認' : dashboard.rewardProgress.label}</p>
-        </div>
-        <div className="mt-3 h-2 overflow-hidden rounded-full bg-white">
-          <div className="h-full rounded-full bg-[#ffd447]" style={{ width: `${Math.min(100, dashboard.pointsBalance * 100 / dashboard.rewardProgress.target)}%` }} />
-        </div>
-        {dashboard.totalPointsBalance != null &&
-          <p className="mt-2 text-sm text-[#315d91]">全部點數：{dashboard.totalPointsBalance} 點（各店分開計算）</p>}
-        {dashboard.rewardProgress.canRedeem && !missingStore && !dashboard.storeReferenceOnly &&
-          <p className="mt-2 text-sm text-[#315d91]">{nextCouponProgress(dashboard.pointsBalance)}</p>}
-      </section>
 
       {intent === 'profile' && !missingStore && <nav aria-label="會員服務" className="flex flex-wrap gap-3">
         {!dashboard.storeReferenceOnly && <a className="rounded-full bg-[#2368b5] px-4 py-3 font-bold text-white" href={memberEntries.enter_code.path}>輸入序號</a>}

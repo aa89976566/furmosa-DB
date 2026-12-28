@@ -22,6 +22,8 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   const replies: { token: string; text?: string; card?: Card }[] = [];
   const reads = { sessions: 0, history: 0, balance: 0, count: 0 };
   let pointCards = 0;
+  let snapshotMember = member;
+  let otherStorePoints = 0;
   let transactions = 0;
   const db = {
     $executeRaw: async (sql: TemplateStringsArray) => {
@@ -104,7 +106,9 @@ test('two distinct LINE messages for the same delivered jar credit the member on
       pointCards++;
       reads.balance++;
       reads.count++;
-      return [{ ...member, pointsBalance: ledger.at(-1)?.balanceAfter ?? 0, storePointsBalance: ledger.at(-1)?.balanceAfter ?? 0, jarsDeposited: Number(jar.status === 'used'), availableCouponCount: 2, pendingPreorderCount: 1 }];
+      const pointsBalance = ledger.at(-1)?.balanceAfter ?? 0;
+      return [{ ...snapshotMember, pointsBalance, storePointsBalance: pointsBalance - otherStorePoints,
+        jarsDeposited: Number(jar.status === 'used'), availableCouponCount: 2, pendingPreorderCount: 1 }];
     },
     $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
       transactions++;
@@ -141,7 +145,8 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   const first = replies[0].card;
   assert.ok(first);
   assert.match(first.altText, /序號登錄成功.*\+1/);
-  assert.match(JSON.stringify(first), /目前共有 1 點，再集 9 點/);
+  assert.match(JSON.stringify(first), /本店目前點數：1 點.*全部點數：1 點.*再集 9 點即可兌換 NT\$200 店家折價券/);
+  assert.equal(pointCards, 0, 'use only the two balances already returned by the transaction');
   assert.doesNotMatch(JSON.stringify(first), /01234567|罐庫|後台/);
   assert.equal(first.contents.footer.contents[0].action.data, 'jd=cp_points');
   assert.equal(reads.history, 0);
@@ -154,6 +159,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
 
   const firstClaimTransactions = transactions;
   await send('2');
+  assert.equal(pointCards, 1, 'one current member snapshot for both balances on a repeat');
   assert.equal(transactions, firstClaimTransactions, 'verified duplicate must not open another write transaction');
   assert.equal(replies.length, 2);
   assert.equal(replies[1].token, 'reply-2');
@@ -162,7 +168,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   assert.match(duplicate.altText, /這罐已經集過點囉！/);
   assert.deepEqual(duplicate.contents.body.contents.map(item => item.text), [
     '這罐已經集過點囉！',
-    '這組序號已成功累積 1 點。\n本店目前共有 1 點，再集 9 點即可兌換 NT$200 店家折價券。',
+    '這組序號已成功累積 1 點，不會重複加點。\n本店目前點數：1 點\n全部點數：1 點（各店分開計算）\n再集 9 點即可兌換 NT$200 店家折價券。',
   ]);
   const buttons = duplicate.contents.footer.contents;
   assert.equal(buttons.length, 1);
@@ -181,6 +187,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
     source: { type: source, userId: 'offline-line-user' }, postback: { data },
   });
   Object.assign(reads, { sessions: 0, history: 0, balance: 0, count: 0 });
+  pointCards = 0;
   await tap('3', button.action.data);
   assert.equal(pointCards, 1, 'one snapshot for membership, points and jar count');
   assert.equal(replies.length, 3);
@@ -200,12 +207,24 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   assert.deepEqual(reads, { sessions: 0, history: 0, balance: 3, count: 2 });
   assert.equal(ledger.length, 2);
   assert.doesNotMatch(JSON.stringify(points), /(?:差|再集|再) 7 點/);
+  otherStorePoints = 11;
+  await send('other-store-points');
+  assert.match(JSON.stringify(replies.at(-1)?.card), /本店目前點數：2 點.*全部點數：13 點.*再集 8 點即可兌換 NT\$200/);
+  otherStorePoints = 0;
+  for (const changed of [{ ...member, id: 'other' }, { ...member, storeId: 'other' }]) {
+    snapshotMember = changed;
+    await send('changed-' + changed.id);
+    assert.match(replies.at(-1)?.text ?? '', /暫時無法查詢會員資料/);
+    assert.equal(replies.at(-1)?.card, undefined);
+  }
+  snapshotMember = member;
   for (const balance of [13, 10, 9, 0]) {
     ledger[1].pointsChange = balance - ledger[0].balanceAfter;
     ledger[1].balanceAfter = balance;
     await send('balance-' + balance);
     const raw = JSON.stringify(replies.at(-1)?.card);
-    assert.ok(raw?.includes(`目前共有 ${balance} 點`));
+    assert.ok(raw?.includes(`本店目前點數：${balance} 點`));
+    assert.ok(raw?.includes(`全部點數：${balance} 點`));
     if (balance >= 10) {
       assert.match(raw, /可兌換 NT\$200 店家折價券/);
       assert.doesNotMatch(raw, /(?:差|再集|再) \d+ 點/);
@@ -215,6 +234,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   }
 
   // A used flag alone must not disclose a personal balance or imply a successful credit.
+  const readsBeforeUnverified = pointCards;
   const expectGeneric = async (id: string, source = 'user') => {
     await send(id, jar.code, source);
     assert.deepEqual(replies.at(-1), { token: 'reply-' + id, text: '序號已使用' });
@@ -235,6 +255,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   jar.returnedMerchantId = member.storeId;
   ledger[0].sourceRefId = 'other-jar';
   await expectGeneric('no-credit');
+  assert.equal(pointCards, readsBeforeUnverified, 'no balance lookup without confirmed ownership');
   assert.equal(ledger.length, 2);
 
   // Even with enough points for two coupons, one confirmation can only spend ten.

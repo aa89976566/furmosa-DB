@@ -438,7 +438,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
 
     const lineMessageId = 'message' in event ? event.message.id : undefined;
     const trace = (id?: string) => id ? createHash('sha256').update('line-jar:' + id).digest('hex').slice(0, 20) : undefined;
-    const result = await redeemJarCode(customer.id, parsed.code);
+    const result = await redeemJarCode(customer.id, parsed.code, undefined, { includeTotalBalance: true });
     if (!result.ok) {
       console.info('[line/jar-redeem]', {
         messageRef: trace(lineMessageId),
@@ -446,8 +446,18 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
         outcome: result.alreadyCredited ? 'already_credited' : 'rejected',
       });
       if (result.alreadyCredited && msgEvent.source.type === 'user') {
-        const balance = await getStorePointsBalance(prisma, customer.id, customer.storeId, customer.signupStore);
-        await replyLineMessage(replyToken, [buildJarAlreadyCreditedFlex(balance)]);
+        // The original credit may be old. Recheck this sender's current membership
+        // and both balances together, without reusing any historical balance.
+        const snapshot = await readLinePointsCard(lineUserId).catch(() => null);
+        const current = snapshot?.member;
+        if (!snapshot || current?.state !== 'member_ready' || current.lineUserId !== lineUserId ||
+            current.customer.id !== customer.id || current.customer.storeId !== customer.storeId ||
+            current.customer.signupStore !== customer.signupStore) {
+          return replyLineMessage(replyToken, memberReadRetry('savings'));
+        }
+        await replyLineMessage(replyToken, [buildJarAlreadyCreditedFlex({
+          pointsBalance: snapshot.storePointsBalance, totalPointsBalance: snapshot.pointsBalance,
+        })]);
         return;
       }
       await replyLineText(replyToken, result.error);
@@ -461,7 +471,9 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     // The transaction already returned the new balance. Do not query another
     // snapshot or send a second receipt after the point has been recorded.
     await replyLineMessage(replyToken, [
-      buildJarSuccessFlex({ pointsEarned: result.pointsEarned, pointsBalance: result.balanceAfter }),
+      buildJarSuccessFlex({
+        pointsEarned: result.pointsEarned, pointsBalance: result.balanceAfter, totalPointsBalance: result.totalBalanceAfter,
+      }),
     ]);
     return;
   }

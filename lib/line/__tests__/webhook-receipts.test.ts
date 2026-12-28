@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { createHmac, randomUUID } from 'node:crypto';
 import Module, { createRequire } from 'node:module';
 import { prisma } from '@/lib/prisma';
-import { timeLineRead } from '../webhook-timing';
+import { recordLineReply, timeLineEvent, timeLineRead } from '../webhook-timing';
 
 test('同事件只處理一次，新按一次有回覆，區分收件、讀取、回覆和錯誤', async t => {
   const load = createRequire(import.meta.url);
@@ -26,9 +26,15 @@ test('同事件只處理一次，新按一次有回覆，區分收件、讀取�
   const sent: string[] = [];
   const seen = new Set<string>();
   let write = 0, loading = 0, offline = false, unreadable = false, broken = false, allowed = true;
+  let afterReplyError = false, importError = false, claimStarted = false, moduleLoaded = false;
+  let release!: () => void, notifyLoaded!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const loaded = new Promise<void>(resolve => { notifyLoaded = resolve; });
   substitute('@/lib/prisma', { prisma: { statusAuditLog: { createMany: async ({ data, skipDuplicates }: {
     data: { id: string }[]; skipDuplicates: boolean;
   }) => {
+    claimStarted = true;
+    await gate;
     if (offline) throw Error('private-error');
     assert.equal(skipDuplicates, true);
     assert.match(data[0].id, /^line_event_[0-9a-f]{64}$/);
@@ -49,10 +55,17 @@ test('同事件只處理一次，新按一次有回覆，區分收件、讀取�
   substitute('@/lib/line/defer', { runAfterReply: (p: Promise<unknown>) => pending.push(p) });
   substitute('@/lib/line/loading', { showLineLoadingAnimation: async () => { loading++; } });
   const { replyLineText } = load('../reply') as typeof import('../reply');
-  substitute('@/lib/line/handle-event', { handleLineWebhookEvent: async () => {
+  const handle = async () => {
     await timeLineRead(async () => { if (unreadable) throw Error('private-read'); });
     write++;
     await replyLineText('private-token', 'private-receipt');
+    if (afterReplyError) throw Error('private-after-reply');
+  };
+  substitute('@/lib/line/handle-event', { get handleLineWebhookEvent() {
+    moduleLoaded = true;
+    notifyLoaded();
+    if (importError) throw Error('private-module');
+    return handle;
   } });
   const { POST } = load('../../../app/api/line/webhook/route') as typeof import('../../../app/api/line/webhook/route');
   const submit = async (id?: string, signed = true) => {
@@ -70,7 +83,14 @@ test('同事件只處理一次，新按一次有回覆，區分收件、讀取�
   t.after(resetLineWebhookDedupeForTest);
   assert.equal(await submit('private-1', false), 401);
   assert.equal(pending.length, 0);
+  assert.equal(moduleLoaded, false);
   assert.deepEqual(await Promise.all([submit('private-1'), submit('private-1')]), [200, 200]);
+  // Loading overlaps the blocked durable insert. Neither handler, loading UI
+  // nor reply is allowed to start until this process wins the receipt.
+  await loaded;
+  assert.equal(claimStarted, true);
+  assert.deepEqual([write, loading, sent.length], [0, 0, 0]);
+  release();
   await finish();
   assert.deepEqual([write, loading, sent.length], [1, 1, 1]);
   resetLineWebhookDedupeForTest();
@@ -115,6 +135,64 @@ test('同事件只處理一次，新按一次有回覆，區分收件、讀取�
   assert.ok(records.some(row => row.outcome === 'handler_failed' && row.readFailed));
   assert.ok(records.some(row => row.reply === 'failed' && row.acceptedMs === undefined));
   assert.ok(records.some(row => row.reply === 'disabled' && row.acceptedMs === undefined));
+  allowed = true;
+  const before = sent.length;
+  afterReplyError = true;
+  await submit('private-6');
+  await finish();
+  assert.equal(sent.length, before + 1, 'accepted reply must not trigger a fallback');
+  afterReplyError = false;
+  const previousWrites = write;
+  importError = true;
+  await submit('private-7');
+  await finish();
+  importError = false;
+  resetLineWebhookDedupeForTest();
+  await submit('private-7');
+  await finish();
+  assert.equal(write, previousWrites);
+  assert.equal(sent.length, before + 2, 'module failure and redelivery produce a single fallback');
+  assert.doesNotMatch(JSON.stringify(logs), /private-|synthetic-only/);
+});
+
+test('獨立 Preview 只記相對時間，去重與預載並行，未接受的回覆不算送達', async t => {
+  const logs: Record<string, number>[] = [];
+  t.mock.method(console, 'info', (_tag: string, row: Record<string, number>) => { logs.push(row); });
+  const preview = { APP_ENV: 'preview', VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'codex/rf1216' };
+  const start = performance.now() - 10;
+  const arrival = Math.round(performance.timeOrigin + start);
+  const emit = async (env: Record<string, string>, timestamp: unknown, accept = true) => {
+    await timeLineEvent(start, 'postback', async mark => {
+      mark('claimStart');
+      mark('loaded');
+      mark('claimed');
+      mark('handling');
+      recordLineReply('start');
+      if (accept) recordLineReply('accepted');
+      return 'handled';
+    }, timestamp, env);
+    return logs.at(-1)!;
+  };
+  for (const other of [{ APP_ENV: 'production' }, { VERCEL_ENV: 'production' }, { VERCEL_GIT_COMMIT_REF: 'other' }]) {
+    const row = await emit({ ...preview, ...other }, arrival - 200);
+    for (const key of ['eventToPostMs', 'claimMs', 'loadMs', 'handlerStartedMs', 'eventToHandlerMs',
+      'replyApiMs', 'eventToAcceptedMs']) assert.ok(!(key in row));
+  }
+  const row = await emit(preview, arrival - 200);
+  assert.equal(row.eventToPostMs, 200);
+  assert.ok(row.claimMs >= row.loadMs && row.loadMs >= 0);
+  assert.equal(row.eventToHandlerMs, 200 + row.handlerStartedMs);
+  assert.equal(row.eventToAcceptedMs, 200 + row.acceptedMs);
+  assert.equal(row.replyApiMs, row.acceptedMs - row.replyStartedMs);
+  const failed = await emit(preview, arrival - 200, false);
+  assert.equal(failed.eventToAcceptedMs, undefined);
+  assert.equal(failed.replyApiMs, undefined);
+  for (const invalid of [undefined, 'private-timestamp', arrival + 1, arrival - 60001, arrival - 0.1]) {
+    const bad = await emit(preview, invalid);
+    assert.equal(bad.eventToPostMs, undefined);
+    assert.equal(bad.eventToAcceptedMs, undefined);
+  }
+  assert.doesNotMatch(JSON.stringify(logs), /private-|\d{13}/);
 });
 
 const enabled = process.env.RF_ISOLATED_NAVIGATION_TEST === '1' &&

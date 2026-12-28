@@ -12,6 +12,7 @@ export type RedeemJarCodeResult =
       ok: true;
       pointsEarned: number;
       balanceAfter: number;
+      totalBalanceAfter?: number;
       code: string;
       ledgerId: string;
     }
@@ -33,6 +34,7 @@ export async function redeemJarCode(
   customerId: string,
   codeRaw: string,
   scope?: { refillOrderId: string },
+  reply?: { includeTotalBalance: true },
 ): Promise<RedeemJarCodeResult> {
   const code = normalizeJarCode(codeRaw);
   if (!code) return { ok: false, error: '請輸入序號', status: 400 };
@@ -111,6 +113,7 @@ export async function redeemJarCode(
         return {
           pointsEarned: row.pointValue,
           balanceAfter: ledger.storeBalanceAfter,
+          totalBalanceAfter: ledger.balanceAfter,
           code,
           ledgerId: ledger.id,
           jarCodeId: row.id,
@@ -149,6 +152,7 @@ export async function redeemJarCode(
       ok: true,
       pointsEarned: result.pointsEarned,
       balanceAfter: result.balanceAfter,
+      ...(reply?.includeTotalBalance && { totalBalanceAfter: result.totalBalanceAfter }),
       code: result.code,
       ledgerId: result.ledgerId,
     };

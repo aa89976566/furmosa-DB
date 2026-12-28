@@ -935,17 +935,26 @@ function couponProgressText(progress: ReturnType<typeof memberRewardProgress>) {
     : `再集 ${progress.remaining} 點即可兌換 ${offer}。`;
 }
 
-export function buildJarAlreadyCreditedFlex(balance: number): LineReplyMessage {
-  const progress = memberRewardProgress(balance);
-  const title = '這罐已經集過點囉！';
+type JarBalances = Pick<JarDepositSnapshot, 'pointsBalance' | 'totalPointsBalance'>;
+
+function jarPointsReply(title: string, balances: JarBalances, notice?: string): LineReplyMessage {
   const label = '查看我的點數';
   return buildButtonMenuFlex({
     altText: title,
     theme: WORLD_THEME.jar,
     title,
-    subtitle: `這組序號已成功累積 1 點。\n本店目前共有 ${progress.current} 點，${couponProgressText(progress)}`,
+    subtitle: [notice, storePointsSummary(balances), couponProgressText(memberRewardProgress(balances.pointsBalance))]
+      .filter(Boolean).join('\n'),
     items: [{ label, style: 'primary', height: 'md', action: { type: 'postback', data: 'jd=cp_points', displayText: label } }],
   });
+}
+
+export function buildJarAlreadyCreditedFlex(balances: JarBalances): LineReplyMessage {
+  return jarPointsReply('這罐已經集過點囉！', balances, '這組序號已成功累積 1 點，不會重複加點。');
+}
+
+export function buildJarSuccessFlex(opts: JarBalances & { pointsEarned: number }): LineReplyMessage {
+  return jarPointsReply(`序號登錄成功，+${opts.pointsEarned} 點`, opts);
 }
 
 /**
@@ -1025,23 +1034,6 @@ export function buildPartnerApplyMessages(): LineReplyMessage[] {
       ],
     }),
   ];
-}
-
-/** 存罐成功慶祝卡 */
-export function buildJarSuccessFlex(opts: {
-  pointsEarned: number;
-  pointsBalance: number;
-}): LineReplyMessage {
-  const title = `序號登錄成功，+${opts.pointsEarned} 點`;
-  const label = '查看我的點數';
-  const progress = memberRewardProgress(opts.pointsBalance);
-  return buildButtonMenuFlex({
-    altText: title,
-    theme: WORLD_THEME.jar,
-    title,
-    subtitle: `本店目前共有 ${progress.current} 點，${couponProgressText(progress)}`,
-    items: [{ label, style: 'primary', height: 'md', action: { type: 'postback', data: 'jd=cp_points', displayText: label } }],
-  });
 }
 
 /** @deprecated 舊灰底泡泡；保留給少數相容路徑 */

@@ -305,6 +305,40 @@ test('查看我的點數時，本店與全部餘額相同也顯示兩者和本�
   assert.match(visible(), /本店罐罐點數2點再 8 點可兌換 NT\$200 店家折價券.*全部點數：2 點（各店分開計算）/);
   assert.deepEqual(flow.calls, ['/api/line/liff/me']);
 });
+for (const mode of ['complete', 'truncated', 'mismatch'] as const) {
+  test('會員頁先顯示點數，歷史資料延遲與斷線不會自動重查 ' + mode, async t => {
+    let pipe!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { pipe = controller; } });
+    const send = (record: unknown) => {
+      const bytes = new TextEncoder().encode(JSON.stringify(record) + '\n');
+      const cut = bytes.findIndex(v => v >= 128) + 1;
+      pipe.enqueue(bytes.slice(0,cut));
+      pipe.enqueue(bytes.slice(cut));
+    };
+    const take = t.mock.fn(async () => new Response(stream, { headers:{'content-type':'application/x-ndjson; charset=utf-8'} }));
+    Object.assign(window, { __rf1216ProfileBoot: {primary:false, take} });
+    t.after(() => { delete window.__rf1216ProfileBoot; });
+    const flow = await fixture(t,memberEntries.profile.path,member);
+    const balance = {storeName: member.storeName, pointsBalance:2, totalPointsBalance:2};
+    await act(async () => { send({balance}); });
+    assert.match(visible(), /本店罐罐點數2點再 8 點可兌換 NT\$200 店家折價券.*全部點數：2 點.*甲店/);
+    assert.doesNotMatch(visible(), /線上預購|example-coupon|會員編號|重新讀取/);
+    await act(async () => {
+      if (mode !== 'truncated') send({ dashboard:{ ...member,...balance,rewardProgress:memberRewardProgress(2),
+        storeName:mode === 'mismatch' ? '乙店' : balance.storeName } });
+      pipe.close();
+    });
+    if (mode === 'complete') {
+      assert.match(visible(), /本店罐罐點數2點.*會員編號.*example-coupon/);
+      assert.equal(visible().match(/本店罐罐點數/g)?.length,1);
+    } else {
+      assert.match(visible(), /重新讀取會員資料/);
+      assert.doesNotMatch(visible(), /乙店|本店罐罐點數|example-coupon/);
+    }
+    assert.deepEqual(flow.calls,[]);
+    assert.equal(take.mock.callCount(),1);
+  });
+}
 test('提早取得的最新餘額直接交給原會員頁，畫面和重新整理不會重用舊點數', async t => {
   const fresh = { ...member, pointsBalance: 2, totalPointsBalance: 2, rewardProgress: memberRewardProgress(2) };
   const take = t.mock.fn((id: string) => {

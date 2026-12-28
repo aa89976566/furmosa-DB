@@ -55,8 +55,14 @@ function fixture(t: TestContext, query='view=profile', valid=true) {
 
 test('primary redirect leaves identity and member reads to LINE and the final document', async t => {
   const {read,sdk,win} = fixture(t,state);
+  const warm = t.mock.fn(async (_url: string, _init: RequestInit) => { throw Error('offline'); });
+  win.fetch = warm;
   const launch = prepareProfile({...sdk,init: () => new Promise<never>(()=>{})})!;
   assert.equal(launch.primary,true);
+  const [url, options] = warm.mock.calls[0].arguments;
+  assert.equal(url, '/api/line/liff/me');
+  assert.deepEqual([options.method, options.credentials, options.referrerPolicy, options.body],
+    ['HEAD', 'omit', 'no-referrer', undefined]);
   assert.equal(read.mock.callCount(),0);
   assert.ok(win.sessionStorage.getItem('rf1216:profile-start'));
 });
@@ -68,6 +74,7 @@ test('a single fresh verified read can finish before hydration, consumed once fo
   assert.equal(await launch.ready,sdk);
   assert.equal(sdk.init.mock.callCount(),1);
   assert.equal(read.mock.callCount(),1);
+  assert.equal(new Headers(read.mock.calls[0].arguments[1]?.headers).get('accept'), 'application/x-ndjson');
   const signal = new AbortController().signal;
   const result = await launch.take(token,signal);
   assert.equal((await result!.json()).dashboard.pointsBalance,2);
@@ -75,6 +82,19 @@ test('a single fresh verified read can finish before hydration, consumed once fo
   assert.equal(read.mock.callCount(),1);
   assert.ok(!JSON.stringify(win.sessionStorage).includes(token));
   assert.equal(win.localStorage.length,0);
+});
+
+test('a late webview mount cannot silently issue another read after timeout', async t => {
+  const {sdk,win,read,token} = fixture(t);
+  let expire!: () => void;
+  win.setTimeout = (cb: () => void) => { expire = cb; return 1; };
+  const launch = prepareProfile(sdk)!;
+  await launch.ready;
+  delete win.__rf1216ProfileClock;
+  expire();
+  await assert.rejects(launch.take(token,new AbortController().signal)!, /逾時/);
+  assert.equal(read.mock.callCount(),1);
+  assert.equal(read.mock.calls[0].arguments[1]?.signal?.aborted,true);
 });
 
 test('do not reuse a dashboard on an account change', async t => {
