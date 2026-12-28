@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PET_SPECIES_CODES, type PetSpeciesCode } from './pet-fields';
+import { PET_SPECIES_CODES, PET_SPECIES_OPTIONS, type PetSpeciesCode } from './pet-fields';
 
 export const PET_LIMIT = 12;
 export const PET_ROUTE = '/liff/refill?view=pets';
@@ -56,6 +56,21 @@ export const petCommand = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('save'), id: z.union([z.string().uuid(), z.literal('primary')]).nullable(),
     version: z.string().min(1).max(100), pet: petSchema,
+    estimatedAge: z.number().int().min(0).max(200).nullable().optional(),
   }).strict(),
-]);
+]).refine(c => c.action !== 'save' || !c.pet.birthday || c.estimatedAge == null,
+  '生日和約略年齡請擇一填寫');
 export type PetCommand = z.infer<typeof petCommand>;
+
+// Display names are never keys for saving or binding.
+export function petChoiceLabel(pet: MemberPet, pets: MemberPet[]) {
+  const name = pet.name.trim() || '還沒取名';
+  const namesakes = pets.filter(p => (p.name.trim() || '還沒取名') === name);
+  if (namesakes.length < 2) return name;
+  const kind = (p: MemberPet) => p.species === 'other' && p.other ? p.other :
+    PET_SPECIES_OPTIONS.find(option => option.code === p.species)?.label ?? p.species;
+  const label = kind(pet);
+  const same = namesakes.filter(p => kind(p) === label);
+  const position = same.findIndex(p => p.id === pet.id) + 1;
+  return [name, label, same.length > 1 ? String(position) : ''].filter(Boolean).join('・');
+}

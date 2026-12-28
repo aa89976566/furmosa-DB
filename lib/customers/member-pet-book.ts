@@ -62,7 +62,9 @@ export function preparePetWrite(subject: string, state: PetSnapshot,
   // Never infer that two pets with the same name are the same animal.
   const id = command.id ?? (member && !pets.some(p => p.id === 'primary') ? 'primary' : randomUUID());
   const data = command.pet;
-  const estimatedAge = index >= 0 && pets[index].birthday === data.birthday ? pets[index].estimatedAge : null;
+  // Older clients omit the estimate. Preserve their existing value on unrelated edits.
+  const estimatedAge = data.birthday ? null : command.estimatedAge !== undefined
+    ? command.estimatedAge : index >= 0 && !pets[index].birthday ? pets[index].estimatedAge : null;
   const updated = { ...data, id, estimatedAge };
   if (index >= 0) pets[index] = updated;
   else if (id === 'primary') pets.unshift(updated);
