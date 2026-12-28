@@ -16,7 +16,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
     altText: string;
     contents: {
       body: { contents: { text: string }[] };
-      footer: { contents: { style: string; color: string; height: string; action: { type: string; label: string; data: string; displayText: string } }[] };
+      footer: { contents: { style: string; color: string; height: string; action: { type: string; label: string; data: string; text: string } }[] };
     };
   };
   const replies: { token: string; text?: string; card?: Card }[] = [];
@@ -148,7 +148,8 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   assert.match(JSON.stringify(first), /本店目前點數：1 點.*全部點數：1 點.*再集 9 點即可兌換 NT\$200 店家折價券/);
   assert.equal(pointCards, 0, 'use only the two balances already returned by the transaction');
   assert.doesNotMatch(JSON.stringify(first), /01234567|罐庫|後台/);
-  assert.equal(first.contents.footer.contents[0].action.data, 'jd=cp_points');
+  const firstAction = first.contents.footer.contents[0].action;
+  assert.deepEqual(firstAction, { type: 'message', label: '查看我的點數', text: '查看我的點數' });
   assert.equal(reads.history, 0);
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0].sourceType, 'jar_code_redeem');
@@ -176,7 +177,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   assert.equal(button.style, 'primary');
   assert.equal(button.color, '#2368B5');
   assert.equal(button.height, 'md');
-  assert.deepEqual(button.action, { type: 'postback', label: '查看我的點數', data: 'jd=cp_points', displayText: '查看我的點數' });
+  assert.deepEqual(button.action, firstAction);
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0].balanceAfter, 1);
 
@@ -188,7 +189,7 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   });
   Object.assign(reads, { sessions: 0, history: 0, balance: 0, count: 0 });
   pointCards = 0;
-  await tap('3', button.action.data);
+  await send('3', button.action.text);
   assert.equal(pointCards, 1, 'one snapshot for membership, points and jar count');
   assert.equal(replies.length, 3);
   assert.deepEqual(reads, { sessions: 0, history: 0, balance: 1, count: 1 });
@@ -199,14 +200,17 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   assert.match(JSON.stringify(points), /目前可兌 1 張，兌換後下張進度 3\/10/);
   assert.match(JSON.stringify(points), /目前點數：13/);
   assert.match(JSON.stringify(points), /兌換 NT\$200 折價券/);
-  await send('old', '查看我的點數');
-  assert.equal(pointCards, 2, 'text and tap both read a fresh snapshot');
+  await send('success-tap', firstAction.text);
+  assert.equal(pointCards, 2, 'both receipt buttons read a fresh snapshot');
   assert.deepEqual(replies.at(-1)?.card, points);
   await tap('offer', points.contents.footer.contents[0].action.data);
   assert.equal(replies.at(-1)?.card?.altText, '兌換 NT$200 店家折價券');
   assert.deepEqual(reads, { sessions: 0, history: 0, balance: 3, count: 2 });
   assert.equal(ledger.length, 2);
   assert.doesNotMatch(JSON.stringify(points), /(?:差|再集|再) 7 點/);
+  await tap('legacy-points', 'jd=cp_points');
+  assert.deepEqual(replies.at(-1)?.card, points, 'older postback buttons still work');
+  assert.equal(transactions, firstClaimTransactions);
   otherStorePoints = 11;
   await send('other-store-points');
   assert.match(JSON.stringify(replies.at(-1)?.card), /本店目前點數：2 點.*全部點數：13 點.*再集 8 點即可兌換 NT\$200/);
@@ -241,9 +245,9 @@ test('two distinct LINE messages for the same delivered jar credit the member on
   };
   await send('group', jar.code, 'group');
   assert.match(replies.at(-1)?.text ?? '', /一對一/);
-  await send('group-balance', button.action.displayText, 'group');
+  await send('group-balance', button.action.text, 'group');
   assert.match(replies.at(-1)?.text ?? '', /一對一/);
-  await tap('group-button', button.action.data, 'group');
+  await tap('group-button', 'jd=cp_points', 'group');
   assert.match(replies.at(-1)?.text ?? '', /一對一/);
   await tap('group-coupon', 'jd=cp_groom_ok', 'group');
   assert.match(replies.at(-1)?.text ?? '', /一對一/);

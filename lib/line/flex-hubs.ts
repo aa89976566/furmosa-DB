@@ -945,7 +945,7 @@ function jarPointsReply(title: string, balances: JarBalances, notice?: string): 
     title,
     subtitle: [notice, storePointsSummary(balances), couponProgressText(memberRewardProgress(balances.pointsBalance))]
       .filter(Boolean).join('\n'),
-    items: [{ label, style: 'primary', height: 'md', action: { type: 'postback', data: 'jd=cp_points', displayText: label } }],
+    items: [{ label, style: 'primary', height: 'md', action: { type: 'message', text: label } }],
   });
 }
 

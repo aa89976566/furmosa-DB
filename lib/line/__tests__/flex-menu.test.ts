@@ -414,7 +414,11 @@ describe('換罐說明', () => {
         assert.match(text, /再集 8 點即可兌換 NT\$200 店家折價券/);
         assert.doesNotMatch(text, /目前可兌|jd=cp_groom/);
         assert.equal(countButtons(card), 1);
-        assert.match(text, /jd=cp_points/);
+        const button = card.contents.footer?.contents?.[0] as { action: unknown };
+        assert.deepEqual(button.action, {
+          type: 'message', label: '查看我的點數', text: '查看我的點數',
+        });
+        assert.doesNotMatch(text, /previewCard|P-[A-F0-9]{8}|liff\.line\.me|jd=cp_points/);
       }
     }
   });
