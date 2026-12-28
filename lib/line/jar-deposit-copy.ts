@@ -26,8 +26,8 @@ export type JarDepositSnapshot = {
 };
 
 export function storePointsSummary(s: Pick<JarDepositSnapshot, 'pointsBalance' | 'totalPointsBalance'>) {
-  const local = `本店目前點數：${s.pointsBalance}`;
-  return s.totalPointsBalance == null || s.totalPointsBalance === s.pointsBalance
+  const local = `本店目前點數：${s.pointsBalance} 點`;
+  return s.totalPointsBalance == null
     ? local
     : `${local}\n全部點數：${s.totalPointsBalance} 點（各店分開計算）`;
 }

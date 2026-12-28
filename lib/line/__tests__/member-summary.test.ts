@@ -39,14 +39,16 @@ test('同一份會員卡與點數資料只查一次，無統計不顯示為零',
     }
   }
   assert.equal(read.mock.callCount(), 1);
-  for (const n of [0, 1, 9, 10, 13]) {
+  for (const n of [0, 1, 2, 9, 10, 13]) {
     rows = [{ ...row, pointsBalance: n, storePointsBalance: n }];
     const snapshot = await readLinePointsCard('offline');
     for (const intent of ['profile', 'savings'] as const) {
       const cards = await memberEntryMessages(snapshot.member, intent, { points: snapshot });
       assert.equal(cards.length, 1);
       const text = JSON.stringify(cards);
-      assert.ok(text.includes(`目前點數：${n}`));
+      assert.ok(text.includes(`本店目前點數：${n} 點`));
+      assert.ok(text.includes(`全部點數：${n} 點`));
+      if (n === 2) assert.match(text, /再集 8 點即可兌換 NT\$200 店家折價券/);
       assert.ok(text.includes('可用折價券：2 張'));
       assert.ok(text.includes(n < 10 ? `再集 ${10 - n} 點` : `目前可兌 1 張，兌換後下張進度 ${n - 10}/10`));
       assert.equal(text.includes('jd=cp_groom'), intent === 'savings' && n >= 10);
