@@ -3,6 +3,7 @@ import test from 'node:test';
 import { buildPointsCouponsMessages } from '../flex-hubs';
 import {
   buildPreviewPointButton, newPreviewPointCardId, previewPointResult,
+  previewReceiptPair, receiptTapEvents, processReceiptTaps, receiptClaim,
   readPreviewPointTap, takePreviewPointCard, readPreviewPointMessage, pointMessageEvents,
 } from '../preview-point-trace';
 
@@ -73,4 +74,70 @@ test('逐筆接受本次點數訊息，不因同批其他事件、缺重送欄�
     '查看我的點數 · P-920adfff','jd=cp_points&previewCard=920ADFFF',null,89180384]) {
     assert.equal(readPreviewPointMessage(value), null);
   }
+});
+
+function receiptFixtures() {
+  const { ids, messages } = previewReceiptPair({ pointsBalance: 2, totalPointsBalance: 2 });
+  const now = 123456789;
+  const events = messages.map((card, i) => {
+    assert.ok(card.type === 'flex');
+    const footer = card.contents.footer as { contents: {action: Record<string,string>}[] };
+    const { data, ...visible } = footer.contents[0].action;
+    assert.deepEqual(visible, { type: 'postback', label: '查看我的點數', displayText: '查看我的點數' });
+    const text = JSON.stringify(card, (key, value) => key === 'data' ? undefined : value);
+    assert.doesNotMatch(text, /previewCard|P-|earned|repeat|測試卡|已成功累積|\+1/);
+    assert.ok(!text.includes(ids.earned) && !text.includes(ids.repeat));
+    assert.match(text, /本店目前點數：2 點.*全部點數：2 點.*再集 8 點/);
+    assert.equal(card.altText, i ? '已集過・示範（未加點）' : '集點成功・示範（未加點）');
+    return { type: 'postback', mode: 'active', timestamp: now - 1, webhookEventId: 'event-' + i,
+      replyToken: 'reply-' + i, source: { type: 'user', userId: 'member' }, postback: { data } };
+  });
+  return { now, ids, events };
+}
+
+test('兩張示範卡顯示相同按鈕，只有隱藏資料能分辨來源，舊卡不混入', () => {
+  const { events, now, ids } = receiptFixtures();
+  assert.notEqual(ids.earned, ids.repeat);
+  const a = events[0];
+  const skipped: string[] = [];
+  const taps = receiptTapEvents([events[1], { ...a, type:'message' }, { ...a, timestamp: now-60001 },
+    { ...a, postback: { data: a.postback.data + '&receipt=earned' } },
+    { ...a, postback: { data: 'jd=cp_points&previewCard=' + ids.earned } },
+    { ...a, source: { type:'group' } }, { ...a, mode:'standby' }, { ...a, webhookEventId:' ' }, a],
+    now, now - 50, reason => skipped.push(reason));
+  assert.deepEqual(taps.map(t => [t.receipt,t.id]), [['repeat', ids.repeat], ['earned', ids.earned]]);
+  assert.deepEqual(skipped, ['other','expired','unmatched','unmatched','source','inactive','missing']);
+});
+
+test('同一批兩次點擊互不等待，重送只處理一次，第一張失敗仍能處理第二張', async () => {
+  const { events, now, ids } = receiptFixtures();
+  const taps = receiptTapEvents([events[0], events[1], events[0]], now, now - 10, assert.fail);
+  const claims = new Set(Object.values(ids));
+  const attempts: string[] = [], failures: string[] = [];
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const task = processReceiptTaps(taps, async tap => {
+    if (!await takePreviewPointCard(tap.id, async id => ({count:Number(claims.delete(id))}))) return;
+    attempts.push(tap.receipt);
+    if (tap.receipt === 'earned') { await pending; throw new Error('offline'); }
+  }, key => failures.push(key));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(attempts, ['earned','repeat']);
+  release();
+  await task;
+  assert.deepEqual(failures, ['earned']);
+});
+
+test('按來源分開保留兩筆計時，其他會員、頻道、舊卡及對調的卡片不會占用本次查詢', () => {
+  const { ids } = receiptFixtures();
+  const issued = (['earned', 'repeat'] as const).map(s => receiptClaim('window', s, ids[s], 'bot', 'user'));
+  assert.notEqual(issued[0].id, issued[1].id);
+  const rows = new Map(issued.map(row => [row.id, row.entityId]));
+  for (const wrong of [
+    receiptClaim('old','repeat',ids.repeat,'bot','user'),
+    receiptClaim('window','repeat',ids.earned,'bot','user'),
+    receiptClaim('window','repeat',ids.repeat,'other','user'),
+    receiptClaim('window','repeat',ids.repeat,'bot','other'),
+  ]) assert.notEqual(rows.get(wrong.id), wrong.entityId);
+  assert.throws(() => receiptClaim('window','repeat',ids.repeat,'bot',''));
 });

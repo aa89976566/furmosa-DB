@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { WORLD_THEME } from './card-theme';
-import { buildButtonMenuFlex } from './flex-hubs';
+import { buildButtonMenuFlex, buildJarSuccessFlex, buildJarAlreadyCreditedFlex } from './flex-hubs';
 import type { LineReplyMessage } from './reply';
 
 // This reference identifies a test card only. It never authenticates the user.
@@ -29,31 +29,88 @@ type SkipReason = 'other' | 'unmatched' | 'expired' | 'source' | 'inactive' | 'm
 const record = (input: unknown): Record<string,unknown> =>
   input !== null && typeof input === 'object' ? input as Record<string,unknown> : {};
 
+// Preserve the two real receipt layouts. Only the private Preview issuer uses
+// the postback form. The hidden reference is never proof of membership.
+export const receiptSources = ['earned', 'repeat'] as const;
+export type ReceiptSource = typeof receiptSources[number];
+export type ReceiptTap = PointEvent & { receipt: ReceiptSource };
+const receiptLabel = '查看我的點數';
+
+export function previewReceiptPair(balances: Parameters<typeof buildJarAlreadyCreditedFlex>[0]) {
+  const ids = { earned: newPreviewPointCardId(), repeat: newPreviewPointCardId() };
+  if (ids.earned === ids.repeat) throw new Error('Duplicate receipt reference');
+  const messages = receiptSources.map(receipt => {
+    const earned = receipt === 'earned';
+    const card = earned ? buildJarSuccessFlex({ ...balances, pointsEarned: 1 })
+      : buildJarAlreadyCreditedFlex(balances);
+    if (card.type !== 'flex' || card.contents.type !== 'bubble') throw new Error('Invalid receipt bubble');
+    const body = card.contents.body as { contents: { text: string }[] };
+    const footer = card.contents.footer as { contents: { action: Record<string,unknown> }[] };
+    const button = footer.contents[0];
+    const start = body.contents[1]?.text.indexOf('本店目前點數');
+    if (footer.contents.length !== 1 || button?.action.label !== receiptLabel ||
+        start == null || start < 0) throw new Error('Receipt layout changed');
+    card.altText = body.contents[0].text = earned ? '集點成功・示範（未加點）' : '已集過・示範（未加點）';
+    body.contents[1].text = body.contents[1].text.slice(start);
+    button.action = { type: 'postback', label: receiptLabel, displayText: receiptLabel,
+      data: tap + ids[receipt] + '&receipt=' + receipt };
+    return card;
+  });
+  return { ids, messages };
+}
+
 // Call only after verifying the signature. A delivery can contain unrelated
 // events. Deduplicate valid requests with the issued card, not a delivery flag.
 export function pointMessageEvents(
   events: readonly unknown[], now: number, begin: number, skip: (why: SkipReason) => void,
 ): PointEvent[] {
-  const valid: PointEvent[] = [];
+  return pointEvents(events, now, begin, skip, event => {
+    const message = record(event.message);
+    if (event.type !== 'message' || message.type !== 'text') return 'other';
+    const id = readPreviewPointMessage(message.text);
+    return id ? { id } : 'unmatched';
+  });
+}
+
+export function receiptTapEvents(
+  events: readonly unknown[], now: number, begin: number, skip: (why: SkipReason) => void,
+): ReceiptTap[] {
+  return pointEvents(events, now, begin, skip, event => {
+    if (event.type !== 'postback') return 'other';
+    const data = record(event.postback).data;
+    if (typeof data !== 'string') return 'unmatched';
+    for (const receipt of receiptSources) {
+      const suffix = '&receipt=' + receipt;
+      if (!data.endsWith(suffix)) continue;
+      const id = readPreviewPointTap(data.slice(0, -suffix.length));
+      if (id) return { id, receipt };
+    }
+    return 'unmatched';
+  });
+}
+
+function pointEvents<T extends { id: string }>(
+  events: readonly unknown[], now: number, begin: number, skip: (why: SkipReason) => void,
+  parse: (event: Record<string, unknown>) => T | 'other' | 'unmatched',
+): (PointEvent & T)[] {
+  const valid: (PointEvent & T)[] = [];
   for (const raw of events) {
     const event = record(raw);
-    const message = record(event.message);
     const source = record(event.source);
-    if (event.type !== 'message' || message.type !== 'text') { skip('other'); continue; }
-    const id = readPreviewPointMessage(message.text);
-    if (!id) { skip('unmatched'); continue; }
+    const parsed = parse(event);
+    if (typeof parsed === 'string') { skip(parsed); continue; }
     if (event.mode !== 'active') { skip('inactive'); continue; }
     if (source.type !== 'user' || typeof source.userId !== 'string' || !source.userId) {
       skip('source'); continue;
     }
     const { replyToken, webhookEventId, timestamp } = event;
     if (typeof replyToken !== 'string' || !replyToken ||
-        typeof webhookEventId !== 'string' || !webhookEventId) { skip('missing'); continue; }
+        typeof webhookEventId !== 'string' || !webhookEventId.trim()) { skip('missing'); continue; }
     if (typeof timestamp !== 'number' || !Number.isSafeInteger(timestamp) ||
         timestamp < begin || now - timestamp < -1000 || now - timestamp > 60000) {
       skip('expired'); continue;
     }
-    valid.push({ id, userId:source.userId, timestamp, replyToken, webhookEventId });
+    valid.push({ ...parsed, userId:source.userId, timestamp, replyToken, webhookEventId });
   }
   return valid;
 }
@@ -97,4 +154,27 @@ export async function takePreviewPointCard(
   id: string, claim: (cardId: string) => Promise<{ count: number }>,
 ) {
   return format.test(id) && (await claim(id)).count === 1;
+}
+
+// A signed envelope may contain both buttons. A slow or failed request must
+// never prevent the other receipt from being processed, in either tap order.
+export async function processReceiptTaps(
+  taps: ReceiptTap[], handle: (tap: ReceiptTap) => Promise<unknown>,
+  failed: (source: ReceiptSource) => void,
+) {
+  await Promise.all(taps.map(async event => {
+    try { await handle(event); }
+    catch { failed(event.receipt); }
+  }));
+}
+
+// Separate the row key (unique per source in this run) from the private
+// binding. A different bot, member or stale card cannot claim this row.
+export function receiptRow(run: string, receipt: ReceiptSource) {
+  return { id: 'preview_point_' + run + '_' + receipt, entityType: 'preview_points_tap' };
+}
+export function receiptClaim(run: string, receipt: ReceiptSource, id: string, bot: string, uid: string) {
+  if (!format.test(id) || !bot || !uid || !run) throw new Error('Invalid receipt binding');
+  const entityId = createHash('sha256').update(JSON.stringify([run, receipt, id, bot, uid])).digest('hex');
+  return { ...receiptRow(run, receipt), entityId };
 }
