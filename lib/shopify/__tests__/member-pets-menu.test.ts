@@ -10,11 +10,11 @@ const menu = {
   })),
 };
 
-test('preview retains existing Shopify account pages, adds one LINE-authenticated page, never duplicates it', () => {
+test('preview retains existing Shopify account pages, adds one Shopify-authenticated page, never duplicates it', () => {
   const planned = planMemberPetsMenu(menu)!;
   assert.equal(planned.items.length, 3);
   assert.deepEqual(planned.items.slice(0, 2).map(i => 'resourceId' in i ? i.resourceId : null), ['ref-orders', 'ref-profile']);
-  assert.ok(memberPetsUrl.endsWith('/liff/refill?view=pets'));
+  assert.ok(memberPetsUrl.endsWith('/liff/member-pets/login'));
   assert.deepEqual(planned.items[2], { title: '我的毛孩', type: 'HTTP', url: memberPetsUrl });
   const pet = { ...menu.items[0], type: 'HTTP', title: '我的毛孩', url: memberPetsUrl, id: 'pets' };
   assert.equal(planMemberPetsMenu({ ...menu, items: [...menu.items, pet] }), null);

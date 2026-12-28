@@ -37,8 +37,8 @@ async function thumbnail(file: File) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-class ReloadNeeded extends Error {}
-class RetrySave extends Error {}
+export class ReloadNeeded extends Error {}
+export class RetrySave extends Error {}
 async function send(idToken: string, command: PetCommand, signal?: AbortSignal): Promise<PetList> {
   const response = await fetch('/api/line/liff/pets', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -110,7 +110,7 @@ export function PetBook({ idToken }: { idToken: string }) {
 type BookProps = {
   request: (command: PetCommand, signal?: AbortSignal) => Promise<PetList>;
   reloadHref: string;
-  notice: ReactNode;
+  notice: ReactNode | ((linked: boolean) => ReactNode);
   footer?: ReactNode;
 };
 
@@ -197,7 +197,7 @@ export function PetBookView({ request, notice, footer, reloadHref }: BookProps) 
   if (!book) return alert || <p role="status">正在讀取毛孩資料…</p>;
   if (!draft) return (
     <div className="space-y-5">
-      {notice && <div className="text-sm leading-6 text-[#435c79]">{notice}</div>}
+      {notice && <div className="text-sm leading-6 text-[#435c79]">{typeof notice === 'function' ? notice(!!book.linked) : notice}</div>}
       {book.pets.length > 1 && <div role="group" aria-label="選擇毛孩" className="flex flex-wrap gap-2">
         {[null, ...book.pets].map(p => (
           <button key={p?.id ?? ''} type="button" aria-pressed={selected === (p?.id ?? '')} onClick={() => setSelected(p?.id ?? '')}

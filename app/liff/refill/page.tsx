@@ -1,6 +1,8 @@
 import { isRefillPaymentAvailable } from '@/lib/refill/payment';
 import { getLiffIdIfConfigured } from '@/lib/line/liff-config';
 import { LiffPetClient, LiffProfileClient } from '../profile/profile-client';
+import { LiffPetBinding } from '../profile/pet-binding';
+import { petConfig } from '@/lib/shopify/member-pets-auth';
 import { LiffRefillClient } from './refill-client';
 
 export const dynamic = 'force-dynamic';
@@ -28,6 +30,10 @@ export default async function LiffRefillPage(
   }
 
   const petsEnabled = process.env.MEMBER_PETS_ENABLED === 'true';
+  if (searchParams?.view === 'pet-link' && searchParams.mode !== 'merchant-bind') {
+    return petConfig() ? <LiffPetBinding liffId={liffId} /> :
+      <main className="mx-auto max-w-md p-6">毛孩資料綁定尚未開放。</main>;
+  }
   if (searchParams?.view === 'pets' && searchParams?.mode !== 'merchant-bind') {
     return petsEnabled ? <LiffPetClient liffId={liffId} /> : (
       <main className="mx-auto max-w-md space-y-4 p-6">

@@ -80,7 +80,9 @@ test('store uses only the verified subject, rejects ambiguous ownership and writ
       assert.deepEqual(where, { lineUserId: a }); return matches;
     } },
     $queryRaw: (_sql: unknown, owner: string) => { assert.equal(owner, a); return []; },
-    $executeRaw: (_sql: unknown, owner: string) => { assert.equal(owner, a); return 0; },
+    $executeRaw: (_sql: unknown, bookId: string, customerId: string) => {
+      assert.match(bookId, /^[a-f0-9-]{36}$/); assert.equal(customerId, member.id); return 0;
+    },
   } as unknown as Prisma.TransactionClient;
   assert.equal((await transactPets(tx, a, { action: 'list' })).pets.length, 1);
   await assert.rejects(transactPets(tx, a, add), PetConflict);

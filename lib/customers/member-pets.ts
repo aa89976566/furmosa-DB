@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { PET_SPECIES_CODES, PET_SPECIES_OPTIONS, type PetSpeciesCode } from './pet-fields';
 
 export const PET_LIMIT = 12;
+export const ACCOUNT_PETS = '/liff/member-pets';
+export const PET_LOGIN = ACCOUNT_PETS + '/login';
+export const PET_LINK = '/liff/refill?view=pet-link';
 export const PET_ROUTE = '/liff/refill?view=pets';
 export const PET_PHOTO_PREFIX = 'data:image/jpeg;base64,';
 
@@ -50,7 +53,7 @@ export const emptyPet: PetData = {
   name: '', species: '', other: '', breed: '', birthday: '', weight: '', allergies: '', photo: '',
 };
 export type MemberPet = PetData & { id: string; estimatedAge: number | null };
-export type PetList = { version: string; pets: MemberPet[] };
+export type PetList = { linked?: boolean; version: string; pets: MemberPet[] };
 export const petCommand = z.discriminatedUnion('action', [
   z.object({ action: z.literal('list') }).strict(),
   z.object({

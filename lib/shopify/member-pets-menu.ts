@@ -1,4 +1,4 @@
-import { PET_ROUTE } from '../customers/member-pets';
+import { PET_LOGIN } from '../customers/member-pets';
 import targets from '../../config/deployment-targets.json';
 
 type MenuItem = {
@@ -17,7 +17,7 @@ type AccountMenu = {
   items: MenuItem[];
 };
 
-export const memberPetsUrl = new URL(PET_ROUTE, targets.production.origin).href;
+export const memberPetsUrl = new URL(PET_LOGIN, targets.production.origin).href;
 
 // Pure dry run only. The caller must fetch the complete, current menu before any release.
 // Reject unreviewed shapes instead of accidentally overwriting a newly added or nested item.
