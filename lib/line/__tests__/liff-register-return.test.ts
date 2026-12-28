@@ -305,6 +305,24 @@ test('查看我的點數時，本店與全部餘額相同也顯示兩者和本�
   assert.match(visible(), /本店罐罐點數2點再 8 點可兌換 NT\$200 店家折價券.*全部點數：2 點（各店分開計算）/);
   assert.deepEqual(flow.calls, ['/api/line/liff/me']);
 });
+test('提早取得的最新餘額直接交給原會員頁，畫面和重新整理不會重用舊點數', async t => {
+  const fresh = { ...member, pointsBalance: 2, totalPointsBalance: 2, rewardProgress: memberRewardProgress(2) };
+  const take = t.mock.fn((id: string) => {
+    assert.equal(id, 'offline');
+    return Promise.resolve(Response.json({dashboard:fresh}));
+  });
+  Object.assign(window, { __rf1216ProfileBoot: {primary:false, take} });
+  t.after(() => { delete window.__rf1216ProfileBoot; });
+  const flow = await fixture(t, memberEntries.profile.path, member);
+  assert.match(visible(), /本店罐罐點數2點再 8 點可兌換 NT\$200 店家折價券.*全部點數：2 點/);
+  assert.equal(take.mock.callCount(),1);
+  assert.deepEqual(flow.calls,[]);
+  assert.equal(window.__rf1216ProfileBoot,undefined);
+  const refresh = Array.from(document.querySelectorAll('button')).find(b => b.textContent === '重新整理')!;
+  await act(async () => refresh.click());
+  assert.deepEqual(flow.calls,['/api/line/liff/me']);
+  assert.match(visible(), /本店罐罐點數7點/);
+});
 test('會員頁從同一份資料顯示點數、預購與原來的券，捷徑只導覽', async t => {
   const flow = await fixture(t, memberEntries.profile.path, {
     ...member, pointsBalance: 13, rewardProgress: { ...member.rewardProgress, canRedeem: true, label: '可兌換 NT$200 店家折價券' },

@@ -2,12 +2,14 @@ import { preloadModule } from 'react-dom';
 import { isRefillPaymentAvailable } from '@/lib/refill/payment-availability';
 import { getLiffIdIfConfigured } from '@/lib/line/liff-config';
 import { refillReturn } from '@/lib/line/refill-return';
+import { profileEntry } from '@/lib/line/profile-launch';
 import { directReceipt, receiptAsset, receiptEntryEnabled } from '@/lib/line/receipt-launch';
 import { LiffProfileClient } from '../profile/profile-client';
 import { LiffRefillClient } from './refill-client';
 
 export const dynamic = 'force-dynamic';
 declare const __RF_DIRECT_STARTER__: string | undefined;
+declare const __RF_PROFILE_STARTER__: string | undefined;
 
 export default async function LiffRefillPage(
   props: {
@@ -43,13 +45,21 @@ export default async function LiffRefillPage(
   }
   const { orderId, path, view } = refillReturn(query);
   if (!path && (view === 'profile' || searchParams?.mode === 'merchant-bind')) {
-    return (
+    const profile = (
       <LiffProfileClient
         liffId={liffId}
         mode={searchParams?.mode === 'merchant-bind' ? 'merchant-bind' : 'profile'}
         bindToken={searchParams?.bindToken}
       />
     );
+    if (profileEntry(query) !== 'profile' || !receiptEntryEnabled(process.env, liffId) ||
+        typeof __RF_PROFILE_STARTER__ !== 'string') return profile;
+    console.info('rf1216-document profile');
+    return <>
+      <link rel="preconnect" href="https://api.line.me" crossOrigin="anonymous" />
+      <script data-profile-launch="1" dangerouslySetInnerHTML={{ __html: __RF_PROFILE_STARTER__ }} />
+      {profile}
+    </>;
   }
 
   const store = searchParams?.storeId;

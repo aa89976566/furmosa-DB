@@ -93,6 +93,30 @@ test('獨立 Preview 直接開啟時接住已在執行的初始化，不再跳�
   assert.equal(window.__rf1216EntryTimes?.[0], window.__rf1216EntryTimes?.[2]);
 });
 
+test('獨立 Preview 會員按鈕共用提早開始的登入與查詢，SDK 移除參數後不再載入整頁', async t => {
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const { run, navigate, redirects } = await load(t, testRefillId);
+  const { prepareProfile } = await import('../profile-launch');
+  const target = entry + '?view=profile';
+  navigate(target);
+  const sdk = (await import('@line/liff')).default;
+  const read = t.mock.method(globalThis, 'fetch', async () => Response.json({dashboard:{registered:true}}));
+  const boot = prepareProfile(sdk)!;
+  window.__rf1216ProfileBoot = boot;
+  t.after(() => {
+    delete window.__rf1216ProfileBoot;
+    delete window.__rf1216ProfileClock;
+    delete window.__rf1216EntryTimes;
+  });
+  await boot.ready;
+  const result = await run(target, entry, () => assert.fail('second init'), false);
+  assert.equal(result.state, 'ready');
+  assert.deepEqual(redirects, []);
+  assert.equal(read.mock.callCount(),1);
+  assert.ok(await boot.take(result.idToken!, new AbortController().signal));
+});
+
 test('LINE 初始化後才出現的訂單必須先回原單，不掛載一般預購', async t => {
   const { run, navigate, redirects } = await load(t);
   const first = await run(entry, entry, () => navigate(order));

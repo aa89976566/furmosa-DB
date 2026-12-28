@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     return new Response(null, { status: 400 });
   }
   const summary = entryTimingSummary(await timingBody(request).catch(() => ''),
-    request.headers.get('x-receipt-stop'), request.headers.get('x-receipt-first-byte'));
+    request.headers.get('x-receipt-stop'), request.headers.get('x-receipt-first-byte'), request.headers.get('x-entry-view'));
   if (!summary) return new Response(null, { status: 400 });
   console.info(summary);
   return new Response(null, { status: 204 });

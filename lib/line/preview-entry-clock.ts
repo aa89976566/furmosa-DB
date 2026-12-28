@@ -1,19 +1,24 @@
-// Called only by the independent Preview's receipt launcher. The first
+// Called only by the independent Preview's receipt and profile launchers. The first
 // document shares only timestamps across the SDK redirect, never an identity.
-const storageKey = 'rf1216:entry-start';
+const receiptKey = 'rf1216:entry-start';
+const profileKey = 'rf1216:profile-start';
 const ttl = 30_000;
 const stages = { init: 5, read: 6, response: 7, paint: 8 } as const;
 
 declare global {
-  interface Window { __rf1216EntryTimes?: number[]; __rf1216FirstByte?: number }
+  interface Window { __rf1216EntryTimes?: number[]; __rf1216FirstByte?: number; __rf1216ProfileClock?: boolean }
 }
 
 export type EntryReport = { total: number; status: number } | null;
 
-export function startEntryClock(primary: boolean) {
+export function startEntryClock(primary: boolean, view: 'receipt' | 'profile' = 'receipt') {
   if (typeof window === 'undefined') return;
+  const profile = view === 'profile';
+  const storageKey = profile ? profileKey : receiptKey;
+  if (profile && window.__rf1216ProfileClock && window.__rf1216EntryTimes) return;
   delete window.__rf1216EntryTimes;
   delete window.__rf1216FirstByte;
+  delete window.__rf1216ProfileClock;
   if (typeof window.performance?.now !== 'function') return;
   // Use one fixed document origin across the SDK and React bundles, even
   // on WebViews that expose only navigationStart or the monotonic clock.
@@ -51,6 +56,7 @@ export function startEntryClock(primary: boolean) {
   } catch { /* Storage is optional in embedded browsers. */ }
   // The early SDK entry and React load this module in separate bundles.
   window.__rf1216EntryTimes = [first, boot, origin, response, started];
+  if (profile) window.__rf1216ProfileClock = true;
 }
 
 export function markEntryClock(stage: keyof typeof stages, report?: (result: EntryReport) => void) {
@@ -61,7 +67,7 @@ export function markEntryClock(stage: keyof typeof stages, report?: (result: Ent
   }
   if (stage === 'init') {
     // When the SDK redirects, init stays pending and the next document takes the marker.
-    try { window.sessionStorage.removeItem(storageKey); } catch { /* optional */ }
+    try { window.sessionStorage.removeItem(window.__rf1216ProfileClock ? profileKey : receiptKey); } catch { /* optional */ }
   }
   marks.push(marks[2] + Math.round(window.performance.now()));
   if (stage !== 'paint') return;
@@ -74,6 +80,7 @@ type StopReason = typeof stops[number];
 // Keep the interrupted span's elapsed time and leave unvisited spans at zero.
 // The server separates these events from completed paints. Never send error text.
 export function stopEntryClock(reason: StopReason) {
+  if (typeof window === 'undefined') return;
   const marks = window.__rf1216EntryTimes;
   if (!Array.isArray(marks) || marks.length < 5 || marks.length > 8) return;
   const end = marks[2] + Math.round(window.performance.now());
@@ -83,6 +90,11 @@ export function stopEntryClock(reason: StopReason) {
 
 function submitEntryClock(marks: number[], report?: (result: EntryReport) => void, reason?: StopReason) {
   const firstByte = window.__rf1216FirstByte;
+  const profile = window.__rf1216ProfileClock === true;
+  delete window.__rf1216ProfileClock;
+  if (profile && reason) {
+    try { window.sessionStorage.removeItem(profileKey); } catch { /* optional */ }
+  }
   delete window.__rf1216FirstByte;
   delete window.__rf1216EntryTimes;
   if (!Array.from(marks).every(Number.isSafeInteger)) return report?.(null);
@@ -97,6 +109,7 @@ function submitEntryClock(marks: number[], report?: (result: EntryReport) => voi
       method: 'POST', mode: 'same-origin', redirect: 'error', keepalive: true, referrerPolicy: 'origin',
       headers: {
         'Content-Type': 'application/json',
+        ...(profile ? { 'X-Entry-View': 'profile' } : {}),
         ...(reason ? { 'X-Receipt-Stop':reason } : {}),
         ...(firstByte ? { 'X-Receipt-First-Byte':String(firstByte) } : {}),
       },
@@ -112,14 +125,18 @@ function validSpans(spans: number[]) {
 
 // Eight unsigned relative durations, each at most five digits, with no free text.
 export const maxTimingBytes = 49;
-export function entryTimingSummary(value: string, reason: string | null = null, firstByte: string | null = null) {
+export function entryTimingSummary(value: string, reason: string | null = null, firstByte: string | null = null,
+  view: string | null = null) {
+  if (view !== null && view !== 'profile') return null;
   if (reason !== null && !stops.some(r => r === reason)) return null;
   if (value.length > maxTimingBytes || !/^\[(?:0|[1-9]\d{0,4})(?:,(?:0|[1-9]\d{0,4})){7}\]$/.test(value)) return null;
   const spans = value.slice(1, -1).split(',').map(Number);
   if (!validSpans(spans)) return null;
   const names = ['firstBoot', 'redirect', 'ttfb', 'boot', 'init', 'ready', 'read', 'paint'];
   const total = spans.reduce((sum, ms) => sum + ms, 0);
-  const label = reason ? 'rf1216-stop reason=' + reason : 'rf1216-entry';
+  const label = view === 'profile'
+    ? (reason ? 'rf1216-profile-stop reason=' + reason : 'rf1216-profile')
+    : (reason ? 'rf1216-stop reason=' + reason : 'rf1216-entry');
   const fields = [label, ...names.map((name, i) => name + '=' + spans[i]), 'total=' + total];
   // This is a breakdown of firstBoot, never an additional span in the total.
   if (firstByte !== null) {

@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { LiffShell } from '@/components/liff/liff-shell';
 import { nextCouponProgress } from '@/lib/line/member-dashboard';
+import { markEntryClock } from '@/lib/line/preview-entry-clock';
 import { LiffStatus } from '@/components/liff/liff-status';
 import { MemberRetry, useMemberDashboard } from '../register/member-query';
 import { MemberLinkHelp } from '../register/member-link-help';
@@ -97,7 +98,18 @@ function MerchantBindBody({
 export function ProfileBody({ idToken, intent, inlineReceipt }: {
   idToken: string; intent: 'profile' | 'savings' | 'enter_code'; inlineReceipt?: InlineReceipt;
 }) {
-  const { dashboard, error, retry, slow } = useMemberDashboard(idToken);
+  const { dashboard, error, retry, slow } = useMemberDashboard(idToken, intent === 'profile' && !inlineReceipt);
+  useEffect(() => {
+    if (!window.__rf1216ProfileClock || intent !== 'profile' || !dashboard?.registered ||
+        dashboard.totalPointsBalance == null) return;
+    // Measure the rendered balances, never the loading message or SDK completion.
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => {
+        if (window.__rf1216ProfileClock && document.visibilityState !== 'hidden') markEntryClock('paint');
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [dashboard, intent]);
   if (error) return <MemberRetry readOnly reconnectPath={memberEntries[intent].path} expired={error === 'expired'} retry={retry} />;
   if (!dashboard) return <p role="status" className="text-sm text-muted-foreground">
     {slow ? '正在讀取會員資料，請稍候，不用重新整理。' : '正在讀取會員資料…'}

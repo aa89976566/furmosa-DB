@@ -42,7 +42,8 @@ test('LINE LIFF registration renders and submits only the minimal pet fields', (
 });
 
 test('LINE LIFF registration detects existing members before rendering the form', () => {
-  assert.match(memberQuerySource, /fetch\('\/api\/line\/liff\/me'/);
+  assert.match(memberQuerySource, /requestDashboard\(idToken, request.signal\)/);
+  assert.match(readFileSync(new URL('../profile-launch.ts', import.meta.url), 'utf8'), /fetch\('\/api\/line\/liff\/me'/);
   assert.match(registerClientSource, /useMemberDashboard\(idToken\)/);
   assert.match(registerClientSource, /if \(dashboard\.registered && \(dashboard\.hasStoreBinding \|\| dashboard\.storeName \|\| dashboard\.storeUnavailable\)\) \{\s*return <ExistingMember/);
   assert.match(registerClientSource, /我的會員資料/);

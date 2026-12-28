@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { LiffStatus } from '@/components/liff/liff-status';
+import { requestDashboard } from '@/lib/line/profile-launch';
+import { stopEntryClock } from '@/lib/line/preview-entry-clock';
 import type { getLineMemberDashboard } from '@/lib/line/liff-customer';
 
 export type MemberDashboard = Awaited<ReturnType<typeof getLineMemberDashboard>>;
@@ -32,7 +34,7 @@ export function MemberRetry({ reconnectPath, expired, retry, readOnly }: {
   </div>;
 }
 
-export function useMemberDashboard(idToken: string) {
+export function useMemberDashboard(idToken: string, profileEntry = false) {
   const [revision, setRevision] = useState(0);
   const [dashboard, setDashboard] = useState<MemberDashboard | null>(null);
   const [error, setError] = useState<'expired' | 'retry' | null>(null);
@@ -50,12 +52,10 @@ export function useMemberDashboard(idToken: string) {
     setSlow(false);
     void (async () => {
       try {
-        const res = await fetch('/api/line/liff/me', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken, includeRewards: false }),
-          signal: request.signal,
-        });
+        const boot = profileEntry && window.__rf1216ProfileBoot;
+        const firstRead = boot && !boot.primary && revision === 0 ? boot.take(idToken, request.signal) : null;
+        if (boot) delete window.__rf1216ProfileBoot;
+        const res = await (firstRead ?? requestDashboard(idToken, request.signal));
         const data = await res.json().catch(() => null) as { dashboard?: MemberDashboard; error?: string } | null;
         if (!active) return;
         if (isExpiredLogin(res.status, data?.error)) return setError('expired');
@@ -72,7 +72,10 @@ export function useMemberDashboard(idToken: string) {
       }
     })();
     return () => { active = false; clearTimers(); request.abort(); };
-  }, [idToken, revision]);
+  }, [idToken, revision, profileEntry]);
 
+  useEffect(() => {
+    if (error && window.__rf1216ProfileClock) stopEntryClock('read-failed');
+  }, [error]);
   return { dashboard, error, slow, retry: () => setRevision(value => value + 1) };
 }

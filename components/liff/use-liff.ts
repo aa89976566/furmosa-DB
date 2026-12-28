@@ -18,7 +18,8 @@ const earlyModule =
 declare global {
   interface Window { __rf1216Boot?: typeof import('./receipt-entry') }
 }
-const liffModulePromise = typeof window !== 'undefined' && !earlyModule && !window.__rf1216Boot ? import('@line/liff') : null;
+const liffModulePromise = typeof window !== 'undefined' && !earlyModule && !window.__rf1216Boot &&
+  !window.__rf1216ProfileBoot ? import('@line/liff') : null;
 
 let activeSdk: Pick<typeof import('@line/liff').default, 'isLoggedIn' | 'logout'> | undefined;
 export async function sdkForReconnect() {
@@ -50,7 +51,10 @@ export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrd
         const early = await (direct || earlyModule || (isReceipt ? loadReceiptModule() : null));
         if (cancelled) return;
         if (direct) delete window.__rf1216Boot;
-        const launch = restoreRefillOrder && liffId === testRefillId ? early?.takeReceiptLaunch() : null;
+        const boot = window.__rf1216ProfileBoot;
+        const profile = !restoreRefillOrder && liffId === testRefillId && boot && !boot.primary &&
+          reconnectPath === boot.path ? boot : null;
+        const launch = profile ?? (restoreRefillOrder && liffId === testRefillId ? early?.takeReceiptLaunch() : null);
         const currentUrl = new URL(window.location.href);
         const oauth = currentUrl.searchParams.has('code');
         // LINE's primary and secondary redirects can expose the order at
@@ -110,7 +114,13 @@ export function useLiff(liffId: string, reconnectPath?: string, restoreRefillOrd
         const inlineId = restoreRefillOrder === 'inline' && path === '/liff/refill' &&
           restoredOrder.current && savedPath === restoredOrder.current
           ? refillReturn(new URLSearchParams(savedPath.split('?')[1])).orderId : null;
-        if (restoredOrder.current && (savedPath === path || inlineId)) {
+        // The SDK may remove the sole view parameter when it finishes in place.
+        // Only restore that exact, already verified document without another login.
+        if (profile && savedPath === profile.path && /^\/liff\/refill\/?(?:\?view=profile)?$/.test(currentPath) &&
+            currentPath !== savedPath) {
+          try { window.history.replaceState(window.history.state, '', savedPath); }
+          catch { /* The same profile component is already mounted. */ }
+        } else if (restoredOrder.current && (savedPath === path || inlineId)) {
           if (savedPath !== currentPath) {
             try { window.history.replaceState(window.history.state, '', savedPath); }
             catch { /* Continue with the validated server route. */ }

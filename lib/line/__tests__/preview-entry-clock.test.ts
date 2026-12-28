@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { POST } from '../../../app/api/line/liff/entry-timing/route';
-import { entryTimingSummary, markEntryClock } from '../preview-entry-clock';
+import { entryTimingSummary, markEntryClock, startEntryClock, stopEntryClock } from '../preview-entry-clock';
 
 const load = createRequire(import.meta.url);
 const sample = '[100,600,75,25,200,40,500,40]';
@@ -81,8 +81,65 @@ test('兩份文件與兩個模組共用計時，畫面完成即送一次純毫�
   assert.equal(new Headers(send.mock.calls[3].arguments[1].headers).has('x-receipt-first-byte'), false);
 });
 
+test('會員入口跨轉址獨立計時，完成與中斷各只送一次，不影響收據', t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  const saved = new Map<string, string>();
+  const sessionStorage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+    removeItem: (key: string) => saved.delete(key),
+  };
+  const send = t.mock.fn(async (_: string, _options: RequestInit) => new Response(null, { status: 204 }));
+  let elapsed = 100;
+  function open(timeOrigin: number) {
+    elapsed = 100;
+    const performance = { timeOrigin, now: () => elapsed, getEntriesByType: () => [{ responseStart: 75 }] };
+    const value = { performance, sessionStorage, fetch: send };
+    Object.defineProperty(globalThis, 'window', { configurable: true, value });
+  }
+  open(1000);
+  startEntryClock(true);
+  assert.equal(window.__rf1216ProfileClock, undefined);
+  open(1500);
+  startEntryClock(true, 'profile');
+  assert.equal(saved.get('rf1216:profile-start'), '1500,1600,1575');
+  open(2200);
+  startEntryClock(false, 'profile');
+  assert.equal(window.__rf1216ProfileClock, true);
+  assert.equal(saved.has('rf1216:profile-start'), false);
+  elapsed = 300; markEntryClock('init');
+  startEntryClock(false, 'profile');
+  elapsed = 340; markEntryClock('read');
+  elapsed = 840; markEntryClock('response');
+  elapsed = 880; markEntryClock('paint');
+  markEntryClock('paint');
+  stopEntryClock('left');
+  assert.equal(window.__rf1216ProfileClock, undefined);
+  assert.equal(send.mock.callCount(), 1);
+  const request = send.mock.calls[0].arguments[1];
+  assert.equal(request.body, sample);
+  assert.deepEqual(request.headers, {
+    'Content-Type': 'application/json', 'X-Entry-View': 'profile', 'X-Receipt-First-Byte': '75',
+  });
+
+  open(5000);
+  startEntryClock(true, 'profile');
+  elapsed = 200; stopEntryClock('init-failed');
+  stopEntryClock('left');
+  markEntryClock('paint');
+  assert.equal(send.mock.callCount(), 2);
+  assert.equal(window.__rf1216ProfileClock, undefined);
+  assert.deepEqual(send.mock.calls[1].arguments[1].headers, {
+    'Content-Type': 'application/json', 'X-Entry-View': 'profile', 'X-Receipt-Stop': 'init-failed',
+  });
+  assert.deepEqual([...saved], [['rf1216:entry-start', '1000,1100,1075']]);
+});
+
 test('手機缺 timeOrigin 仍可計時，只有 204 回覆算送達，失敗不重送', async t => {
-  const { startEntryClock } = await import('../preview-entry-clock');
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   t.after(() => {
     if (previous) Object.defineProperty(globalThis, 'window', previous);
@@ -161,4 +218,13 @@ test('僅指定 Preview 同源與有界純數字內容可記錄，無須登入�
   assert.equal(log.mock.callCount(),4);
   assert.equal((await send({origin,'x-receipt-first-byte':'65'})).status,204);
   assert.equal(log.mock.calls[4].arguments[0],line + ' firstTtfb=65 firstAfterByte=35');
+  for (const invalid of ['', 'receipt', 'Profile', 'profile, profile', 'other']) {
+    assert.equal((await send({ origin, 'x-entry-view': invalid })).status, 400);
+  }
+  assert.equal(log.mock.callCount(), 5);
+  const profile = { origin, 'x-entry-view': 'profile' };
+  assert.equal((await send(profile)).status, 204);
+  assert.equal(log.mock.calls[5].arguments[0], line.replace('rf1216-entry', 'rf1216-profile'));
+  assert.equal((await send({ ...profile, 'x-receipt-stop': 'left' })).status, 204);
+  assert.equal(log.mock.calls[6].arguments[0], line.replace('rf1216-entry', 'rf1216-profile-stop reason=left'));
 });

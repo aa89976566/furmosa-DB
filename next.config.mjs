@@ -1,16 +1,18 @@
 import { createRequire } from 'node:module';
 
 // Only the isolated Preview compiles a self-contained, account-independent
-// starter. It runs while the existing order page is loading, not after it.
-function directReceiptStarter(edge = false) {
+// starter. It runs while the existing receipt or member page is loading.
+function liffStarter(entry) {
   const { buildSync } = createRequire(import.meta.url)('esbuild');
   const bundle = buildSync({
-    entryPoints: edge ? ['components/liff/receipt-direct.ts'] : ['components/liff/receipt-entry.ts'],
+    entryPoints: ['components/liff/' + entry + '.ts'],
     platform: 'browser', target: 'es2020',
     write: false, format: 'iife', bundle: true, minify: true, globalName: 'starter',
   }).outputFiles[0].text;
-  if (!bundle.includes(edge ? 'preview-warm' : 'takeReceiptLaunch') || /<\/script|<!--/i.test(bundle)) throw Error('Invalid receipt starter');
-  if (edge) return '(()=>{' + bundle + '\n})();';
+  const marker = { 'profile-entry': '__rf1216ProfileBoot', 'receipt-direct': 'preview-warm', 'receipt-entry': 'takeReceiptLaunch' };
+  if (!bundle.includes(marker[entry]) ||
+      /<\/script|<!--/i.test(bundle)) throw Error('Invalid LIFF starter');
+  if (entry !== 'receipt-entry') return '(()=>{' + bundle + '\n})();';
   return '(()=>{' + bundle + '\nwindow.__rf1216Boot=starter;})();';
 }
 
@@ -24,10 +26,10 @@ const nextConfig = {
   webpack(config, { nextRuntime, webpack }) {
     if ((nextRuntime === 'nodejs' || nextRuntime === 'edge') && process.env.VERCEL_ENV === 'preview' &&
         process.env.APP_ENV === 'preview' && process.env.VERCEL_GIT_COMMIT_REF === 'codex/rf1216') {
-      config.plugins.push(new webpack.DefinePlugin(nextRuntime === 'edge' ? {
-        __RF_EDGE_STARTER__: JSON.stringify(directReceiptStarter(true)),
-      } : {
-        __RF_DIRECT_STARTER__: JSON.stringify(directReceiptStarter()),
+      config.plugins.push(new webpack.DefinePlugin({
+        __RF_PROFILE_STARTER__: JSON.stringify(liffStarter('profile-entry')),
+        [nextRuntime === 'edge' ? '__RF_EDGE_STARTER__' : '__RF_DIRECT_STARTER__']:
+          JSON.stringify(liffStarter(nextRuntime === 'edge' ? 'receipt-direct' : 'receipt-entry')),
       }));
     }
     return config;

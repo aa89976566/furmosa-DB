@@ -1,7 +1,9 @@
 import { directReceipt, receiptAsset, receiptEntryEnabled } from './receipt-launch';
 import { refillReturn } from './refill-return';
+import { profileEntry } from './profile-launch';
 
 declare const __RF_EDGE_STARTER__: string | undefined;
+declare const __RF_PROFILE_STARTER__: string | undefined;
 
 // Neither the regular redirect nor the direct document includes personal data.
 export function previewReceiptLanding(req: Request, env: Readonly<Record<string, string | undefined>>) {
@@ -15,6 +17,23 @@ export function previewReceiptLanding(req: Request, env: Readonly<Record<string,
   const url = new URL(req.url);
   if (url.pathname !== '/liff/refill' && url.pathname !== '/liff/refill/') return null;
   const query = url.searchParams;
+  if (profileEntry(query) === 'primary' && typeof __RF_PROFILE_STARTER__ === 'string') {
+    // Nothing to hydrate or fetch here. The SDK performs its required redirect.
+    console.info('rf1216-document profile-primary');
+    return new Response(`<!doctype html><html lang="zh-Hant"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>匠寵會員中心</title><link rel="preconnect" href="https://api.line.me" crossorigin>
+<style>body{margin:0;background:#fffaf0;color:#17345f;font:16px/1.6 system-ui,sans-serif}
+main{max-width:26rem;margin:auto;padding:24px 16px}b{color:#2368b5;font-size:12px;letter-spacing:2px}
+h1{font-size:24px;margin:6px 0 24px}h1:after{content:"";display:block;width:96px;height:8px;background:#ffd84d;border-radius:4px;margin-top:12px}
+a{color:#2368b5;font-weight:bold;animation:wait 12s step-end}@keyframes wait{from{visibility:hidden}to{visibility:visible}}</style>
+</head><body><main><b>FURMOSA 匠寵</b><h1>會員中心</h1><p role="status" id="profile-connecting">正在連接 LINE…</p>
+<a href="/liff/refill?view=profile">重新開啟會員中心</a></main>
+<script data-profile-primary="1">${__RF_PROFILE_STARTER__}</script></body></html>`, {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store',
+        'Referrer-Policy': 'no-referrer', 'Link': '<https://api.line.me>; rel=preconnect; crossorigin' },
+    });
+  }
   if (directReceipt(query) && typeof __RF_EDGE_STARTER__ === 'string') {
     console.info('rf1216-document receipt');
     return collectedDocument(__RF_EDGE_STARTER__, env.VERCEL_GIT_COMMIT_SHA?.slice(0,7));
