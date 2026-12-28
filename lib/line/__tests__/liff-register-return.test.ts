@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import { test, type TestContext } from 'node:test';
 import { memberEntries, memberEntry } from '../../../app/liff/register/member-return';
+import { memberRewardProgress } from '../member-dashboard';
 
 // Exercise the real LIFF components with synthetic members. No SDK login, chat messages or database.
 const require = createRequire(import.meta.url);
@@ -172,6 +173,7 @@ test('a guest can link a member from the points page without starting registrati
   assert.match(visible(), /連結既有會員 點數/);
   await act(async () => document.querySelector<HTMLButtonElement>('details button')!.click());
   assert.match(visible(), /7點.*還差 3 點.*example-coupon/);
+  assert.doesNotMatch(visible(), /全部點數/);
   assert.doesNotMatch(visible(), /連結既有會員|補上取貨店家|先去註冊/);
   assert.deepEqual(flow.calls, ['/api/line/liff/me', '/api/line/liff/me']);
   assert.deepEqual(flow.writes, []);
@@ -294,6 +296,13 @@ test('本店距離兌換還差 3 點，保留其餘店家的歷史點數及原�
   const flow = await fixture(t, memberEntries.savings.path, { ...member, totalPointsBalance: 17 });
   assert.match(visible(), /本店罐罐點數.*7點.*還差 3 點.*全部點數：17 點（各店分開計算）.*example-coupon/);
   assert.doesNotMatch(visible(), /目前可兌|兌換後下張/);
+  assert.deepEqual(flow.calls, ['/api/line/liff/me']);
+});
+test('查看我的點數時，本店與全部餘額相同也顯示兩者和本店兌換進度', async t => {
+  const flow = await fixture(t, memberEntries.profile.path, {
+    ...member, pointsBalance: 2, totalPointsBalance: 2, rewardProgress: memberRewardProgress(2),
+  });
+  assert.match(visible(), /本店罐罐點數2點再 8 點可兌換 NT\$200 店家折價券.*全部點數：2 點（各店分開計算）/);
   assert.deepEqual(flow.calls, ['/api/line/liff/me']);
 });
 test('會員頁從同一份資料顯示點數、預購與原來的券，捷徑只導覽', async t => {

@@ -177,7 +177,7 @@ export function ProfileBody({ idToken, intent, inlineReceipt }: {
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-white">
           <div className="h-full rounded-full bg-[#ffd447]" style={{ width: `${Math.min(100, dashboard.pointsBalance * 100 / dashboard.rewardProgress.target)}%` }} />
         </div>
-        {dashboard.totalPointsBalance != null && dashboard.totalPointsBalance !== dashboard.pointsBalance &&
+        {dashboard.totalPointsBalance != null &&
           <p className="mt-2 text-sm text-[#315d91]">全部點數：{dashboard.totalPointsBalance} 點（各店分開計算）</p>}
         {dashboard.rewardProgress.canRedeem && !missingStore && !dashboard.storeReferenceOnly &&
           <p className="mt-2 text-sm text-[#315d91]">{nextCouponProgress(dashboard.pointsBalance)}</p>}
