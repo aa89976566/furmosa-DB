@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { revalidatePath } from 'next/cache';
+import { issueCard, readTrace, windowConfig } from '@/lib/line/preview-point-window';
 import { notFound } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { prisma } from '@/lib/prisma';
@@ -40,6 +42,13 @@ export default async function CustomerJarLedgerPage(
     }),
     readPreviewLedger(prisma, customer).catch(() => null),
   ]);
+  const canTest = !!check && !!windowConfig();
+  const trace = canTest ? await readTrace() : null;
+  async function sendTestCard() {
+    'use server';
+    await issueCard();
+    revalidatePath('/customers/[id]/jar-ledger','page');
+  }
   const preview = check ? await measureReceipt(customer.id).catch(() => null) : null;
 
   return (
@@ -69,6 +78,11 @@ export default async function CustomerJarLedgerPage(
         }
       />
       <div className="mx-auto max-w-3xl space-y-6 p-6">
+        {canTest && <SectionCard title="手機點數計時 · 僅供獨立測試" tone="supply">
+          <p>匠寵｜付款測試 @333huqke · furmosa-9903 · 好好寵物美容</p>
+          {trace ? <p>測試卡 {trace.entityId} · {trace.newStatus}</p> :
+            <form action={sendTestCard}><Button type="submit">傳送一張點數測試卡</Button></form>}
+        </SectionCard>}
         {check && (
           <SectionCard title="測試訂單末碼 4so6 · 點數核對" tone="supply">
             {preview && <p className="mb-3 text-sm text-muted-foreground">
