@@ -11,8 +11,13 @@ export async function GET(req: NextRequest) {
   if (!cfg) return new NextResponse(null, { status: 404, headers: privateHeaders });
   const params = req.nextUrl.searchParams;
   const redirect = (url: string) => NextResponse.redirect(url, { status: 303, headers: privateHeaders });
+  const start = !params.has('code') && !params.has('state') && !params.has('error');
+  // Set the host-only cookie on the registered preview domain. Never forward a callback.
+  if (process.env.VERCEL_ENV === 'preview' && req.nextUrl.origin !== cfg.origin) {
+    return start ? redirect(cfg.callback) : new NextResponse(null, { status: 400, headers: privateHeaders });
+  }
   try {
-    if (!params.has('code') && !params.has('state') && !params.has('error')) {
+    if (start) {
       const { url, flow } = await startPetLogin(cfg);
       const response = redirect(url.href);
       response.cookies.set(PET_FLOW, flow, { ...cookieOptions, maxAge: flowSeconds });

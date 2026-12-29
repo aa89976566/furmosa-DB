@@ -1,5 +1,5 @@
 import { isRefillPaymentAvailable } from '@/lib/refill/payment';
-import { getLiffIdIfConfigured } from '@/lib/line/liff-config';
+import { getLiffIdIfConfigured, memberPetsPreviewLiffId } from '@/lib/line/liff-config';
 import { LiffPetClient, LiffProfileClient } from '../profile/profile-client';
 import { LiffPetBinding } from '../profile/pet-binding';
 import { petConfig } from '@/lib/shopify/member-pets-auth';
@@ -20,7 +20,16 @@ export default async function LiffRefillPage(
   }
 ) {
   const searchParams = await props.searchParams;
-  const liffId = getLiffIdIfConfigured('refill') ?? getLiffIdIfConfigured('register');
+  const testApp = memberPetsPreviewLiffId();
+  if (testApp === null && searchParams?.mode !== 'merchant-bind' &&
+      ['pet-link', 'pets', 'profile'].includes(searchParams?.view ?? '')) {
+    return <main className="mx-auto max-w-md space-y-4 p-6">
+      <p role="status">測試站尚未設定 LINE 綁定。你仍可在官網編輯毛孩資料。</p>
+      <a className="block py-3 underline" href="/liff/member-pets">回到我的毛孩</a>
+    </main>;
+  }
+  // LINE's first redirect can arrive without a view. Initialize the same test app on both hops.
+  const liffId = testApp ?? getLiffIdIfConfigured('refill') ?? getLiffIdIfConfigured('register');
   if (!liffId) {
     return (
       <div className="mx-auto max-w-md p-6 text-sm text-muted-foreground">

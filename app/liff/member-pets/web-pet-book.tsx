@@ -22,7 +22,7 @@ const gateway: AccountPetGateway = {
   openLink: () => window.location.assign(PET_LINK),
 };
 
-export function WebPetBook() {
+export function WebPetBook({ canLink }: { canLink: boolean }) {
   const [logoutFailed, setLogoutFailed] = useState(false);
   useEffect(() => {
     const reload = (e: PageTransitionEvent) => { if (e.persisted) window.location.reload(); };
@@ -30,7 +30,7 @@ export function WebPetBook() {
     return () => window.removeEventListener('pageshow', reload);
   }, []);
   return <>
-    <AccountPetBook gateway={gateway} linked={false} reloadHref={PET_LOGIN} />
+    <AccountPetBook gateway={gateway} canLink={canLink} linked={false} reloadHref={PET_LOGIN} />
     <div className="flex flex-wrap justify-between gap-3 text-sm font-bold text-[#2368b5]">
       <a className="py-3" href="mailto:support@furmosa.com?subject=毛孩資料管理">申請解除綁定或刪除資料</a>
       <button type="button" className="min-h-11 underline" onClick={async () => {

@@ -102,6 +102,11 @@ test('web linking can be declined, failed confirmation requires a fresh review, 
     await act(async () => { button.click(); });
   };
   try {
+    await act(async () => {root.render(createElement(AccountPetBook, { gateway, linked: false, reloadHref: '/', canLink: false }));});
+    assert.match(mount.textContent!, /測試站尚未設定 LINE 綁定/);
+    assert.match(mount.textContent!, /蝦子/);
+    assert.ok(!Array.from(mount.querySelectorAll('button')).some(b => b.textContent === '綁定 LINE'));
+    assert.equal(reviews, 0);
     await act(async () => {root.render(createElement(AccountPetBook, { gateway, linked: false, reloadHref: '/' }));});
     await click('綁定 LINE');
     assert.match(mount.textContent!, /同名/);

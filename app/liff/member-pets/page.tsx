@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
+import { memberPetsPreviewLiffId } from '@/lib/line/liff-config';
 import { PET_LOGIN } from '@/lib/customers/member-pets';
 import { petConfig, PET_SESSION } from '@/lib/shopify/member-pets-auth';
 import { WebPetBook } from './web-pet-book';
@@ -22,7 +23,7 @@ export default async function MemberPetPage() {
           </div>
           <a className="py-3 text-sm font-bold underline" href="https://account.furmosa.com/orders">回官網會員區</a>
         </header>
-        {authenticated ? <WebPetBook /> : <section className="space-y-4 rounded-3xl bg-white p-5">
+        {authenticated ? <WebPetBook canLink={memberPetsPreviewLiffId() !== null} /> : <section className="space-y-4 rounded-3xl bg-white p-5">
           <p>請先登入匠寵會員，才能查看或新增毛孩資料。</p>
           <a className="inline-block rounded-full bg-[#17345f] px-6 py-3 font-bold text-white" href={PET_LOGIN}>登入官網會員</a>
         </section>}

@@ -15,12 +15,13 @@ export type AccountPetGateway = {
 
 // Mount this component with a new React key on every authenticated identity change.
 // The gateway must validate both accounts independently and commit atomically.
-export function AccountPetBook({ gateway, linked, reloadHref }: {
-  gateway: AccountPetGateway; linked: boolean; reloadHref: string;
+export function AccountPetBook({ gateway, linked, reloadHref, canLink = true }: {
+  gateway: AccountPetGateway; linked: boolean; reloadHref: string; canLink?: boolean;
 }) {
   const [status, setStatus] = useState<LinkPlan | {kind: 'unlinked'}>(
     linked ? { kind: 'linked' } : { kind: 'unlinked' });
-  const panel = <PetLinkPanel status={status}
+  const panel = !canLink ? <p role="status">測試站尚未設定 LINE 綁定。你仍可在官網編輯毛孩資料。</p>
+    : <PetLinkPanel status={status}
     onReview={async () => {
       if ('openLink' in gateway) gateway.openLink();
       else setStatus(await gateway.review());

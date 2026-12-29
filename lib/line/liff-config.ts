@@ -42,6 +42,17 @@ export function getLiffIdIfConfigured(page: LiffPage): string | null {
   return getLiffIdOptional(page) ?? null;
 }
 
+// Only an explicitly provisioned LIFF may open the shared pet book in Preview.
+// undefined = regular routing, null = incomplete test setup. Never fall back to a live ID.
+export function memberPetsPreviewLiffId(): string | null | undefined {
+  if (process.env.VERCEL_ENV !== 'preview' || process.env.MEMBER_PETS_ENABLED !== 'true') return undefined;
+  const id = readEnv('MEMBER_PETS_PREVIEW_LIFF_ID');
+  const channel = readEnv('LINE_LOGIN_CHANNEL_ID');
+  if (!id || !channel || !/^\d+$/.test(channel) || !id.startsWith(channel + '-') ||
+      !/^\d+-[a-zA-Z0-9_-]+$/.test(id)) return null;
+  return id;
+}
+
 export function getLiffUrl(page: LiffPage): string {
   return `https://liff.line.me/${getLiffId(page)}`;
 }

@@ -14,8 +14,8 @@ const agent = 'FurmosaMemberPets/1.0';
 
 export function petConfig() {
   const client = process.env.MEMBER_PETS_SHOPIFY_CLIENT_ID?.trim();
-  // Vercel assigns the exact preview origin only after the deployment is created.
-  const previewHost = process.env.VERCEL_URL;
+  // Both login providers must return to the same host across preview rebuilds.
+  const previewHost = process.env.VERCEL_BRANCH_URL || process.env.VERCEL_URL;
   const isPreview = process.env.VERCEL_ENV === 'preview';
   const origin = isPreview && previewHost ? 'https://' + previewHost : process.env.MEMBER_PETS_ORIGIN?.trim();
   const key = process.env.MEMBER_PETS_SESSION_KEY?.trim();

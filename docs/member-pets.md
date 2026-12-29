@@ -22,7 +22,8 @@
 ## 設定與驗收
 
 1. Shopify 官方 Headless 通路建立專用 Customer Account API 公開用戶端，只授予取得會員識別所需的最小權限。回網址為各環境確切來源加 `/liff/member-pets/login`，JavaScript 來源使用同一來源，不用萬用字元。憑證不可沿用後台訂單應用程式。
-2. 每個環境分別設定 `MEMBER_PETS_SHOPIFY_CLIENT_ID`、`MEMBER_PETS_SESSION_KEY`（獨立隨機 32 位元組，以 64 位十六進位表示）。僅用伺服器變數，禁止貼入版本庫。預覽自動使用該次 Vercel Preview 的 HTTPS 網址，每次更換部署都要核對 Shopify 回網址。正式環境的 `MEMBER_PETS_ORIGIN` 需符合部署清單中的 Railway 來源。LINE 需既有 LIFF 設定、對應登入通路及合法回網址。
+2. 每個環境分別設定 `MEMBER_PETS_SHOPIFY_CLIENT_ID`、`MEMBER_PETS_SESSION_KEY`（獨立隨機 32 位元組，以 64 位十六進位表示）。僅用伺服器變數，禁止貼入版本庫。預覽優先使用 Vercel 自動提供的 VERCEL_BRANCH_URL，缺少時才使用 VERCEL_URL。兩端都須登記同一固定來源。從單次部署進入登入頁會先切到已登記來源，不轉送授權參數。正式環境的 `MEMBER_PETS_ORIGIN` 需符合部署清單中的 Railway 來源。LINE 需既有 LIFF 設定、對應登入通路及合法回網址。
+   - 僅在毛孩分支的 Preview 設定專用的 `MEMBER_PETS_PREVIEW_LIFF_ID` 與相符的 `LINE_LOGIN_CHANNEL_ID`。在匠寵的測試頻道另建 LIFF，Endpoint 為此分支 HTTPS 來源加 `/liff/refill`，設定 openid、profile。確認登入前後網址、LINE 顯示名稱及同意畫面。此預覽的 `/liff/refill` 初次回跳可能不含 view，仍需載入同一 LIFF。未設定專用 LIFF 時暫停預覽毛孩綁定，官網獨立編輯仍可使用。不改正式站或其他分支的 LIFF 端點。
 3. 隔離資料庫僅用部署清單指定的 Preview 專案，確認連線與角色後套用本次 migration，僅在該環境開啟 `MEMBER_PETS_ENABLED=true`。測試手機、桌機及 LINE 內建瀏覽器，確認實際同一會員由官網新增、LINE 讀回與修改、官網重開可見，另一帳號不可見。驗收取消、同名、照片移除、舊資料、逾時、不同會員切換與衝突。
 4. 審查及實測通過後，依專案流程對精確 PR 版本採 standard plan，核對 Railway 同一版本與唯讀檢查。確認兩端可用才以 `planMemberPetsMenu` 核對最新選單，僅加入一次「我的毛孩」，保留原本頁面 ID。
 5. 回退時只撤下新增選單，關閉功能開關，保留所有原會員資料與兩張表。已由會員編輯的第一隻資料不自動回寫舊值。

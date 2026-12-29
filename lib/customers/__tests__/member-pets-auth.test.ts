@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomBytes } from 'node:crypto';
 import { NextRequest } from 'next/server';
+import { memberPetsPreviewLiffId } from '@/lib/line/liff-config';
 import { GET } from '@/app/liff/member-pets/login/route';
 import { POST } from '@/app/liff/member-pets/action/route';
 import { PET_FLOW, PET_SESSION, petConfig, verifiedShopifyCustomer } from '@/lib/shopify/member-pets-auth';
@@ -10,7 +11,7 @@ import targets from '../../../config/deployment-targets.json';
 
 test('shop login, scoped access, and consent use verified identities only', async t => {
   const keys = ['MEMBER_PETS_ENABLED','MEMBER_PETS_SHOPIFY_CLIENT_ID','MEMBER_PETS_ORIGIN',
-    'MEMBER_PETS_SESSION_KEY','VERCEL','VERCEL_ENV','VERCEL_URL'];
+    'MEMBER_PETS_SESSION_KEY','VERCEL','VERCEL_ENV','VERCEL_URL','VERCEL_BRANCH_URL'];
   const original = Object.fromEntries(keys.map(k => [k, process.env[k]]));
   const oldFetch = globalThis.fetch;
   t.after(() => {
@@ -70,6 +71,18 @@ test('shop login, scoped access, and consent use verified identities only', asyn
   assert.equal(petConfig(), null);
   process.env.VERCEL_URL = 'furmosa-test.vercel.app';
   assert.equal(petConfig()?.callback, 'https://furmosa-test.vercel.app' + PET_LOGIN);
+  process.env.VERCEL_BRANCH_URL = 'furmosa-git-test.vercel.app';
+  const branch = 'https://' + process.env.VERCEL_BRANCH_URL;
+  assert.equal(petConfig()?.callback, branch + PET_LOGIN);
+  const onDeployment = await get('https://furmosa-test.vercel.app' + PET_LOGIN);
+  assert.equal(onDeployment.headers.get('location'), branch + PET_LOGIN);
+  assert.equal(onDeployment.cookies.has(PET_FLOW), false);
+  assert.equal((await get('https://furmosa-test.vercel.app' + PET_LOGIN + '?code=mock&state=mock')).status, 400);
+  const onBranch = await get(branch + PET_LOGIN);
+  assert.equal(new URL(onBranch.headers.get('location')!).searchParams.get('redirect_uri'), branch + PET_LOGIN);
+  process.env.VERCEL_BRANCH_URL = 'unrelated.example';
+  assert.equal(petConfig(), null);
+  delete process.env.VERCEL_BRANCH_URL;
   delete process.env.VERCEL_ENV;
   delete process.env.VERCEL_URL;
   const cfg = petConfig()!;
@@ -112,4 +125,30 @@ test('shop login, scoped access, and consent use verified identities only', asyn
   const loggedOut = await post({ action: 'logout' }, origin, session.value);
   assert.match(loggedOut.headers.get('cache-control')!, /no-store/);
   assert.match(loggedOut.headers.get('set-cookie')!, /Max-Age=0/);
+});
+
+test('pet preview requires its own LIFF and matching login channel, leaving normal routing intact', t => {
+  const keys = ['VERCEL_ENV', 'MEMBER_PETS_ENABLED', 'MEMBER_PETS_PREVIEW_LIFF_ID',
+    'LINE_LOGIN_CHANNEL_ID', 'LINE_LIFF_ID_REFILL'];
+  const original = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  t.after(() => {
+    for (const [k,v] of Object.entries(original)) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  });
+  for (const key of keys) delete process.env[key];
+  Object.assign(process.env, { VERCEL_ENV: 'preview', LINE_LIFF_ID_REFILL: '101-default' });
+  assert.equal(memberPetsPreviewLiffId(), undefined);
+  process.env.MEMBER_PETS_ENABLED = 'true';
+  assert.equal(memberPetsPreviewLiffId(), null);
+  process.env.MEMBER_PETS_PREVIEW_LIFF_ID = '202-test';
+  assert.equal(memberPetsPreviewLiffId(), null);
+  process.env.LINE_LOGIN_CHANNEL_ID = '101';
+  assert.equal(memberPetsPreviewLiffId(), null);
+  process.env.LINE_LOGIN_CHANNEL_ID = '202';
+  assert.equal(memberPetsPreviewLiffId(), '202-test');
+  process.env.MEMBER_PETS_PREVIEW_LIFF_ID = '202-';
+  assert.equal(memberPetsPreviewLiffId(), null);
+  process.env.VERCEL_ENV = 'production';
+  assert.equal(memberPetsPreviewLiffId(), undefined);
 });
