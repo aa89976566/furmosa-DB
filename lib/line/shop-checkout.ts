@@ -35,6 +35,7 @@ import {
   type LineShopListing,
   type LineShopProduct,
 } from '@/lib/line/shop-catalog';
+import { isVendorDirectProduct, isVendorDirectVariantId, vendorDirectWebsiteProducts } from '@/lib/line/vendor-direct';
 import type { LineReplyMessage } from '@/lib/line/reply';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { nextSourceOrderNumber, SOURCE_ORDER_PREFIX } from '@/lib/orders/source-order-number';
@@ -234,7 +235,7 @@ export function revalidateLineShopDraft(
   const items = draft.items.map((item) => {
     const product = products.find((entry) =>
       entry.variantId === item.variantId || entry.variants?.some((variant) => variant.id === item.variantId));
-    let selected = product ? selectLineShopVariant(product, item.variantId) : null;
+    let selected = product && !isVendorDirectVariantId(item.variantId) ? selectLineShopVariant(product, item.variantId) : null;
     if (item.fixedWeekly) {
       // Only a current promotion for the exact in-stock SKU may keep its fixed price.
       const offer = offers.find(p => p.fixedWeekly && p.available && p.id === item.productId &&
@@ -437,6 +438,8 @@ export async function getLineShopCartMessages(lineUserId: string, onlyResumable 
 }
 
 async function checkoutReadyVariantIds(variantIds: string[]) {
+  variantIds = variantIds.filter(id => !isVendorDirectVariantId(id));
+  if (!variantIds.length) return new Set<string>();
   const tiers = await prisma.productPriceTier.findMany({
     where: { shopifyVariantId: { in: variantIds }, status: 'active' },
     select: { shopifyVariantId: true },
@@ -449,15 +452,19 @@ async function checkoutReadyVariantIds(variantIds: string[]) {
 }
 
 export async function listCheckoutReadyLineShopProducts(category: LineShopListing) {
-  const products = await listLineShopListing(category);
-  if (!products.length) return products;
+  const listed = await listLineShopListing(category);
+  const directProducts = ['all', 'lifestyle', 'care'].includes(category)
+    ? listed.filter(isVendorDirectProduct).flatMap(vendorDirectWebsiteProducts) : [];
+  const products = listed.filter(product => !isVendorDirectProduct(product));
+  if (!products.length) return directProducts;
   const ready = await checkoutReadyVariantIds(products.map(product => product.variantId));
   if (category === 'weekly' || category === 'budget') return products.map(product => ({
     ...product, websiteOnly: !product.available || !ready.has(product.variantId),
   }));
   const readyProducts = products.filter(product => ready.has(product.variantId));
-  return ['all','treats','toys','gifts','lifestyle'].includes(category)
-    ? withLinePimSummaries(readyProducts) : readyProducts;
+  const enriched = ['all','treats','toys','gifts','lifestyle'].includes(category)
+    ? await withLinePimSummaries(readyProducts) : readyProducts;
+  return [...directProducts, ...enriched];
 }
 
 export async function currentShopHomeMessages(load = listCheckoutReadyLineShopProducts) {
@@ -928,12 +935,14 @@ function validLast5(text: string) {
 
 export function lineShopOrderCreationErrorText(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
+  if (message === 'SHOP_VENDOR_DIRECT_WEBSITE_ONLY') return '貓的娘家貓砂請至匠寵官網結帳（本島宅配免運），LINE 訂單未建立。https://furmosa.com/products/catshome-natural-tofu-litter';
   if (!message.startsWith('SHOP_VARIANT_NOT_LINKED:')) return null;
   const titles = message.split(':').slice(1).join(':').trim();
   return `以下商品尚未完成 HQ 規格對應，訂單沒有建立：${titles || '未知商品'}。請聯絡客服協助。`;
 }
 
 async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
+  if (draft.items.some(item => isVendorDirectVariantId(item.variantId))) throw new Error('SHOP_VENDOR_DIRECT_WEBSITE_ONLY');
   if (!draft.checkoutKey) throw new Error('SHOP_CHECKOUT_KEY_MISSING');
   const summary = computeLineShopCartSummary(draft.items);
   const shipping = resolveLineShopShipping(summary.subtotal);

@@ -494,3 +494,121 @@ test('HQ 訂單與出貨直達待出貨，跨來源依下單時間由新到舊',
   await stages.getByRole('link', { name: /^全部訂單/ }).click();
   await expect(page).toHaveURL(/\/orders\?work=all$/);
 });
+
+ 
+test('HQ review badges show a new restock, clear only its unread dot, and retain the pending count', async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.goto('/login');
+  await page.getByLabel('Email', { exact: true }).fill(hqEmail);
+  await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+  const count = async () => {
+    const response = await page.request.get('/api/reviews/count');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).total;
+  };
+  const before = await count();
+  const product = await db.product.findFirstOrThrow({ where: { name: restockProductName }, include: { priceTiers: true } });
+  const merchantUser = await db.merchantUser.findUniqueOrThrow({ where: { username } });
+  const tier = product.priceTiers.find(t => t.weightGrams === 30);
+  expect(tier).toBeTruthy();
+  // Safe, disposable CI data only; no real store application is modified.
+  const request = await db.restockRequest.create({ data: {
+    merchantId, requestedByMerchantUserId: merchantUser.id, requestType: 'SELF_SELECT', status: 'submitted',
+    items: { create: { productId: product.id, requestedQuantity: 1, approvedQuantity: 1, weightGrams: 30, variantKey: tier.id } },
+  } });
+  const badge = page.locator('[data-testid="review-pending-count"]:visible').first();
+  try {
+    await expect(badge).toContainText(String(before + 1), { timeout: 45_000 });
+    await expect(badge).toHaveCSS('background-color', 'rgb(220, 38, 38)');
+    await page.goto('/reviews');
+    const row = page.locator('button[aria-pressed]').filter({ hasText: merchantName });
+    await expect(row).toBeVisible();
+    await expect(row.getByRole('img', { name: '未讀' })).toBeVisible();
+    await expect(row.getByRole('img', { name: '未讀' })).toHaveCSS('background-color', 'rgb(220, 38, 38)');
+    await row.click();
+    const back = page.getByRole('button', { name: '返回待審核清單' });
+    if (await back.isVisible()) await back.click();
+    await expect(row.getByRole('img', { name: '未讀' })).toHaveCount(0);
+    await expect(row).toContainText('待審核');
+    await expect(badge).toContainText(String(before + 1));
+    await page.reload();
+    await expect(row).toBeVisible();
+    await expect(row.getByRole('img', { name: '未讀' })).toHaveCount(0);
+    const unchanged = await db.restockRequest.findUniqueOrThrow({ where: { id: request.id } });
+    expect(unchanged.status).toBe('submitted');
+    expect(unchanged.shipmentId).toBeNull();
+    expect(await count()).toBe(before + 1);
+    await db.restockRequest.update({ where: { id: request.id }, data: { status: 'rejected' } });
+    if (before === 0) await expect(badge).toHaveCount(0, { timeout: 45_000 });
+    else await expect(badge).toContainText(String(before), { timeout: 45_000 });
+  } finally {
+    await db.restockRequest.delete({ where: { id: request.id } });
+  }
+});
+
+test('HQ merchant stock quotes and POS checkout agree for the same selected weight', async ({ page, browser }, testInfo) => {
+  const key = randomUUID();
+  const name = 'CI規格售價鴨肺 ' + key;
+  const product = await db.product.create({ data: {
+    productId: 'CI-TIER-PRICE-' + key, sku: 'CI-TIER-PRICE-' + key, name,
+    category: 'treats', productCategory: 'STANDARD', status: 'active', price: 90, unit: '包',
+    priceTiers: { create: [
+      { weightGrams: 30, unit: 'g', unitQty: 30, price: 90 },
+      { weightGrams: 50, unit: 'g', unitQty: 50, price: 150 },
+    ] },
+  }, include: { priceTiers: true } });
+  const a = product.priceTiers.find(t => t.weightGrams === 30);
+  const b = product.priceTiers.find(t => t.weightGrams === 50);
+  await db.merchantProductRule.create({ data: {
+    merchantId, productId: product.id, suggestedPrice: 90, commissionMode: 'percent', commissionValue: 20,
+  } });
+  await db.merchantStock.createMany({ data: [
+    { merchantId, productId: product.id, tierId: a.id, quantity: 4 },
+    { merchantId, productId: product.id, tierId: b.id, quantity: 1 },
+  ] });
+  await page.goto('/login');
+  await page.getByLabel('Email', { exact: true }).fill(hqEmail);
+  await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+  await page.goto('/merchants/' + merchantId + '/products');
+  const row = testInfo.project.name === 'mobile'
+    ? page.locator('article').filter({ has: page.getByRole('link', { name, exact: true }) })
+    : page.getByRole('row').filter({ has: page.getByRole('link', { name, exact: true }) });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText(/30g[^$]*\$90/);
+  await expect(row).toContainText(/50g[^$]*\$150/);
+  await expect(row).toContainText(/(?:50g|店家)\s*\$30/);
+  await expect(row).toContainText(/(?:50g|匠寵)\s*\$120/);
+  await row.getByRole('button', { name: /1\s*清點/ }).click();
+  await row.getByRole('spinbutton').fill('0');
+  await expect(row.getByText(/售價 \$150／件・分潤 \$30/)).toBeVisible();
+  await row.getByRole('button', { name: '取消', exact: true }).click();
+  // POS has a separate session, and only CI synthetic records are written.
+  const context = await browser.newContext({ viewport: page.viewportSize() });
+  try {
+    const pos = await context.newPage();
+    await pos.goto('http://localhost:3000/pos/login');
+    await pos.getByLabel('帳號', { exact: true }).fill(username);
+    await pos.getByLabel('密碼', { exact: true }).fill(password);
+    await pos.getByRole('button', { name: '登入', exact: true }).click();
+    await expect(pos.getByRole('heading', { name: '店內商品', exact: true })).toBeVisible();
+    await pos.getByRole('textbox', { name: '搜尋商品', exact: true }).fill(name + ' 50克');
+    const add = pos.getByRole('button', { name: /^加入 CI規格售價鴨肺/ });
+    await expect(add).toHaveCount(1);
+    await add.click();
+    const mobileTicket = pos.getByRole('button', { name: /合計 1 件/ });
+    if (await mobileTicket.isVisible()) await mobileTicket.click();
+    await pos.getByRole('button', { name: '結帳', exact: true }).click();
+    await expect(pos.getByText(/已收到現金 \$150/).filter({ visible: true })).toBeVisible();
+    await expect(pos.getByRole('button', { name: '確認完成', exact: true })).toBeVisible();
+    expect(await db.merchantStockTxn.count({ where: { merchantId, productId: product.id } })).toBe(0);
+    await pos.getByRole('button', { name: '確認完成', exact: true }).click();
+    await expect(pos.getByText('已收款', { exact: true }).filter({ visible: true })).toBeVisible();
+    const sale = await db.merchantStockTxn.findFirstOrThrow({ where: { merchantId, productId: product.id, type: 'sale' } });
+    expect(sale).toMatchObject({ tierId: b.id, quantity: -1, unitPrice: 150, commissionAmount: 30, companyRevenue: 120 });
+    expect((await db.merchantStock.findUniqueOrThrow({ where: { merchantId_productId_tierId: { merchantId, productId: product.id, tierId: a.id } } })).quantity).toBe(4);
+  } finally { await context.close(); }
+});

@@ -1,5 +1,6 @@
 import type { LineReplyMessage } from '@/lib/line/reply';
 import { buildLineShopSearchData, CHRISTMAS_HANDLE, LINE_SHOP_SEARCH_PAGE_SIZE, lineShopSearchPage, isOrdinaryLineShopListing } from './shop-catalog';
+import { vendorDirectWebsitePath } from './vendor-direct';
 import type { LineShopListing, LineShopProduct, LineShopSearchLocation, LineShopDetailOptions } from './shop-catalog';
 
 const PAPER = '#FFF9EC';
@@ -329,14 +330,15 @@ function productPostback(product: LineShopProduct, category: LineShopListing, ac
 }
 
 function productBubble(product: LineShopProduct, category: LineShopListing, search?: LineShopSearchLocation, navigation?: ShopDetailNavigation) {
-  const websitePath = category === 'weekly'
+  const directPath = vendorDirectWebsitePath(product.variantId);
+  const websitePath = directPath ?? (category === 'weekly'
     ? '/pages/weekly-deals#deal-' + product.id
-    : '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId);
-  const websiteLabel = product.inquiryOnly ? '看訂製說明' : product.available ? '到官網購買' : '查看到貨狀態';
-  const showSpecs = !search && isOrdinaryLineShopListing(category) &&
+    : '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId));
+  const websiteLabel = directPath ? '到官網結帳' : product.inquiryOnly ? '看訂製說明' : product.available ? '到官網購買' : '查看到貨狀態';
+  const showSpecs = !directPath && !search && isOrdinaryLineShopListing(category) &&
     (product.variants?.length ?? 0) > 1;
-  const productAction = product.websiteOnly
-    ? websiteButton(category === 'weekly' && product.available ? '到官網享優惠' : websiteLabel, websitePath).action
+  const productAction = directPath || product.websiteOnly
+    ? websiteButton(!directPath && category === 'weekly' && product.available ? '到官網享優惠' : websiteLabel, websitePath).action
     : search ? {
       type: 'postback', label: '看商品介紹', displayText: '看商品介紹',
       data: buildLineShopSearchData(search, product.variantId),
@@ -357,7 +359,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing, sear
           type: 'text', text: product.title, size: 'md', color: BLUE,
           weight: 'bold', wrap: true, maxLines: 2,
         },
-        ...(search || showSpecs || ['chicken', 'group_buy', 'gifts_custom'].includes(category) ? [{
+        ...(directPath || search || showSpecs || ['chicken', 'group_buy', 'gifts_custom'].includes(category) ? [{
           type: 'text', text: showSpecs ? '目前規格：' + product.variantTitle : product.variantTitle, size: 'md', color: SITE_BLUE,
           weight: 'bold', wrap: true,
         }] : []),
@@ -376,7 +378,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing, sear
     },
     footer: {
       type: 'box', layout: 'vertical',
-      contents: product.websiteOnly ? [
+      contents: directPath || product.websiteOnly ? [
         websiteButton(websiteLabel, websitePath, 'primary'),
         ...(product.inquiryOnly ? [shopPostbackButton('聯繫客服', 'shop_support', 'secondary')] : []),
       ] : search ? [

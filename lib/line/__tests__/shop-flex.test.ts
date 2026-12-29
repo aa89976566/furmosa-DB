@@ -508,3 +508,77 @@ describe('v7 ordinary category return navigation', () => {
     for (const messages of [...specialPayloads.flat(), ...searchPayloads]) assertLineLimits(messages);
   });
 });
+
+describe('v11-M1 supplier storefront and existing LINE navigation', () => {
+  it('preserves exact supplier card destinations beside ordinary LINE cards without exposing LINE purchase actions', async () => {
+    const { CATSHOME_PRODUCT_ID, vendorDirectWebsitePath, vendorDirectWebsiteProducts } = await import('../vendor-direct');
+    const { filterLineShopSearch, lineShopDetailInListing } = await import('../shop-catalog');
+    // Fixed public supplier fixture from main, not a new eligibility rule.
+    const supplier: import('../shop-catalog').LineShopProduct = {
+      id: CATSHOME_PRODUCT_ID, title: '貓的娘家｜天然豆腐貓砂 6L',
+      handle: 'catshome-natural-tofu-litter', productType: '貓砂', tags: ['fm-kind-care'],
+      imageUrl: 'https://example.invalid/test-supplier.png',
+      variantId: '68622234321273', variantTitle: '3入', price: 599, available: true,
+      variants: [
+        { id: '68622234321273', title: '3入', price: 599, available: true },
+        { id: '68622234354041', title: '6入', price: 999, available: true },
+      ],
+    };
+    const direct = vendorDirectWebsiteProducts(supplier);
+    assert.equal(direct.length, 2);
+    const ordinary = {
+      id: '16086566371705', title: '合成普通商品', handle: 'synthetic-normal', productType: '玩具',
+      tags: ['fm-partner-v2'], imageUrl: 'https://example.invalid/test-normal.png',
+      variantId: '910001', variantTitle: '標準', price: 100, available: true,
+      variants: [
+        { id: '910001', title: '標準', price: 100, available: true },
+        { id: '910002', title: '第二規格', price: 120, available: true },
+      ],
+    };
+    const actions = (value: unknown): Record<string, unknown>[] => {
+      if (!value || typeof value !== 'object') return [];
+      if (Array.isArray(value)) return value.flatMap(actions);
+      const item = value as Record<string, unknown>;
+      return [...(item.action && typeof item.action === 'object' ? [item.action as Record<string, unknown>] : []),
+        ...Object.entries(item).filter(([key]) => key !== 'action').flatMap(([, v]) => actions(v))];
+    };
+    const bubbles = (messages: unknown) => {
+      const parsed = JSON.parse(JSON.stringify(messages));
+      return parsed.find((message: { type: string }) => message.type === 'flex').contents.contents;
+    };
+    for (const category of ['all', 'care', 'lifestyle'] as const) {
+      const cards = bubbles(buildShopProductMessages(category, [...direct, ordinary]));
+      const plain = bubbles(buildShopProductMessages(category, [ordinary]));
+      assert.deepEqual(cards[2], plain[0]);
+      for (const [index, product] of direct.entries()) {
+        const card = cards[index];
+        const path = vendorDirectWebsitePath(product.variantId);
+        assert.equal(path, '/cart/' + product.variantId + ':1');
+        const found = actions(card);
+        assert.equal(found.length, 2);
+        for (const action of found) {
+          assert.equal(action.type, 'uri');
+          assert.equal(action.label, '到官網結帳');
+          assert.equal(action.uri, 'https://furmosa.com' + path);
+          assert.equal(action.data, undefined);
+        }
+        const text = JSON.stringify(card);
+        assert.ok(text.includes(product.variantTitle));
+        assert.ok(text.includes('NT$' + product.price));
+        assert.ok(text.includes('廠商直寄｜台灣本島宅配免運，不提供超商取貨。'));
+        assert.doesNotMatch(text, /jd=shop_add|jd=shop_product|page=|目前規格：/);
+      }
+      const supplierSnapshot = lineShopDetailInListing(supplier.variantId, category, [supplier, ordinary]);
+      assert.ok(supplierSnapshot);
+      assert.equal(supplierSnapshot.candidates.length, 0);
+      const ordinarySnapshot = lineShopDetailInListing(ordinary.variantId, category, [supplier, ordinary]);
+      assert.ok(ordinarySnapshot);
+      assert.ok(ordinarySnapshot.candidates.every(p => vendorDirectWebsitePath(p.variantId) === null));
+    }
+    assert.deepEqual(filterLineShopSearch(direct, '貓砂'), []);
+    const oldDetail = buildShopProductDetailMessages(ordinary, 'all', undefined, undefined, { page: 2 });
+    assert.ok(actions(oldDetail).some(a => a.data === 'jd=shop_more&category=all&page=2'));
+    const oldSearchDetail = buildShopProductDetailMessages(ordinary, 'all', { query: '合成普通', page: 2 });
+    assert.ok(actions(oldSearchDetail).some(a => typeof a.data === 'string' && a.data.startsWith('jd=shop_search') && a.data.includes('page=2')));
+  });
+});
