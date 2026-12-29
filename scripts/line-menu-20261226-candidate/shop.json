@@ -49,8 +49,8 @@
       "bounds": {
         "x": 0,
         "y": 342,
-        "width": 833,
-        "height": 660
+        "width": 2500,
+        "height": 803
       },
       "action": {
         "type": "postback",
@@ -60,10 +60,10 @@
     },
     {
       "bounds": {
-        "x": 833,
-        "y": 342,
-        "width": 834,
-        "height": 660
+        "x": 0,
+        "y": 1145,
+        "width": 500,
+        "height": 541
       },
       "action": {
         "type": "postback",
@@ -73,10 +73,23 @@
     },
     {
       "bounds": {
-        "x": 1667,
-        "y": 342,
-        "width": 833,
-        "height": 660
+        "x": 500,
+        "y": 1145,
+        "width": 500,
+        "height": 541
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=shop_category&category=budget",
+        "displayText": "百元商品"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1000,
+        "y": 1145,
+        "width": 500,
+        "height": 541
       },
       "action": {
         "type": "postback",
@@ -86,10 +99,10 @@
     },
     {
       "bounds": {
-        "x": 0,
-        "y": 1002,
-        "width": 833,
-        "height": 684
+        "x": 1500,
+        "y": 1145,
+        "width": 500,
+        "height": 541
       },
       "action": {
         "type": "postback",
@@ -99,23 +112,10 @@
     },
     {
       "bounds": {
-        "x": 833,
-        "y": 1002,
-        "width": 834,
-        "height": 684
-      },
-      "action": {
-        "type": "postback",
-        "data": "jd=shop_category&category=gifts_custom",
-        "displayText": "送禮與訂製"
-      }
-    },
-    {
-      "bounds": {
-        "x": 1667,
-        "y": 1002,
-        "width": 833,
-        "height": 684
+        "x": 2000,
+        "y": 1145,
+        "width": 500,
+        "height": 541
       },
       "action": {
         "type": "postback",

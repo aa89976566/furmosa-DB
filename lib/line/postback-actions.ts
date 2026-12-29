@@ -185,11 +185,30 @@ export async function handleLinePostback(
       }));
     } else {
       await replyLineMessage(replyToken, [{
-        type: 'text', text: '歡迎加入匠子俱樂部！首次使用請選「免費註冊」。已有官網會員請選「申請綁定」，由客服協助核對，不用重複開戶。',
-        quickReply: { items: [
-          { type: 'action', action: { type: 'message', label: '免費註冊', text: '加入會員' } },
-          { type: 'action', action: { type: 'postback', label: '申請綁定', data: 'jd=fm_bind', displayText: '申請綁定' } },
-        ] },
+        type: 'flex',
+        altText: '會員中心｜登入註冊與會員服務',
+        contents: {
+          type: 'bubble',
+          header: {
+            type: 'box', layout: 'vertical', backgroundColor: '#FFCC32', paddingAll: '16px',
+            contents: [{ type: 'text', text: '會員中心', size: 'xl', weight: 'bold', color: '#30271D', wrap: true }],
+          },
+          body: {
+            type: 'box', layout: 'vertical', backgroundColor: '#FFFEFA', spacing: 'md', paddingAll: '16px',
+            contents: [
+              { type: 'text', text: '已有官網會員，請不要重複註冊。', size: 'md', weight: 'bold', color: '#30271D', wrap: true },
+              { type: 'text', text: '申請綁定由客服協助核對，不會立即完成。官網登入不等同 LINE 已綁定。', size: 'sm', color: '#30271D', wrap: true },
+            ],
+          },
+          footer: {
+            type: 'box', layout: 'vertical', backgroundColor: '#FFFEFA', spacing: 'sm', paddingAll: '16px',
+            contents: [
+              { type: 'button', style: 'primary', color: '#30271D', height: 'md', action: { type: 'uri', label: '前往官網登入／註冊', uri: 'https://furmosa.com/account' } },
+              { type: 'button', style: 'secondary', height: 'md', action: { type: 'postback', label: '已有官網會員，申請綁定', data: 'jd=fm_bind', displayText: '申請綁定' } },
+              { type: 'button', style: 'secondary', height: 'md', action: { type: 'message', label: '第一次使用 LINE 服務', text: '加入會員' } },
+            ],
+          },
+        },
       }]);
     }
     return;

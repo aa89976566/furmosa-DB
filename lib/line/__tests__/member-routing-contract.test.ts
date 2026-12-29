@@ -43,3 +43,15 @@ test('following the account also checks an existing member before replying', () 
   assert.match(followBranch[0], /resolveLineMemberContext\(lineUserId\)/);
   assert.match(followBranch[0], /registered: member\.state !== 'guest'/);
 });
+
+test('guest member entry uses one native card with three original destination actions, no duplicated quick reply', () => {
+  const entry = postbackSource.match(/if \(action === 'fm_club' \|\| action === 'fm_card'\) \{([\s\S]*?)\n  const tabReply/);
+  assert.ok(entry);
+  const guest = entry[1].slice(entry[1].indexOf('    } else {'));
+  assert.equal((guest.match(/type: 'flex'/g) ?? []).length, 1);
+  assert.equal((guest.match(/type: 'button'/g) ?? []).length, 3);
+  assert.match(guest, /type: 'uri', label: '前往官網登入／註冊', uri: 'https:\/\/furmosa\.com\/account'/);
+  assert.match(guest, /data: 'jd=fm_bind', displayText: '申請綁定'/);
+  assert.match(guest, /type: 'message', label: '第一次使用 LINE 服務', text: '加入會員'/);
+  assert.doesNotMatch(guest, /quickReply|已登入官網|已自動連結/);
+});
