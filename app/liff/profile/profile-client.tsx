@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { PetBook } from './member-pets';
+import { PET_ROUTE } from '@/lib/customers/member-pets';
 import { LiffShell } from '@/components/liff/liff-shell';
 import { LiffStatus } from '@/components/liff/liff-status';
 import { ecoNoteForJarCount } from '@/lib/line/jar-deposit-copy';
@@ -48,11 +50,28 @@ type Dashboard =
 
 type Props = {
   liffId: string;
+  petsEnabled?: boolean;
   mode?: 'profile' | 'merchant-bind';
   bindToken?: string;
 };
 
-export function LiffProfileClient({ liffId, mode = 'profile', bindToken }: Props) {
+export function LiffPetClient({ liffId }: { liffId: string }) {
+  return (
+    <LiffShell liffId={liffId} title="我的毛孩" variant="sunny" reconnectPath={PET_ROUTE} wide>
+      {({ idToken }) => <PetBook idToken={idToken} />}
+    </LiffShell>
+  );
+}
+
+function PetsLink() {
+  return (
+    <a href={PET_ROUTE} className="mt-4 flex min-h-12 items-center justify-between gap-3 rounded-2xl bg-[#ffda54] px-4 py-3 font-bold text-[#17345f]">
+      我的毛孩<span className="text-sm">查看與編輯 →</span>
+    </a>
+  );
+}
+
+export function LiffProfileClient({ liffId, petsEnabled = false, mode = 'profile', bindToken }: Props) {
   return (
     <LiffShell
       liffId={liffId}
@@ -62,7 +81,7 @@ export function LiffProfileClient({ liffId, mode = 'profile', bindToken }: Props
         mode === 'merchant-bind' ? (
           <MerchantBindBody idToken={idToken} bindToken={bindToken} />
         ) : (
-          <ProfileBody idToken={idToken} />
+          <ProfileBody idToken={idToken} petsEnabled={petsEnabled} />
         )
       }
     </LiffShell>
@@ -125,7 +144,7 @@ function MerchantBindBody({
   );
 }
 
-function ProfileBody({ idToken }: { idToken: string }) {
+function ProfileBody({ idToken, petsEnabled }: { idToken: string; petsEnabled: boolean }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
@@ -174,6 +193,7 @@ function ProfileBody({ idToken }: { idToken: string }) {
         >
           完成會員註冊
         </a>
+        {petsEnabled && <PetsLink />}
       </div>
     );
   }
@@ -195,6 +215,7 @@ function ProfileBody({ idToken }: { idToken: string }) {
         {dashboard.phone && (
           <p className="mt-1 text-sm text-muted-foreground">手機 {dashboard.phone}</p>
         )}
+        {petsEnabled && <PetsLink />}
         {petBits.length > 0 && (
           <p className="mt-2 text-sm text-foreground">毛孩：{petBits.join(' · ')}</p>
         )}
