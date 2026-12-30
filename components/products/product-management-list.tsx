@@ -15,7 +15,6 @@ export type ProductManagementRow = {
   productId: string;
   name: string;
   sku: string;
-  searchableSkus: string[];
   imageUrl: string | null;
   categoryLabel: string;
   vendorName: string | null;
@@ -30,23 +29,18 @@ export type ProductManagementRow = {
 
 type SetupFilter = 'all' | 'attention' | 'variants' | 'consignment' | 'wholesale';
 
-function normalizeSearch(value: string) {
-  return value.normalize('NFKC').trim().toLocaleLowerCase('zh-TW');
-}
-
 function matchesSetup(row: ProductManagementRow, filter: SetupFilter) {
   if (filter === 'all') return true;
   if (filter === 'attention') return row.readiness.needsAttention;
   return row.readiness[filter].state === 'incomplete';
 }
 
-export function ProductManagementList({ rows, initialQuery = '' }: {
+export function ProductManagementList({ rows, initialQuery = '', initialStatus = '' }: {
   rows: ProductManagementRow[];
   initialQuery?: string;
+  initialStatus?: string;
 }) {
-  const [query, setQuery] = useState(initialQuery);
   const [setupFilter, setSetupFilter] = useState<SetupFilter>('all');
-  const [statusFilter, setStatusFilter] = useState('all');
 
   const counts = useMemo(() => ({
     all: rows.length,
@@ -56,48 +50,27 @@ export function ProductManagementList({ rows, initialQuery = '' }: {
     wholesale: rows.filter((row) => row.readiness.wholesale.state === 'incomplete').length,
   }), [rows]);
 
-  const visibleRows = useMemo(() => {
-    const needle = normalizeSearch(query);
-    return rows.filter((row) => {
-      if (statusFilter !== 'all' && row.status !== statusFilter) return false;
-      if (!matchesSetup(row, setupFilter)) return false;
-      if (!needle) return true;
-      return normalizeSearch([
-        row.name,
-        row.productId,
-        row.sku,
-        row.categoryLabel,
-        row.vendorName ?? '',
-        ...row.searchableSkus,
-      ].join(' ')).includes(needle);
-    });
-  }, [query, rows, setupFilter, statusFilter]);
+  const visibleRows = useMemo(() => rows.filter(row => matchesSetup(row, setupFilter)), [rows, setupFilter]);
 
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-border/70 bg-card p-3">
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
+        <form method="get" action="/products" className="flex flex-col gap-3 xl:flex-row xl:items-center">
           <label className="relative min-w-0 flex-1">
             <span className="sr-only">搜尋商品</span>
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜尋商品名稱、編號或 SKU"
+              name="q"
+              defaultValue={initialQuery}
+              maxLength={120}
+              placeholder="搜尋商品名稱、口味、規格或 SKU"
               className="h-11 pl-10"
             />
           </label>
-          <div className="flex flex-wrap gap-2" aria-label="商品設定篩選">
-            <FilterButton active={setupFilter === 'all'} onClick={() => setSetupFilter('all')}>
-              全部 {counts.all}
-            </FilterButton>
-            <FilterButton active={setupFilter === 'attention'} onClick={() => setSetupFilter('attention')}>
-              待補設定 {counts.attention}
-            </FilterButton>
-          </div>
           <select
-            value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value)}
+            name="status"
+            defaultValue={initialStatus || 'all'}
+            onChange={(event) => event.currentTarget.form?.requestSubmit()}
             className="h-11 rounded-lg border bg-background px-3 text-sm font-medium"
             aria-label="商品狀態"
           >
@@ -106,6 +79,16 @@ export function ProductManagementList({ rows, initialQuery = '' }: {
             <option value="inactive">下架</option>
             <option value="draft">草稿</option>
           </select>
+          <Button type="submit" className="h-11">搜尋</Button>
+        </form>
+        <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="本頁商品設定篩選">
+          <span className="text-xs text-muted-foreground">本頁</span>
+          <FilterButton active={setupFilter === 'all'} onClick={() => setSetupFilter('all')}>
+            全部 {counts.all}
+          </FilterButton>
+          <FilterButton active={setupFilter === 'attention'} onClick={() => setSetupFilter('attention')}>
+            待補設定 {counts.attention}
+          </FilterButton>
         </div>
 
         {setupFilter !== 'all' || counts.attention > 0 ? (
@@ -131,7 +114,7 @@ export function ProductManagementList({ rows, initialQuery = '' }: {
         >
           <span className="flex min-w-0 items-center gap-2 font-medium">
             <AlertTriangle className="h-5 w-5 shrink-0 text-warning" />
-            {counts.attention} 個商品尚未完成必要設定
+            本頁 {counts.attention} 個商品尚未完成必要設定
           </span>
           <span className="shrink-0 text-sm font-semibold underline underline-offset-4">查看待辦</span>
         </button>
@@ -144,17 +127,17 @@ export function ProductManagementList({ rows, initialQuery = '' }: {
       {visibleRows.length === 0 ? (
         <div className="rounded-xl border border-dashed px-6 py-12 text-center">
           <p className="font-semibold">
-            {setupFilter === 'attention'
-              ? '所有已啟用的設定都已完成'
-              : `找不到「${query.trim()}」`}
+            {setupFilter !== 'all'
+              ? '本頁沒有符合條件的商品'
+              : initialQuery ? `找不到「${initialQuery}」` : '沒有符合條件的商品'}
           </p>
           <p className="mt-1 text-sm text-muted-foreground">
-            {setupFilter === 'attention' ? '目前沒有需要補設定的商品。' : '試試商品編號或 SKU。'}
+            {setupFilter !== 'all' ? '切換商品設定篩選或其他頁面。' : '試試商品名稱、口味、規格、SKU 或其他狀態。'}
           </p>
         </div>
       ) : null}
 
-      <p className="text-center text-sm text-muted-foreground">顯示 {visibleRows.length} 筆商品</p>
+      <p className="text-center text-sm text-muted-foreground">本頁顯示 {visibleRows.length} 筆商品</p>
     </div>
   );
 }

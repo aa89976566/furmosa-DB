@@ -1,6 +1,7 @@
 import { OperationTabs } from '@/components/layout/operation-tabs';
 import { refillPriceLabel } from '@/lib/refill/constants';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import { PageHeader } from '@/components/shared/page-header';
 import {
@@ -19,25 +20,36 @@ import { deriveProductReadiness } from '@/lib/products/readiness';
 export const dynamic = 'force-dynamic';
 
 const VALID_STATUSES = ['active', 'inactive', 'draft'] as const;
+const PAGE_SIZE = 200;
+
+function productPageHref(q: string, status: string, page: number) {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (status) params.set('status', status);
+  if (page > 1) params.set('page', String(page));
+  return `/products${params.size ? `?${params}` : ''}`;
+}
 
 export default async function ProductsPage(
   props: {
-    searchParams?: Promise<{ q?: string; status?: string }>;
+    searchParams?: Promise<{ q?: string; status?: string; page?: string }>;
   }
 ) {
   const searchParams = await props.searchParams;
-  const q = (searchParams?.q ?? '').trim();
+  const q = typeof searchParams?.q === 'string' ? searchParams.q.normalize('NFKC').trim().slice(0, 120) : '';
+  const rawPage = typeof searchParams?.page === 'string' ? searchParams.page : '';
+  const page = /^\d{1,5}$/.test(rawPage) ? Math.max(1, Number(rawPage)) : 1;
   const status =
     searchParams?.status && (VALID_STATUSES as readonly string[]).includes(searchParams.status)
       ? searchParams.status
       : '';
 
   const where: Prisma.ProductWhereInput = {
-    ...(productSearchWhere(q) ?? {}),
+    ...(productSearchWhere(q, { managementCategoryLabels: productCategoryLabel }) ?? {}),
     ...(status ? { status } : {}),
   };
 
-  const [products, totalAll, activeCount] = await Promise.all([
+  const [products, totalAll, activeCount, filteredCount] = await Promise.all([
     prisma.product.findMany({
       where,
       select: {
@@ -71,11 +83,16 @@ export default async function ProductsPage(
         inventoryBalances: { select: { quantity: true } },
       },
       orderBy: { productId: 'asc' },
-      take: 200,
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
     }),
     prisma.product.count(),
     prisma.product.count({ where: { status: 'active' } }),
+    q || status ? prisma.product.count({ where }) : Promise.resolve(null),
   ]);
+  const totalMatches = filteredCount ?? totalAll;
+  const pageCount = Math.max(1, Math.ceil(totalMatches / PAGE_SIZE));
+  if (page > pageCount) redirect(productPageHref(q, status, pageCount));
 
   const rows: ProductManagementRow[] = products.map((product) => {
     const variantTiers = product.priceTiers.filter(t => t.inventoryPolicy === 'variant');
@@ -91,7 +108,6 @@ export default async function ProductsPage(
       productId: product.productId,
       name: product.name,
       sku: product.sku,
-      searchableSkus: activeTiers.flatMap((tier) => [tier.sku, tier.shopifySku]).filter((value): value is string => Boolean(value)),
       imageUrl: product.imageUrl,
       categoryLabel: productCategoryLabel[product.category] ?? product.category,
       vendorName: product.vendor?.name ?? null,
@@ -118,7 +134,7 @@ export default async function ProductsPage(
         title="商品管理"
         description={
           q || status
-            ? `篩選結果 ${products.length} 筆 · 資料庫共 ${totalAll} 個商品`
+            ? `篩選結果 ${totalMatches} 筆 · 資料庫共 ${totalAll} 個商品`
             : `共 ${totalAll} 個商品（上架 ${activeCount}）· 管理規格、SKU 與店家合作條件`
         }
         actions={
@@ -146,7 +162,14 @@ export default async function ProductsPage(
       />
       <OperationTabs section="products" active="全部商品" />
       <div className="min-w-0 p-4 sm:p-6">
-        <ProductManagementList rows={rows} initialQuery={q} />
+        <ProductManagementList key={`${q}:${status}:${page}`} rows={rows} initialQuery={q} initialStatus={status} />
+        {pageCount > 1 ? (
+          <nav aria-label="商品分頁" className="mt-4 flex flex-wrap items-center justify-center gap-3">
+            {page > 1 ? <Button variant="outline" size="sm" asChild><Link href={productPageHref(q, status, page - 1)}>上一頁</Link></Button> : null}
+            <span className="text-sm text-muted-foreground">第 {page} / {pageCount} 頁 · 共 {totalMatches} 筆</span>
+            {page < pageCount ? <Button variant="outline" size="sm" asChild><Link href={productPageHref(q, status, page + 1)}>下一頁</Link></Button> : null}
+          </nav>
+        ) : null}
       </div>
     </>
   );

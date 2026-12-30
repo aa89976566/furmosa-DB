@@ -612,3 +612,61 @@ test('HQ merchant stock quotes and POS checkout agree for the same selected weig
     expect((await db.merchantStock.findUniqueOrThrow({ where: { merchantId_productId_tierId: { merchantId, productId: product.id, tierId: a.id } } })).quantity).toBe(4);
   } finally { await context.close(); }
 });
+
+test('HQ full catalog search finds a product beyond the first 200 by flavour, weight and variant SKU', async ({ page }) => {
+  test.setTimeout(180_000);
+  const key = randomUUID();
+  const prefix = 'ZZ-CI-CATALOG-' + key + '-';
+  const targetId = 'ZZZ-CI-CATALOG-' + key;
+  const targetName = 'CI全庫搜尋 ' + key;
+  const fillerName = 'CI分頁-' + key;
+  const variantSku = 'TIER-' + key;
+  const archivedSku = 'ARCHIVED-' + key;
+  try {
+    await db.product.createMany({ data: Array.from({ length: 201 }, (_, index) => {
+      const id = prefix + String(index).padStart(3, '0');
+      return { productId: id, sku: id, name: fillerName, price: 99, status: 'inactive' };
+    }) });
+    await db.product.create({ data: {
+      productId: targetId, sku: targetId, name: targetName, category: 'treats',
+      price: 200, status: 'active', priceTiers: { create: [
+        { variantName: '牛肉紫薯', weightGrams: 50, unit: 'g', price: 200, shopifySku: variantSku },
+        { variantName: '舊規格', weightGrams: 30, unit: 'g', price: 90, sku: archivedSku, status: 'archived' },
+      ] },
+    } });
+    await page.goto('/login');
+    await page.getByLabel('Email', { exact: true }).fill(hqEmail);
+    await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
+    await page.getByRole('button', { name: '登入', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+    await page.goto('/products');
+    const target = page.getByRole('link', { name: targetName, exact: true });
+    await expect(target).toHaveCount(0);
+    const search = async text => {
+      await page.getByRole('textbox', { name: '搜尋商品', exact: true }).fill(text);
+      await page.getByRole('button', { name: '搜尋', exact: true }).click();
+      await expect(page.getByRole('heading', { name: '商品管理', exact: true })).toBeVisible();
+    };
+    await search(targetName + ' 牛肉紫薯 50克');
+    await expect(target).toBeVisible();
+    await search(variantSku);
+    await expect(target).toBeVisible();
+    await search(archivedSku);
+    await expect(target).toHaveCount(0);
+    await expect(page.getByText('找不到「' + archivedSku + '」', { exact: true })).toBeVisible();
+    await search(fillerName);
+    const pagination = page.getByRole('navigation', { name: '商品分頁' });
+    await expect(pagination.getByText('第 1 / 2 頁 · 共 201 筆', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: fillerName, exact: true })).toHaveCount(200);
+    await pagination.getByRole('link', { name: '下一頁' }).click();
+    await expect(pagination.getByText('第 2 / 2 頁 · 共 201 筆', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: fillerName, exact: true })).toHaveCount(1);
+    await page.getByLabel('商品狀態', { exact: true }).selectOption('active');
+    await expect(page.getByText('找不到「' + fillerName + '」', { exact: true })).toBeVisible();
+    await expect(pagination).toHaveCount(0);
+  } finally {
+    await db.product.deleteMany({ where: { OR: [
+      { productId: { startsWith: prefix } }, { productId: targetId },
+    ] } });
+  }
+});
