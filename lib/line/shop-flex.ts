@@ -329,7 +329,8 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
       ],
     },
   };
-  if (product.imageUrl) {
+  // Cat’s Home supplier photo/copy rights are pending; do not extend image use into LINE.
+  if (product.imageUrl && !directPath) {
     contents.hero = {
       type: 'image',
       url: product.imageUrl,

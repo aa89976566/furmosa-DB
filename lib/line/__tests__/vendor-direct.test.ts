@@ -35,3 +35,37 @@ test('unavailable or unknown variants do not become website cards', () => {
   assert.equal(isVendorDirectVariantId('123'),false);
   assert.equal(vendorDirectWebsitePath('123'),null);
 });
+
+// Catalog mapping normally supplies a Shopify image; photo rights for this exact supplier are not yet confirmed.
+test('direct supplier cards suppress unapproved photos in all supported categories; ordinary card is unchanged', () => {
+  const unapprovedImage = 'https://example.invalid/vendor-photo.png';
+  const ordinaryImage = 'https://example.invalid/ordinary-photo.png';
+  const direct = vendorDirectWebsiteProducts({...product, imageUrl: unapprovedImage});
+  const ordinary: LineShopProduct = {
+    ...product, id: '123', title: '測試一般商品', handle: 'ordinary-fixture',
+    variantId: '456', variantTitle: '單一規格', imageUrl: ordinaryImage,
+    variants: [{id: '456', title: '單一規格', price: 99, available: true}], price: 99, websiteOnly: false,
+  };
+  for (const category of ['all', 'lifestyle', 'care'] as const) {
+    const flex = buildShopProductMessages(category, [...direct, ordinary]).find(m => m.type === 'flex');
+    assert.ok(flex);
+    assert.equal(flex.contents.type, 'carousel');
+    const bubbles = flex.contents.contents as Array<Record<string, unknown>>;
+    assert.equal(bubbles.length, 4);
+    for (const [i, variant] of product.variants!.entries()) {
+      const card = bubbles[i];
+      assert.equal(card.hero, undefined, `${category}: unapproved supplier image must not appear`);
+      const json = JSON.stringify(card);
+      assert.ok(json.includes('https://furmosa.com/products/catshome-natural-tofu-litter?variant='+variant.id));
+      assert.ok(json.includes('台灣本島宅配免運'));
+      assert.ok(!json.includes(unapprovedImage));
+      assert.ok(!json.includes('/cart/'));
+      assert.ok(!json.includes('jd=shop_add'));
+      assert.ok(!json.includes('jd=shop_product'));
+    }
+    const ordinaryCard = JSON.stringify(bubbles[2]);
+    assert.ok(ordinaryCard.includes(ordinaryImage));
+    assert.ok(ordinaryCard.includes('jd=shop_product'));
+    assert.ok(ordinaryCard.includes('jd=shop_add'));
+  }
+});
