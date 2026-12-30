@@ -35,7 +35,7 @@ export const OMS_ISSUE_CODES = [
   'SHIPPING_METHOD_UNKNOWN', 'PICKUP_STORE_MISSING',
   'TEMPERATURE_UNKNOWN', 'TEMPERATURE_CONFLICT', 'GIFT_REVIEW_REQUIRED',
   'RECIPIENT_MISSING', 'PHONE_MISSING', 'ADDRESS_MISSING',
-  'POSSIBLE_DUPLICATE', 'SOURCE_VERSION_UNKNOWN', 'ORDER_CHANGED',
+  'POSSIBLE_DUPLICATE', 'SOURCE_VERSION_UNKNOWN', 'ORDER_CHANGED', 'VENDOR_DIRECT_REVIEW_REQUIRED',
 ] as const;
 export type OmsIssueCode = (typeof OMS_ISSUE_CODES)[number];
 export type OmsIssue = {
@@ -53,6 +53,7 @@ const OMS_ACTION_BY_ISSUE: Record<OmsIssueCode, string> = {
   TEMPERATURE_CONFLICT: '確認常溫／冷凍配送', GIFT_REVIEW_REQUIRED: '核對贈品內容',
   RECIPIENT_MISSING: '補上收件人', PHONE_MISSING: '補上聯絡電話', ADDRESS_MISSING: '補上收件地址',
   POSSIBLE_DUPLICATE: '確認是否重複訂單', SOURCE_VERSION_UNKNOWN: '重新同步訂單', ORDER_CHANGED: '重新檢查更新內容',
+  VENDOR_DIRECT_REVIEW_REQUIRED: '人工核對廠商直寄配送分組',
 };
 
 export function omsNextActionLabel(status: OmsStatus | null, issues: unknown) {
