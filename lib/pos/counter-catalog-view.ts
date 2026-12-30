@@ -37,6 +37,19 @@ export function resolveCounterSellStock(args: {
   return { stock: 0, sellTierId: args.listedTierId };
 }
 
+/** 僅標示收銀畫面使用未分規格庫存、暫按預設價階計價；不改成交規格或價格。 */
+export function counterStockDisplaySpec(args: {
+  specLabel: string | null;
+  listedTierId: string;
+  sellTierId: string;
+  legacyTierId: string;
+}): string | null {
+  if (args.listedTierId !== args.legacyTierId && args.sellTierId === args.legacyTierId) {
+    return args.specLabel ? `未分規格 · 暫按 ${args.specLabel} 計價` : '未分規格 · 暫按預設價計價';
+  }
+  return args.specLabel;
+}
+
 function normalizeCounterSearch(value: string) {
   return value
     .normalize('NFKC')
