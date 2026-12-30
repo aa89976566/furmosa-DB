@@ -6,12 +6,13 @@ import { useLiff } from '@/components/liff/use-liff';
 type Props = {
   liffId: string;
   title: string;
+  wide?: boolean;
   reconnectPath?: string;
   variant?: 'default' | 'sunny';
   children: (ctx: { idToken: string }) => ReactNode;
 };
 
-export function LiffShell({ liffId, title, reconnectPath, variant = 'default', children }: Props) {
+export function LiffShell({ liffId, title, reconnectPath, variant = 'default', wide = false, children }: Props) {
   const { state, idToken, error, retry } = useLiff(liffId, reconnectPath);
   const sunny = variant === 'sunny';
 
@@ -19,7 +20,7 @@ export function LiffShell({ liffId, title, reconnectPath, variant = 'default', c
     <div
       className={
         sunny
-          ? 'mx-auto min-h-screen max-w-md bg-[#fffaf0] px-4 py-6 text-[#17345f]'
+          ? 'mx-auto min-h-screen bg-[#fffaf0] px-4 py-6 text-[#17345f] ' + (wide ? 'max-w-3xl' : 'max-w-md')
           : 'mx-auto min-h-screen max-w-md bg-background px-4 py-6'
       }
     >

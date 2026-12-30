@@ -217,7 +217,32 @@ model Vendor {
 }
 
 // 客戶（人）= 主檔。會員身份、訂閱身份都掛在 Customer 上。
+model MemberPetBook {
+  id         String            @id
+  customerId String?           @unique @map("customer_id")
+  customer   Customer?         @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  revision   String
+  pets       Json              @db.JsonB
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime          @default(now()) @map("updated_at") @db.Timestamptz(3)
+  binding    MemberPetBinding?
+
+  @@map("member_pet_books")
+}
+
+model MemberPetBinding {
+  bookId            String        @id @map("book_id")
+  book              MemberPetBook @relation(fields: [bookId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  lineUserId        String?       @unique @map("line_user_id")
+  shopifyCustomerId String?       @unique @map("shopify_customer_id")
+  linkedAt          DateTime?     @map("linked_at") @db.Timestamptz(3)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("member_pet_bindings")
+}
+
 model Customer {
+  memberPetBook MemberPetBook?
   id         String  @id @default(cuid())
   customerId String  @unique // furmosa-0001
   name       String
