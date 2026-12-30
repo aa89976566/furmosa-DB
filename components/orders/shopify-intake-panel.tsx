@@ -8,6 +8,7 @@ const ISSUE_LABEL: Record<OmsIssueCode, string> = {
   TEMPERATURE_UNKNOWN: '溫層待確認', TEMPERATURE_CONFLICT: '溫層衝突', GIFT_REVIEW_REQUIRED: '贈品待確認',
   RECIPIENT_MISSING: '缺收件人', PHONE_MISSING: '缺電話', ADDRESS_MISSING: '缺地址',
   POSSIBLE_DUPLICATE: '疑似重複', SOURCE_VERSION_UNKNOWN: '同步異常', ORDER_CHANGED: '內容待檢查',
+  VENDOR_DIRECT_REVIEW_REQUIRED: '廠商直寄待分流',
 };
 
 export function ShopifyIntakePanel({ snapshot, status, issues }: { snapshot: unknown; status: OmsStatus | null; issues: unknown }) {
