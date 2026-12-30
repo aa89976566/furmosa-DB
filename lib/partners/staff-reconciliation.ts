@@ -34,7 +34,7 @@ const taipei = new Intl.DateTimeFormat('sv-SE', {
 const escape = (x: string | number) => String(x).replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 const invalid = () => { throw new Error('INVALID_STAFF_SNAPSHOT') }
-const excluded = new Set(['ORGANIC', 'SELF', 'EXCLUDED', 'EXPIRED', 'INELIGIBLE', 'LOW_MARGIN'])
+const excluded = new Set(['ORGANIC', 'SELF', 'EXCLUDED', 'EXPIRED', 'INELIGIBLE', 'LOW_MARGIN', 'REFUNDED'])
 
 type StaffRow = {
   id: string
@@ -87,7 +87,8 @@ function project(snapshot: StaffPreviewSnapshot, tenant: string, now: number) {
         .sort((a,b) => a.asOf - b.asOf)
       for (let i = 0; i < retained.length; i++) {
         const h = retained[i]
-        if (i && h.asOf === retained[i - 1].asOf) return invalid()
+        if (i && (h.asOf === retained[i - 1].asOf ||
+            h.sourceUpdatedAt < retained[i - 1].sourceUpdatedAt)) return invalid()
         versions.push({ asOf: h.asOf, sourceUpdatedAt: h.sourceUpdatedAt, amount: h.amount })
       }
       const latest = retained.at(-1)
@@ -112,6 +113,8 @@ const reasonText: Record<string,string> = {
   UNVERIFIED_BUYER: '買家證據不符', CHECKOUT_EVENT_CONFLICT: '同來源事件內容衝突',
   ORGANIC: '自然單', TRIAL: '試算', HOLD_DATA: '商品成本或退款資料待補',
   HOLD_REFUND: '退款明細待查', HOLD_RECEIPT: '實際交付待查', WAIT: '等待交付滿 14 天',
+  REFUNDED: '商品款已全退', HOLD_REFUND_BASIS: '退款前後商品金額或品項不符',
+  HOLD_PAYMENT: '原付款或退款證據待補', HOLD_HQ_STATUS: '訂單狀態待查核',
   LOW_MARGIN: '毛利不足', INELIGIBLE: '非適用商品', SELF: '自購', EXCLUDED: '排除訂單',
   EXPIRED: '超過推薦期間',
 }
@@ -125,6 +128,27 @@ const actions: Record<string,string> = {
   HOLD_REFUND: '核對退款 ID、各品項分攤與原實收。',
   HOLD_RECEIPT: '核對最後一件商品的客戶實際簽收。',
   WAIT: '在實際交付滿 14 天後再試算。',
+}
+
+// Only show changes with a known prior close. The first observed balance
+// is not income. Missing months do not establish an opening balance.
+function changes(row: StaffRow) {
+  if (row.state === 'hold' || row.history.length < 2) return ''
+  const close = new Map<number, number>()
+  for (const h of row.history) {
+    const [year, month] = taipei.format(h.asOf).slice(0, 7).split('-').map(Number)
+    close.set(year * 12 + month - 1, h.amount)
+  }
+  let html = ''
+  for (const [id, balance] of close) {
+    const previous = close.get(id - 1)
+    if (previous === undefined) continue
+    const month = Math.floor(id / 12) + '-' + String(id % 12 + 1).padStart(2, '0')
+    const delta = balance - previous
+    html += '<li>' + month + ' · NT$' + previous + ' → NT$' + balance +
+      '（差額 ' + (delta >= 0 ? '+' : '') + delta + '）</li>'
+  }
+  return html ? '<h3>跨月試算變動（台北）</h3><ul>' + html + '</ul>' : ''
 }
 
 function card(row: StaffRow) {
@@ -149,7 +173,7 @@ function card(row: StaffRow) {
     '<code>' + escape(row.reasons.join(' · ')) + '</code>' +
     (lineList ? '<h3>商品試算</h3><ul>' + lineList + '</ul>' : '') +
     (versionList ? '<h3>保留試算歷史（台北）</h3><ul>' + versionList + '</ul>' : '') +
-    '</aside></details>'
+    changes(row) + '</aside></details>'
 }
 
 const headers = {

@@ -273,3 +273,58 @@ test('incomplete refund parts hold only that order without aborting healthy memb
       report, cutoff + day)?.estimateTwd, 28)
   }
 })
+
+function fullRefund() {
+  const x = lateRefund()
+  x.evidence.sourceUpdatedAt = cutoff + 2 * day
+  x.order.paymentStatus = 'refunded'
+  x.evidence.basket.refunds = [refund, {
+    id: 'balance', cents: 27700,
+    parts: [{ lineId: 'a', cents: 12850 }, { lineId: 'b', cents: 14850 }],
+  }]
+  return x
+}
+
+test('verified merchandise reversal closes the original estimate exactly once, including a retry', () => {
+  const now = cutoff + 2 * day
+  const full = fullRefund()
+  const report = reconcileHq(invites, [full, sample(), lateRefund(), full], now)
+  assert.deepEqual(report.blocked, [])
+  assert.equal(report.preview.orders.length, 1)
+  const [order] = report.preview.orders
+  assert.equal(order.partner, 'A')
+  assert.equal(order.reason, 'TRIAL')
+  assert.deepEqual(order.detail?.trial?.rows.map(line => line.reason), ['REFUNDED', 'REFUNDED'])
+  assert.equal(order.totalTwd, 0)
+  assert.equal(memberEarnings({ ...viewer, expiresAt: now + 1 }, report, now)?.estimateTwd, 0)
+  assert.deepEqual(report, reconcileHq(invites, [sample(), lateRefund(), full], now))
+})
+
+test('a refund status alone, missing funds, malformed lines or a new price cannot clear a hold', () => {
+  const now = cutoff + 3 * day
+  const changes: ((row: HqInput) => void)[] = [
+    r => { r.evidence.originalPaymentVerified = false },
+    r => { r.evidence.basket.refunds = [refund, refund] },
+    r => { r.evidence.basket.refunds = null },
+    r => { r.evidence.basket.refunds = [{ id: 'bad', cents: 29700, parts: [{ lineId: 'b', cents: 29700 }] }] },
+    r => { r.evidence.basket.refunds = [{ id: 'bad', cents: 29700, parts: [null as never] }] },
+    r => { r.order.status = 'cancelled' },
+  ]
+  for (const change of changes) {
+    const row = fullRefund()
+    change(row)
+    const result = reconcileHq(invites, [sample(), row], now)
+    assert.equal(result.blocked.length, 1)
+    assert.equal(result.preview.orders.length, 0)
+  }
+  const changed = fullRefund()
+  changed.evidence.sourceUpdatedAt = now
+  changed.order.paymentStatus = 'paid'
+  changed.order.total += 50
+  changed.order.subtotal += 50
+  changed.evidence.basket.merchandisePaid! += 5000
+  changed.order.items.forEach(i => { i.subtotal += 25 })
+  changed.evidence.basket.lines.forEach(i => { i.gross! += 2500 })
+  const result = reconcileHq(invites, [fullRefund(), sample(), changed], now)
+  assert.deepEqual(result.blocked, [{ hqOrder: 'A', reasons: ['HOLD_REFUND_BASIS'] }])
+})

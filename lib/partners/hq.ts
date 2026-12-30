@@ -1,3 +1,4 @@
+import { fullyReversed } from './allocate.ts'
 import type { Invite } from './referral.ts'
 import { replayTrials, type TrialSnapshot } from './replay.ts'
 
@@ -50,9 +51,11 @@ function convert({ order: o, evidence: e }: HqInput): TrialSnapshot | string {
   if (o.deletedAt !== null || !['confirmed', 'packed', 'shipped', 'delivered', 'completed'].includes(o.status)) return 'HOLD_HQ_STATUS'
   if (!valid(e.orderedAt) || o.orderedAt?.getTime() !== e.orderedAt) return 'HOLD_ORIGINAL_TIME'
   // HQ partial can mean partially paid OR partially refunded.
-  if (e.originalPaymentVerified !== true || (o.paymentStatus !== 'paid' && !(o.paymentStatus === 'partial' &&
-      Array.isArray(b.refunds) && b.refunds.some(r => r?.cents > 0) && valid(b.merchandisePaid) &&
-      b.merchandisePaid > 0))) return 'HOLD_PAYMENT'
+  const verifiedPartial = o.paymentStatus === 'partial' && Array.isArray(b.refunds) &&
+    b.refunds.some(r => r?.cents > 0) && valid(b.merchandisePaid) && b.merchandisePaid > 0
+  if (e.originalPaymentVerified !== true ||
+      !(o.paymentStatus === 'paid' || verifiedPartial || o.paymentStatus === 'refunded'))
+    return 'HOLD_PAYMENT'
 
   const subtotal = cents(o.subtotal)
   const discount = cents(o.discount)
@@ -78,6 +81,9 @@ function convert({ order: o, evidence: e }: HqInput): TrialSnapshot | string {
   if (gross !== BigInt(b.merchandisePaid) + BigInt(discount) ||
       BigInt(subtotal) !== (o.source === 'shopify' ? BigInt(b.merchandisePaid) : gross))
     return 'HOLD_HQ_SUBTOTAL'
+  // Only fully allocated merchandise can close an estimate. Freight alone
+  // never qualifies, and an ambiguous cancellation remains on hold.
+  if (o.paymentStatus === 'refunded' && !fullyReversed(b)) return 'HOLD_PAYMENT'
   if (!e.parcels?.length || new Set(e.parcels.map(p => p.id)).size !== e.parcels.length ||
       e.parcels.some(p => !key(p.id))) return 'HOLD_MANIFEST'
   return {
@@ -100,6 +106,8 @@ export function reconcileHq(invites: readonly Invite[], inputs: readonly HqInput
   }
   const manifests = new Map<string, Set<string>>()
   const receiptsByRevision = new Map<string, string>()
+  const reversed = new Set<string>()
+  const bases = new Map<string, Set<string>>()
   const snapshots: TrialSnapshot[] = []
   for (const input of inputs) {
     const { id, externalStore, externalOrderId } = input.order
@@ -109,6 +117,10 @@ export function reconcileHq(invites: readonly Invite[], inputs: readonly HqInput
     const result = convert(input)
     if (typeof result === 'string') add(issues, id, result)
     else {
+      if (input.order.paymentStatus === 'refunded') reversed.add(id)
+      const { lines, merchandisePaid, discount } = result.basket
+      add(bases, id, JSON.stringify([merchandisePaid, discount,
+        lines.map(l => JSON.stringify([l.id, l.gross, l.category])).sort()]))
       const parcels = input.evidence.parcels!
       add(manifests, id, JSON.stringify(parcels.map(p => p.id).sort()))
       // Flattening to receipt times loses parcel identity. Verify bindings
@@ -126,6 +138,9 @@ export function reconcileHq(invites: readonly Invite[], inputs: readonly HqInput
     if (ids.size > 1) for (const id of ids) add(issues, id, 'HOLD_MAPPING')
   }
   for (const [id, pairs] of internal) if (pairs.size > 1) add(issues, id, 'HOLD_MAPPING')
+  // Don't reopen a fully reversed order by replaying a different gross
+  // amount with the same refund IDs. Revision arrival order is immaterial.
+  for (const id of reversed) if (bases.get(id)!.size !== 1) add(issues, id, 'HOLD_REFUND_BASIS')
   // A changed parcel set could omit the last undelivered package.
   for (const [id, sets] of manifests) if (sets.size > 1) add(issues, id, 'HOLD_MANIFEST')
   const preview = replayTrials(invites, [snapshots.filter(s => !issues.has(s.hqOrder))], asOf)

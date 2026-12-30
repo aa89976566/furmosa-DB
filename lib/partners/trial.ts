@@ -55,6 +55,7 @@ function assess(line: TrialLine) {
     if (cents > net) return 'HOLD_REFUND'
     net -= cents
   }
+  if (paid > 0 && net === 0) return 'REFUNDED'
   // 10% of cents, rounded down to whole NT$ per line, without float money math.
   const reward = Number(BigInt(net) / 1000n)
   if (net - cost - fees < reward * 100) return 'LOW_MARGIN'

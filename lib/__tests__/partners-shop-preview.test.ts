@@ -372,3 +372,61 @@ test('staff monthly summary keeps qualified and held known estimates separate', 
     } finally { await server.close() }
   }
 })
+
+test('signed order, two members and HQ agree across a Taipei month boundary and a full refund', async () => {
+  const { readMemberEarningsPreview } = await import('../partners/member-earnings-preview.ts')
+  const template = readFileSync('docs/partners/FURMOSA-Earnings-ReadOnly.html', 'utf8')
+  const staffTemplate = readFileSync('docs/partners/FURMOSA-Reconciliation.html', 'utf8')
+  const { tenant } = directory
+  const jan = Date.parse('2027-01-01T00:00:00+08:00')
+  const end = jan + day
+  const staff = { tenant, subject: 'staff-demo', scope: 'partners:staff-preview', expiresAt: end + 1 }
+  const checkout = delivery('paid')
+  const chat = structuredClone(checkout)
+  chat.input.evidence.source = 'line'
+  const partial = delivery('partial', lateRefund())
+  partial.input.evidence.sourceUpdatedAt = jan
+  const full = delivery('full', lateRefund())
+  full.input.order.paymentStatus = 'refunded'
+  full.input.evidence.sourceUpdatedAt = end
+  full.input.evidence.basket.refunds = [...full.input.evidence.basket.refunds!, {
+    id: 'balance', cents: 27700,
+    parts: [{ lineId: 'a', cents: 12850 }, { lineId: 'b', cents: 14850 }],
+  }]
+  const events = [checkout, chat, checkout]
+  const history: StaffPreviewSnapshot['history'][number][] = []
+  for (const [when, amount] of [[cutoff - 1, 0], [jan - 1, 28], [jan, 26], [end, 0]]) {
+    if (when === jan) events.unshift(partial, partial)
+    if (when === end) events.unshift(full, full)
+    const report = rehearse(events, when)
+    assert.deepEqual(report, rehearse([...events].reverse(), when))
+    assert.equal(report.preview.orders.length, 1)
+    const [order] = report.preview.orders
+    assert.equal(order.partner, member)
+    assert.equal(order.totalTwd, amount)
+    history.push({ tenant, hqOrder: order.hqOrder, asOf: when, sourceUpdatedAt: order.sourceUpdatedAt!,
+      rule: order.detail!.trial!.version, amount: order.totalTwd })
+    const load = async () => ({ tenant, report, history: [...history].reverse() })
+    for (const subject of [member, catalog.invites[1].member]) {
+      const own = await readMemberEarningsPreview({ tenant, scope: 'partners:read-own',
+        subject, expiresAt: end + 1 }, tenant, () => when, load, template)
+      assert.equal(own.status, 200)
+      const html = await own.text()
+      assert.ok(html.includes('<span id="amount">' + (subject === member ? amount : 0) + '</span>'))
+      assert.doesNotMatch(html, /buyer-private|DEMO26|測試單|差額|sig=/)
+    }
+    const response = await readStaffPreview(staff, tenant, when, load, staffTemplate)
+    assert.equal(response.status, 200)
+    const text = await response.text()
+    assert.ok(text.includes('id="total">NT$' + amount + '</strong>'))
+    if (when === jan) assert.match(text, /2027-01 · NT\$28 → NT\$26（差額 -2）/)
+    if (when === end) {
+      assert.match(text, /商品款已全退/)
+      assert.match(text, /2027-01 · NT\$28 → NT\$0（差額 -28）/)
+      assert.match(text, /NT\$0（差額 -26）/)
+      const backward = history.map((h, i) => i === 1 ? { ...h, sourceUpdatedAt: 0 } : h)
+      assert.equal((await readStaffPreview(staff, tenant, when,
+        async () => ({ tenant, report, history: backward }), staffTemplate)).status, 409)
+    }
+  }
+})

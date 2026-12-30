@@ -46,8 +46,9 @@ function hold(reason: 'HOLD_LINES' | 'HOLD_AMOUNTS' | 'HOLD_REFUND' | 'ORGANIC')
   return { version, reason, totalTwd: 0, allocations: [], trial: null } as const
 }
 
-export function simulateBasket(input: BasketTrial) {
-  if (input.referral === 'organic') return hold('ORGANIC')
+// The HQ payment check and trial must allocate exactly the same net cents.
+type MoneyInput = Pick<BasketTrial, 'lines' | 'discount' | 'merchandisePaid' | 'shippingSubsidy' | 'refunds'>
+function allocate(input: MoneyInput) {
   const { discount, merchandisePaid, shippingSubsidy, refunds } = input
   const lines = [...input.lines].sort((a, b) => compare(a.id, b.id))
   const ids = new Set(lines.map(l => l.id))
@@ -68,8 +69,9 @@ export function simulateBasket(input: BasketTrial) {
   const seen = new Map<string, string>()
   const byLine = new Map<string, { id: string; cents: number }[]>()
   for (const event of input.refunds ?? []) {
-    if (!key(event.id) || !money(event.cents) || !Array.isArray(event.parts) || !event.parts.length)
+    if (!event || !key(event.id) || !money(event.cents) || !Array.isArray(event.parts) || !event.parts.length)
       return hold('HOLD_REFUND')
+    if (event.parts.some((p: {lineId: string}) => !p || !key(p.lineId))) return hold('HOLD_REFUND')
     const parts = [...event.parts].sort((a, b) => compare(a.lineId, b.lineId))
     if (parts.some((p, i) => !ids.has(p.lineId) || !money(p.cents) ||
         p.lineId === parts[i - 1]?.lineId) || sum(parts.map(p => p.cents)) !== BigInt(event.cents))
@@ -92,6 +94,20 @@ export function simulateBasket(input: BasketTrial) {
     refunded: Number(sum((byLine.get(l.id) ?? []).map(r => r.cents))),
   }))
   if (allocations.some(a => a.refunded > a.paid)) return hold('HOLD_REFUND')
+  return { lines, paid, shipping, byLine, allocations }
+}
+
+export function fullyReversed(input: MoneyInput) {
+  const result = allocate(input)
+  return 'lines' in result && (input.merchandisePaid ?? 0) > 0 &&
+    result.allocations.every(line => line.paid === line.refunded)
+}
+
+export function simulateBasket(input: BasketTrial) {
+  if (input.referral === 'organic') return hold('ORGANIC')
+  const result = allocate(input)
+  if (!('lines' in result)) return result
+  const { lines, paid, shipping, byLine, allocations } = result
   const trial = simulatePartners({
     ...input,
     lines: lines.map((l, i) => ({
