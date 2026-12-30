@@ -23,6 +23,33 @@ export async function checkPosSearch(page) {
   } catch { throw new Error('POS_SEARCH_RESET_FAILED'); }
 }
 
+/** Actual positive SKU search of the already-rendered, authorized catalog. Never report SKU values. */
+export async function checkPosSkuSearch(page) {
+  const search = page.getByRole('textbox', { name: '搜尋商品', exact: true });
+  const tierSkus = page.locator('[data-counter-search-sku-kind="tier"]');
+  const tierAvailable = await tierSkus.count() > 0;
+  const choice = tierAvailable ? tierSkus.first() : page.locator('[data-counter-search-sku-kind="product"]').first();
+  let sku;
+  try {
+    await choice.waitFor({ state: 'visible' });
+    sku = await choice.getAttribute('data-counter-search-sku');
+    if (!sku?.trim()) throw new Error('POS_SKU_SEARCH_UNAVAILABLE');
+  } catch { throw new Error('POS_SKU_SEARCH_UNAVAILABLE'); }
+  try {
+    // Start from a proven empty result, so the positive check cannot pass on stale cards.
+    await search.fill('___monitor_no_match___');
+    await page.getByText('沒有符合的商品，試試別的分類或關鍵字。', { exact: true }).waitFor({ state: 'visible' });
+    await search.fill(sku);
+    // Compare in-page and return only the fixed check identifier. Don't serialize DOM or SKU values.
+    await page.waitForFunction(value => [...document.querySelectorAll('[data-counter-search-sku]')]
+      .some(node => node.getAttribute('data-counter-search-sku') === value), sku);
+  } catch { throw new Error('POS_SKU_SEARCH_FAILED'); }
+  finally { await search.fill('').catch(() => {}); }
+  try { await page.getByRole('button', { name: /^加入 / }).first().waitFor({ state: 'visible' }); }
+  catch { throw new Error('POS_SEARCH_RESET_FAILED'); }
+  return tierAvailable ? 'pos:tier-sku-search' : 'pos:product-sku-search';
+}
+
 export async function runAuthenticatedMonitor({ chromium, credentials, origin = targets.production.origin }) {
   const ciDatabase = 'postgresql://ci:ci@127.0.0.1:5432/ci';
   const isolatedCi = origin === 'http://localhost:3000' && process.env.CI === 'true' &&
@@ -122,6 +149,10 @@ export async function runAuthenticatedMonitor({ chromium, credentials, origin = 
           await checkPosSearch(page);
           await healthy();
           report.results.push({ check: current, status: 'pass' });
+          current = 'pos:sku-search';
+          const skuCheck = await checkPosSkuSearch(page);
+          await healthy();
+          report.results.push({ check: skuCheck, status: 'pass' });
           for (const [path, heading] of [['/pos/stock', '庫存'], ['/pos/refill', '換罐計畫'], ['/pos/restock', '寄賣叫貨'], ['/pos/records', '紀錄'], ['/pos/settle', '對帳']]) await visit(path, heading);
           current = 'pos:ledger-tab';
           await page.getByRole('button', { name: '交易流水', exact: true }).click();
@@ -130,7 +161,7 @@ export async function runAuthenticatedMonitor({ chromium, credentials, origin = 
           report.results.push({ check: current, status: 'pass' });
         }
       } catch (error) {
-        const safeCodes = new Set(['REQUEST_BLOCKED', 'RENDERED_ERROR', 'PAGE_UNAVAILABLE', 'LOGIN_NOT_VERIFIED', 'POS_CATALOG_EMPTY', 'POS_SEARCH_UNAVAILABLE', 'POS_SEARCH_FILTER_FAILED', 'POS_SEARCH_RESET_FAILED']);
+        const safeCodes = new Set(['REQUEST_BLOCKED', 'RENDERED_ERROR', 'PAGE_UNAVAILABLE', 'LOGIN_NOT_VERIFIED', 'POS_CATALOG_EMPTY', 'POS_SEARCH_UNAVAILABLE', 'POS_SEARCH_FILTER_FAILED', 'POS_SEARCH_RESET_FAILED', 'POS_SKU_SEARCH_UNAVAILABLE', 'POS_SKU_SEARCH_FAILED']);
         report.results.push({ check: current, status: 'fail', code: safeCodes.has(error?.message) ? error.message : 'UI_CHECK_FAILED' });
       } finally {
         // Keep the request guard installed through close. Never unroute a live

@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { isMooncakeSearchTerm } from '@/lib/products/mooncake-catalog';
+import { expandProductFlavorSearchAliases } from '@/lib/products/flavor-search-aliases';
 
 /** 去除電話常見格式字元，方便比對 0983… / 983… */
 export function normalizePhoneDigits(raw: string): string {
@@ -198,7 +199,7 @@ export function expandProductSearchTerms(term: string): string[] {
 // unchanged unless the management page explicitly supplies category labels.
 function managementProductSearchWhere(term: string, categoryLabels: Record<string, string>): Prisma.ProductWhereInput | undefined {
   const normalized = term.normalize('NFKC').trim().replace(/(\d+)\s+(g|公克|克)(?=\s|$)/gi, '$1$2');
-  const terms = expandProductSearchTerms(normalized);
+  const terms = [...new Set(expandProductSearchTerms(normalized).flatMap(expandProductFlavorSearchAliases))];
   if (!terms.length) return undefined;
   const tokenWhere = (token: string): Prisma.ProductWhereInput => {
     const contains = textContains(token);
