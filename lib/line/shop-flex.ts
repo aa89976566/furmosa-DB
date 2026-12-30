@@ -280,7 +280,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
   const websitePath = directPath ?? (category === 'budget'
     ? '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId)
     : '/pages/weekly-deals#deal-' + product.id);
-  const websiteLabel = directPath ? '到官網結帳' : product.available ? '到官網購買' : '查看到貨狀態';
+  const websiteLabel = directPath ? '到官網選購' : product.available ? '到官網購買' : '查看到貨狀態';
   const productAction = directPath || product.websiteOnly
     ? websiteButton(directPath || category === 'budget' || !product.available ? websiteLabel : '到官網享優惠', websitePath).action
     : productPostback(product, category, 'shop_product');

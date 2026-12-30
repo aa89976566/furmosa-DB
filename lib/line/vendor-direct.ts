@@ -8,7 +8,8 @@ export function isVendorDirectProduct(product: LineShopProduct): boolean {
   return product.id === CATSHOME_PRODUCT_ID || isVendorDirectVariantId(product.variantId);
 }
 export function vendorDirectWebsitePath(id: string): string | null {
-  return isVendorDirectVariantId(id) ? '/cart/' + id + ':1' : null;
+  // Select the exact variant without constructing a new checkout or preloading a cart.
+  return isVendorDirectVariantId(id) ? '/products/catshome-natural-tofu-litter?variant=' + id : null;
 }
 export function vendorDirectWebsiteProducts(product: LineShopProduct): LineShopProduct[] {
   if (product.id !== CATSHOME_PRODUCT_ID) return [];

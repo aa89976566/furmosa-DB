@@ -19,10 +19,13 @@ test('both exact supplier variants use website-only checkout, never postback', (
   const json = JSON.stringify(messages);
   for (const variant of product.variants!) {
     assert.equal(isVendorDirectVariantId(variant.id),true);
-    assert.ok(json.includes('https://furmosa.com/cart/'+variant.id+':1'));
+    assert.equal(vendorDirectWebsitePath(variant.id), '/products/catshome-natural-tofu-litter?variant='+variant.id);
+    assert.ok(json.includes('https://furmosa.com/products/catshome-natural-tofu-litter?variant='+variant.id));
+    assert.ok(!json.includes('/cart/'+variant.id));
   }
   assert.ok(json.includes('台灣本島宅配免運'));
-  assert.ok(json.includes('到官網結帳'));
+  assert.ok(json.includes('到官網選購'));
+  assert.ok(!json.includes('/cart/'));
   assert.ok(!json.includes('jd=shop_add'));
   assert.ok(!json.includes('jd=shop_product'));
 });
