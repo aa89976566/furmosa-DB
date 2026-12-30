@@ -18,6 +18,7 @@ import {
   hasSellableCounterStock,
   resolveCounterSellStock,
   counterSearchMetadata,
+  counterStockDisplaySpec,
   type CounterCatalogItem,
 } from '@/lib/pos/counter-catalog-view';
 
@@ -151,7 +152,7 @@ export async function loadCounterCatalog(
         productId: product.id,
         tierId: sellTierId,
         name: product.name,
-        specLabel,
+        specLabel: counterStockDisplaySpec({ specLabel, listedTierId, sellTierId, legacyTierId: LEGACY_MERCHANT_STOCK_TIER_ID }),
         searchFields,
         searchSku,
         searchSkuKind,

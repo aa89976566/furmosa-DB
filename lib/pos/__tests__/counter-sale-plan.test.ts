@@ -5,6 +5,7 @@ import { unitPriceForTierSale } from '@/lib/merchant-product-tier';
 import {
   filterCounterItems,
   counterSearchMetadata,
+  counterStockDisplaySpec,
   resolveCounterSellStock,
   type CounterCatalogItem,
 } from '@/lib/pos/counter-catalog-view';
@@ -212,5 +213,44 @@ describe('POS exact tier SKU, flavour aliases and legacy stock boundaries', () =
     assert.equal(legacy.searchSku, 'PRODUCT-01');
     assert.equal(item('d', 'Default Title', 'D-50').specLabel, '50g');
     assert.equal(item('w', '牛肉紫薯 50g', 'W-50').specLabel, '牛肉紫薯 50g');
+  });
+});
+
+describe('POS legacy stock display only', () => {
+  it('shows an unallocated stock pricing warning without claiming a verified tier', () => {
+    const stock = resolveCounterSellStock({ listedTierId: 'tier-30g', isDefaultTier: true,
+      exactStock: undefined, legacyStock: 2, legacyTierId: '' });
+    const meta = counterSearchMetadata({
+      productName: '牛肉地瓜', productSku: 'FUR-0001', productCode: 'PROD-0001',
+      soldTierId: stock.sellTierId, specLabel: '30g',
+      tier: { id: 'tier-30g', status: 'active', sku: 'BF-02-30G', shopifySku: 'BF-02-30G', variantName: null },
+    });
+    const specLabel = counterStockDisplaySpec({ specLabel: meta.specLabel, listedTierId: 'tier-30g',
+      sellTierId: stock.sellTierId, legacyTierId: '' });
+    assert.equal(specLabel, '未分規格 · 暫按 30g 計價');
+    assert.equal(meta.specLabel, '30g');
+    assert.equal(meta.searchSkuKind, 'product');
+    const item: CounterCatalogItem = { key: 'p::legacy', productId: 'p', tierId: stock.sellTierId,
+      name: '牛肉地瓜', category: 'treats', categoryLabel: '零食', unitPrice: 180, stock: stock.stock,
+      imageUrl: null, unit: '包', ...meta, specLabel };
+    assert.deepEqual(filterCounterItems([item], '未分規格', 'all'), [item]);
+    assert.deepEqual(filterCounterItems([item], '牛肉地瓜 30克', 'all'), [item]);
+    assert.deepEqual(filterCounterItems([item], 'BF-02-30G', 'all'), []);
+    const plan = planCounterSale([{ productId: 'p', tierId: stock.sellTierId, qty: 1 }],
+      [{ productId: 'p', tierId: stock.sellTierId, name: item.name, specLabel: meta.specLabel,
+        price: 180, priceTiers: [{ price: 180 }], suggestedPrice: 160, unitPrice: 180,
+        commissionMode: 'percent', commissionValue: 20, stock: stock.stock }]);
+    assert.equal(plan[0]?.unitPrice, 180);
+    assert.equal(plan[0]?.commissionAmount, 36);
+    assert.equal(plan[0]?.companyRevenue, 144);
+    assert.equal(plan[0]?.specLabel, '30g');
+    assert.equal(plan[0]?.tierId, '');
+  });
+
+  it('keeps exact stock, archived exact stock and genuinely untiered products unchanged', () => {
+    assert.equal(counterStockDisplaySpec({ specLabel: '50g', listedTierId: 't', sellTierId: 't', legacyTierId: '' }), '50g');
+    assert.equal(counterStockDisplaySpec({ specLabel: '單支', listedTierId: 'archived', sellTierId: 'archived', legacyTierId: '' }), '單支');
+    assert.equal(counterStockDisplaySpec({ specLabel: null, listedTierId: '', sellTierId: '', legacyTierId: '' }), null);
+    assert.equal(counterStockDisplaySpec({ specLabel: null, listedTierId: 't', sellTierId: '', legacyTierId: '' }), '未分規格 · 暫按預設價計價');
   });
 });
