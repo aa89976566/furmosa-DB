@@ -938,3 +938,49 @@ test('HQ LINE 贈品在出貨側欄、預覽與列印依實際克數備貨，保
     paymentStatus: 'unpaid', shippingFeeType: 'prepaid', shippingFee: 0, total: 165,
   });
 });
+
+test('HQ 廠商直寄既有混單停止揀貨預覽、列印與全單出貨操作', async ({ page }, testInfo) => {
+  const suffix = `catshome-hold-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${suffix}@example.invalid`, password = randomUUID();
+  await db.user.create({ data: { email, name: '直寄隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const product = await db.product.create({ data: {
+    productId: suffix, sku: suffix, name: '直寄隔離商品', category: 'toys', productCategory: 'STANDARD',
+    status: 'active', price: 599, unit: '組', defaultTemperature: 'ambient',
+  } });
+  const stamp = new Date();
+  const shopifySnapshot = { schemaVersion: 1, order: {
+    id: '68622234321273', name: suffix, financial_status: 'paid', updated_at: stamp.toISOString(),
+    shipping_address: { name: suffix, phone: '0900000000', address1: '隔離測試地址 禁止寄送' },
+    shipping_lines: [{ title: '廠商直寄宅配' }, { title: '黑貓冷凍宅配' }],
+    line_items: [{ variant_id: '68622234321273', title: '直寄隔離商品', quantity: 1 },
+      { variant_id: '123456789', title: '一般隔離商品', quantity: 1 }],
+  } };
+  const order = await db.order.create({ data: {
+    orderNumber: suffix, source: 'shopify', status: 'confirmed', paymentStatus: 'paid',
+    fulfillmentStatus: 'pending', subtotal: 599, total: 599, shippingFee: 0, shippingFeeType: 'free',
+    externalStore: `${suffix}.myshopify.com`, externalOrderId: suffix, externalOrderName: suffix,
+    omsStatus: 'FULFILLMENT_PENDING', shopifySnapshot, shopifySourceUpdatedAt: stamp,
+  } });
+  const shipment = await db.shipment.create({ data: {
+    shipmentNumber: suffix, type: 'customer_order', status: 'pending', orderId: order.id,
+    carrier: '黑貓', recipientName: suffix,
+    items: { create: [{ productId: product.id, productName: product.name, sku: product.sku, quantity: 1, unit: '組' }] },
+  } });
+  const href = `/shipments?status=pending&q=${encodeURIComponent(suffix)}&s=${shipment.id}`;
+  await page.goto(`/login?next=${encodeURIComponent(href)}`);
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: '訂單內容' });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('alert').filter({ hasText: '廠商直寄待分流' })).toContainText('不得列印揀貨單或變更狀態');
+  await expect(panel.getByRole('button', { name: '列印揀貨單', exact: true })).toHaveCount(0);
+  await expect(panel.getByText('查看列印揀貨單預覽', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('廠商直寄待分流：停止揀貨及全單出貨操作', { exact: true }).first()).toBeAttached();
+  const persisted = await db.shipment.findUniqueOrThrow({ where: { id: shipment.id } });
+  expect(persisted.status).toBe('pending');
+  expect(persisted.shippedAt).toBeNull();
+  const persistedOrder = await db.order.findUniqueOrThrow({ where: { id: order.id } });
+  expect(persistedOrder.omsStatus).toBe('FULFILLMENT_PENDING');
+  expect(persistedOrder.fulfillmentStatus).toBe('pending');
+});

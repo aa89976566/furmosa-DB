@@ -1,8 +1,9 @@
 import { adjustedSnapshot } from './hq-adjustment';
+import { catshomeDirectReviewIssue } from './catshome-direct';
 import { checkShopifySource, mergeShopifyFulfillmentDraft, shopifySourceDraft, shopifyShippingLabel, SOURCE_REVIEW_VERSION } from './shopify-source-review';
 import { bulkConsumption } from '../inventory/bulk';
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { record, snapshotHash, sourceFulfillmentLines, string, type Snapshot } from '../shopify/intake-policy';
+import { record, snapshotHash, string, type Snapshot } from '../shopify/intake-policy';
 import { fulfillmentPlanHash, parseFrozenFulfillmentPlan } from './fulfillment-plan';
 import { PROMOTION_GIFT_SKU } from './promotion-resolver';
 import { checkReview, reviewDraft, type ReviewDraft } from './review-policy';
@@ -43,30 +44,6 @@ export class ReviewError extends Error {
 }
 export type ReviewCommand = { orderId: string; actorId: string; sourceHash: string;
   action: ReviewAction; draft?: ReviewDraft; sourceOnly?: boolean; pendingShipmentReview?: boolean; quickApprove?: boolean; reviewRevision?: string; reason?: string };
-
-// The existing OMS writes one delivery address and carrier for a whole order and
-// marks the entire order shipped when that shipment is shipped. Until group-level
-// fulfillment/address and status are supported, never put Cat's Home into that queue.
-const CATSHOME_DIRECT_VARIANTS = new Set(['68622234321273', '68622234354041']);
-const CATSHOME_HQ_PRODUCT_ID = '3dfdef78-57e2-4753-9fb4-645393800c2d';
-
-function catshomeDirectReviewIssue(snapshot: Snapshot, items: ReadonlyArray<{ productId: string }> = []): OmsIssue | null {
-  const rows = sourceFulfillmentLines(snapshot);
-  const targetRows = rows.filter(row => CATSHOME_DIRECT_VARIANTS.has(String(row.variant_id ?? '')));
-  // Fallback for older snapshots whose IDs were not captured but the mapped
-  // HQ product identity is known. Never infer identity from display titles.
-  const mappedDirect = items.some(item => item.productId === CATSHOME_HQ_PRODUCT_ID);
-  if (!targetRows.length && !mappedDirect) return null;
-  const mixed = (targetRows.length > 0 && rows.length > targetRows.length)
-    || (mappedDirect && items.some(item => item.productId !== CATSHOME_HQ_PRODUCT_ID));
-  return {
-    code: 'VENDOR_DIRECT_REVIEW_REQUIRED',
-    severity: 'blocking',
-    message: mixed
-      ? '貓的娘家廠商直寄混單：請人工核對 Shopify 各配送分組及本島宅配地址，貓砂與其他品項分流處理。不可合併建立 HQ 一般出貨單或沿用超商、黑貓。'
-      : '貓的娘家廠商直寄：款項入帳後人工核對 Shopify 本島宅配地址，由廠商直寄免運；不可建立 HQ 一般出貨單或倉庫揀貨。',
-  };
-}
 
 const shippingNext = (label: string) => ({ label, href: '#oms-shipping' });
 const paymentPendingNotes = [
@@ -119,8 +96,8 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
     if ((command.sourceOnly || command.action === 'reject') && order.archivedAt) throw new ReviewError('訂單已封存，請先還原後再審核', { kind: 'blocked' });
     // Check both the immutable source and effective review snapshot. HQ edits must
     // not silently remove the direct-shipment guard from the source order.
-    const sourceDirectIssue = catshomeDirectReviewIssue(order.shopifySnapshot as Snapshot)
-      ?? catshomeDirectReviewIssue(snapshot);
+    const sourceDirectIssue = catshomeDirectReviewIssue(order.shopifySnapshot, order.items)
+      ?? catshomeDirectReviewIssue(snapshot, order.items);
     if (sourceDirectIssue && (command.action === 'ship' || command.action === 'approve')) {
       throw new ReviewError(sourceDirectIssue.message, { blockers: [sourceDirectIssue.message], kind: 'blocked' });
     }

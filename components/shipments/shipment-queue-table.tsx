@@ -73,6 +73,7 @@ export type ShipmentQueueRow = {
   } | null;
   fulfillmentFeeLabel?: string | null;
   paymentReviewHold?: boolean;
+  vendorDirectHold?: string | null;
   inventoryWarnings?: string[];
   items: Array<{
     productName: string;
@@ -110,6 +111,9 @@ function ShipmentStatusControl({
   ) => void;
 }) {
   const omsStatus = shipment.order?.omsStatus;
+  if (shipment.vendorDirectHold) {
+    return <p className="text-[11px] font-medium text-amber-800" role="status">廠商直寄待分流：停止揀貨及全單出貨操作</p>;
+  }
   if (omsStatus && !isOmsShipmentActionable(omsStatus)) {
     return (
       <div className="space-y-1.5">

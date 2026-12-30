@@ -1,5 +1,6 @@
 'use server';
 import { guardLegacyOrderTx } from '@/lib/shopify/legacy-gate';
+import { catshomeShipmentHold } from '@/lib/orders/catshome-direct';
 
 import { prisma } from '@/lib/prisma';
 import {
@@ -205,6 +206,9 @@ async function markShipmentStatusInner(
       order: {
         select: {
           orderNumber: true,
+          source: true,
+          shopifySnapshot: true,
+          items: { select: { productId: true } },
           omsStatus: true,
           status: true,
           paymentStatus: true,
@@ -239,6 +243,8 @@ async function markShipmentStatusInner(
     },
   });
   if (!shipment) throw new Error('出貨單不存在');
+  const directHold = catshomeShipmentHold(shipment.order, shipment.items);
+  if (directHold) throw new Error(directHold);
   if (shipment.order?.omsStatus && !isOmsShipmentActionable(shipment.order.omsStatus)) {
     throw new Error('請先到訂單頁完成 OMS 審核並建立出貨單，再進行備貨與寄出');
   }
@@ -491,13 +497,22 @@ async function markShipmentStatusInner(
         if (shipment.order?.omsStatus) {
           const freshOrder = await tx.order.findUnique({
             where: { id: shipment.orderId },
-            select: { omsStatus: true },
+            select: { omsStatus: true, source: true, shopifySnapshot: true, items: { select: { productId: true } } },
           });
+          const freshDirectHold = catshomeShipmentHold(freshOrder, shipment.items);
+          if (freshDirectHold) throw new Error(freshDirectHold);
           if (!freshOrder || !isOmsShipmentActionable(freshOrder.omsStatus)) {
             throw new Error('請先到訂單頁完成 OMS 審核並建立出貨單，再進行備貨與寄出');
           }
         } else {
           await guardLegacyOrderTx(tx, shipment.orderId);
+          if (shipment.order?.externalStore && shipment.order.externalOrderId) {
+            const freshOrder = await tx.order.findUnique({ where: { id: shipment.orderId },
+              select: { omsStatus: true, source: true, externalStore: true, externalOrderId: true, shopifySnapshot: true,
+                items: { select: { productId: true } } } });
+            const freshDirectHold = catshomeShipmentHold(freshOrder, shipment.items);
+            if (freshDirectHold) throw new Error(freshDirectHold);
+          }
         }
       }
       const updatedShipment = await tx.shipment.update({

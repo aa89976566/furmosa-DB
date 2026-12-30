@@ -1,4 +1,5 @@
 import { operationalOrderWhere } from '@/lib/orders/test-visibility';
+import { catshomeShipmentHold } from '@/lib/orders/catshome-direct';
 import Link from 'next/link';
 import { headers } from 'next/headers';
 import { Suspense } from 'react';
@@ -273,6 +274,7 @@ function toQueueRow(
       : null,
     fulfillmentFeeLabel: fee.fulfillmentFeeLabel,
     paymentReviewHold: fee.paymentReviewHold,
+    vendorDirectHold: catshomeShipmentHold(s.order ? { ...s.order, shopifySnapshot } : null, s.items),
     inventoryWarnings: shipmentInventoryAdvisories(queueInventoryItems(s, enrichment)),
     items: s.items.map((item) => {
       const tier = item.variantKey
@@ -506,6 +508,7 @@ export async function ShipmentsQueueBody({
     },
   ];
 
+  const directHoldOrderIds = new Set(queueRows.flatMap(row => row.vendorDirectHold && row.order ? [row.order.id] : []));
   const truncated = rawShipments.length >= SHIPMENT_QUEUE_TAKE;
 
   perf.succeed({ status, type: type ?? '', counts: perfCounts });
@@ -554,7 +557,7 @@ export async function ShipmentsQueueBody({
         </p>
       ) : null}
 
-      {status === 'pending' && <Suspense fallback={null}><PurchaseWork orderIds={[...new Set(rawShipments.flatMap(s => s.orderId ? [s.orderId] : []))]} /></Suspense>}
+      {status === 'pending' && <Suspense fallback={null}><PurchaseWork orderIds={[...new Set(rawShipments.flatMap(s => s.orderId && !directHoldOrderIds.has(s.orderId) ? [s.orderId] : []))]} /></Suspense>}
       <ShipmentQueueWorkspace
         sections={workspaceSections}
         statusFilter={status}
