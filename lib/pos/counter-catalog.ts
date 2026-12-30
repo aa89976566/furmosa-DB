@@ -17,6 +17,7 @@ import { loadPosMerchantProfile, type PosMerchantProfile } from '@/lib/pos/accou
 import {
   hasSellableCounterStock,
   resolveCounterSellStock,
+  counterSearchMetadata,
   type CounterCatalogItem,
 } from '@/lib/pos/counter-catalog-view';
 
@@ -49,6 +50,8 @@ export async function loadCounterCatalog(
         id: true,
         name: true,
         sku: true,
+        productId: true,
+        sourceSku: true,
         category: true,
         unit: true,
         price: true,
@@ -75,6 +78,10 @@ export async function loadCounterCatalog(
             unitQty: true,
             price: true,
             notes: true,
+            sku: true,
+            shopifySku: true,
+            status: true,
+            variantName: true,
           },
           orderBy: { price: 'asc' },
         },
@@ -104,6 +111,7 @@ export async function loadCounterCatalog(
       price: tier.price,
       notes: tier.notes,
     }));
+    const tierMetaById = new Map(product.priceTiers.map((tier) => [tier.id, tier]));
     const defaultTier = pickDefaultTier(tiers);
     const offerTiers = tiers.length > 0 ? tiers : [null];
 
@@ -127,7 +135,15 @@ export async function loadCounterCatalog(
         hasMerchantRule: Boolean(rule),
         fallbackPrice: merchantSuggestedUnitPrice(product, rule),
       });
-      const specLabel = tierSpecLabel(tier);
+      const { specLabel, searchFields, searchSku, searchSkuKind } = counterSearchMetadata({
+        productName: product.name,
+        productSku: product.sku,
+        productCode: product.productId,
+        productSourceSku: product.sourceSku,
+        soldTierId: sellTierId,
+        specLabel: tierSpecLabel(tier),
+        tier: tier ? tierMetaById.get(tier.id) ?? null : null,
+      });
       const categoryLabel = productCategoryLabel[product.category] ?? '其他';
       categoryIds.add(product.category);
       items.push({
@@ -136,6 +152,9 @@ export async function loadCounterCatalog(
         tierId: sellTierId,
         name: product.name,
         specLabel,
+        searchFields,
+        searchSku,
+        searchSkuKind,
         category: product.category,
         categoryLabel,
         unitPrice,

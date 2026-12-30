@@ -238,6 +238,16 @@ function CounterWorkspace({
                         {item.specLabel ?? item.unit}
                         {item.stock > 0 ? ` · 剩 ${item.stock}` : ' · 售完'}
                       </p>
+                      {item.searchSku && (
+                        <p
+                          className={`${styles.spec} truncate`}
+                          title={item.searchSku}
+                          data-counter-search-sku={item.searchSku}
+                          data-counter-search-sku-kind={item.searchSkuKind}
+                        >
+                          {item.searchSkuKind === 'tier' ? '規格 SKU' : '商品 SKU'} {item.searchSku}
+                        </p>
+                      )}
                       <div className={styles.priceRow}>
                         <span className={styles.price}>{formatCurrency(item.unitPrice)}</span>
                         <span

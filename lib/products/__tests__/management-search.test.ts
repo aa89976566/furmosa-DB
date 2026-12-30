@@ -28,3 +28,18 @@ test('HQ management search preserves legacy aliases and category labels, and bla
   assert.match(json(productSearchWhere('凍乾', management)), /"category":"freeze_dried"/);
   assert.equal(productSearchWhere('  ', management), undefined);
 });
+
+test('HQ management flavour abbreviations preserve canonical result, all terms, weight and legacy scope', () => {
+  for (const [short, canonical] of [['牛紫薯', '牛肉紫薯'], ['羊蘋果', '羊肉蘋果']]) {
+    const result = productSearchWhere('雞霸 ' + short + ' ５０ 公克', management);
+    assert.equal(result?.OR?.length, 2);
+    for (const [index, term] of [short, canonical].entries()) {
+      const clauses = (result?.OR?.[index]?.AND ?? []) as Array<unknown>;
+      assert.equal(clauses.length, 3);
+      assert.ok(json(clauses[0]).includes('"contains":"雞霸"'));
+      assert.ok(json(clauses[1]).includes('"variantName":{"contains":"' + term + '"'));
+      assert.match(json(clauses[2]), /"weightGrams":50/);
+    }
+    assert.ok(!json(productSearchWhere(short)).includes(canonical));
+  }
+});

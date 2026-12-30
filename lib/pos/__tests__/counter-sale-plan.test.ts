@@ -4,6 +4,7 @@ import { planCounterSale } from '@/lib/pos/counter-sale-plan';
 import { unitPriceForTierSale } from '@/lib/merchant-product-tier';
 import {
   filterCounterItems,
+  counterSearchMetadata,
   resolveCounterSellStock,
   type CounterCatalogItem,
 } from '@/lib/pos/counter-catalog-view';
@@ -169,5 +170,47 @@ describe('雞霸口味與包裝搜尋', () => {
     assert.equal(filterCounterItems(products, '雞霸 50g', 'freeze_dried').length, 0);
     assert.equal(filterCounterItems(products, '雞肉原味 牛肉紫薯', 'all').length, 0);
     assert.equal(filterCounterItems(products, '  ', 'all').length, 6);
+  });
+});
+
+describe('POS exact tier SKU, flavour aliases and legacy stock boundaries', () => {
+  const item = (id: string, variantName: string, sku: string, status = 'active', soldTierId = id): CounterCatalogItem => {
+    const meta = counterSearchMetadata({
+      productName: '雞霸', productSku: 'PRODUCT-01', productCode: 'PROD-01',
+      productSourceSku: 'CK-01', soldTierId, specLabel: '50g',
+      tier: { id, status, sku, shopifySku: 'WEB-' + sku, variantName },
+    });
+    return { key: id, productId: 'p', tierId: soldTierId, name: '雞霸', category: 'treats',
+      categoryLabel: '零食', unitPrice: 200, stock: 2, imageUrl: null, unit: '包', ...meta };
+  };
+  const b = item('b', '牛肉紫薯', 'BEEF-50');
+  const s = item('s', '羊肉蘋果', 'LAMB-50');
+  const archived = item('x', '舊規格', 'ARCH-50', 'archived');
+  const legacy = item('l', '牛肉紫薯', 'GUESS-50', 'active', '');
+  const rows = [b, s, archived, legacy];
+
+  it('uses the exact allowed SKU and variant name, keeping weights and categories', () => {
+    assert.deepEqual(filterCounterItems(rows, '牛紫薯 50克', 'all').map(x => x.key), ['b']);
+    assert.deepEqual(filterCounterItems(rows, '羊蘋果 ５０ 公克', 'all').map(x => x.key), ['s']);
+    assert.deepEqual(filterCounterItems(rows, 'WEB-BEEF-50', 'all').map(x => x.key), ['b']);
+    assert.deepEqual(filterCounterItems(rows, 'LAMB-50 牛紫薯', 'all'), []);
+    assert.deepEqual(filterCounterItems(rows, '牛紫薯', 'freeze_dried'), []);
+    assert.deepEqual(filterCounterItems(rows.slice(1), '牛紫薯', 'all'), []);
+    assert.equal(b.specLabel, '牛肉紫薯 · 50g');
+    assert.equal(b.searchSku, 'BEEF-50');
+    assert.equal(b.searchSkuKind, 'tier');
+    assert.equal(filterCounterItems(rows, 'PRODUCT-01', 'all').length, 4);
+    assert.equal(filterCounterItems(rows, '', 'all').length, 4);
+  });
+
+  it('does not present archived or unresolved stock as an exact variant SKU', () => {
+    assert.deepEqual(filterCounterItems(rows, 'ARCH-50', 'all'), []);
+    assert.deepEqual(filterCounterItems(rows, 'GUESS-50', 'all'), []);
+    assert.equal(archived.specLabel, '50g');
+    assert.equal(legacy.specLabel, '50g');
+    assert.equal(archived.searchSkuKind, 'product');
+    assert.equal(legacy.searchSku, 'PRODUCT-01');
+    assert.equal(item('d', 'Default Title', 'D-50').specLabel, '50g');
+    assert.equal(item('w', '牛肉紫薯 50g', 'W-50').specLabel, '牛肉紫薯 50g');
   });
 });
