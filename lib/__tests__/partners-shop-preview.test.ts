@@ -1,3 +1,4 @@
+import { previewSettlement, type VerifiedEstimate } from '../partners/settlement-preview.ts'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
@@ -393,12 +394,15 @@ test('signed order, two members and HQ agree across a Taipei month boundary and 
     id: 'balance', cents: 27700,
     parts: [{ lineId: 'a', cents: 12850 }, { lineId: 'b', cents: 14850 }],
   }]
+  const journal: VerifiedEstimate[] = []
   const events = [checkout, chat, checkout]
   const history: StaffPreviewSnapshot['history'][number][] = []
   for (const [when, amount] of [[cutoff - 1, 0], [jan - 1, 28], [jan, 26], [end, 0]]) {
     if (when === jan) events.unshift(partial, partial)
     if (when === end) events.unshift(full, full)
     const report = rehearse(events, when)
+    journal.push({ tenant, sequence: journal.length + 1, batch: 'batch-' + when,
+      shop: checkout.input.order.externalStore!, external: checkout.input.order.externalOrderId!, report })
     assert.deepEqual(report, rehearse([...events].reverse(), when))
     assert.equal(report.preview.orders.length, 1)
     const [order] = report.preview.orders
@@ -429,4 +433,32 @@ test('signed order, two members and HQ agree across a Taipei month boundary and 
         async () => ({ tenant, report, history: backward }), staffTemplate)).status, 409)
     }
   }
+  const feb = Date.parse('2027-02-01T00:00:00+08:00')
+  const viewer = { ...staff, expiresAt: feb + 1 }
+  const read = async (tenant: string, endExclusive: number) => ({
+    tenant, endExclusive, through: endExclusive === jan ? 2 : 4,
+    entries: journal.filter(e => e.report.preview.asOf < endExclusive).reverse(),
+  })
+  const dec = await previewSettlement(viewer, tenant, '2026-12', () => feb, read)
+  assert.ok(dec?.status === 'DRAFT' && dec.payable === false)
+  assert.deepEqual(dec.balances, [{ member, openingTwd: 0, accrualTwd: 28, reversalTwd: 0, closingTwd: 28 }])
+  const close = (entries: VerifiedEstimate[]) => previewSettlement(viewer, tenant, '2027-01', () => feb,
+    async () => ({ tenant, endExclusive: feb, entries, through: 4 }))
+  const statement = await close([...journal].reverse())
+  assert.ok(statement?.status === 'DRAFT' && statement.payable === false)
+  assert.deepEqual(statement.movements.map(m => m.changeTwd), [-2, -26])
+  assert.deepEqual(statement.balances, [{ member, openingTwd: 28, accrualTwd: 0, reversalTwd: 28, closingTwd: 0 }])
+  assert.deepEqual(await close([...journal, structuredClone(journal[2])]), statement)
+  for (const invalid of [journal.slice(1), [...journal, { ...journal[2], batch: 'conflict' }],
+    journal.map((row,i) => i === 3 ? { ...row, tenant: 'elsewhere' } : row),
+    journal.map((row,i) => i === 2 ? { ...row, external: 'changed' } : row)]) {
+    assert.deepEqual(await close(invalid), { status: 'HOLD', payable: false })
+  }
+  let reads = 0
+  const tracked = (t: string, end: number) => { reads++; return read(t, end) }
+  assert.equal(await previewSettlement(viewer, 'elsewhere', '2027-01', () => feb, tracked), null)
+  assert.equal((await previewSettlement(viewer, tenant, '2027-01', () => feb - 1, tracked))?.status, 'HOLD')
+  assert.equal(reads, 0)
+  assert.equal(await previewSettlement(viewer, tenant, '2027-01', () => feb + reads, tracked), null)
+  assert.equal(reads, 1)
 })
