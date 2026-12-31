@@ -14,11 +14,10 @@ export async function guardLegacyOrderTx(tx: Prisma.TransactionClient, orderId: 
     shopifySnapshot: true, items: { select: { productId: true } },
   } });
   if (!fresh || fresh.omsStatus) throw new Error('OMS 訂單不可使用舊的修改或出貨操作，請先完成專用審核');
-  // A legacy Shopify import may have no OMS status yet. Never allow its
-  // direct-supplier lines through a whole-order edit, approval, or shipment.
-  if (fresh.source === 'shopify' || (fresh.externalStore && fresh.externalOrderId)) {
-    const directIssue = catshomeDirectReviewIssue(fresh.shopifySnapshot, fresh.items);
-    if (directIssue) throw new Error(directIssue.message);
-  }
+  // Legacy imports may have no OMS status; a mapped direct product may also
+  // exist in a manual order. Never use the whole-order edit/shipment path.
+  const shopifySource = fresh.source === 'shopify' || (fresh.externalStore && fresh.externalOrderId);
+  const directIssue = catshomeDirectReviewIssue(shopifySource ? fresh.shopifySnapshot : null, fresh.items);
+  if (directIssue) throw new Error(directIssue.message);
 }
 

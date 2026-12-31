@@ -2,6 +2,7 @@ import { packagedOrderUnit } from '@/lib/product-units';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { assertCarrierHomeOrDeliveryRecipient } from '@/lib/shipping-policy';
+import { assertCatshomeWebsiteCheckout } from '@/lib/orders/catshome-direct';
 
 const pad = (n: number, width = 3) => String(n).padStart(width, '0');
 
@@ -77,6 +78,7 @@ export async function createRestockOrderWithShipment(
     recipientPhone: input.recipientPhone,
     recipientAddress: input.recipientAddress,
   });
+  assertCatshomeWebsiteCheckout(input.items);
   const db = tx ?? prisma;
   const productById = new Map(input.products.map((p) => [p.id, p]));
   // Snapshot the selected catalog price before writing either document.

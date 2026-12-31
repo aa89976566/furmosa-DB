@@ -7,6 +7,13 @@ import type { OmsIssue } from './oms';
 const CATSHOME_DIRECT_VARIANTS = new Set(['68622234321273', '68622234354041']);
 const CATSHOME_HQ_PRODUCT_ID = '3dfdef78-57e2-4753-9fb4-645393800c2d';
 
+/** The direct-supplier product can be listed in HQ, but new customer or store orders must use the website. */
+export function assertCatshomeWebsiteCheckout(items: ReadonlyArray<{ productId: string }>) {
+  if (items.some(item => item.productId === CATSHOME_HQ_PRODUCT_ID)) {
+    throw new Error('此商品由貓的娘家廠商直寄，請引導顧客至官網結帳；不可建立 HQ 一般出貨單。');
+  }
+}
+
 export function catshomeDirectReviewIssue(snapshot: unknown, items: ReadonlyArray<{ productId: string }> = []): OmsIssue | null {
   const rows = sourceFulfillmentLines({ schemaVersion: 1, order: record(record(snapshot).order) });
   const targetRows = rows.filter(row => CATSHOME_DIRECT_VARIANTS.has(String(row.variant_id ?? '')));
@@ -30,9 +37,15 @@ export function catshomeShipmentHold(order: {
   source?: string | null; omsStatus?: string | null; externalStore?: string | null; externalOrderId?: string | null;
   shopifySnapshot?: unknown; items?: ReadonlyArray<{ productId: string }>;
 } | null | undefined, shipmentItems: ReadonlyArray<{ productId: string }> = []): string | null {
-  if (!order || !(order.source === 'shopify' || order.omsStatus || (order.externalStore && order.externalOrderId))) return null;
-  const issue = catshomeDirectReviewIssue(order.shopifySnapshot, [...(order.items ?? []), ...shipmentItems]);
-  return issue ? `廠商直寄待分流｜${issue.message} 此既有出貨單不得列印揀貨單或變更狀態（包括取消），避免同步整張訂單。` : null;
+  const shopifySource = Boolean(order && (order.source === 'shopify' || order.omsStatus || (order.externalStore && order.externalOrderId)));
+  const items = [...(order?.items ?? []), ...shipmentItems];
+  const issue = catshomeDirectReviewIssue(shopifySource ? order?.shopifySnapshot : null, items);
+  if (!issue) return null;
+  // A mapped direct line remains a warehouse hold without any Shopify order
+  // (manual, merchant restock, or orphan shipment). Never infer from titles.
+  const reason = shopifySource ? issue.message
+    : `貓的娘家廠商直寄${items.some(item => item.productId !== CATSHOME_HQ_PRODUCT_ID) ? '混單' : ''}：缺少已核實的 Shopify 配送分組；新訂單請引導顧客至官網結帳，不得以手動或寄賣貨件出貨。`;
+  return `廠商直寄待分流｜${reason} 此既有出貨單不得列印揀貨單或變更狀態（包括取消），避免同步整張訂單。`;
 }
 
 
