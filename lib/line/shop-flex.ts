@@ -241,6 +241,7 @@ export function buildShopHomeMessages(showGroupBuy = true): LineReplyMessage[] {
             shopHomeButton(categoryButton('care', '清潔與照顧').action),
             shopHomeButton(categoryButton('gifts_custom', '送禮與訂製').action),
           ),
+          shopHomeButton(websiteButton('新品上架', '/collections/new-arrivals').action),
         ],
       },
       footer: {
