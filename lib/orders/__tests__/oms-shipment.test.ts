@@ -49,7 +49,7 @@ test('direct hold recognizes mapped product when old snapshot omits variants, wi
   assert.match(catshomeShipmentHold({ source: 'shopify', shopifySnapshot: {} }, [cat]) ?? '', /廠商直寄/);
   assert.equal(catshomeShipmentHold({ source: 'shopify', shopifySnapshot: { order: { line_items: [{ title: '貓的娘家', variant_id: '111' }] } } }, [ordinary]), null);
   assert.equal(catshomeShipmentHold({ source: 'manual' }, [ordinary]), null);
-  assert.equal(catshomeShipmentHold(null, [cat]), null);
+  assert.equal(catshomeShipmentHold(null, [ordinary]), null);
 });
 
 
@@ -105,4 +105,13 @@ test('manual source checklist does not infer vendor identity by title or change 
   assert.equal(old.unresolved.length, 1);
   assert.equal(catshomeManualReviewSummary(null), null);
   assert.equal(catshomeManualReviewSummary(null, true)?.requiresShopifyGroupVerification, true);
+});
+
+test('exact mapped direct product cannot be picked through a manual or orphan shipment', () => {
+  const cat = { productId: '3dfdef78-57e2-4753-9fb4-645393800c2d' };
+  const other = { productId: 'other' };
+  assert.match(catshomeShipmentHold({ source: 'manual', items: [cat, other] }) ?? '', /混單/);
+  assert.match(catshomeShipmentHold({ source: 'consignment' }, [cat]) ?? '', /廠商直寄/);
+  assert.match(catshomeShipmentHold(null, [cat]) ?? '', /廠商直寄/);
+  assert.equal(catshomeShipmentHold({ source: 'manual' }, [other]), null);
 });

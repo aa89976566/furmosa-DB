@@ -1035,3 +1035,65 @@ test('HQ 廠商直寄既有混單停止揀貨預覽、列印與全單出貨操�
   expect(await db.order.findUniqueOrThrow({ where: { id: legacy.id } })).toMatchObject({ status: 'pending_review', fulfillmentStatus: 'pending', paymentStatus: 'paid' });
   expect(await db.shipment.count({ where: { orderId: legacy.id } })).toBe(0);
 });
+
+test('HQ 手動混單含貓的娘家時不得建立一般訂單或主倉出貨單', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const suffix = `catshome-manual-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${suffix}@example.invalid`, password = randomUUID();
+  await db.user.create({ data: { email, name: '直寄手動開單隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const customer = await db.customer.create({ data: {
+    customerId: suffix, name: suffix, phone: '0900000000', address: '隔離測試地址 禁止寄送',
+  } });
+  // Fixed identity is deliberately the exact mapped HQ product. The shared CI
+  // record is safe to upsert without changing a pre-existing fixture.
+  const direct = await db.product.upsert({
+    where: { id: '3dfdef78-57e2-4753-9fb4-645393800c2d' }, update: {},
+    create: { id: '3dfdef78-57e2-4753-9fb4-645393800c2d', productId: 'CI-CATSHOME-DIRECT', sku: 'CI-CATSHOME-DIRECT',
+      name: '貓的娘家隔離直寄商品', category: 'accessories', productCategory: 'STANDARD', status: 'active', price: 599, unit: '組', defaultTemperature: 'ambient',
+      priceTiers: { create: [
+        { price: 599, sku: 'CI-CATSHOME-3', unit: '組', variantKey: 'CI-CATSHOME-3', variantName: '3包', shopifyVariantId: '68622234321273', status: 'active' },
+        { price: 999, sku: 'CI-CATSHOME-6', unit: '組', variantKey: 'CI-CATSHOME-6', variantName: '6包', shopifyVariantId: '68622234354041', status: 'active' },
+      ] } },
+    include: { priceTiers: true },
+  });
+  expect(direct.priceTiers.map(tier => tier.shopifyVariantId).sort()).toEqual(['68622234321273', '68622234354041']);
+  const local = await db.product.create({ data: {
+    productId: suffix, sku: suffix, name: `${suffix}-一般商品`, category: 'toys', productCategory: 'STANDARD',
+    status: 'active', price: 200, unit: '件', defaultTemperature: 'ambient',
+  } });
+  await page.goto('/login?next=%2Forders%2Fnew');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await page.getByRole('button', { name: '客戶訂單 一般消費者下單' }).click();
+  await page.getByRole('button', { name: '社群', exact: true }).click();
+  await page.getByRole('combobox', { name: '搜尋姓名、編號或電話…' }).fill(suffix);
+  await page.getByRole('option', { name: new RegExp(suffix) }).click();
+  const search = page.getByRole('textbox', { name: '搜尋商品名稱或 SKU' });
+  await search.fill(local.name);
+  await page.locator('article').filter({ has: page.getByRole('heading', { name: local.name, exact: true }) })
+    .getByRole('button', { name: '加入', exact: true }).click();
+  for (const price of ['599', '999']) {
+    await search.fill(direct.name);
+    const card = page.locator('article').filter({ has: page.getByRole('heading', { name: direct.name, exact: true }) });
+    await card.getByRole('button', { name: '選規格', exact: true }).click();
+    await card.getByRole('button', { name: new RegExp(price) }).click();
+  }
+  await expect(page.locator('tr').filter({ hasText: direct.name })).toHaveCount(2);
+  const reviewButton = page.getByRole('button', {
+    name: testInfo.project.name === 'mobile' ? '查看訂單' : '確認訂單內容', exact: true,
+  });
+  await reviewButton.click();
+  await expect(page.locator('#order-review')).toBeVisible();
+  await page.getByRole('button', { name: '包郵', exact: true }).click();
+  await page.getByRole('button', { name: '已付款', exact: true }).click();
+  await page.getByRole('button', { name: /宅配 · 黑貓/ }).click();
+  await page.locator('input[name="recipientName"]').fill(suffix);
+  await page.locator('input[name="recipientPhone"]').fill('0900000000');
+  await page.locator('textarea[name="shippingAddress"]').fill('隔離測試地址 禁止寄送');
+  await page.locator('textarea[name="note"]').fill(suffix);
+  await page.getByRole('button', { name: '建立訂單', exact: true }).click();
+  await expect(page.getByText('此商品由貓的娘家廠商直寄，請引導顧客至官網結帳；不可建立 HQ 一般出貨單。', { exact: true })).toBeVisible();
+  expect(await db.order.count({ where: { customerId: customer.id } })).toBe(0);
+  expect(await db.shipment.count({ where: { customerId: customer.id } })).toBe(0);
+});

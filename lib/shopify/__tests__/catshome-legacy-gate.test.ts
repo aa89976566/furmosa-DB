@@ -56,3 +56,10 @@ test('normal OMS enrollment still rejects after the lock', async () => {
   await assert.rejects(() => guardLegacyOrderTx(tx, 'isolated'), /OMS/);
   assert.deepEqual(calls, ['read', 'lock', 'read']);
 });
+
+test('an existing manual order with the exact mapped direct product cannot use whole-order actions', async () => {
+  const row = { source: 'manual', externalStore: null, externalOrderId: null, omsStatus: null, shopifySnapshot: null,
+    items: [{ productId: ordinary }, { productId: catProduct }] };
+  const { tx } = harness(row, row);
+  await assert.rejects(() => guardLegacyOrderTx(tx, 'isolated'), /直寄混單/);
+});
