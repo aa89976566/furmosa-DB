@@ -940,6 +940,10 @@ test('HQ LINE 贈品在出貨側欄、預覽與列印依實際克數備貨，保
   await page.goto(`/shipments/${shipment.id}`);
   await expect(page.getByText('下一步', { exact: true })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: '廠商直寄待分流' })).toHaveCount(0);
+  await page.goto(`/orders/${order.id}`);
+  await expect(page.getByRole('link', { name: '複製訂單', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: '複製訂單', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '複製訂單', exact: true })).toBeVisible();
 });
 
 test('HQ 廠商直寄既有混單停止揀貨預覽、列印與全單出貨操作', async ({ page }, testInfo) => {
@@ -1000,4 +1004,34 @@ test('HQ 廠商直寄既有混單停止揀貨預覽、列印與全單出貨操�
   const persistedOrder = await db.order.findUniqueOrThrow({ where: { id: order.id } });
   expect(persistedOrder.omsStatus).toBe('FULFILLMENT_PENDING');
   expect(persistedOrder.fulfillmentStatus).toBe('pending');
+
+  // Older Shopify imports may not yet have OMS enrollment. They must neither
+  // present valid-looking local order controls nor allow a direct copy URL.
+  const legacyExternalId = `${Date.now()}${testInfo.project.name === 'mobile' ? '2' : '1'}`;
+  const legacy = await db.order.create({ data: {
+    orderNumber: `${suffix}-legacy`, source: 'shopify', status: 'pending_review', paymentStatus: 'paid',
+    fulfillmentStatus: 'pending', subtotal: 599, total: 599, shippingFee: 0, shippingFeeType: 'free',
+    externalStore: `${suffix}.myshopify.com`, externalOrderId: legacyExternalId,
+    shopifySnapshot: { ...shopifySnapshot, order: { ...shopifySnapshot.order, id: legacyExternalId } },
+    shopifySourceUpdatedAt: stamp,
+    items: { create: [{ productId: product.id, productName: product.name, sku: product.sku, quantity: 1, unit: '組', unitPrice: 599, subtotal: 599 }] },
+  } });
+  await page.goto(`/orders/${legacy.id}`);
+  const legacyReview = page.getByRole('region', { name: '廠商直寄來源品項核對' });
+  await expect(legacyReview).toBeVisible();
+  await expect(legacyReview).toContainText('非揀貨單');
+  await expect(page.getByRole('link', { name: '複製訂單', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '修改訂單', exact: true })).toHaveCount(0);
+  await expect(page.getByText('審核通過並建立出貨單', { exact: true })).toHaveCount(0);
+  const copyUrl = `/orders/new?copyFrom=${encodeURIComponent(legacy.id)}`;
+  const copyResponse = await page.goto(copyUrl);
+  // Next may stream the notFound view with HTTP 200; require its visible
+  // not-found message in that case, never accept a 500 or a copy form.
+  if (copyResponse?.status() !== 404) {
+    expect(copyResponse?.status()).toBe(200);
+    await expect(page.getByText('This page could not be found.', { exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole('heading', { name: '複製訂單', exact: true })).toHaveCount(0);
+  expect(await db.order.findUniqueOrThrow({ where: { id: legacy.id } })).toMatchObject({ status: 'pending_review', fulfillmentStatus: 'pending', paymentStatus: 'paid' });
+  expect(await db.shipment.count({ where: { orderId: legacy.id } })).toBe(0);
 });
