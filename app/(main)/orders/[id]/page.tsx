@@ -69,7 +69,8 @@ import { OmsReviewPanel } from '@/components/orders/oms-review-panel';
 import { snapshotView, omsShipmentNotice } from '@/lib/shopify/snapshot-view';
 import { shopifyPaymentDisplay } from '@/lib/shopify/order-payment-display';
 import { currentReviewDraft } from '@/lib/orders/review-display';
-import { OMS_LABELS } from '@/lib/orders/oms';
+import { OMS_LABELS, parseOmsIssues } from '@/lib/orders/oms';
+import { catshomeShipmentHold } from '@/lib/orders/catshome-direct';
 import { OrderDeletionForm } from '@/components/orders/order-deletion-form';
 import { OrderArchiveForm } from '@/components/orders/order-archive-form';
 import { paymentCollectionSummary } from '@/lib/orders/payment-collection-summary';
@@ -202,12 +203,16 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
   const merchantModeLabel = merchantOrderDisplayLabel(order.merchantOrderMode);
 
   const activeShipments = order.shipments.filter(shipment => shipment.status !== 'cancelled');
+  const directHold = Boolean(catshomeShipmentHold(order, order.shipments.flatMap(shipment => shipment.items))
+    || parseOmsIssues(order.omsIssueFlags)?.some(issue => issue.code === 'VENDOR_DIRECT_REVIEW_REQUIRED'));
   const omsTask = order.deletedAt
     ? { label: '已刪除', message: '這張訂單已停止處理，不會進入審核或出貨流程。', tone: 'danger' as const }
     : order.archivedAt
       ? { label: '已封存', message: '這張訂單已移出目前工作清單。', tone: 'muted' as const }
       : order.status === 'cancelled'
         ? { label: '已取消', message: '這張訂單不需要任何出貨動作。', tone: 'danger' as const }
+        : directHold
+          ? { label: '廠商直寄待分流', message: '先核對 Shopify 各配送分組。停止揀貨、列印及整單出貨，勿使用既有出貨單寄送。', tone: 'danger' as const }
         : order.omsStatus === 'NEW' || order.omsStatus === 'REVIEW'
           ? { label: '需要核對', message: '請確認商品、收件資料與配送方式，完成後才能建立出貨。', tone: 'attention' as const }
           : order.omsStatus === 'READY'
@@ -301,7 +306,8 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
         </section>
 
         <div className="mt-6 grid items-start gap-6 min-[850px]:grid-cols-[minmax(0,1.65fr)_minmax(300px,.95fr)]">
-          <div className="space-y-5">
+          <div className="min-w-0 space-y-5">
+            {directHold ? <ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} directHold /> : null}
             <section className="overflow-hidden rounded-2xl border bg-card">
               <div className="flex items-center justify-between border-b px-4 py-3">
                 <div><h2 className="text-lg font-semibold">商品與備貨</h2><p className="mt-1 text-sm text-muted-foreground">{sourceItemCount} 項商品 · {sourceQuantity} 件</p></div>
@@ -346,12 +352,13 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
                 </div>
               </div>
             </section> : null}
-            {!order.deletedAt && !order.archivedAt && order.status !== 'cancelled' ? <OmsReviewPanel issues={order.omsIssueFlags} externalStore={order.externalStore} orderId={order.id} snapshot={order.shopifySnapshot} status={order.omsStatus} needsReviewRecovery={order.omsStatus === 'FULFILLMENT_PENDING' && (!order.omsReviewedAt || !order.omsReviewedById)} /> : null}
+            {!order.deletedAt && !order.archivedAt && order.status !== 'cancelled' ? <OmsReviewPanel issues={order.omsIssueFlags} externalStore={order.externalStore} orderId={order.id} snapshot={order.shopifySnapshot} status={order.omsStatus} needsReviewRecovery={!directHold && order.omsStatus === 'FULFILLMENT_PENDING' && (!order.omsReviewedAt || !order.omsReviewedById)} /> : null}
             {order.status !== 'cancelled' ? <section id="oms-shipping" tabIndex={-1} aria-labelledby="oms-shipping-title" className="rounded-xl border bg-card p-5">
               <h2 id="oms-shipping-title" className="font-semibold">出貨作業</h2>
               {repairMessage ? <p role="status" className="mt-2 rounded border p-3 text-sm">{repairMessage}</p> : null}
-              {!adjustmentAudit && order.omsStatus === 'FULFILLMENT_PENDING' && !order.deletedAt && !order.archivedAt && order.shipments.filter(s => s.status !== 'cancelled').length === 1 && order.shipments.some(s => s.status === 'pending') ? <form action={repairShopifyShipment} className="mt-3"><input type="hidden" name="orderId" value={order.id} /><input type="hidden" name="sourceHash" value={snapshotHash(order.shopifySnapshot as Snapshot)} /><Button type="submit" variant="outline" size="sm">核對並補齊漏掉的出貨品項</Button><p className="mt-1 text-xs text-muted-foreground">依已綁定的 Shopify 規格補齊尚未出貨的品項。</p></form> : null}
-              {order.shipments.filter(shipment => shipment.status !== 'cancelled').map(shipment => <div key={shipment.id} className="mt-3 rounded-lg border p-3"><h3 className="text-sm font-semibold">HQ 實際出貨品項</h3><ul className="mt-2 space-y-3">{shipment.items.map(item => <li key={item.id} className="text-sm"><p className="font-medium">{item.productName} {shipmentGiftPacking(item, order.items)?.label ?? `× ${item.quantity} ${item.unit || '件'}`}</p><p className="text-xs text-muted-foreground">SKU：{item.sku || '待核對'} · 每單位重量：{item.weightGrams ? `${item.weightGrams}g` : '未登記，請核對來源規格'}</p>{item.notes ? <p className="mt-1 whitespace-pre-line text-sm">揀貨內容：{item.notes}</p> : null}</li>)}</ul></div>)}
+              {directHold ? <p role="alert" className="mt-2 text-sm font-medium text-destructive">既有出貨單僅供歷程核對，不得據此揀貨或寄出；尚未完成配送分組。</p> : null}
+              {!directHold && !adjustmentAudit && order.omsStatus === 'FULFILLMENT_PENDING' && !order.deletedAt && !order.archivedAt && order.shipments.filter(s => s.status !== 'cancelled').length === 1 && order.shipments.some(s => s.status === 'pending') ? <form action={repairShopifyShipment} className="mt-3"><input type="hidden" name="orderId" value={order.id} /><input type="hidden" name="sourceHash" value={snapshotHash(order.shopifySnapshot as Snapshot)} /><Button type="submit" variant="outline" size="sm">核對並補齊漏掉的出貨品項</Button><p className="mt-1 text-xs text-muted-foreground">依已綁定的 Shopify 規格補齊尚未出貨的品項。</p></form> : null}
+              {!directHold && order.shipments.filter(shipment => shipment.status !== 'cancelled').map(shipment => <div key={shipment.id} className="mt-3 rounded-lg border p-3"><h3 className="text-sm font-semibold">HQ 實際出貨品項</h3><ul className="mt-2 space-y-3">{shipment.items.map(item => <li key={item.id} className="text-sm"><p className="font-medium">{item.productName} {shipmentGiftPacking(item, order.items)?.label ?? `× ${item.quantity} ${item.unit || '件'}`}</p><p className="text-xs text-muted-foreground">SKU：{item.sku || '待核對'} · 每單位重量：{item.weightGrams ? `${item.weightGrams}g` : '未登記，請核對來源規格'}</p>{item.notes ? <p className="mt-1 whitespace-pre-line text-sm">揀貨內容：{item.notes}</p> : null}</li>)}</ul></div>)}
 
               {order.shipments.length > 0 ? (
                 <ul className="mt-3 space-y-1.5">
@@ -405,7 +412,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
         <details id="system-history" className="group mt-5 rounded-xl border bg-card">
           <summary className="cursor-pointer list-none px-5 py-4 font-semibold sm:px-6">系統與歷程 <span className="ml-2 text-xs font-normal text-muted-foreground">訂單來源、系統狀態與管理工具</span></summary>
           <div className="space-y-4 border-t p-4 sm:p-6">
-            <ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} />
+            {!directHold ? <ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} /> : null}
             <dl className="grid gap-4 rounded-xl border p-4 text-sm sm:grid-cols-2">
               <div><dt className="text-xs text-muted-foreground">系統訂單編號</dt><dd className="mt-1 break-all font-mono text-xs">{order.orderNumber}</dd></div>
               <div><dt className="text-xs text-muted-foreground">下單時間</dt><dd className="mt-1">{formatDateTime(order.orderedAt)}</dd></div>

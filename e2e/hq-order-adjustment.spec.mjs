@@ -952,8 +952,8 @@ test('HQ 廠商直寄既有混單停止揀貨預覽、列印與全單出貨操�
     id: '68622234321273', name: suffix, financial_status: 'paid', updated_at: stamp.toISOString(),
     shipping_address: { name: suffix, phone: '0900000000', address1: '隔離測試地址 禁止寄送' },
     shipping_lines: [{ title: '廠商直寄宅配' }, { title: '黑貓冷凍宅配' }],
-    line_items: [{ variant_id: '68622234321273', title: '直寄隔離商品', quantity: 1 },
-      { variant_id: '123456789', title: '一般隔離商品', quantity: 1 }],
+    line_items: [{ id: '101', variant_id: '68622234321273', title: '直寄隔離商品', quantity: 1, requires_shipping: true },
+      { id: '102', variant_id: '123456789', title: '一般隔離商品', quantity: 1, requires_shipping: true }],
   } };
   const order = await db.order.create({ data: {
     orderNumber: suffix, source: 'shopify', status: 'confirmed', paymentStatus: 'paid',
@@ -977,6 +977,17 @@ test('HQ 廠商直寄既有混單停止揀貨預覽、列印與全單出貨操�
   await expect(panel.getByRole('button', { name: '列印揀貨單', exact: true })).toHaveCount(0);
   await expect(panel.getByText('查看列印揀貨單預覽', { exact: true })).toHaveCount(0);
   await expect(page.getByText('廠商直寄待分流：停止揀貨及全單出貨操作', { exact: true }).first()).toBeAttached();
+  await page.goto(`/orders/${order.id}`);
+  const review = page.getByRole('region', { name: '廠商直寄來源品項核對' });
+  await expect(review).toBeVisible();
+  await expect(review.locator('li').filter({ hasText: '貓的娘家｜3包（6L×3） × 1' })).toBeVisible();
+  await expect(review.locator('li').filter({ hasText: '一般隔離商品 × 1' })).toBeVisible();
+  await expect(review).not.toContainText('隔離測試地址');
+  await expect(review.getByRole('button')).toHaveCount(0);
+  expect(await review.evaluate(el => el.scrollWidth <= el.clientWidth + 2)).toBeTruthy();
+  await expect(page.getByRole('button', { name: '核對並補齊漏掉的出貨品項' })).toHaveCount(0);
+  await expect(page.locator('#oms-shipping')).toContainText('既有出貨單僅供歷程核對');
+  await expect(page.locator('#system-history')).not.toHaveAttribute('open', '');
   const persisted = await db.shipment.findUniqueOrThrow({ where: { id: shipment.id } });
   expect(persisted.status).toBe('pending');
   expect(persisted.shippedAt).toBeNull();

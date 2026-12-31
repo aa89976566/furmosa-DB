@@ -13,9 +13,9 @@ const ISSUE_LABEL: Record<OmsIssueCode, string> = {
   VENDOR_DIRECT_REVIEW_REQUIRED: '廠商直寄待分流',
 };
 
-export function ShopifyIntakePanel({ snapshot, status, issues }: { snapshot: unknown; status: OmsStatus | null; issues: unknown }) {
+export function ShopifyIntakePanel({ snapshot, status, issues, directHold = false }: { snapshot: unknown; status: OmsStatus | null; issues: unknown; directHold?: boolean }) {
   const issueList = parseOmsIssues(issues) ?? [];
-  const manual = catshomeManualReviewSummary(snapshot, issueList.some(issue => issue.code === 'VENDOR_DIRECT_REVIEW_REQUIRED'));
+  const manual = catshomeManualReviewSummary(snapshot, directHold || issueList.some(issue => issue.code === 'VENDOR_DIRECT_REVIEW_REQUIRED'));
   if (!snapshotView(snapshot) && !manual) return null;
   // Source lines may be newer than a saved issue flag. Never render green for
   // a direct-shipment order before the review flag is persisted.
