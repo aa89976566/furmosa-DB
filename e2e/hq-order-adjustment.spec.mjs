@@ -937,6 +937,9 @@ test('HQ LINE 贈品在出貨側欄、預覽與列印依實際克數備貨，保
   expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
     paymentStatus: 'unpaid', shippingFeeType: 'prepaid', shippingFee: 0, total: 165,
   });
+  await page.goto(`/shipments/${shipment.id}`);
+  await expect(page.getByText('下一步', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: '廠商直寄待分流' })).toHaveCount(0);
 });
 
 test('HQ 廠商直寄既有混單停止揀貨預覽、列印與全單出貨操作', async ({ page }, testInfo) => {
@@ -977,6 +980,9 @@ test('HQ 廠商直寄既有混單停止揀貨預覽、列印與全單出貨操�
   await expect(panel.getByRole('button', { name: '列印揀貨單', exact: true })).toHaveCount(0);
   await expect(panel.getByText('查看列印揀貨單預覽', { exact: true })).toHaveCount(0);
   await expect(page.getByText('廠商直寄待分流：停止揀貨及全單出貨操作', { exact: true }).first()).toBeAttached();
+  await page.goto(`/shipments/${shipment.id}`);
+  await expect(page.getByRole('alert').filter({ hasText: '廠商直寄待分流' })).toContainText('不得列印揀貨單或變更狀態');
+  await expect(page.getByText('下一步', { exact: true })).toHaveCount(0);
   await page.goto(`/orders/${order.id}`);
   const review = page.getByRole('region', { name: '廠商直寄來源品項核對' });
   await expect(review).toBeVisible();
