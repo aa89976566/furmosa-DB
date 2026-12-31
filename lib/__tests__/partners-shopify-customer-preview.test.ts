@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { customerPreview, type CustomerFlowStore } from '../partners/shopify-customer-preview.ts'
+import { previewLoginHandler } from '../partners/shopify-session-preview.ts'
 import { testCart, testTransactions, type TestOrderPermit } from '../partners/shopify-order-preview.ts'
 import { createPreviewSigner } from '../partners/signed-share.ts'
 import { reviewDigest } from '../partners/catalog.ts'
@@ -92,7 +93,7 @@ async function run() {
     mock.state = q.get('state')!
     return q.get('redirect_uri') + '?code=single-use&state=' + mock.state
   }
-  return { client, mock, begin, flow }
+  return { client, mock, begin, flow, send }
 }
 
 test('customer callback binds distinct test members to one-time state and PKCE without exporting credentials', async () => {
@@ -219,4 +220,76 @@ test('native single-order transaction CSV accepts only matching dev card events 
   assert.equal(parse(refund), null)
   assert.equal(parse(sale, refund, refund), null)
   assert.equal(testTransactions('other', '999999', '#999', header + '\n' + sale), null)
+})
+
+const endpoint = config.origin + '/customer-account-api/'
+const startRequest = (role: string, origin = config.origin, site = 'same-origin') =>
+  new Request(endpoint + role, { method: 'POST', headers: { origin, 'sec-fetch-site': site } })
+async function privateRunner(role = 'buyer', clock = Date.now) {
+  const { send, mock } = await run()
+  const handle = previewLoginHandler(config, permit, send, clock)
+  const login = await handle(startRequest(role), 'staff-a')
+  assert.equal(login.status, 303)
+  const cookie = login.headers.get('set-cookie')!
+  assert.match(cookie, /^__Host-furmosa-partners-qa=[\w-]{43}; Max-Age=600; Path=\/; Secure; HttpOnly; SameSite=Lax$/)
+  const auth = new URL(login.headers.get('location')!)
+  const q = auth.searchParams
+  mock.nonce = q.get('nonce')!
+  mock.challenge = q.get('code_challenge')!
+  const back = endpoint + 'callback?code=single-use&state=' + q.get('state')
+  const browser = cookie.split(';')[0]
+  const request = (c = browser, url = back) => new Request(url, { headers: { cookie: c } })
+  return { handle, browser, request, back, mock, send }
+}
+
+test('private preview requires verified operator plus exact deployment, origin, site, method and role', async () => {
+  let calls = 0
+  const deny: typeof fetch = async () => { calls++; throw Error('no outbound call') }
+  const handle = previewLoginHandler(config, permit, deny)
+  for (const r of [new Request(endpoint + 'buyer'), startRequest('buyer?external=5'), startRequest('staff'),
+    startRequest('referrer', 'https://other.invalid'), startRequest('buyer', config.origin, 'cross-site'),
+    new Request('https://other.invalid/customer-account-api/buyer', { method: 'POST' })]) {
+    assert.equal((await handle(r, 'staff-a')).status, 403)
+  }
+  assert.equal((await handle(startRequest('buyer'), null)).status, 403)
+  const live = previewLoginHandler({ ...config, environment: 'production' }, permit, deny)
+  assert.equal((await live(startRequest('buyer'), 'staff-a')).status, 403)
+  assert.equal(calls, 0)
+})
+
+test('callback binds operator and browser, fails closed on worker loss, and consumes concurrent returns once', async () => {
+  const { handle, browser, request, mock, send } = await privateRunner()
+  const another = await privateRunner()
+  for (const c of ['', another.browser, browser + '; ' + browser]) {
+    assert.equal((await handle(request(c), 'staff-a')).status, 403)
+  }
+  assert.equal((await handle(request(), 'staff-b')).status, 403)
+  assert.equal((await previewLoginHandler(config, permit, send)(request(), 'staff-a')).status, 403)
+  assert.equal(mock.tokenCalls, 0)
+  const two = await Promise.all([handle(request(), 'staff-a'), handle(request(), 'staff-a')])
+  assert.deepEqual(two.map(r => r.status).sort(), [200, 403])
+  const ok = two.find(r => r.ok)!
+  assert.match(ok.headers.get('cache-control')!, /no-store/)
+  assert.match(ok.headers.get('set-cookie')!, /Max-Age=0/)
+  assert.equal(ok.headers.get('referrer-policy'), 'no-referrer')
+  assert.deepEqual(await ok.json(), { role: 'buyer', verified: true, orderMatched: true, payable: false })
+  assert.equal(mock.tokenCalls, 1)
+  assert.equal(mock.orderCalls, 1)
+})
+
+test('referrer can never select an order, expired sessions and denied returns cannot be replayed', async () => {
+  const { handle, mock, request, browser, back } = await privateRunner('referrer')
+  mock.who = config.referrer
+  const result = await handle(request(browser, back + '&external=999999'), 'staff-a')
+  assert.deepEqual(await result.json(), { role: 'referrer', verified: true, orderMatched: false, payable: false })
+  assert.equal(mock.orderCalls, 0)
+  const denied = await privateRunner()
+  assert.equal((await denied.handle(denied.request(denied.browser, denied.back + '&error=denied'), 'staff-a')).status, 403)
+  assert.equal((await denied.handle(denied.request(), 'staff-a')).status, 403)
+  assert.equal(denied.mock.tokenCalls, 0)
+  let offset = 0
+  const expired = await privateRunner('buyer', () => Date.now() + offset)
+  offset = 600000
+  assert.equal((await expired.handle(expired.request(), 'staff-a')).status, 403)
+  assert.equal(expired.mock.tokenCalls, 0)
 })
