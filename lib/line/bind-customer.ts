@@ -99,8 +99,12 @@ export async function bindCustomerLineUserId(
 }
 
 export async function findCustomerByLineUserId(lineUserId: string) {
-  return prisma.customer.findFirst({
-    where: { lineUserId },
+  const uid = lineUserId.trim();
+  if (!uid) return null;
+
+  const rows = await prisma.customer.findMany({
+    where: { lineUserId: uid },
+    take: 2,
     select: {
       id: true,
       name: true,
@@ -112,4 +116,10 @@ export async function findCustomerByLineUserId(lineUserId: string) {
       petName: true,
     },
   });
+
+  // 不把重複關聯當成唯一本人或新訪客，避免下游誤開戶與誤顯示歷史。
+  if (rows.length > 1) {
+    throw new Error('會員關聯待確認，請聯絡客服');
+  }
+  return rows[0] ?? null;
 }
