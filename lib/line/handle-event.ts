@@ -43,6 +43,8 @@ import {
   lineBindRequiredText,
 } from '@/lib/line/messages';
 import { getOnboardingPromptFlags } from '@/lib/line/prompt-throttle';
+import { allowsExternalEffects } from '@/lib/external-effects';
+import { isQuizInput, noteQuizFollow, playPetQuiz } from '@/lib/line/campaigns/pet-quiz';
 import { christmasForChat } from '@/lib/line/campaigns/christmas26';
 import { handleLinePostback } from '@/lib/line/postback-actions';
 import { parseLineUserText } from '@/lib/line/parse-message';
@@ -89,6 +91,8 @@ type LinePostbackEvent = {
 
 type LineFollowEvent = {
   type: 'follow';
+  follow?: { isUnblocked?: boolean };
+  timestamp?: number;
   webhookEventId?: string;
   source: { type: string; userId?: string };
   replyToken: string;
@@ -124,11 +128,30 @@ async function loadVaultSnapshot(customer: BoundCustomer) {
   };
 }
 
+function quizEnabled() {
+  return allowsExternalEffects({ APP_ENV: process.env.APP_ENV, EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE });
+}
+
+async function replyPetQuiz(
+  source: string, userId: string, token: string, kind: 'text' | 'postback', value: string,
+) {
+  if (source !== 'user' || !isQuizInput(kind, value) || !quizEnabled()) return false;
+  const message = await playPetQuiz(prisma, { source, userId, kind, value }, lineAssetUrl('/line/events/xmas26-door.jpg'));
+  if (!message) return false;
+  await replyLineMessage(token, [message]);
+  return true;
+}
+
 export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<void> {
   if (event.type === 'follow' && 'replyToken' in event && event.replyToken) {
     const follow = event as LineFollowEvent;
     if (!follow.source?.userId) return;
     const lineUserId = follow.source.userId;
+    const match = follow.source.type === 'user' && quizEnabled()
+      ? noteQuizFollow(prisma, lineUserId, follow.follow?.isUnblocked, follow.timestamp).catch(() => {
+        console.warn('[pet-quiz] follow statistics unavailable');
+      })
+      : undefined;
     await replyTriggerOnce(lineUserId, 'welcome', async () => {
       const [promptFlags, member] = await Promise.all([
         getOnboardingPromptFlags(lineUserId),
@@ -145,6 +168,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
         alwaysReplyBody: false,
       });
     });
+    await match;
     return;
   }
 
@@ -159,6 +183,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
       return;
     }
 
+    if (await replyPetQuiz(pb.source.type, lineUserId, pb.replyToken, 'postback', pb.postback.data)) return;
     const seasonal = christmasForChat(pb.source.type, 'postback', pb.postback.data, lineAssetUrl);
     if (seasonal) {
       await replyLineMessage(pb.replyToken, seasonal);
@@ -182,6 +207,7 @@ export async function handleLineWebhookEvent(event: LineWebhookEvent): Promise<v
     return;
   }
 
+  if (await replyPetQuiz(msgEvent.source.type, lineUserId, replyToken, 'text', msgEvent.message.text)) return;
   const seasonal = christmasForChat(msgEvent.source.type, 'text', msgEvent.message.text, lineAssetUrl);
   if (seasonal) {
     await replyLineMessage(replyToken, seasonal);
