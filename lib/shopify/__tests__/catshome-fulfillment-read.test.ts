@@ -1,0 +1,137 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CATSHOME_GROUP_QUERY, fetchCatshomeFulfillmentGroups, isCatshomeIsolatedReviewEnabled, reviewCatshomeFulfillmentGroups } from '../catshome-fulfillment-read';
+import type { CatshomeGroupSource } from '../catshome-fulfillment-read';
+
+const time = '2027-01-01T00:00:00.000Z';
+const gid = (resource: string, number: string) => 'gid://shopify/' + resource + '/' + number;
+const source: CatshomeGroupSource = {
+  orderId: '1001', sourceUpdatedAt: time, sourcePaid: true, sourceCancelled: false,
+  direct: [
+    { sourceLineId: '2001', variantId: '68622234321273', quantity: 1 },
+    { sourceLineId: '2002', variantId: '68622234354041', quantity: 2 },
+  ],
+  other: [{ sourceLineId: '2003', variantId: '3001', quantity: 3 }],
+  unresolved: [],
+};
+const mkLine = (n: number, v: string, qty: number, remaining = qty) => ({
+  id: gid('FulfillmentOrderLineItem', String(4000 + n)),
+  lineItem: { id: gid('LineItem', String(2000 + n)) },
+  variant: { id: gid('ProductVariant', v) }, totalQuantity: qty, remainingQuantity: remaining, requiresShipping: true,
+});
+const mkGroup = (n: number, lines: ReturnType<typeof mkLine>[]) => ({
+  id: gid('FulfillmentOrder', String(5000 + n)), status: 'OPEN', requestStatus: 'UNSUBMITTED',
+  updatedAt: time, assignedLocation: { location: { id: gid('Location', '114718703993') } },
+  deliveryMethod: { methodType: 'SHIPPING' }, destination: { countryCode: 'TW' },
+  lineItems: { pageInfo: { hasNextPage: false }, nodes: lines },
+});
+function fixture() {
+  return { data: { order: { id: gid('Order','1001'), updatedAt: time, cancelledAt: null as string | null,
+    displayFinancialStatus: 'PAID', fulfillmentOrders: { pageInfo: { hasNextPage: false }, nodes: [
+      mkGroup(1, [mkLine(1, '68622234321273', 1), mkLine(2, '68622234354041', 2)]),
+      mkGroup(2, [mkLine(3, '3001', 3)]),
+    ] } } } };
+}
+const groupNodes = (f: ReturnType<typeof fixture>) => f.data.order.fulfillmentOrders.nodes;
+function check(f: unknown, expected: string[], s: CatshomeGroupSource = source) {
+  const result = reviewCatshomeFulfillmentGroups(s, f);
+  assert.equal(result.safeToFulfill, false);
+  assert.equal(result.requiresManualMainlandAddressCheck, true);
+  assert.equal(result.requiresSeparateStatusWorkflow, true);
+  for (const issue of expected) assert.ok(result.issues.some(i => i === issue), 'missing issue ' + issue);
+  return result;
+}
+
+test('separate groups at SAME location use exact source variant and line IDs, never location; read-only even when all match', () => {
+  const r = check(fixture(), []);
+  assert.deepEqual(r.issues, []);
+  assert.deepEqual(r.groups.map(g => [g.kind, g.assignedLocationId]), [['vendor_direct','114718703993'],['other','114718703993']]);
+  assert.deepEqual(r.groups[0].lines.map(l => [l.variantId, l.remainingQuantity]), [['68622234321273',1], ['68622234354041',2]]);
+});
+test('mixed lines in one group block even with valid quantities', () => {
+  const f = fixture(), nodes = groupNodes(f);
+  nodes[0].lineItems.nodes.push(...nodes[1].lineItems.nodes);
+  nodes.pop();
+  assert.equal(check(f, ['GROUP_MIXED']).groups[0].kind, 'mixed');
+});
+test('source order stale or wrong, missing, unpaid, cancelled and mismatched source lines', () => {
+  const stale = fixture(); stale.data.order.updatedAt = '2027-01-01T00:01:00Z'; check(stale,['SOURCE_STALE']);
+  const wrong = fixture(); wrong.data.order.id = gid('Order','9999'); assert.deepEqual(check(wrong,['ORDER_MISMATCH']).groups,[]);
+  assert.deepEqual(check({data:{order:null}},['ORDER_NOT_FOUND']).groups,[]);
+  const unpaid = fixture(); unpaid.data.order.displayFinancialStatus = 'PENDING'; check(unpaid,['SOURCE_UNPAID']);
+  const cancelled = fixture(); cancelled.data.order.cancelledAt = time; check(cancelled,['SOURCE_CANCELLED']);
+  check(fixture(), ['SOURCE_INVALID'], {...source, unresolved: [source.direct[0]]});
+  check(fixture(), ['SOURCE_INVALID'], {...source, other: [source.direct[0], ...source.other]});
+  check(fixture(), ['SOURCE_UNPAID','SOURCE_CANCELLED'], {...source, sourcePaid:false, sourceCancelled:true});
+});
+test('missing and paginated groups or lines are not complete', () => {
+  const f=fixture(); f.data.order.fulfillmentOrders.pageInfo.hasNextPage=true; groupNodes(f)[0].lineItems.pageInfo.hasNextPage=true;
+  check(f,['GROUP_PAGINATED','LINE_PAGINATED']);
+  const absent=fixture(); groupNodes(absent).splice(0); check(absent,['GROUP_MISSING']);
+  const missing=fixture(); groupNodes(missing)[0].lineItems.nodes.pop(); check(missing,['LINE_QUANTITY_MISMATCH']);
+});
+test('invalid quantities, foreign variant or duplicate source/group line identifiers', () => {
+  const extra=fixture(); groupNodes(extra)[0].lineItems.nodes[0].totalQuantity=5; check(extra,['LINE_QUANTITY_MISMATCH']);
+  const remaining=fixture(); groupNodes(remaining)[0].lineItems.nodes[0].remainingQuantity=5; check(remaining,['LINE_INVALID','LINE_QUANTITY_MISMATCH']);
+  const variant=fixture(); groupNodes(variant)[0].lineItems.nodes[0].variant.id=gid('ProductVariant','3001'); check(variant,['LINE_MISMATCH','LINE_QUANTITY_MISMATCH']);
+  const duplicate=fixture(); groupNodes(duplicate)[1].lineItems.nodes[0].id=groupNodes(duplicate)[0].lineItems.nodes[0].id; check(duplicate,['LINE_DUPLICATE']);
+  const dupGroup=fixture(); groupNodes(dupGroup)[1].id=groupNodes(dupGroup)[0].id; check(dupGroup,['GROUP_DUPLICATE']);
+  const unknownLine=fixture(); groupNodes(unknownLine)[0].lineItems.nodes[0].lineItem.id=gid('LineItem','9999'); check(unknownLine,['LINE_MISMATCH']);
+});
+test('closed, in progress and cancelled statuses only show source and remain on hold', () => {
+  for (const status of ['CLOSED','IN_PROGRESS','CANCELLED','ON_HOLD']) {
+    const f=fixture(); groupNodes(f)[0].status=status; groupNodes(f)[0].lineItems.nodes[0].remainingQuantity=0;
+    const r=check(f,['GROUP_REQUIRES_REVIEW']); assert.equal(r.groups[0].status,status);
+    assert.equal(r.groups[0].lines[0].remainingQuantity,0);
+  }
+});
+test('unsupported pickup and country, mainland address remains manual for TW', () => {
+  const f=fixture(); groupNodes(f)[0].deliveryMethod.methodType='PICKUP_POINT'; groupNodes(f)[0].destination.countryCode='US';
+  check(f,['GROUP_DELIVERY_UNSUPPORTED','GROUP_DESTINATION_UNVERIFIED']);
+  const missing=fixture(); groupNodes(missing)[0].destination.countryCode=''; check(missing,['GROUP_DESTINATION_UNVERIFIED']);
+});
+test('GraphQL failures do not expose group data or raw errors', () => {
+  const f=fixture(); const r=check({...f, errors:[{ message:'private error detail'}]},['SOURCE_RESPONSE_INVALID']);
+  assert.deepEqual(r.groups,[]); assert.ok(!JSON.stringify(r).includes('private error detail'));
+});
+test('fetch invokes only exact bounded read query; no redirect and no private fields', async () => {
+  const config={domain:'example.myshopify.com',token:'FAKE_TEST_TOKEN'};
+  let calls=0;
+  const request: typeof fetch = async (url, init) => {
+    calls++;
+    assert.equal(url,'https://example.myshopify.com/admin/api/2026-07/graphql.json');
+    assert.equal(init?.method,'POST'); assert.equal(init?.redirect,'error'); assert.equal(init?.cache,'no-store');
+    assert.equal(new Headers(init?.headers).get('X-Shopify-Access-Token'),'FAKE_TEST_TOKEN');
+    assert.deepEqual(JSON.parse(String(init?.body)),{query:CATSHOME_GROUP_QUERY, variables:{id:gid('Order','1001')}});
+    assert.match(CATSHOME_GROUP_QUERY,/^query /);
+    assert.doesNotMatch(CATSHOME_GROUP_QUERY,/mutation|email|phone|address|customer|tracking/i);
+    return new Response(JSON.stringify(fixture()));
+  };
+  const r=await fetchCatshomeFulfillmentGroups(config,source,request);
+  assert.equal(calls,1); assert.deepEqual(r.issues,[]); assert.equal(r.safeToFulfill,false);
+  assert.ok(!JSON.stringify(r).includes(config.token));
+  await assert.rejects(fetchCatshomeFulfillmentGroups({...config,domain:'proxy.example.com'}, source, request),/缺少有效/);
+  assert.equal(calls,1);
+});
+test('fetch error messages are sanitized and fail closed', async () => {
+  const config={domain:'example.myshopify.com',token:'FAKE_TEST_TOKEN'};
+  for (const status of [401,403,429,500]) {
+    const request: typeof fetch = async()=> new Response('private error detail', {status});
+    await assert.rejects(fetchCatshomeFulfillmentGroups(config,source,request), (e: unknown) => e instanceof Error && !e.message.includes('private error detail') && !e.message.includes(config.token));
+  }
+  await assert.rejects(fetchCatshomeFulfillmentGroups(config,source,async()=>{throw Error('private error detail')}),/讀取連線失敗/);
+  await assert.rejects(fetchCatshomeFulfillmentGroups(config,source,async()=>new Response('not json')),/資料格式無效/);
+});
+
+test('isolated review requires explicit flag and known nonproduction environment', () => {
+  assert.equal(isCatshomeIsolatedReviewEnabled({}),false);
+  assert.equal(isCatshomeIsolatedReviewEnabled({CATSHOME_GROUP_REVIEW_TEST_MODE:'true'}),false);
+  for (const env of [{VERCEL_ENV:'preview'}, {RAILWAY_ENVIRONMENT_NAME:'catshome-review'}, {NODE_ENV:'development'}]) {
+    assert.equal(isCatshomeIsolatedReviewEnabled(env),false);
+    assert.equal(isCatshomeIsolatedReviewEnabled({...env,CATSHOME_GROUP_REVIEW_TEST_MODE:'true'}),true);
+  }
+  for (const env of [{VERCEL_ENV:'production'}, {RAILWAY_ENVIRONMENT_NAME:'Production'}, {RAILWAY_ENVIRONMENT_NAME:'main'}, {NODE_ENV:'production'}]) {
+    assert.equal(isCatshomeIsolatedReviewEnabled({...env,CATSHOME_GROUP_REVIEW_TEST_MODE:'true'}),false);
+  }
+  assert.equal(isCatshomeIsolatedReviewEnabled({CATSHOME_GROUP_REVIEW_TEST_MODE:'true',VERCEL_ENV:'preview',RAILWAY_ENVIRONMENT_NAME:'Production'}),false);
+});

@@ -64,6 +64,9 @@ import {
 import { updateOrderShippingFeeType } from '../actions';
 import { approveOrderForShipment } from '../actions';
 import { ShopifyIntakePanel } from '@/components/orders/shopify-intake-panel';
+import { CatshomeFulfillmentGroupPanel } from '@/components/orders/catshome-fulfillment-group-panel';
+import { isCatshomeIsolatedReviewEnabled } from '@/lib/shopify/catshome-fulfillment-read';
+import { getCurrentUser } from '@/lib/auth';
 import { HqAdjustmentTrigger } from '@/components/orders/hq-adjustment-trigger';
 import { OmsReviewPanel } from '@/components/orders/oms-review-panel';
 import { snapshotView, omsShipmentNotice } from '@/lib/shopify/snapshot-view';
@@ -205,6 +208,8 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
   const activeShipments = order.shipments.filter(shipment => shipment.status !== 'cancelled');
   const directHold = Boolean(catshomeShipmentHold(order, order.shipments.flatMap(shipment => shipment.items))
     || parseOmsIssues(order.omsIssueFlags)?.some(issue => issue.code === 'VENDOR_DIRECT_REVIEW_REQUIRED'));
+  const canReadCatshomeGroups = directHold && !order.deletedAt && !order.archivedAt && order.status !== 'cancelled'
+    && isCatshomeIsolatedReviewEnabled(process.env) && (await getCurrentUser())?.role === 'admin';
   const omsTask = order.deletedAt
     ? { label: '已刪除', message: '這張訂單已停止處理，不會進入審核或出貨流程。', tone: 'danger' as const }
     : order.archivedAt
@@ -307,7 +312,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
 
         <div className="mt-6 grid items-start gap-6 min-[850px]:grid-cols-[minmax(0,1.65fr)_minmax(300px,.95fr)]">
           <div className="min-w-0 space-y-5">
-            {directHold ? <ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} directHold /> : null}
+            {directHold ? <><ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} directHold /> {canReadCatshomeGroups ? <CatshomeFulfillmentGroupPanel orderId={order.id} /> : null}</> : null}
             <section className="overflow-hidden rounded-2xl border bg-card">
               <div className="flex items-center justify-between border-b px-4 py-3">
                 <div><h2 className="text-lg font-semibold">商品與備貨</h2><p className="mt-1 text-sm text-muted-foreground">{sourceItemCount} 項商品 · {sourceQuantity} 件</p></div>
@@ -525,7 +530,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
             <h2 id="order-next-step" className="mt-1 text-xl font-semibold">下一步</h2>
           </div>
           {directHold ? (
-            <ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} directHold />
+            <><ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} directHold /> {canReadCatshomeGroups ? <CatshomeFulfillmentGroupPanel orderId={order.id} /> : null}</>
           ) : order.omsStatus ? (
             <>
               <ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} />
