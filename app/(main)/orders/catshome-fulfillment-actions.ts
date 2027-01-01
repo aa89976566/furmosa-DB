@@ -28,7 +28,7 @@ export async function readCatshomeGroupsAction(_previous: CatshomeGroupsState, f
   try {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      select: { externalStore: true, externalOrderId: true, shopifySnapshot: true, deletedAt: true, archivedAt: true, status: true },
+      select: { externalStore: true, externalOrderId: true, shopifySnapshot: true, shopifySourceUpdatedAt: true, deletedAt: true, archivedAt: true, status: true },
     });
     if (!order || order.deletedAt || order.archivedAt || order.status === 'cancelled'
       || order.externalStore?.trim().toLowerCase() !== domain
@@ -39,14 +39,15 @@ export async function readCatshomeGroupsAction(_previous: CatshomeGroupsState, f
     const snapshotOrder = record(raw.order);
     const summary = catshomeManualReviewSummary(order.shopifySnapshot);
     if (!summary?.hasDirect || raw.schemaVersion !== 1 || String(snapshotOrder.id ?? '') !== order.externalOrderId
-      || typeof snapshotOrder.updated_at !== 'string' || !summary.direct.length || summary.unresolved.length) {
+      || typeof snapshotOrder.updated_at !== 'string' || !order.shopifySourceUpdatedAt
+      || Date.parse(snapshotOrder.updated_at) !== order.shopifySourceUpdatedAt.getTime() || !summary.direct.length || summary.unresolved.length) {
       return { message: '來源規格、版本或訂單識別不完整；請先人工核對 Shopify。' };
     }
     const review = await fetchCatshomeFulfillmentGroups({domain, token: await getShopifyAdminAccessToken(config)}, {
       orderId: order.externalOrderId, sourceUpdatedAt: snapshotOrder.updated_at, ...summary,
     });
     return {
-      message: review.issues.length ? '來源資料仍有待核對項目，未修改任何貨件。' : '來源群組已比對；仍須人工確認本島地址及個別貨件狀態，未開放出貨。',
+      message: (review.issues.length || review.groups.some(group=>group.sourceProgress.issues.length)) ? '來源資料仍有待核對項目，未修改任何貨件。' : '來源群組已比對；仍須人工確認本島地址及個別貨件狀態，未開放出貨。',
       review,
     };
   } catch (error) {

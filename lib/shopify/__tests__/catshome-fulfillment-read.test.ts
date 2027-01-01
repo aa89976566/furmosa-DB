@@ -19,11 +19,18 @@ const mkLine = (n: number, v: string, qty: number, remaining = qty) => ({
   lineItem: { id: gid('LineItem', String(2000 + n)) },
   variant: { id: gid('ProductVariant', v) }, totalQuantity: qty, remainingQuantity: remaining, requiresShipping: true,
 });
+const mkFulfillment = (group: string, line: string, quantity: number) => ({
+  id: gid('Fulfillment','9001'), status:'SUCCESS', displayStatus:'FULFILLED', updatedAt:time, deliveredAt:null,
+  totalQuantity:quantity, requiresShipping:true,
+  fulfillmentOrders:{pageInfo:{hasNextPage:false},nodes:[{id:gid('FulfillmentOrder',group)}]},
+  fulfillmentLineItems:{pageInfo:{hasNextPage:false},nodes:[{quantity,lineItem:{id:gid('LineItem',line)}}]},
+});
 const mkGroup = (n: number, lines: ReturnType<typeof mkLine>[]) => ({
   id: gid('FulfillmentOrder', String(5000 + n)), status: 'OPEN', requestStatus: 'UNSUBMITTED',
   updatedAt: time, assignedLocation: { location: { id: gid('Location', '114718703993') } },
   deliveryMethod: { methodType: 'SHIPPING' }, destination: { countryCode: 'TW' },
   lineItems: { pageInfo: { hasNextPage: false }, nodes: lines },
+  fulfillments: { pageInfo: { hasNextPage: false }, nodes: [] as ReturnType<typeof mkFulfillment>[] },
 });
 function fixture() {
   return { data: { order: { id: gid('Order','1001'), updatedAt: time, cancelledAt: null as string | null,
@@ -134,4 +141,27 @@ test('isolated review requires explicit flag and known nonproduction environment
     assert.equal(isCatshomeIsolatedReviewEnabled({...env,CATSHOME_GROUP_REVIEW_TEST_MODE:'true'}),false);
   }
   assert.equal(isCatshomeIsolatedReviewEnabled({CATSHOME_GROUP_REVIEW_TEST_MODE:'true',VERCEL_ENV:'preview',RAILWAY_ENVIRONMENT_NAME:'Production'}),false);
+});
+
+test('mixed order separate groups: local source record may be fulfilled but direct remains pending; no order or shipment mutation',()=>{
+  const f=fixture(), groups=groupNodes(f);
+  groups[1].status='CLOSED';groups[1].lineItems.nodes[0].remainingQuantity=0;
+  groups[1].fulfillments.nodes.push(mkFulfillment('5002','2003',3));
+  const r=check(f,['GROUP_REQUIRES_REVIEW']);
+  assert.equal(r.groups[0].sourceProgress.state,'SOURCE_PENDING');
+  assert.equal(r.groups[1].sourceProgress.state,'SOURCE_FULFILLED_RECORDED');
+  assert.equal(r.groups[0].sourceProgress.safeToFulfill,false);assert.equal(r.groups[1].sourceProgress.safeToFulfill,false);
+  f.data.order.updatedAt='2027-01-01T00:01:00Z';
+  const stale=check(f,['SOURCE_STALE']);assert.deepEqual(stale.groups.map(g=>g.sourceProgress.state),['SOURCE_REVIEW','SOURCE_REVIEW']);
+});
+
+test('duplicated fulfillment identity across apparently exclusive groups invalidates both observations',()=>{
+  const f=fixture(), groups=groupNodes(f);
+  groups[0].lineItems.nodes[0].remainingQuantity=0;
+  groups[0].fulfillments.nodes.push(mkFulfillment('5001','2001',1));
+  groups[1].status='CLOSED';groups[1].lineItems.nodes[0].remainingQuantity=0;
+  groups[1].fulfillments.nodes.push(mkFulfillment('5002','2003',3));
+  const r=check(f,['GROUP_REQUIRES_REVIEW']);
+  assert.deepEqual(r.groups.map(g=>g.sourceProgress.state),['SOURCE_REVIEW','SOURCE_REVIEW']);
+  assert.ok(r.groups.every(g=>g.sourceProgress.issues.includes('PROGRESS_DUPLICATE')));
 });

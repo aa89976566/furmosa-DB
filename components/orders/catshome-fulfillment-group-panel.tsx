@@ -3,6 +3,7 @@
 import { useActionState } from 'react';
 import { readCatshomeGroupsAction, type CatshomeGroupsState } from '@/app/(main)/orders/catshome-fulfillment-actions';
 import type { CatshomeGroupIssue } from '@/lib/shopify/catshome-fulfillment-read';
+import type { SourceProgress, SourceProgressIssue } from '@/lib/shopify/catshome-fulfillment-progress';
 
 const ISSUE_LABEL: Record<CatshomeGroupIssue, string> = {
   SOURCE_INVALID:'來源識別不完整', SOURCE_STALE:'來源版本已不同，請重新同步核對',
@@ -15,6 +16,20 @@ const ISSUE_LABEL: Record<CatshomeGroupIssue, string> = {
   LINE_MISMATCH:'來源品項識別不符', LINE_QUANTITY_MISMATCH:'來源數量不符',
 };
 const LABELS = {vendor_direct:'貓的娘家廠商直寄', other:'其他來源群組', mixed:'混合群組（阻擋）', unresolved:'群組待核對（阻擋）'};
+const PROGRESS_LABEL: Record<SourceProgress,string> = {
+  SOURCE_PENDING:'來源待履約', SOURCE_PARTIAL:'來源部分履約',
+  SOURCE_FULFILLED_RECORDED:'Shopify 已記錄履約（不代表已寄出）',
+  SOURCE_IN_TRANSIT_RECORDED:'Shopify 顯示運送中',
+  SOURCE_DELIVERED_RECORDED:'Shopify 顯示已送達（來源記錄）',
+  SOURCE_REVIEW:'貨件狀態待核對',
+};
+const PROGRESS_ISSUE: Record<SourceProgressIssue,string> = {
+  PROGRESS_SOURCE_UNVERIFIED:'來源群組尚未完整確認', PROGRESS_PAGINATED:'履約紀錄未全部讀取',
+  PROGRESS_INVALID:'履約紀錄內容不完整', PROGRESS_CROSS_GROUP:'履約紀錄涉及不同配送群組',
+  PROGRESS_DUPLICATE:'履約紀錄重複', PROGRESS_LINE_MISMATCH:'履約紀錄品項不符',
+  PROGRESS_QUANTITY_MISMATCH:'履約數量與群組剩餘數量不符',
+  PROGRESS_NOT_CONFIRMED:'履約狀態需人工核對',
+};
 const INITIAL: CatshomeGroupsState = { message:'' };
 
 export function CatshomeFulfillmentGroupPanel({ orderId }: { orderId: string }) {
@@ -33,7 +48,14 @@ export function CatshomeFulfillmentGroupPanel({ orderId }: { orderId: string }) 
       {state.review.groups.map((group,index) => <div className="min-w-0 space-y-1 rounded-md border p-2" key={`${group.groupId ?? 'unknown'}-${index}`}>
         <p className="font-medium">{LABELS[group.kind]}</p>
         <p className="break-all text-xs text-muted-foreground">群組：{group.groupId ?? '待核'}｜來源地：{group.assignedLocationId ?? '待核'}</p>
+        <p className="break-all text-xs text-muted-foreground">來源群組更新：{group.updatedAt ?? '待核'}</p>
         <p className="break-words text-xs">來源狀態：{group.status ?? '待核'} / {group.requestStatus ?? '待核'}｜配送：{group.deliveryMethod ?? '待核'}｜國別：{group.destinationCountryCode ?? '待核'}</p>
+        <div className="mt-1 rounded-md bg-muted/30 px-2 py-1.5">
+          <p className="text-xs font-medium">{PROGRESS_LABEL[group.sourceProgress.state]}</p>
+          {group.sourceProgress.state !== 'SOURCE_REVIEW' && <p className="text-xs">來源記錄數量 {group.sourceProgress.fulfilledQuantity}／{group.sourceProgress.expectedQuantity}</p>}
+          {group.sourceProgress.issues.length > 0 && <ul className="list-disc pl-4 text-xs text-destructive">{group.sourceProgress.issues.map(issue=><li key={issue}>{PROGRESS_ISSUE[issue]}</li>)}</ul>}
+          <p className="text-xs text-muted-foreground">僅此貨件來源狀態；不變更 HQ 訂單、出貨單或庫存。</p>
+        </div>
         {group.lines.map((line, i) => <p className="break-all text-xs" key={line.sourceLineId + '-' + i}>來源行：{line.sourceLineId}｜規格：{line.variantId}｜剩餘 {line.remainingQuantity}／{line.totalQuantity}</p>)}
       </div>)}
       <p className="text-xs">台灣國別不代表本島地址已核對；各貨件狀態須分開處理。不得以整張訂單的地址或狀態代替。</p>

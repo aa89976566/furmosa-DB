@@ -3,6 +3,8 @@
  * Catalog shipping profiles can share the same assigned location, so the exact
  * source line/variant identifiers, not location names, determine the vendor. */
 
+import { invalidateCatshomeProgress, observeCatshomeSourceProgress, type CatshomeSourceProgress } from './catshome-fulfillment-progress';
+
 const VARIANTS = new Set(['68622234321273', '68622234354041']);
 const STATUSES = new Set(['CANCELLED', 'CLOSED', 'INCOMPLETE', 'IN_PROGRESS', 'ON_HOLD', 'OPEN', 'SCHEDULED']);
 const REQUEST_STATUSES = new Set(['ACCEPTED', 'CANCELLATION_ACCEPTED', 'CANCELLATION_REJECTED', 'CANCELLATION_REQUESTED', 'CLOSED', 'REJECTED', 'SUBMITTED', 'UNSUBMITTED']);
@@ -21,6 +23,13 @@ export const CATSHOME_GROUP_QUERY = `query CatshomeFulfillmentRead($id: ID!) {
           pageInfo { hasNextPage }
           nodes { id lineItem { id } variant { id } totalQuantity remainingQuantity requiresShipping }
         }
+        fulfillments(first: 3) {
+          pageInfo { hasNextPage }
+          nodes { id status displayStatus updatedAt deliveredAt totalQuantity requiresShipping
+            fulfillmentOrders(first: 2) { pageInfo { hasNextPage } nodes { id } }
+            fulfillmentLineItems(first: 10) { pageInfo { hasNextPage } nodes { quantity lineItem { id } } }
+          }
+        }
       }
     }
   }
@@ -32,7 +41,7 @@ export type CatshomeGroupSource = { orderId: string; sourceUpdatedAt: string; so
 export type CatshomeGroupIssue = 'SOURCE_INVALID' | 'SOURCE_STALE' | 'SOURCE_UNPAID' | 'SOURCE_CANCELLED' | 'ORDER_NOT_FOUND' | 'ORDER_MISMATCH' | 'SOURCE_RESPONSE_INVALID' | 'GROUP_PAGINATED' | 'GROUP_MISSING' | 'GROUP_DUPLICATE' | 'GROUP_INVALID' | 'GROUP_MIXED' | 'GROUP_REQUIRES_REVIEW' | 'GROUP_LOCATION_MISSING' | 'GROUP_DELIVERY_UNSUPPORTED' | 'GROUP_DESTINATION_UNVERIFIED' | 'LINE_PAGINATED' | 'LINE_INVALID' | 'LINE_DUPLICATE' | 'LINE_MISMATCH' | 'LINE_QUANTITY_MISMATCH';
 type GroupKind = 'vendor_direct' | 'other' | 'mixed' | 'unresolved';
 type GroupLine = { sourceLineId: string; variantId: string; totalQuantity: number; remainingQuantity: number };
-export type CatshomeGroup = { groupId: string | null; kind: GroupKind; status: string | null; requestStatus: string | null; updatedAt: string | null; assignedLocationId: string | null; deliveryMethod: string | null; destinationCountryCode: string | null; lines: GroupLine[] };
+export type CatshomeGroup = { groupId: string | null; kind: GroupKind; status: string | null; requestStatus: string | null; updatedAt: string | null; assignedLocationId: string | null; deliveryMethod: string | null; destinationCountryCode: string | null; lines: GroupLine[]; sourceProgress: CatshomeSourceProgress };
 export type CatshomeGroupReview = { sourceOrderId: string; groups: CatshomeGroup[]; issues: CatshomeGroupIssue[]; /** This is an inspection only, not permission to ship. */ safeToFulfill: false; requiresManualMainlandAddressCheck: true; requiresSeparateStatusWorkflow: true };
 
 function object(value: unknown): Record<string, unknown> {
@@ -138,9 +147,29 @@ export function reviewCatshomeFulfillmentGroups(source: CatshomeGroupSource, res
     if (direct && country !== 'TW') issues.add('GROUP_DESTINATION_UNVERIFIED');
     if (!method) issues.add('GROUP_DELIVERY_UNSUPPORTED');
     const kind: GroupKind = invalid || (!direct && !other) ? 'unresolved' : direct && other ? 'mixed' : direct ? 'vendor_direct' : 'other';
-    groups.push({ groupId, kind, status, requestStatus, updatedAt, assignedLocationId, deliveryMethod: method, destinationCountryCode: country, lines });
+    groups.push({ groupId, kind, status, requestStatus, updatedAt, assignedLocationId, deliveryMethod: method, destinationCountryCode: country, lines,
+      sourceProgress: observeCatshomeSourceProgress({ groupId, kind, status, lines }, g.fulfillments) });
   }
   for (const [lineId, expected] of sourceLines) if (totals.get(lineId) !== expected.qty) issues.add('LINE_QUANTITY_MISMATCH');
+  // A fulfillment ID must not appear as independently attributed to two
+  // groups, even when a response inconsistently claims exclusive membership.
+  const progressOwners = new Map<string, CatshomeGroup[]>();
+  for (const group of groups) for (const record of group.sourceProgress.records) {
+    const owners = progressOwners.get(record.fulfillmentId) ?? [];
+    owners.push(group); progressOwners.set(record.fulfillmentId, owners);
+  }
+  for (const owners of progressOwners.values()) if (owners.length > 1) {
+    for (const group of owners) group.sourceProgress = {
+      ...invalidateCatshomeProgress(group.sourceProgress),
+      issues: [...new Set([...group.sourceProgress.issues, 'PROGRESS_SOURCE_UNVERIFIED' as const, 'PROGRESS_DUPLICATE' as const])],
+    };
+  }
+  // Any source mismatch/partial group list invalidates progress for all groups.
+  // A closed or in-progress group may still have factually observed records:
+  // GROUP_REQUIRES_REVIEW alone does not invalidate a source observation.
+  if ([...issues].some(issue=>issue!=='GROUP_REQUIRES_REVIEW')) {
+    for (const group of groups) group.sourceProgress=invalidateCatshomeProgress(group.sourceProgress);
+  }
   return result();
 }
 
