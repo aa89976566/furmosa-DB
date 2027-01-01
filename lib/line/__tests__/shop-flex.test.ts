@@ -38,7 +38,17 @@ describe('LINE hybrid shopping Flex', () => {
   it('uses the LINE Flex box height field for all shopping menu buttons', () => {
     const raw = JSON.stringify(buildShopHomeMessages());
     assert.doesNotMatch(raw, /"minHeight":/);
-    assert.equal([...raw.matchAll(/"height":"40px"/g)].length, 13);
+    assert.equal([...raw.matchAll(/"height":"40px"/g)].length, 14);
+  });
+
+  it('links to the public new arrivals collection with or without group buys', () => {
+    for (const showGroupBuy of [true, false]) {
+      const card = JSON.parse(JSON.stringify(buildShopHomeMessages(showGroupBuy)))[0].contents;
+      const actions = card.body.contents
+        .map((item: { action?: { label: string } }) => item.action)
+        .filter((action?: { label: string }) => action?.label === '新品上架');
+      assert.deepEqual(actions, [{ type: 'uri', label: '新品上架', uri: 'https://furmosa.com/collections/new-arrivals' }]);
+    }
   });
 
   it('keeps the legacy hero builder available for rollback', () => {
