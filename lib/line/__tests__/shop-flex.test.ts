@@ -74,7 +74,7 @@ describe('LINE hybrid shopping Flex', () => {
     assert.match(raw, /jd=shop_cart/);
     assert.match(raw, /jd=shop_add&amp;variant=11|jd=shop_add&variant=11/);
     assert.doesNotMatch(raw, /cart\/11:1/);
-    assert.doesNotMatch(raw, /products\/beef-freeze-dried/);
+    assert.match(raw, /products\/beef-freeze-dried\?variant=11&openExternalBrowser=1/);
     assert.match(raw, /"style":"primary"/);
     assert.match(raw, /"style":"secondary"/);
     assert.doesNotMatch(raw, /100g/);
@@ -102,7 +102,8 @@ describe('LINE hybrid shopping Flex', () => {
       assert.equal(cards[index].hero.action.data, `jd=shop_product&variant=${product.variantId}&category=weekly`);
     }
     const other = JSON.stringify(buildShopProductMessages('chicken', products));
-    assert.doesNotMatch(other, /"type":"uri"/);
+    assert.match(other, /products\/chicken-fillet\?variant=2&openExternalBrowser=1/);
+    assert.match(other, /jd=shop_add&variant=2&category=chicken/);
   });
 
   it('shows five products and a LINE-native more card', () => {
@@ -145,6 +146,7 @@ describe('LINE hybrid shopping Flex', () => {
     assert.match(raw, /jd=shop_cart/);
     assert.match(raw, /商品介紹/);
     assert.match(raw, /查看購物車/);
+    assert.match(raw, /products\/jiba\?variant=11&openExternalBrowser=1/);
     assert.match(raw, /#F8F6EF/);
     assert.match(raw, /#203E54/);
     assert.match(raw, /"layout":"horizontal"/);
@@ -158,4 +160,17 @@ it('keeps a direct gift link when the catalog fails or no variant qualifies', ()
   }
   assert.match(JSON.stringify(buildShopFallbackMessages('christmas')), /jd=shop_category&category=christmas/);
   assert.doesNotMatch(JSON.stringify(buildShopFallbackMessages('chicken')), /furmosa-christmas/);
+});
+
+it('does not expose native add for unavailable or website-only cards and details', () => {
+  const product = { id: '1', title: '待到貨', handle: 'not-ready', productType: '寵物用品',
+    tags: [], imageUrl: null, variantId: '11', variantTitle: '單一規格', price: 99, available: false };
+  for (const item of [product, {...product, available:true, websiteOnly:true}]) {
+    const list = JSON.stringify(buildShopProductMessages('budget', [item]));
+    const detail = JSON.stringify(buildShopProductDetailMessages(item,'budget'));
+    for (const json of [list, detail]) {
+      assert.match(json, /products\/not-ready\?variant=11/);
+      assert.doesNotMatch(json, /jd=shop_add/);
+    }
+  }
 });
