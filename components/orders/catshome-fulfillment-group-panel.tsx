@@ -32,20 +32,22 @@ const PROGRESS_ISSUE: Record<SourceProgressIssue,string> = {
 };
 const INITIAL: CatshomeGroupsState = { message:'' };
 
-export function CatshomeFulfillmentGroupPanel({ orderId }: { orderId: string }) {
+export function CatshomeFulfillmentGroupPanel({ orderId, expectedReviewKey }: { orderId: string; expectedReviewKey: string }) {
   const [state, action, pending] = useActionState(readCatshomeGroupsAction, INITIAL);
+  const currentReview = state.reviewKey === expectedReviewKey ? state.review : undefined;
   return <div className="space-y-3 rounded-lg border bg-background p-3" aria-label="Shopify 履約群組唯讀核對">
     <h4 className="font-medium">Shopify 實際履約群組（隔離驗收）</h4>
     <p className="text-xs text-muted-foreground">依來源品項與規格識別分組，不以台北倉名稱判定。查詢不會建立、更新或寄出貨件。</p>
     <form action={action} className="flex flex-wrap gap-2">
       <input type="hidden" name="orderId" value={orderId} />
+      <input type="hidden" name="reviewKey" value={expectedReviewKey} />
       <button type="submit" disabled={pending} className="rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50">{pending ? '讀取中…' : '唯讀核對履約群組'}</button>
     </form>
-    {state.message && <p role="status" className="text-sm">{state.message}</p>}
-    {!pending && state.review && <div className="space-y-2">
+    {!pending && state.message && <p role="status" className="text-sm">{state.review && !currentReview ? '來源版本已變更，請重新核對。' : state.message}</p>}
+    {!pending && currentReview && <div className="space-y-2">
       <p className="font-medium text-destructive">仍為待分流，不是出貨授權。</p>
-      {state.review.issues.length > 0 && <ul className="list-disc space-y-1 pl-5 text-destructive">{state.review.issues.map(issue => <li key={issue}>{ISSUE_LABEL[issue]}</li>)}</ul>}
-      {state.review.groups.map((group,index) => <div className="min-w-0 space-y-1 rounded-md border p-2" key={`${group.groupId ?? 'unknown'}-${index}`}>
+      {currentReview.issues.length > 0 && <ul className="list-disc space-y-1 pl-5 text-destructive">{currentReview.issues.map(issue => <li key={issue}>{ISSUE_LABEL[issue]}</li>)}</ul>}
+      {currentReview.groups.map((group,index) => <div className="min-w-0 space-y-1 rounded-md border p-2" key={`${group.groupId ?? 'unknown'}-${index}`}>
         <p className="font-medium">{LABELS[group.kind]}</p>
         <p className="break-all text-xs text-muted-foreground">群組：{group.groupId ?? '待核'}｜來源地：{group.assignedLocationId ?? '待核'}</p>
         <p className="break-all text-xs text-muted-foreground">來源群組更新：{group.updatedAt ?? '待核'}</p>

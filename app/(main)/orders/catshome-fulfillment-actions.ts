@@ -7,8 +7,11 @@ import { record } from '@/lib/shopify/intake-policy';
 import { getShopifyAdminAccessToken, ShopifyAdminAuthError, shopifyAdminAuthConfigFromEnv } from '@/lib/shopify/admin-access-token';
 import { CATSHOME_RUNTIME_DOMAIN, CatshomeRuntimeProbeError } from '@/lib/shopify/catshome-runtime-probe';
 import { CatshomeGroupReadError, fetchCatshomeFulfillmentGroups, isCatshomeIsolatedReviewEnabled, type CatshomeGroupReview } from '@/lib/shopify/catshome-fulfillment-read';
+import { catshomeReviewKey, catshomeReviewStillCurrent } from '@/lib/shopify/catshome-review-consistency';
 
-export type CatshomeGroupsState = { message: string; review?: CatshomeGroupReview };
+export type CatshomeGroupsState = { message: string; review?: CatshomeGroupReview; reviewKey?: string };
+const reviewSelect = { id: true, updatedAt: true, externalStore: true, externalOrderId: true, shopifySnapshot: true, shopifySourceUpdatedAt: true, deletedAt: true, archivedAt: true, status: true } as const;
+const staleMessage = 'HQ 訂單或來源版本已變更，請重新整理訂單頁後再核對；未修改任何貨件。';
 
 /** Only the explicitly enabled isolated candidate may query the source;
  * never update Order, Shipment, stock or Shopify fulfillment in this action. */
@@ -22,6 +25,8 @@ export async function readCatshomeGroupsAction(_previous: CatshomeGroupsState, f
   }
   const orderId = form.get('orderId');
   if (typeof orderId !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(orderId)) return { message: '無效的 HQ 訂單。' };
+  const viewedKey = form.get('reviewKey');
+  if (typeof viewedKey !== 'string' || !viewedKey || viewedKey.length > 150) return { message: staleMessage };
   const config = shopifyAdminAuthConfigFromEnv();
   const domain = config.domain.trim().toLowerCase();
   if (domain !== CATSHOME_RUNTIME_DOMAIN) return { message: 'HQ Shopify 商店非已核准之匠寵店家；保持直寄待分流。' };
@@ -29,13 +34,15 @@ export async function readCatshomeGroupsAction(_previous: CatshomeGroupsState, f
   try {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      select: { externalStore: true, externalOrderId: true, shopifySnapshot: true, shopifySourceUpdatedAt: true, deletedAt: true, archivedAt: true, status: true },
+      select: reviewSelect,
     });
     if (!order || order.deletedAt || order.archivedAt || order.status === 'cancelled'
       || order.externalStore?.trim().toLowerCase() !== domain
       || !order.externalOrderId || !/^[1-9]\d*$/.test(order.externalOrderId)) {
       return { message: '訂單並非可核對的本店 Shopify 來源；保持直寄待分流。' };
     }
+    const reviewKey = catshomeReviewKey(order);
+    if (!reviewKey || reviewKey !== viewedKey) return { message: staleMessage };
     const raw = record(order.shopifySnapshot);
     const snapshotOrder = record(raw.order);
     const summary = catshomeManualReviewSummary(order.shopifySnapshot);
@@ -48,9 +55,11 @@ export async function readCatshomeGroupsAction(_previous: CatshomeGroupsState, f
     const review = await fetchCatshomeFulfillmentGroups(runtime, {
       orderId: order.externalOrderId, sourceUpdatedAt: snapshotOrder.updated_at, ...summary,
     });
+    const latest = await prisma.order.findUnique({ where: { id: orderId }, select: reviewSelect });
+    if (!catshomeReviewStillCurrent(order, latest)) return { message: staleMessage };
     return {
       message: (review.issues.length || review.groups.some(group=>group.sourceProgress.issues.length)) ? '來源資料仍有待核對項目，未修改任何貨件。' : '來源群組已比對；仍須人工確認本島地址及個別貨件狀態，未開放出貨。',
-      review,
+      review, reviewKey,
     };
   } catch (error) {
     return { message: error instanceof CatshomeGroupReadError || error instanceof ShopifyAdminAuthError || error instanceof CatshomeRuntimeProbeError

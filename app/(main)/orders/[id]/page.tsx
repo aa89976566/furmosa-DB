@@ -65,6 +65,7 @@ import { updateOrderShippingFeeType } from '../actions';
 import { approveOrderForShipment } from '../actions';
 import { ShopifyIntakePanel } from '@/components/orders/shopify-intake-panel';
 import { CatshomeFulfillmentGroupPanel } from '@/components/orders/catshome-fulfillment-group-panel';
+import { catshomeReviewKey } from '@/lib/shopify/catshome-review-consistency';
 import { isCatshomeIsolatedReviewEnabled } from '@/lib/shopify/catshome-fulfillment-read';
 import { getCurrentUser } from '@/lib/auth';
 import { HqAdjustmentTrigger } from '@/components/orders/hq-adjustment-trigger';
@@ -312,7 +313,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
 
         <div className="mt-6 grid items-start gap-6 min-[850px]:grid-cols-[minmax(0,1.65fr)_minmax(300px,.95fr)]">
           <div className="min-w-0 space-y-5">
-            {directHold ? <><ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} directHold /> {canReadCatshomeGroups ? <CatshomeFulfillmentGroupPanel orderId={order.id} /> : null}</> : null}
+            {directHold ? <><ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} directHold /> {canReadCatshomeGroups ? <CatshomeFulfillmentGroupPanel key={order.id} orderId={order.id} expectedReviewKey={catshomeReviewKey(order) ?? ''} /> : null}</> : null}
             <section className="overflow-hidden rounded-2xl border bg-card">
               <div className="flex items-center justify-between border-b px-4 py-3">
                 <div><h2 className="text-lg font-semibold">商品與備貨</h2><p className="mt-1 text-sm text-muted-foreground">{sourceItemCount} 項商品 · {sourceQuantity} 件</p></div>
@@ -530,7 +531,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
             <h2 id="order-next-step" className="mt-1 text-xl font-semibold">下一步</h2>
           </div>
           {directHold ? (
-            <><ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} directHold /> {canReadCatshomeGroups ? <CatshomeFulfillmentGroupPanel orderId={order.id} /> : null}</>
+            <><ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} directHold /> {canReadCatshomeGroups ? <CatshomeFulfillmentGroupPanel key={order.id} orderId={order.id} expectedReviewKey={catshomeReviewKey(order) ?? ''} /> : null}</>
           ) : order.omsStatus ? (
             <>
               <ShopifyIntakePanel snapshot={order.shopifySnapshot} status={order.omsStatus} issues={order.omsIssueFlags} />
