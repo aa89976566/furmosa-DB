@@ -1154,6 +1154,14 @@ test('Catshome CI-only synthetic shipment journal persists each group, rejects r
   expect(after.fulfillmentStatus).toBe(ordinary.fulfillmentStatus);
   expect(after.updatedAt.toISOString()).toBe(ordinary.updatedAt.toISOString());
   expect(await db.shipment.count({where:{orderId:ordinary.id}})).toBe(0);
-  expect(await page.locator('section[aria-label="貓砂混單隔離操作驗收"]').evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBeTruthy();
-  await page.screenshot({path:testInfo.outputPath('hq-catshome-synthetic-status.png'),fullPage:true});
+  const evidence=page.getByRole('region',{name:'貓砂混單隔離操作驗收',exact:true});
+  await expect(evidence.getByRole('heading',{name:'貓砂混單｜CI 合成貨件狀態驗收',exact:true})).toBeVisible();
+  await expect(evidence.getByTestId(vendor+'-status')).toHaveText('已記錄廠商確認');
+  await expect(evidence.getByTestId(local+'-status')).toHaveText('已記錄模擬寄出');
+  expect(await evidence.evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBeTruthy();
+  // Capture the verified state region, not the global loading skeleton that
+  // can briefly replace the full page during a Next.js route transition.
+  await evidence.screenshot({path:testInfo.outputPath('hq-catshome-synthetic-status.png'),animations:'disabled',scale:'css'});
+  await expect(evidence.getByTestId(vendor+'-status')).toHaveText('已記錄廠商確認');
+  await expect(evidence.getByTestId(local+'-status')).toHaveText('已記錄模擬寄出');
 });
