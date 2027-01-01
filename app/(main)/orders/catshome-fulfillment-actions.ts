@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { catshomeManualReviewSummary } from '@/lib/orders/catshome-direct';
 import { record } from '@/lib/shopify/intake-policy';
 import { getShopifyAdminAccessToken, ShopifyAdminAuthError, shopifyAdminAuthConfigFromEnv } from '@/lib/shopify/admin-access-token';
+import { CatshomeRuntimeProbeError, requireCatshomeRuntimeInstallation } from '@/lib/shopify/catshome-runtime-probe';
 import { CatshomeGroupReadError, fetchCatshomeFulfillmentGroups, isCatshomeIsolatedReviewEnabled, type CatshomeGroupReview } from '@/lib/shopify/catshome-fulfillment-read';
 
 export type CatshomeGroupsState = { message: string; review?: CatshomeGroupReview };
@@ -43,7 +44,9 @@ export async function readCatshomeGroupsAction(_previous: CatshomeGroupsState, f
       || Date.parse(snapshotOrder.updated_at) !== order.shopifySourceUpdatedAt.getTime() || !summary.direct.length || summary.unresolved.length) {
       return { message: '來源規格、版本或訂單識別不完整；請先人工核對 Shopify。' };
     }
-    const review = await fetchCatshomeFulfillmentGroups({domain, token: await getShopifyAdminAccessToken(config)}, {
+    const runtime = {domain, token: await getShopifyAdminAccessToken(config)};
+    await requireCatshomeRuntimeInstallation(runtime);
+    const review = await fetchCatshomeFulfillmentGroups(runtime, {
       orderId: order.externalOrderId, sourceUpdatedAt: snapshotOrder.updated_at, ...summary,
     });
     return {
@@ -51,7 +54,7 @@ export async function readCatshomeGroupsAction(_previous: CatshomeGroupsState, f
       review,
     };
   } catch (error) {
-    return { message: error instanceof CatshomeGroupReadError || error instanceof ShopifyAdminAuthError
+    return { message: error instanceof CatshomeGroupReadError || error instanceof ShopifyAdminAuthError || error instanceof CatshomeRuntimeProbeError
       ? error.message : '來源讀取未完成；未修改任何貨件，保持直寄待分流。' };
   }
 }

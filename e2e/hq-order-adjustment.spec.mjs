@@ -994,6 +994,8 @@ test('HQ 廠商直寄既有混單停止揀貨預覽、列印與全單出貨操�
   await expect(review.locator('li').filter({ hasText: '一般隔離商品 × 1' })).toBeVisible();
   await expect(review).not.toContainText('隔離測試地址');
   await expect(review.getByRole('button')).toHaveCount(0);
+  // Default CI/production-like startup must not expose the isolated runtime probe.
+  await expect(page.getByRole('button', { name: '唯讀核對履約群組', exact: true })).toHaveCount(0);
   expect(await review.evaluate(el => el.scrollWidth <= el.clientWidth + 2)).toBeTruthy();
   await expect(page.getByRole('button', { name: '核對並補齊漏掉的出貨品項' })).toHaveCount(0);
   await expect(page.locator('#oms-shipping')).toContainText('既有出貨單僅供歷程核對');
@@ -1020,6 +1022,7 @@ test('HQ 廠商直寄既有混單停止揀貨預覽、列印與全單出貨操�
   const legacyReview = page.getByRole('region', { name: '廠商直寄來源品項核對' });
   await expect(legacyReview).toBeVisible();
   await expect(legacyReview).toContainText('非揀貨單');
+  await expect(page.getByRole('button', { name: '唯讀核對履約群組', exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '複製訂單', exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '修改訂單', exact: true })).toHaveCount(0);
   await expect(page.getByText('審核通過並建立出貨單', { exact: true })).toHaveCount(0);
