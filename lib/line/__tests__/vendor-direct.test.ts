@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { LineShopProduct } from '../shop-catalog';
-import { CATSHOME_PRODUCT_ID, isVendorDirectVariantId, vendorDirectWebsitePath, vendorDirectWebsiteProducts } from '../vendor-direct';
+import { CATSHOME_PRODUCT_ID, CATSHOME_APPROVED_IMAGE, isVendorDirectVariantId, vendorDirectWebsitePath, vendorDirectWebsiteProducts, vendorDirectApprovedImage } from '../vendor-direct';
 import { buildShopProductMessages } from '../shop-flex';
 const product: LineShopProduct = {
   id: CATSHOME_PRODUCT_ID, title: '貓的娘家｜天然豆腐貓砂 6L', handle: 'catshome-natural-tofu-litter',
@@ -19,10 +19,13 @@ test('both exact supplier variants use website-only checkout, never postback', (
   const json = JSON.stringify(messages);
   for (const variant of product.variants!) {
     assert.equal(isVendorDirectVariantId(variant.id),true);
-    assert.ok(json.includes('https://furmosa.com/cart/'+variant.id+':1'));
+    assert.equal(vendorDirectWebsitePath(variant.id), '/products/catshome-natural-tofu-litter?variant='+variant.id);
+    assert.ok(json.includes('https://furmosa.com/products/catshome-natural-tofu-litter?variant='+variant.id));
+    assert.ok(!json.includes('/cart/'+variant.id));
   }
   assert.ok(json.includes('台灣本島宅配免運'));
-  assert.ok(json.includes('到官網結帳'));
+  assert.ok(json.includes('到官網選購'));
+  assert.ok(!json.includes('/cart/'));
   assert.ok(!json.includes('jd=shop_add'));
   assert.ok(!json.includes('jd=shop_product'));
 });
@@ -31,4 +34,44 @@ test('unavailable or unknown variants do not become website cards', () => {
   assert.equal(vendorDirectWebsiteProducts({...product,id:'123'}).length,0);
   assert.equal(isVendorDirectVariantId('123'),false);
   assert.equal(vendorDirectWebsitePath('123'),null);
+});
+
+// Use the explicitly approved pack rather than arbitrary catalog media; preserve ordinary cards.
+test('direct supplier cards use only the authorized pack in all supported categories; ordinary card is unchanged', () => {
+  const unapprovedImage = 'https://example.invalid/vendor-photo.png';
+  const ordinaryImage = 'https://example.invalid/ordinary-photo.png';
+  const direct = vendorDirectWebsiteProducts({...product, imageUrl: unapprovedImage});
+  const ordinary: LineShopProduct = {
+    ...product, id: '123', title: '測試一般商品', handle: 'ordinary-fixture',
+    variantId: '456', variantTitle: '單一規格', imageUrl: ordinaryImage,
+    variants: [{id: '456', title: '單一規格', price: 99, available: true}], price: 99, websiteOnly: false,
+  };
+  for (const category of ['all', 'lifestyle', 'care'] as const) {
+    const flex = buildShopProductMessages(category, [...direct, ordinary]).find(m => m.type === 'flex');
+    assert.ok(flex);
+    assert.equal(flex.contents.type, 'carousel');
+    const bubbles = flex.contents.contents as Array<Record<string, unknown>>;
+    assert.equal(bubbles.length, 4);
+    for (const [i, variant] of product.variants!.entries()) {
+      const card = bubbles[i];
+      assert.equal((card.hero as {url?: string} | undefined)?.url, CATSHOME_APPROVED_IMAGE, `${category}: only the approved supplier image may appear`);
+      const json = JSON.stringify(card);
+      assert.ok(json.includes('https://furmosa.com/products/catshome-natural-tofu-litter?variant='+variant.id));
+      assert.ok(json.includes('台灣本島宅配免運'));
+      assert.ok(!json.includes(unapprovedImage));
+      assert.ok(!json.includes('/cart/'));
+      assert.ok(!json.includes('jd=shop_add'));
+      assert.ok(!json.includes('jd=shop_product'));
+    }
+    const ordinaryCard = JSON.stringify(bubbles[2]);
+    assert.ok(ordinaryCard.includes(ordinaryImage));
+    assert.ok(ordinaryCard.includes('jd=shop_product'));
+    assert.ok(ordinaryCard.includes('jd=shop_add'));
+  }
+});
+
+test('approved pack is restricted to exact product and two verified variant IDs', () => {
+  assert.equal(vendorDirectApprovedImage(product), CATSHOME_APPROVED_IMAGE);
+  assert.equal(vendorDirectApprovedImage({...product, id: '123'}), null);
+  assert.equal(vendorDirectApprovedImage({...product, variantId: '123'}), null);
 });

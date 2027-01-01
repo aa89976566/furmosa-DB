@@ -1,6 +1,6 @@
 import type { LineReplyMessage } from '@/lib/line/reply';
 import { CHRISTMAS_HANDLE } from './shop-catalog';
-import { vendorDirectWebsitePath } from './vendor-direct';
+import { vendorDirectApprovedImage, vendorDirectWebsitePath } from './vendor-direct';
 import type { LineShopListing, LineShopProduct } from './shop-catalog';
 
 const PAPER = '#FFF9EC';
@@ -280,7 +280,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
   const websitePath = directPath ?? (category === 'budget'
     ? '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId)
     : '/pages/weekly-deals#deal-' + product.id);
-  const websiteLabel = directPath ? '到官網結帳' : product.available ? '到官網購買' : '查看到貨狀態';
+  const websiteLabel = directPath ? '到官網選購' : product.available ? '到官網購買' : '查看到貨狀態';
   const productAction = directPath || product.websiteOnly
     ? websiteButton(directPath || category === 'budget' || !product.available ? websiteLabel : '到官網享優惠', websitePath).action
     : productPostback(product, category, 'shop_product');
@@ -329,10 +329,12 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
       ],
     },
   };
-  if (product.imageUrl) {
+  // Exact supplier variants use the owner-confirmed pack; ordinary products retain their catalog image.
+  const heroUrl = directPath ? vendorDirectApprovedImage(product) : product.imageUrl;
+  if (heroUrl) {
     contents.hero = {
       type: 'image',
-      url: product.imageUrl,
+      url: heroUrl,
       size: 'full',
       aspectRatio: '1:1',
       aspectMode: 'cover',
