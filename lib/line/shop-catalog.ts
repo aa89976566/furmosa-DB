@@ -40,6 +40,8 @@ export type LineShopProduct = {
   available: boolean;
   description?: string;
   websiteOnly?: boolean;
+  /** Server-side eligibility for isolated native cart tests only. */
+  nativeLineCart?: boolean;
   fixedWeekly?: boolean;
   variants?: LineShopVariant[];
 };

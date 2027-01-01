@@ -561,3 +561,29 @@ test('LINE payment instructions show the order, amount and configured account', 
   assert.match(text, /帳號：000000123456/);
   assert.match(text, /轉出帳號末 5 碼/);
 });
+
+test('direct-only native preview respects both exact prices and free supplier shipping, even forged promotion category', () => {
+  for (const [variantId,price] of [['68622234321273',599],['68622234354041',999]] as const) {
+    const item = {productId:'16104969306489',variantId,title:'貓的娘家',variantTitle:'組',price,quantity:1,category:'care' as const};
+    const summary=computeLineShopCartSummary([item]);
+    assert.deepEqual([summary.subtotal,summary.shippingMode,summary.shippingFee,summary.freeShippingGap,summary.total],[price,'home',0,0,price]);
+    const forged=computeLineShopCartSummary([{...item,quantity:5,category:'weekly'}]);
+    assert.equal(forged.discount,0);
+    assert.equal(forged.total,price*5);
+    const cart=JSON.stringify(buildLineShopCartMessages({items:[item]}));
+    assert.match(cart,/確認金額（測試）/);
+    assert.match(cart,/廠商直寄宅配免運/);
+    assert.match(cart,/測試合計/);
+    assert.doesNotMatch(cart,/7-ELEVEN 取貨運費/);
+  }
+});
+test('mixed native preview keeps supplier lines out of local free-shipping threshold and discount eligibility', () => {
+  const supplier={productId:'16104969306489',variantId:'68622234354041',title:'貓砂',variantTitle:'6包',price:999,quantity:1,category:'weekly' as const};
+  const local={productId:'p1',variantId:'123',title:'一般商品',variantTitle:'單一規格',price:200,quantity:1,category:'care' as const};
+  const small=computeLineShopCartSummary([supplier,local]);
+  assert.deepEqual([small.subtotal,small.shippingFee,small.total,small.freeShippingGap,small.eligibleQuantity],[1199,60,1259,999,0]);
+  assert.match(small.shippingLabel,/分開寄送/);
+  const threshold=computeLineShopCartSummary([supplier,{...local,price:1199}]);
+  assert.equal(threshold.shippingFee,0);
+  assert.equal(threshold.total,2198);
+});

@@ -1,6 +1,6 @@
 import type { LineReplyMessage } from '@/lib/line/reply';
 import { CHRISTMAS_HANDLE } from './shop-catalog';
-import { vendorDirectApprovedImage, vendorDirectWebsitePath } from './vendor-direct';
+import { hasCatshomeNativeCartAction, vendorDirectApprovedImage, vendorDirectWebsitePath } from './vendor-direct';
 import type { LineShopListing, LineShopProduct } from './shop-catalog';
 
 const PAPER = '#FFF9EC';
@@ -194,10 +194,12 @@ function exactProductPath(product: LineShopProduct) {
   return '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId);
 }
 
-function vendorDirectButtons(path: string) {
+function vendorDirectButtons(product: LineShopProduct, category: LineShopListing, path: string) {
+  const native = hasCatshomeNativeCartAction(product);
   return [
-    websiteButton('LINE 內選購', path, 'primary'),
-    websiteButton('前往官網選購', externalWebsitePath(path), 'secondary'),
+    ...(native ? [{ type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
+      action: productPostback(product, category, 'shop_add') }] : []),
+    websiteButton('前往官網選購', externalWebsitePath(path), native ? 'secondary' : 'primary'),
   ];
 }
 
@@ -299,11 +301,10 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
   const directPath = vendorDirectWebsitePath(product.variantId);
   const websitePath = directPath ?? (category === 'weekly'
     ? '/pages/weekly-deals#deal-' + product.id : exactProductPath(product));
-  const websiteOnly = Boolean(directPath || product.websiteOnly || !product.available);
+  const websiteOnly = Boolean((directPath && !hasCatshomeNativeCartAction(product)) || product.websiteOnly || !product.available);
   const websiteLabel = !product.available ? '查看到貨狀態' : category === 'weekly' ? '到官網享優惠' : '前往官網選購';
-  const productAction = directPath && product.available
-    ? websiteButton('LINE 內選購', directPath).action
-    : websiteOnly ? websiteButton(websiteLabel, websitePath).action
+  const productAction = websiteOnly
+    ? websiteButton(websiteLabel, directPath ? externalWebsitePath(websitePath) : websitePath).action
     : productPostback(product, category, 'shop_product');
   const contents: Record<string, unknown> = {
     type: 'bubble',
@@ -323,8 +324,8 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
           type: 'text', text: product.variantTitle, size: 'md', color: SITE_BLUE,
           weight: 'bold', wrap: true,
         }] : []),
-        ...(directPath ? [{
-          type: 'text', text: 'LINE 內使用官網購物車，與聊天購物車分開。', size: 'xs', color: SITE_MUTED, wrap: true,
+        ...(directPath && hasCatshomeNativeCartAction(product) ? [{
+          type: 'text', text: 'LINE 購物車測試｜不建立訂單、不扣款', size: 'xs', color: SITE_MUTED, wrap: true,
         }] : []),
         ...(product.pimSummary ? [{
           type: 'text', text: product.pimSummary, size: 'xs', color: SITE_MUTED, wrap: true, maxLines: 2,
@@ -340,7 +341,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
     },
     footer: {
       type: 'box', layout: 'vertical',
-      contents: directPath && product.available ? vendorDirectButtons(directPath) : websiteOnly ? [
+      contents: directPath && product.available ? vendorDirectButtons(product, category, directPath) : websiteOnly ? [
         websiteButton(websiteLabel, websitePath, 'primary'),
       ] : category === 'weekly' ? [
         { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
@@ -446,10 +447,10 @@ export function buildShopProductDetailMessages(
   category: LineShopListing = 'all',
 ): LineReplyMessage[] {
   const directPath = vendorDirectWebsitePath(product.variantId);
-  const websiteOnly = Boolean(directPath || product.websiteOnly || !product.available);
+  const websiteOnly = Boolean((directPath && !hasCatshomeNativeCartAction(product)) || product.websiteOnly || !product.available);
   const websitePath = directPath ?? (category === 'weekly' ? '/pages/weekly-deals#deal-' + product.id : exactProductPath(product));
   const description = directPath
-    ? '廠商直寄｜台灣本島宅配免運，不提供超商取貨。LINE 內使用官網購物車，與聊天購物車分開。'
+    ? '廠商直寄｜台灣本島宅配免運，不提供超商取貨。' + (hasCatshomeNativeCartAction(product) ? ' LINE 購物車測試，不建單、不扣款。' : '')
     : product.description || '這項商品的完整介紹正在整理中；價格與規格以目前卡片顯示為準。';
   const summaryContents: Record<string, unknown>[] = [];
   const heroUrl = directPath ? vendorDirectApprovedImage(product) : product.imageUrl;
@@ -517,7 +518,7 @@ export function buildShopProductDetailMessages(
     },
     footer: {
       type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
-      contents: directPath && product.available ? vendorDirectButtons(directPath) : websiteOnly ? [
+      contents: directPath && product.available ? vendorDirectButtons(product, category, directPath) : websiteOnly ? [
         websiteButton(product.available ? '前往官網選購' : '查看到貨狀態', websitePath, 'primary'),
         { type: 'button', style: 'secondary', height: 'sm', action: cartAction() },
       ] : [
