@@ -1,0 +1,188 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-15T12:31:49Z",
+  "evidenceBase": {
+    "mainSha": "4a640f3683318efe54b81b9e9add3307e47d1e9f",
+    "pendingBranch": {
+      "name": "feat/fm-member-01-chat-binding",
+      "relationship": "diverged",
+      "ahead": 30,
+      "behind": 3,
+      "pullRequest": null,
+      "countsTowardMain": false
+    }
+  },
+  "scope": {
+    "assessmentMode": "repository-source-only",
+    "syntheticOnly": true,
+    "productionRead": false,
+    "productionTouched": false,
+    "releaseAuthorized": false
+  },
+  "decision": "blocked",
+  "scenarios": [
+    {
+      "kind": "new-member",
+      "status": "partial",
+      "evidence": [
+        {
+          "source": "app/api/line/liff/register/route.ts",
+          "evidenceClass": "latest-main",
+          "observation": "註冊 API 會先驗證 LINE ID token，再以取得的 LINE subject 建立或更新會員資料。"
+        },
+        {
+          "source": "lib/line/liff-customer.ts",
+          "evidenceClass": "latest-main",
+          "observation": "已存在 LINE 註冊服務，但沒有 Shopify Email 驗證與跨系統唯一關聯的主線證據。"
+        }
+      ],
+      "blockerCodes": ["SHOPIFY_EMAIL_VERIFICATION_NOT_UNIFIED", "CROSS_SYSTEM_UNIQUE_LINK_MISSING"]
+    },
+    {
+      "kind": "website-existing",
+      "status": "blocked",
+      "evidence": [
+        {
+          "source": "app/liff/register/register-client.tsx",
+          "evidenceClass": "latest-main",
+          "observation": "LIFF 表單只處理 LINE 端註冊資料，未提供 Shopify 既有顧客的 Email 本人驗證認領。"
+        }
+      ],
+      "blockerCodes": ["SHOPIFY_CUSTOMER_ID_MAPPING_MISSING", "VERIFIED_EMAIL_CLAIM_MISSING"]
+    },
+    {
+      "kind": "refill-existing",
+      "status": "partial",
+      "evidence": [
+        {
+          "source": "lib/line/register-from-chat.ts",
+          "evidenceClass": "latest-main",
+          "observation": "聊天入口能辨識部分既有 LINE 會員或引導補註冊，但未證明換罐會員與 Shopify/HQ 的唯一關聯。"
+        }
+      ],
+      "blockerCodes": ["REFILL_CROSS_SYSTEM_LINK_UNVERIFIED", "HISTORY_ACCESS_PROOF_MISSING"]
+    },
+    {
+      "kind": "guest",
+      "status": "partial",
+      "evidence": [
+        {
+          "source": "app/api/line/liff/me/route.ts",
+          "evidenceClass": "latest-main",
+          "observation": "未註冊 LINE 使用者會得到未註冊狀態，不會由此 API 直接取得會員歷史。"
+        },
+        {
+          "source": "app/liff/profile/profile-client.tsx",
+          "evidenceClass": "latest-main",
+          "observation": "未註冊狀態提供註冊入口，但尚無官網、LINE、HQ 一致的訪客權限契約。"
+        }
+      ],
+      "blockerCodes": ["UNIFIED_GUEST_POLICY_MISSING"]
+    },
+    {
+      "kind": "duplicate-login",
+      "status": "blocked",
+      "evidence": [
+        {
+          "source": "lib/line/bind-customer.ts",
+          "evidenceClass": "latest-main",
+          "observation": "以 LINE ID 查詢仍可採第一筆，無法在重複身分時可靠地 fail closed。"
+        },
+        {
+          "source": "lib/line/liff-customer.ts",
+          "evidenceClass": "latest-main",
+          "observation": "既有資料更新時可能先解除其他資料的同一 LINE ID，造成衝突被靜默處理。"
+        }
+      ],
+      "blockerCodes": ["DUPLICATE_IDENTITY_NOT_REJECTED", "CONFLICT_AUTO_UNLINK_PRESENT"]
+    },
+    {
+      "kind": "interrupted-resume",
+      "status": "partial",
+      "evidence": [
+        {
+          "source": "components/liff/use-liff.ts",
+          "evidenceClass": "latest-main",
+          "observation": "LIFF 初始化與返回流程具備基本恢復能力，但沒有綁本人驗證、有效期限及冪等鍵的伺服器契約證據。"
+        }
+      ],
+      "blockerCodes": ["RESUME_PROOF_BINDING_MISSING", "RESUME_EXPIRY_MISSING", "RESUME_IDEMPOTENCY_MISSING"]
+    },
+    {
+      "kind": "account-conflict",
+      "status": "blocked",
+      "evidence": [
+        {
+          "source": "lib/line/bind-customer.ts",
+          "evidenceClass": "latest-main",
+          "observation": "既有顧客可依會員編號或電話尋找，且衝突時可能批次解除其他綁定，未在本人驗證前停止寫入。"
+        },
+        {
+          "source": "lib/line/liff-customer.ts",
+          "evidenceClass": "latest-main",
+          "observation": "既有會員更新流程可能覆寫基本欄位並解除其他同 LINE ID 的綁定。"
+        }
+      ],
+      "blockerCodes": ["WEAK_IDENTIFIER_CLAIM", "CONFLICT_MUTATION_NOT_STOPPED", "VERIFIED_OWNER_REVIEW_MISSING"]
+    }
+  ],
+  "compliance": [
+    {
+      "kind": "marketing-consent",
+      "status": "blocked",
+      "searchResult": "no-latest-main-implementation-evidence",
+      "blockerCode": "SEPARATE_REVOCABLE_MARKETING_CONSENT_MISSING"
+    },
+    {
+      "kind": "privacy-notice",
+      "status": "blocked",
+      "searchResult": "no-latest-main-implementation-evidence",
+      "blockerCode": "MEMBER_PRIVACY_NOTICE_MISSING"
+    },
+    {
+      "kind": "deletion-request",
+      "status": "blocked",
+      "searchResult": "no-latest-main-implementation-evidence",
+      "blockerCode": "MEMBER_DELETION_REQUEST_FLOW_MISSING"
+    }
+  ],
+  "unsafeFindings": [
+    {
+      "code": "WEAK_IDENTIFIER_CLAIM",
+      "severity": "high",
+      "source": "lib/line/bind-customer.ts",
+      "requiredBehavior": "stop-mutation-and-require-verified-owner-review"
+    },
+    {
+      "code": "CONFLICT_AUTO_UNLINK",
+      "severity": "high",
+      "source": "lib/line/bind-customer.ts",
+      "requiredBehavior": "stop-mutation-and-require-verified-owner-review"
+    },
+    {
+      "code": "DUPLICATE_IDENTITY_FIRST_MATCH",
+      "severity": "high",
+      "source": "lib/line/bind-customer.ts",
+      "requiredBehavior": "stop-mutation-and-require-verified-owner-review"
+    },
+    {
+      "code": "EXISTING_RECORD_OVERWRITE",
+      "severity": "high",
+      "source": "lib/line/liff-customer.ts",
+      "requiredBehavior": "stop-mutation-and-require-verified-owner-review"
+    }
+  ],
+  "guards": {
+    "autoMerge": false,
+    "autoUnlink": false,
+    "autoRebind": false,
+    "productionVerificationClaimed": false,
+    "claudeDoubleReviewComplete": false
+  },
+  "review": {
+    "claudeStatus": "CLAUDE_BLOCKED",
+    "briefingSha256": "415d16c5a48e8e57abcc9a42a5f3ce4cc4282d9431cb7b5058cb2d128efbd186",
+    "blocker": "外部 Claude Gateway 目的地未獲准接收未公開 repository 與弱點摘要；未繞過安全限制。",
+    "pendingReview": true
+  }
+}
