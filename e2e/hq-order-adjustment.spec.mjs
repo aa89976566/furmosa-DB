@@ -1100,3 +1100,60 @@ test('HQ 手動混單含貓的娘家時不得建立一般訂單或主倉出貨�
   expect(await db.order.count({ where: { customerId: customer.id } })).toBe(0);
   expect(await db.shipment.count({ where: { customerId: customer.id } })).toBe(0);
 });
+
+test('Catshome CI-only synthetic shipment journal persists each group, rejects replay and leaves ordinary order unchanged', async ({page},testInfo)=>{
+  const suffix=`${testInfo.project.name}-${randomUUID()}`;
+  const password=randomUUID(), email=`catshome-fixture-${suffix}@example.invalid`;
+  const actor=await db.user.create({data:{email,name:'貓砂合成驗收管理員',role:'admin',passwordHash:await bcrypt.hash(password,10)}});
+  const ordinary=await db.order.create({data:{orderNumber:`CI-CATSHOME-SENTINEL-${suffix}`,source:'manual',subtotal:100,total:100,status:'confirmed',paymentStatus:'paid',fulfillmentStatus:'pending'}});
+  const path='/orders/catshome-fixture';
+  const entityType='catshome_ci_group_status';
+  const entityId=group=>`synthetic-v1:${actor.id}:${group}`;
+  const vendor='vendor-direct', local='local-warehouse';
+  const count=group=>db.statusAuditLog.count({where:{entityType,entityId:entityId(group)}});
+  await page.goto(`/login?next=${encodeURIComponent(path)}`);
+  await page.getByLabel('Email',{exact:true}).fill(email);
+  await page.getByLabel('密碼',{exact:true}).fill(password);
+  await page.getByRole('button',{name:'登入',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'貓砂混單｜CI 合成貨件狀態驗收',exact:true})).toBeVisible();
+  await expect(page.getByTestId(vendor+'-status')).toHaveText('待處理');
+  await expect(page.getByTestId(local+'-status')).toHaveText('待處理');
+  const older=await page.context().newPage();
+  try {
+    await older.goto(path);
+    await expect(older.getByTestId(local+'-status')).toHaveText('待處理');
+    // Both tabs carry revision 0. Simultaneous submissions may race in the
+    // database, but exactly one is permitted to append.
+    await Promise.all([page,older].map(tab=>tab.getByRole('button',{name:'記錄：已記錄本地備貨',exact:true}).click()));
+    const outcome=/^(合成貨件狀態已個別記錄。|版本已變更或狀態無法前進，未新增記錄。)$/;
+    await Promise.all([page,older].map(tab=>expect(tab.getByText(outcome)).toBeVisible()));
+    const outcomes=await Promise.all([page,older].map(tab=>tab.getByText(outcome).innerText()));
+    expect(outcomes.sort()).toEqual(['合成貨件狀態已個別記錄。','版本已變更或狀態無法前進，未新增記錄。'].sort());
+    expect(await count(local)).toBe(1);
+  } finally { await older.close(); }
+  await page.goto(path);
+  await expect(page.getByTestId(local+'-status')).toHaveText('已記錄本地備貨');
+  await expect(page.getByTestId(vendor+'-status')).toHaveText('待處理');
+  await page.getByRole('region',{name:'合成本地貨件',exact:true}).getByRole('button',{name:'記錄：已記錄模擬寄出',exact:true}).click();
+  await expect(page.getByTestId(local+'-status')).toHaveText('已記錄模擬寄出');
+  await expect(page.getByTestId(vendor+'-status')).toHaveText('待處理');
+  await page.reload();
+  await expect(page.getByTestId(local+'-status')).toHaveText('已記錄模擬寄出');
+  await page.getByRole('button',{name:'記錄：已記錄廠商確認',exact:true}).click();
+  await expect(page.getByTestId(vendor+'-status')).toHaveText('已記錄廠商確認');
+  await expect(page.getByTestId(local+'-status')).toHaveText('已記錄模擬寄出');
+  await page.reload();
+  await expect(page.getByTestId(vendor+'-status')).toHaveText('已記錄廠商確認');
+  expect(await count(vendor)).toBe(1);
+  expect(await count(local)).toBe(2);
+  const persisted=await db.statusAuditLog.findMany({where:{entityType,entityId:{in:[entityId(vendor),entityId(local)]}}});
+  expect(persisted.every(row=>row.actorId===actor.id)).toBeTruthy();
+  expect(persisted.filter(row=>row.entityId===entityId(local)).map(row=>row.newStatus).sort()).toEqual(['DISPATCH_RECORDED','LOCAL_READY']);
+  const after=await db.order.findUnique({where:{id:ordinary.id}});
+  expect(after.status).toBe(ordinary.status);
+  expect(after.fulfillmentStatus).toBe(ordinary.fulfillmentStatus);
+  expect(after.updatedAt.toISOString()).toBe(ordinary.updatedAt.toISOString());
+  expect(await db.shipment.count({where:{orderId:ordinary.id}})).toBe(0);
+  expect(await page.locator('section[aria-label="貓砂混單隔離操作驗收"]').evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBeTruthy();
+  await page.screenshot({path:testInfo.outputPath('hq-catshome-synthetic-status.png'),fullPage:true});
+});

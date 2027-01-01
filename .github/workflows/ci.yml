@@ -99,6 +99,7 @@ jobs:
           path: |
             test-results/pos/**/hq-picking-*.png
             test-results/pos/**/hq-picking-print.pdf
+            test-results/pos/**/hq-catshome-synthetic-status.png
           if-no-files-found: error
           retention-days: 7
 
