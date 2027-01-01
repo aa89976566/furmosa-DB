@@ -33,7 +33,7 @@ import {
   type LineShopListing,
   type LineShopProduct,
 } from '@/lib/line/shop-catalog';
-import { isVendorDirectProduct, isVendorDirectVariantId, vendorDirectWebsiteProducts } from '@/lib/line/vendor-direct';
+import { CATSHOME_HQ_PRODUCT_ID, catshomeNativeCartProducts, catshomeNativeCartTestEnabled, isVendorDirectProduct, isVendorDirectVariantId, vendorDirectWebsiteProducts } from '@/lib/line/vendor-direct';
 import type { LineReplyMessage } from '@/lib/line/reply';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { nextSourceOrderNumber, SOURCE_ORDER_PREFIX } from '@/lib/orders/source-order-number';
@@ -150,8 +150,8 @@ export function shopCartSubtotal(items: LineShopCartItem[]) {
   return items.reduce((sum, item) => sum + item.price * item.quantity, 0);
 }
 
-function isFivePackItem(item: Pick<LineShopCartItem, 'category' | 'fixedWeekly'>) {
-  return !item.fixedWeekly && (item.category === 'weekly' || item.category === 'five_pack');
+function isFivePackItem(item: Pick<LineShopCartItem, 'category' | 'fixedWeekly' | 'variantId'>) {
+  return !isVendorDirectVariantId(item.variantId) && !item.fixedWeekly && (item.category === 'weekly' || item.category === 'five_pack');
 }
 
 function fivePackUnitPrice(price: number) {
@@ -178,7 +178,15 @@ export function computeLineShopCartSummary(items: LineShopCartItem[]) {
       ? (item.price - fivePackUnitPrice(item.price)) * item.quantity : 0), 0)
     : 0;
   const subtotal = regularSubtotal - discount;
-  const shipping = resolveLineShopShipping(subtotal);
+  const directItems = items.filter(item => isVendorDirectVariantId(item.variantId));
+  const localItems = items.filter(item => !isVendorDirectVariantId(item.variantId));
+  const localSubtotal = subtotal - shopCartSubtotal(directItems);
+  const localShipping = resolveLineShopShipping(localSubtotal);
+  const shipping = directItems.length
+    ? localItems.length
+      ? { ...localShipping, label: '廠商直寄宅配免運＋' + localShipping.label + '（分開寄送）' }
+      : { mode: 'home' as const, fee: 0, label: '廠商直寄宅配免運' }
+    : localShipping;
   return {
     regularSubtotal,
     eligibleQuantity,
@@ -187,7 +195,7 @@ export function computeLineShopCartSummary(items: LineShopCartItem[]) {
     shippingMode: shipping.mode,
     shippingFee: shipping.fee,
     shippingLabel: shipping.label,
-    freeShippingGap: Math.max(0, LINE_SHOP_FREE_SHIPPING_THRESHOLD - subtotal),
+    freeShippingGap: directItems.length && !localItems.length ? 0 : Math.max(0, LINE_SHOP_FREE_SHIPPING_THRESHOLD - localSubtotal),
     total: subtotal + shipping.fee,
   };
 }
@@ -341,7 +349,8 @@ export function buildLineShopCartMessages(
   const pageCount = Math.ceil(draft.items.length / CART_PAGE_SIZE);
   const page = Math.min(pageCount, Math.max(1, requestedPage));
   const visibleItems = draft.items.slice((page - 1) * CART_PAGE_SIZE, page * CART_PAGE_SIZE);
-  const checkoutLabel = checkoutStep === 'ASK_LAST5' ? '查看付款資訊'
+  const containsDirect = draft.items.some(item => isVendorDirectVariantId(item.variantId));
+  const checkoutLabel = containsDirect ? '確認金額（測試）' : checkoutStep === 'ASK_LAST5' ? '查看付款資訊'
     : checkoutStep ? '繼續結帳' : '確認金額，繼續結帳';
   const nextStep = checkoutStep === 'ASK_DESTINATION'
     ? summary.shippingMode === '711' ? '選 7-ELEVEN 取貨門市' : '填宅配地址'
@@ -370,7 +379,7 @@ export function buildLineShopCartMessages(
           type: 'text', text: `再選 ${LINE_SHOP_FIVE_PACK_MIN_QUANTITY - summary.eligibleQuantity} 包${fivePackLabel}，即享任選 5 包 9 折`,
           size: 'sm', color: CART_INK, wrap: true,
         }] : []),
-        { type: 'text', text: summary.freeShippingGap ? `再買 ${money(summary.freeShippingGap)} 即享宅配免運` : '已享宅配免運',
+        { type: 'text', text: containsDirect ? summary.shippingLabel + '｜測試，未建立訂單' : summary.freeShippingGap ? `再買 ${money(summary.freeShippingGap)} 即享宅配免運` : '已享宅配免運',
           size: 'sm', color: CART_INK, wrap: true },
         ...(summary.discount ? [
           cartAmount('商品原價', summary.regularSubtotal),
@@ -379,7 +388,7 @@ export function buildLineShopCartMessages(
         cartAmount('商品小計', summary.subtotal),
         cartAmount(summary.shippingMode === 'home' ? '宅配運費' : '7-ELEVEN 取貨運費', summary.shippingFee),
         { type: 'separator', color: CART_LINE },
-        cartAmount('應付總額', summary.total, true),
+        cartAmount(containsDirect ? '測試合計' : '應付總額', summary.total, true),
         ...(progress ? [{ type: 'text', text: progress, size: 'sm', color: CART_INK, wrap: true }] : []),
       ] },
       footer: { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '16px', paddingTop: '0px', contents: [
@@ -436,23 +445,29 @@ export async function getLineShopCartMessages(lineUserId: string, onlyResumable 
 }
 
 async function checkoutReadyVariantIds(variantIds: string[]) {
-  variantIds = variantIds.filter(id => !isVendorDirectVariantId(id));
+  const nativeTest = catshomeNativeCartTestEnabled();
+  variantIds = variantIds.filter(id => nativeTest || !isVendorDirectVariantId(id));
   if (!variantIds.length) return new Set<string>();
   const tiers = await prisma.productPriceTier.findMany({
     where: { shopifyVariantId: { in: variantIds }, status: 'active' },
-    select: { shopifyVariantId: true },
+    select: { shopifyVariantId: true, productId: true },
   });
   const counts = new Map<string, number>();
   for (const { shopifyVariantId } of tiers) {
     if (shopifyVariantId) counts.set(shopifyVariantId, (counts.get(shopifyVariantId) ?? 0) + 1);
   }
-  return new Set([...counts].filter(([, count]) => count === 1).map(([id]) => id));
+  return new Set(tiers.filter(tier => tier.shopifyVariantId && counts.get(tier.shopifyVariantId) === 1 &&
+    (!isVendorDirectVariantId(tier.shopifyVariantId) || tier.productId === CATSHOME_HQ_PRODUCT_ID))
+    .map(tier => tier.shopifyVariantId!));
 }
 
 export async function listCheckoutReadyLineShopProducts(category: LineShopListing) {
   const listed = await listLineShopListing(category);
-  const directProducts = ['all', 'lifestyle', 'care'].includes(category)
-    ? listed.filter(isVendorDirectProduct).flatMap(vendorDirectWebsiteProducts) : [];
+  const directParents = ['all', 'lifestyle', 'care'].includes(category) ? listed.filter(isVendorDirectProduct) : [];
+  const directReady = catshomeNativeCartTestEnabled()
+    ? await checkoutReadyVariantIds(directParents.flatMap(vendorDirectWebsiteProducts).map(item => item.variantId))
+    : new Set<string>();
+  const directProducts = directParents.flatMap(item => catshomeNativeCartProducts(item, directReady));
   const products = listed.filter(product => !isVendorDirectProduct(product));
   if (!products.length) return directProducts;
   const ready = await checkoutReadyVariantIds(products.map(product => product.variantId));
@@ -490,6 +505,17 @@ export async function isLineShopVariantCheckoutReady(variantId: string) {
   return (await checkoutReadyVariantIds([variantId])).has(variantId);
 }
 
+export async function findLineShopCheckoutProduct(variantId: string, category: LineShopListing, forceRefresh = false) {
+  if (!isVendorDirectVariantId(variantId)) return findLineShopProduct(variantId, category, forceRefresh);
+  if (!catshomeNativeCartTestEnabled() || !['all', 'lifestyle', 'care'].includes(category)) return undefined;
+  const [products, ready] = await Promise.all([
+    listLineShopProducts('all', {limit: Infinity, forceRefresh}),
+    checkoutReadyVariantIds([variantId]),
+  ]);
+  return products.filter(isVendorDirectProduct).flatMap(item => catshomeNativeCartProducts(item, ready))
+    .find(item => item.variantId === variantId && item.nativeLineCart);
+}
+
 export async function addLineShopItem(
   lineUserId: string,
   variantId: string,
@@ -498,7 +524,7 @@ export async function addLineShopItem(
   if (await findPendingLineShopCardPayment(lineUserId)) {
     return { ok: false as const, error: '你有一筆待付款訂單。輸入「繼續結帳」即可接回原訂單。' };
   }
-  const product = await findLineShopProduct(variantId, category, true);
+  const product = await findLineShopCheckoutProduct(variantId, category, true);
   if (!product) return { ok: false as const, refresh: true as const, error: '這張商品卡已更新，目前無法加入購物車。' };
   if (!await isLineShopVariantCheckoutReady(variantId)) {
     return { ok: false as const, refresh: true as const, error: '這張商品卡已更新，目前無法加入購物車。' };
@@ -593,7 +619,7 @@ export async function changeLineShopCartQuantity(
   if (!item || item.quantity !== from) return '購物車已更新，請使用最新的購物車。';
 
   if (to > from) {
-    const product = await findLineShopProduct(variantId, item.category ?? 'all', true);
+    const product = await findLineShopCheckoutProduct(variantId, item.category ?? 'all', true);
     if (!product) return '這項商品目前無法再增加，請重新開啟商品列表。';
     if (!await isLineShopVariantCheckoutReady(variantId)) return '這項商品目前無法再增加，需要協助可以聯繫客服。';
     if (item.fixedWeekly && !product.fixedWeekly) return '本週優惠已更新，請重新選購。';
@@ -641,6 +667,14 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
   }
   if (!current || current.draft.items.length === 0) {
     await replyLineMessage(replyToken, buildLineShopCartMessages({ items: [] }), { lineUserId });
+    return;
+  }
+  if (current.draft.items.some(item => isVendorDirectVariantId(item.variantId))) {
+    // No address collection, real order or charge until supplier-specific fulfillment is implemented and verified.
+    const preview = catshomeNativeCartTestEnabled();
+    await replyLineText(replyToken, preview
+      ? 'LINE 購物車金額測試完成。尚未建立訂單或扣款；廠商直寄及混單分流仍待正式驗收。'
+      : '這些商品目前尚未開放 LINE 結帳，請回購物車移除或聯繫客服。');
     return;
   }
   let catalog: Awaited<ReturnType<typeof checkoutCatalog>>;

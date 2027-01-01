@@ -1,6 +1,6 @@
 import type { LineReplyMessage } from '@/lib/line/reply';
 import { CHRISTMAS_HANDLE } from './shop-catalog';
-import { vendorDirectWebsitePath } from './vendor-direct';
+import { hasCatshomeNativeCartAction, vendorDirectApprovedImage, vendorDirectWebsitePath } from './vendor-direct';
 import type { LineShopListing, LineShopProduct } from './shop-catalog';
 
 const PAPER = '#FFF9EC';
@@ -182,6 +182,27 @@ function websiteButton(label: string, path = '', style = 'secondary') {
   };
 }
 
+// A regular URI opens in LINE's browser; the official external-browser option
+// is reserved for the explicitly labelled website route. Neither preloads a cart.
+function externalWebsitePath(path: string) {
+  const url = new URL(path, SHOP_WEBSITE);
+  url.searchParams.set('openExternalBrowser', '1');
+  return url.pathname + url.search + url.hash;
+}
+
+function exactProductPath(product: LineShopProduct) {
+  return '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId);
+}
+
+function vendorDirectButtons(product: LineShopProduct, category: LineShopListing, path: string) {
+  const native = hasCatshomeNativeCartAction(product);
+  return [
+    ...(native ? [{ type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
+      action: productPostback(product, category, 'shop_add') }] : []),
+    websiteButton('前往官網選購', externalWebsitePath(path), native ? 'secondary' : 'primary'),
+  ];
+}
+
 function shopButtonRow(...contents: Array<Record<string, unknown>>) {
   return { type: 'box', layout: 'horizontal', spacing: 'sm', contents };
 }
@@ -278,12 +299,12 @@ function productPostback(product: LineShopProduct, category: LineShopListing, ac
 
 function productBubble(product: LineShopProduct, category: LineShopListing) {
   const directPath = vendorDirectWebsitePath(product.variantId);
-  const websitePath = directPath ?? (category === 'budget'
-    ? '/products/' + encodeURIComponent(product.handle) + '?variant=' + encodeURIComponent(product.variantId)
-    : '/pages/weekly-deals#deal-' + product.id);
-  const websiteLabel = directPath ? '到官網結帳' : product.available ? '到官網購買' : '查看到貨狀態';
-  const productAction = directPath || product.websiteOnly
-    ? websiteButton(directPath || category === 'budget' || !product.available ? websiteLabel : '到官網享優惠', websitePath).action
+  const websitePath = directPath ?? (category === 'weekly'
+    ? '/pages/weekly-deals#deal-' + product.id : exactProductPath(product));
+  const websiteOnly = Boolean((directPath && !hasCatshomeNativeCartAction(product)) || product.websiteOnly || !product.available);
+  const websiteLabel = !product.available ? '查看到貨狀態' : category === 'weekly' ? '到官網享優惠' : '前往官網選購';
+  const productAction = websiteOnly
+    ? websiteButton(websiteLabel, directPath ? externalWebsitePath(websitePath) : websitePath).action
     : productPostback(product, category, 'shop_product');
   const contents: Record<string, unknown> = {
     type: 'bubble',
@@ -303,6 +324,9 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
           type: 'text', text: product.variantTitle, size: 'md', color: SITE_BLUE,
           weight: 'bold', wrap: true,
         }] : []),
+        ...(directPath && hasCatshomeNativeCartAction(product) ? [{
+          type: 'text', text: 'LINE 購物車測試｜不建立訂單、不扣款', size: 'xs', color: SITE_MUTED, wrap: true,
+        }] : []),
         ...(product.pimSummary ? [{
           type: 'text', text: product.pimSummary, size: 'xs', color: SITE_MUTED, wrap: true, maxLines: 2,
         }] : []),
@@ -317,7 +341,7 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
     },
     footer: {
       type: 'box', layout: 'vertical',
-      contents: directPath || product.websiteOnly ? [
+      contents: directPath && product.available ? vendorDirectButtons(product, category, directPath) : websiteOnly ? [
         websiteButton(websiteLabel, websitePath, 'primary'),
       ] : category === 'weekly' ? [
         { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
@@ -327,13 +351,16 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
         { type: 'button', style: 'link', height: 'sm', action: productAction },
         { type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
           action: productPostback(product, category, 'shop_add') },
+        websiteButton('前往官網選購', externalWebsitePath(websitePath), 'secondary'),
       ],
     },
   };
-  if (product.imageUrl) {
+  // Only the two confirmed supplier variants may use the approved pack.
+  const heroUrl = directPath ? vendorDirectApprovedImage(product) : product.imageUrl;
+  if (heroUrl) {
     contents.hero = {
       type: 'image',
-      url: product.imageUrl,
+      url: heroUrl,
       size: 'full',
       aspectRatio: '1:1',
       aspectMode: 'cover',
@@ -419,12 +446,18 @@ export function buildShopProductDetailMessages(
   product: LineShopProduct,
   category: LineShopListing = 'all',
 ): LineReplyMessage[] {
-  const description = product.description || '這項商品的完整介紹正在整理中；價格與規格以目前卡片顯示為準。';
+  const directPath = vendorDirectWebsitePath(product.variantId);
+  const websiteOnly = Boolean((directPath && !hasCatshomeNativeCartAction(product)) || product.websiteOnly || !product.available);
+  const websitePath = directPath ?? (category === 'weekly' ? '/pages/weekly-deals#deal-' + product.id : exactProductPath(product));
+  const description = directPath
+    ? '廠商直寄｜台灣本島宅配免運，不提供超商取貨。' + (hasCatshomeNativeCartAction(product) ? ' LINE 購物車測試，不建單、不扣款。' : '')
+    : product.description || '這項商品的完整介紹正在整理中；價格與規格以目前卡片顯示為準。';
   const summaryContents: Record<string, unknown>[] = [];
-  if (product.imageUrl) {
+  const heroUrl = directPath ? vendorDirectApprovedImage(product) : product.imageUrl;
+  if (heroUrl) {
     summaryContents.push({
       type: 'image',
-      url: product.imageUrl,
+      url: heroUrl,
       size: 'full',
       aspectRatio: '1:1',
       aspectMode: 'cover',
@@ -484,8 +517,11 @@ export function buildShopProductDetailMessages(
       ],
     },
     footer: {
-      type: 'box', layout: category === 'weekly' ? 'vertical' : 'horizontal', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
-      contents: [
+      type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '14px', paddingTop: '0px',
+      contents: directPath && product.available ? vendorDirectButtons(product, category, directPath) : websiteOnly ? [
+        websiteButton(product.available ? '前往官網選購' : '查看到貨狀態', websitePath, 'primary'),
+        { type: 'button', style: 'secondary', height: 'sm', action: cartAction() },
+      ] : [
         {
           type: 'button', style: 'primary', color: SITE_BLUE, height: 'sm',
           action: productPostback(product, category, 'shop_add'),
@@ -494,7 +530,9 @@ export function buildShopProductDetailMessages(
           type: 'button', style: 'secondary', height: 'sm',
           action: cartAction(),
         },
-        ...(category === 'weekly' ? [websiteButton('查看優惠說明', '/pages/weekly-deals#deal-' + product.id)] : []),
+        ...(category === 'weekly'
+          ? [websiteButton('查看優惠說明', '/pages/weekly-deals#deal-' + product.id)]
+          : [websiteButton('前往官網選購', externalWebsitePath(websitePath), 'secondary')]),
       ],
     },
   };
