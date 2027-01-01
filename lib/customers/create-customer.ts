@@ -1,7 +1,12 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { nextCustomerId } from '@/lib/customers/customer-id';
 import { validatePetFieldsConsistency, type ParsedPetFields } from '@/lib/customers/pet-fields';
 import { storeBindingFromSlug, resolvePartnerStoreBySlug } from '@/lib/stores/partner-stores';
+import {
+  assertCustomerLineBindingAvailable,
+  mapCustomerLineBindingWriteError,
+} from '@/lib/customers/line-binding-guard';
 
 export type CustomerCreateInput = {
   name: string;
@@ -129,7 +134,24 @@ export async function updateCustomerRecord(
   if (!id) throw new Error('缺少客戶 ID');
   const f = await normalizeCustomerInput(input);
 
-  return prisma.customer.update({
+  try {
+    return await prisma.$transaction(
+      (tx) => updateCustomerRecordTx(tx, id, f),
+      { isolationLevel: 'Serializable' },
+    );
+  } catch (error) {
+    throw mapCustomerLineBindingWriteError(error);
+  }
+}
+
+export async function updateCustomerRecordTx(
+  tx: Prisma.TransactionClient,
+  id: string,
+  f: NormalizedCustomerFields,
+): Promise<CreatedCustomerOption> {
+  await assertCustomerLineBindingAvailable(tx, id, f.lineUserId);
+
+  return tx.customer.update({
     where: { id },
     data: {
       name: f.name,
