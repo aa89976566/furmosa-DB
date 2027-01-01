@@ -1,6 +1,6 @@
 import type { LineReplyMessage } from '@/lib/line/reply';
 import { CHRISTMAS_HANDLE } from './shop-catalog';
-import { vendorDirectWebsitePath } from './vendor-direct';
+import { vendorDirectApprovedImage, vendorDirectWebsitePath } from './vendor-direct';
 import type { LineShopListing, LineShopProduct } from './shop-catalog';
 
 const PAPER = '#FFF9EC';
@@ -329,11 +329,12 @@ function productBubble(product: LineShopProduct, category: LineShopListing) {
       ],
     },
   };
-  // Cat’s Home supplier photo/copy rights are pending; do not extend image use into LINE.
-  if (product.imageUrl && !directPath) {
+  // Exact supplier variants use the owner-confirmed pack; ordinary products retain their catalog image.
+  const heroUrl = directPath ? vendorDirectApprovedImage(product) : product.imageUrl;
+  if (heroUrl) {
     contents.hero = {
       type: 'image',
-      url: product.imageUrl,
+      url: heroUrl,
       size: 'full',
       aspectRatio: '1:1',
       aspectMode: 'cover',
