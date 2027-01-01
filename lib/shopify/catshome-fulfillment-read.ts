@@ -3,6 +3,7 @@
  * Catalog shipping profiles can share the same assigned location, so the exact
  * source line/variant identifiers, not location names, determine the vendor. */
 
+import { CATSHOME_RUNTIME_DOMAIN, requireCatshomeRuntimeInstallation } from './catshome-runtime-probe';
 import { invalidateCatshomeProgress, observeCatshomeSourceProgress, type CatshomeSourceProgress } from './catshome-fulfillment-progress';
 
 const VARIANTS = new Set(['68622234321273', '68622234354041']);
@@ -187,7 +188,9 @@ export class CatshomeGroupReadError extends Error {}
  * email, phone, customer name, payment or tracking data is requested. */
 export async function fetchCatshomeFulfillmentGroups(config: { domain: string; token: string }, source: CatshomeGroupSource, request: typeof fetch = fetch): Promise<CatshomeGroupReview> {
   const domain = config.domain.trim().toLowerCase();
-  if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(domain) || !config.token.trim() || !digits(source.orderId)) throw new CatshomeGroupReadError('缺少有效 Shopify 店家、訂單或唯讀憑證');
+  if (domain !== CATSHOME_RUNTIME_DOMAIN || !config.token.trim() || !digits(source.orderId)) throw new CatshomeGroupReadError('缺少有效 Shopify 店家、訂單或唯讀憑證');
+  // Enforce installation and scope at the read boundary, not only at its UI caller.
+  await requireCatshomeRuntimeInstallation({domain,token:config.token},request);
   let res: Response;
   try {
     res = await request(`https://${domain}/admin/api/2026-07/graphql.json`, {

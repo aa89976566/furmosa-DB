@@ -86,6 +86,8 @@ export async function requireCatshomeRuntimeInstallation(config:{domain:string;t
   }
 }
 export async function probeCatshomeRuntime(config:{domain:string;token:string}, request:typeof fetch=fetch) {
+  // Never read even anonymous source-group data using a different app.
+  await requireCatshomeRuntimeInstallation(config,request);
   return assessCatshomeRuntimeProbe(await requestRuntimeRead(config,CATSHOME_RUNTIME_PROBE_QUERY,{ids:TARGETS.map(v=>v.id)},request));
 }
 

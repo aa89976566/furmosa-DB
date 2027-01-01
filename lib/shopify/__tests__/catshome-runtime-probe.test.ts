@@ -38,13 +38,13 @@ test('runtime fetch only exact store/query: no mutation, recipient, tracking, or
     calls++;assert.equal(url,'https://'+CATSHOME_RUNTIME_DOMAIN+'/admin/api/2026-07/graphql.json');
     assert.equal(init?.method,'POST');assert.equal(init?.redirect,'error');
     assert.equal(new Headers(init?.headers).get('X-Shopify-Access-Token'),token);
-    assert.equal(JSON.parse(String(init?.body)).query,CATSHOME_RUNTIME_PROBE_QUERY);
+    assert.equal(JSON.parse(String(init?.body)).query,calls===1?CATSHOME_INSTALLATION_QUERY:CATSHOME_RUNTIME_PROBE_QUERY);
     assert.doesNotMatch(CATSHOME_RUNTIME_PROBE_QUERY,/mutation|name|email|phone|address|tracking|orderId/i);
     return new Response(JSON.stringify(fixture()));
   };
   const r=await probeCatshomeRuntime({domain:CATSHOME_RUNTIME_DOMAIN,token},request);
   assert.equal(r.prerequisitesVerified,true);assert.ok(!JSON.stringify(r).includes(token));
-  await assert.rejects(probeCatshomeRuntime({domain:'attacker.myshopify.com',token},request));assert.equal(calls,1);
+  await assert.rejects(probeCatshomeRuntime({domain:'attacker.myshopify.com',token},request));assert.equal(calls,2);
 });
 test('runtime failures redact token and raw response',async()=>{
   const config={domain:CATSHOME_RUNTIME_DOMAIN,token:'FAKE_SECRET'};
@@ -63,4 +63,28 @@ test('installation guard queries no order or product before confirming exact HQ 
   await assert.rejects(requireCatshomeRuntimeInstallation(cfg,async()=>new Response(JSON.stringify(wrong))),/未確認/);
   const noScope=fixture();noScope.data.currentAppInstallation.accessScopes=[];
   await assert.rejects(requireCatshomeRuntimeInstallation(cfg,async()=>new Response(JSON.stringify(noScope))),/未確認/);
+});
+
+test('exacts-only preflight prevents any variant or anonymous group query on wrong app or absent scope',async()=>{
+  const cfg={domain:CATSHOME_RUNTIME_DOMAIN,token:'FAKE_TEST_TOKEN'};
+  const wrong=fixture(); wrong.data.currentAppInstallation.id='gid://shopify/AppInstallation/99999';
+  const missing=fixture(); missing.data.currentAppInstallation.accessScopes=[];
+  const foreign=fixture(); foreign.data.shop.myshopifyDomain='another.myshopify.com';
+  for(const f of [wrong,missing,foreign]) {
+    let calls=0;
+    await assert.rejects(probeCatshomeRuntime(cfg,async(_url,init)=>{
+      calls++; assert.equal(JSON.parse(String(init?.body)).query,CATSHOME_INSTALLATION_QUERY);
+      return new Response(JSON.stringify(f));
+    }),/未確認/);
+    assert.equal(calls,1);
+  }
+});
+test('a changed app or scope in the second combined response cannot pass the probe',async()=>{
+  let calls=0;
+  const wrong=fixture(); wrong.data.currentAppInstallation.id='gid://shopify/AppInstallation/99999';
+  const result=await probeCatshomeRuntime({domain:CATSHOME_RUNTIME_DOMAIN,token:'FAKE_TEST_TOKEN'},async(_url,init)=>{
+    calls++; assert.equal(JSON.parse(String(init?.body)).query,calls===1?CATSHOME_INSTALLATION_QUERY:CATSHOME_RUNTIME_PROBE_QUERY);
+    return new Response(JSON.stringify(calls===1?fixture():wrong));
+  });
+  assert.equal(calls,2); assert.equal(result.prerequisitesVerified,false);
 });

@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { catshomeManualReviewSummary } from '@/lib/orders/catshome-direct';
 import { record } from '@/lib/shopify/intake-policy';
 import { getShopifyAdminAccessToken, ShopifyAdminAuthError, shopifyAdminAuthConfigFromEnv } from '@/lib/shopify/admin-access-token';
-import { CatshomeRuntimeProbeError, requireCatshomeRuntimeInstallation } from '@/lib/shopify/catshome-runtime-probe';
+import { CATSHOME_RUNTIME_DOMAIN, CatshomeRuntimeProbeError } from '@/lib/shopify/catshome-runtime-probe';
 import { CatshomeGroupReadError, fetchCatshomeFulfillmentGroups, isCatshomeIsolatedReviewEnabled, type CatshomeGroupReview } from '@/lib/shopify/catshome-fulfillment-read';
 
 export type CatshomeGroupsState = { message: string; review?: CatshomeGroupReview };
@@ -24,7 +24,7 @@ export async function readCatshomeGroupsAction(_previous: CatshomeGroupsState, f
   if (typeof orderId !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(orderId)) return { message: '無效的 HQ 訂單。' };
   const config = shopifyAdminAuthConfigFromEnv();
   const domain = config.domain.trim().toLowerCase();
-  if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(domain)) return { message: '尚未設定有效 Shopify 商店。' };
+  if (domain !== CATSHOME_RUNTIME_DOMAIN) return { message: 'HQ Shopify 商店非已核准之匠寵店家；保持直寄待分流。' };
 
   try {
     const order = await prisma.order.findUnique({
@@ -45,7 +45,6 @@ export async function readCatshomeGroupsAction(_previous: CatshomeGroupsState, f
       return { message: '來源規格、版本或訂單識別不完整；請先人工核對 Shopify。' };
     }
     const runtime = {domain, token: await getShopifyAdminAccessToken(config)};
-    await requireCatshomeRuntimeInstallation(runtime);
     const review = await fetchCatshomeFulfillmentGroups(runtime, {
       orderId: order.externalOrderId, sourceUpdatedAt: snapshotOrder.updated_at, ...summary,
     });

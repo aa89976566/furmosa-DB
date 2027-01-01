@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CATSHOME_GROUP_QUERY, fetchCatshomeFulfillmentGroups, isCatshomeIsolatedReviewEnabled, reviewCatshomeFulfillmentGroups } from '../catshome-fulfillment-read';
+import { CATSHOME_INSTALLATION_QUERY, CATSHOME_RUNTIME_DOMAIN } from '../catshome-runtime-probe';
 import type { CatshomeGroupSource } from '../catshome-fulfillment-read';
 
 const time = '2027-01-01T00:00:00.000Z';
 const gid = (resource: string, number: string) => 'gid://shopify/' + resource + '/' + number;
+const authorizedInstallation = () => ({data:{shop:{myshopifyDomain:CATSHOME_RUNTIME_DOMAIN},currentAppInstallation:{id:'gid://shopify/AppInstallation/1066339467641',accessScopes:[{handle:'read_merchant_managed_fulfillment_orders'}]}}});
 const source: CatshomeGroupSource = {
   orderId: '1001', sourceUpdatedAt: time, sourcePaid: true, sourceCancelled: false,
   direct: [
@@ -102,32 +104,38 @@ test('GraphQL failures do not expose group data or raw errors', () => {
   assert.deepEqual(r.groups,[]); assert.ok(!JSON.stringify(r).includes('private error detail'));
 });
 test('fetch invokes only exact bounded read query; no redirect and no private fields', async () => {
-  const config={domain:'example.myshopify.com',token:'FAKE_TEST_TOKEN'};
+  const config={domain:CATSHOME_RUNTIME_DOMAIN,token:'FAKE_TEST_TOKEN'};
   let calls=0;
   const request: typeof fetch = async (url, init) => {
     calls++;
-    assert.equal(url,'https://example.myshopify.com/admin/api/2026-07/graphql.json');
+    assert.equal(url,'https://'+CATSHOME_RUNTIME_DOMAIN+'/admin/api/2026-07/graphql.json');
     assert.equal(init?.method,'POST'); assert.equal(init?.redirect,'error'); assert.equal(init?.cache,'no-store');
     assert.equal(new Headers(init?.headers).get('X-Shopify-Access-Token'),'FAKE_TEST_TOKEN');
+    if(calls===1) {
+      assert.deepEqual(JSON.parse(String(init?.body)),{query:CATSHOME_INSTALLATION_QUERY,variables:{}});
+      return new Response(JSON.stringify(authorizedInstallation()));
+    }
     assert.deepEqual(JSON.parse(String(init?.body)),{query:CATSHOME_GROUP_QUERY, variables:{id:gid('Order','1001')}});
     assert.match(CATSHOME_GROUP_QUERY,/^query /);
     assert.doesNotMatch(CATSHOME_GROUP_QUERY,/mutation|email|phone|address|customer|tracking/i);
     return new Response(JSON.stringify(fixture()));
   };
   const r=await fetchCatshomeFulfillmentGroups(config,source,request);
-  assert.equal(calls,1); assert.deepEqual(r.issues,[]); assert.equal(r.safeToFulfill,false);
+  assert.equal(calls,2); assert.deepEqual(r.issues,[]); assert.equal(r.safeToFulfill,false);
   assert.ok(!JSON.stringify(r).includes(config.token));
   await assert.rejects(fetchCatshomeFulfillmentGroups({...config,domain:'proxy.example.com'}, source, request),/缺少有效/);
-  assert.equal(calls,1);
+  await assert.rejects(fetchCatshomeFulfillmentGroups({...config,domain:'example.myshopify.com'}, source, request),/缺少有效/);
+  assert.equal(calls,2);
 });
 test('fetch error messages are sanitized and fail closed', async () => {
-  const config={domain:'example.myshopify.com',token:'FAKE_TEST_TOKEN'};
+  const config={domain:CATSHOME_RUNTIME_DOMAIN,token:'FAKE_TEST_TOKEN'};
+  const afterInstallation=(response:()=>Response|Promise<Response>):typeof fetch=>async(_url,init)=>JSON.parse(String(init?.body)).query===CATSHOME_INSTALLATION_QUERY?new Response(JSON.stringify(authorizedInstallation())):response();
   for (const status of [401,403,429,500]) {
-    const request: typeof fetch = async()=> new Response('private error detail', {status});
+    const request = afterInstallation(()=> new Response('private error detail', {status}));
     await assert.rejects(fetchCatshomeFulfillmentGroups(config,source,request), (e: unknown) => e instanceof Error && !e.message.includes('private error detail') && !e.message.includes(config.token));
   }
-  await assert.rejects(fetchCatshomeFulfillmentGroups(config,source,async()=>{throw Error('private error detail')}),/讀取連線失敗/);
-  await assert.rejects(fetchCatshomeFulfillmentGroups(config,source,async()=>new Response('not json')),/資料格式無效/);
+  await assert.rejects(fetchCatshomeFulfillmentGroups(config,source,afterInstallation(()=>{throw Error('private error detail')})),/讀取連線失敗/);
+  await assert.rejects(fetchCatshomeFulfillmentGroups(config,source,afterInstallation(()=>new Response('not json'))),/資料格式無效/);
 });
 
 test('isolated review requires explicit flag and known nonproduction environment', () => {
@@ -164,4 +172,18 @@ test('duplicated fulfillment identity across apparently exclusive groups invalid
   const r=check(f,['GROUP_REQUIRES_REVIEW']);
   assert.deepEqual(r.groups.map(g=>g.sourceProgress.state),['SOURCE_REVIEW','SOURCE_REVIEW']);
   assert.ok(r.groups.every(g=>g.sourceProgress.issues.includes('PROGRESS_DUPLICATE')));
+});
+
+test('group adapter denies wrong installation or scope before any order query, even outside UI caller',async()=>{
+  const config={domain:CATSHOME_RUNTIME_DOMAIN,token:'FAKE_TEST_TOKEN'};
+  const wrong=authorizedInstallation();wrong.data.currentAppInstallation.id='gid://shopify/AppInstallation/99999';
+  const absent=authorizedInstallation();absent.data.currentAppInstallation.accessScopes=[];
+  for(const sourceResponse of [wrong,absent]) {
+    let calls=0;
+    await assert.rejects(fetchCatshomeFulfillmentGroups(config,source,async(_url,init)=>{
+      calls++;assert.equal(JSON.parse(String(init?.body)).query,CATSHOME_INSTALLATION_QUERY);
+      return new Response(JSON.stringify(sourceResponse));
+    }),/未確認/);
+    assert.equal(calls,1);
+  }
 });
