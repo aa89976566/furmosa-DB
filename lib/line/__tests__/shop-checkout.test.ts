@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { LineShopDraft } from '@/lib/line/chat-session';
 import {
+  DOOKIE_FROZEN_PREORDER_VARIANT_ID,
+  DOOKIE_FROZEN_PREORDER_FEE,
+  hasMixedDookiePreorder,
   LINE_SHOP_711_FEE,
   LINE_SHOP_FREE_SHIPPING_THRESHOLD,
   computeLineShopCartSummary,
@@ -560,4 +563,42 @@ test('LINE payment instructions show the order, amount and configured account', 
   assert.match(text, /測試銀行（000）/);
   assert.match(text, /帳號：000000123456/);
   assert.match(text, /轉出帳號末 5 碼/);
+});
+
+
+const dookieYearFeast = (quantity = 1) => ({
+  productId: '16117399880057', title: '山海九饗｜冷凍預購', variantId: DOOKIE_FROZEN_PREORDER_VARIANT_ID,
+  variantTitle: '單一規格', price: 1080, quantity,
+});
+
+test('DOOKIE year feast has frozen home delivery, does not get regular free shipping or five-pack discount', () => {
+  for (const quantity of [1, 2, 5]) {
+    const item = { ...dookieYearFeast(quantity), category: 'five_pack' as const };
+    const result = computeLineShopCartSummary([item]);
+    assert.equal(result.shippingMode, 'home');
+    assert.equal(result.shippingFee, DOOKIE_FROZEN_PREORDER_FEE);
+    assert.equal(result.shippingLabel, '黑貓冷凍宅配｜預購');
+    assert.equal(result.eligibleQuantity, 0);
+    assert.equal(result.discount, 0);
+    assert.equal(result.total, quantity * 1080 + 260);
+  }
+  assert.equal(computeLineShopCartSummary([dookieYearFeast()]).total, 1340);
+});
+
+test('DOOKIE cart states explicitly reject mixed orders but allow multiple feast boxes', () => {
+  const ordinary = { ...dookieYearFeast(), variantId: '12345' };
+  assert.equal(hasMixedDookiePreorder([dookieYearFeast(), ordinary]), true);
+  assert.equal(hasMixedDookiePreorder([ordinary, dookieYearFeast()]), true);
+  assert.equal(hasMixedDookiePreorder([dookieYearFeast(2)]), false);
+  assert.equal(hasMixedDookiePreorder([ordinary]), false);
+  assert.match(lineShopOrderCreationErrorText(new Error('SHOP_DOOKIE_MIXED_CART')) ?? '', /分開下單/);
+  assert.match(lineShopOrderCreationErrorText(new Error('SHOP_DOOKIE_HOME_REQUIRED')) ?? '', /黑貓冷凍宅配/);
+});
+
+test('DOOKIE cart message shows frozen charge and preorder conditions instead of free shipping', () => {
+  const message = JSON.stringify(buildLineShopCartMessages({ items: [dookieYearFeast()] }));
+  assert.match(message, /冷凍預購/);
+  assert.match(message, /冷凍宅配運費/);
+  assert.match(message, /260/);
+  assert.doesNotMatch(message, /已享宅配免運|再買.*即享宅配免運/);
 });
