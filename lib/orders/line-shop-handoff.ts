@@ -76,6 +76,11 @@ export function readLineShopRecipientFromNote(note: string | null) {
   };
 }
 
+/** Exact supplier-quote batch only; not a broad brand or free-text match. */
+export function isLambwolfPreorderSku(sku: string | null | undefined): boolean {
+  return typeof sku === 'string' && /^FM-LW-Q(?:1[0-9]|[234][0-9])$/.test(sku);
+}
+
 export function planLineShopPaymentHandoff(
   order: LineShopPaymentOrder,
   paymentStatus: string,
@@ -112,6 +117,12 @@ export function planLineShopPaymentHandoff(
   ];
   if (!recipientName || !recipientPhone || !recipientAddress || order.items.length === 0) {
     throw new Error(`LINE 訂單尚缺${missing.join('、')}，不能標記已付款或建立出貨單`);
+  }
+
+  // A paid rolling preorder is financially confirmed but cannot create a shipment
+  // before the separate verified receipt/release workflow. Hold the entire mixed order.
+  if (order.items.some(item => isLambwolfPreorderSku(item.sku))) {
+    return { orderData, shipment: null };
   }
 
   return {

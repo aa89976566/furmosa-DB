@@ -435,6 +435,10 @@ async function weeklyListing() {
 
 const LAMBWOLF_BATCH_TAG = 'lambwolf-quote-20270102';
 
+export function isLambwolfPreorderProduct(product: Pick<LineShopProduct, 'tags'>) {
+  return product.tags.includes(LAMBWOLF_BATCH_TAG);
+}
+
 /** Apply only a verified current preorder offer for the exact published SKU.
  * The Shopify variant retains its regular price for the native expiry.
  * Unrelated campaigns and variants are unchanged. */

@@ -634,3 +634,57 @@ test('cart add guard rejects a newly started checkout or registration after CAS 
     assert.deepEqual(snapshot, active);
   }
 });
+
+const lwRegular = {
+  id: 'lw-product', title: 'Lambwolf', handle: 'lw', productType: '玩具',
+  tags: ['lambwolf-quote-20270102'], imageUrl: null, variantId: 'lw-variant',
+  variantTitle: '單一規格', price: 490, available: true,
+  variants: [{ id: 'lw-variant', title: '單一規格', price: 490, available: true }],
+};
+const lwPromo = { ...lwRegular, price: 439, fixedWeekly: true, preorderWeekly: true,
+  variants: [{ ...lwRegular.variants[0], price: 439 }] };
+const lwDraft: LineShopDraft = { items: [{
+  productId: 'lw-product', title: 'Lambwolf', variantId: 'lw-variant',
+  variantTitle: '單一規格', price: 439, quantity: 5, category: 'weekly',
+  preorder: true, fixedWeekly: true,
+}] };
+
+test('expired Lambwolf offer returns to regular price and explicitly rechecks checkout', () => {
+  const result = revalidateLineShopDraft({ ...lwDraft, orderId: 'old', checkoutKey: 'old' }, [lwRegular]);
+  assert.equal(result.status, 'changed');
+  assert.equal(result.draft.items[0].price, 490);
+  assert.equal(result.draft.items[0].fixedWeekly, false);
+  assert.equal(result.draft.items[0].preorder, true);
+  assert.equal(result.draft.orderId, undefined);
+  assert.equal(result.draft.checkoutKey, undefined);
+  assert.equal(computeLineShopCartSummary(result.draft.items).discount, 0);
+});
+
+test('current Lambwolf fixed weekly price stays unchanged and cannot stack five-pack', () => {
+  const result = revalidateLineShopDraft(lwDraft, [lwPromo], [lwPromo]);
+  assert.equal(result.status, 'valid');
+  assert.equal(result.draft.items[0].price, 439);
+  assert.equal(computeLineShopCartSummary(result.draft.items).discount, 0);
+});
+
+test('regular Lambwolf cart receives current promo with explicit review and preorder flag', () => {
+  const result = revalidateLineShopDraft({ items: [{ ...lwDraft.items[0], price: 490, preorder: undefined, fixedWeekly: false }] }, [lwPromo], [lwPromo]);
+  assert.equal(result.status, 'changed');
+  assert.equal(result.draft.items[0].price, 439);
+  assert.equal(result.draft.items[0].preorder, true);
+  assert.equal(result.draft.items[0].fixedWeekly, true);
+});
+
+test('unavailable preorder does not create an order and normal snacks retain five-pack', () => {
+  assert.equal(revalidateLineShopDraft(lwDraft, []).status, 'unavailable');
+  const summary = computeLineShopCartSummary([...lwDraft.items, {
+    productId: 'food', title: '雞霸', variantId: 'food-v', variantTitle: '單一規格',
+    price: 110, quantity: 5, category: 'five_pack',
+  }]);
+  assert.equal(summary.discount, 55);
+  assert.equal(summary.subtotal, 439 * 5 + 495);
+});
+
+test('preorder cart rejects mismatched product identity even for identical variant ID', () => {
+  assert.equal(revalidateLineShopDraft(lwDraft, [{ ...lwPromo, id: 'mismatched' }]).status, 'unavailable');
+});

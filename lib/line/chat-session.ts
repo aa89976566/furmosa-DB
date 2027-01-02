@@ -34,6 +34,7 @@ export type LineShopCartItem = {
   imageUrl?: string | null;
   category?: LineShopListing;
   fixedWeekly?: boolean;
+  preorder?: boolean;
 };
 
 export type LineShopDraft = {

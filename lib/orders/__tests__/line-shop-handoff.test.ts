@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  isLambwolfPreorderSku,
   planLineShopFinancialEvent,
   planLineShopPaymentHandoff,
   readLineShopRecipientFromNote,
@@ -175,4 +176,30 @@ test('registered customer is a safe fallback for name and phone', () => {
   assert.equal(plan.shipment?.recipientName, '林小華');
   assert.equal(plan.shipment?.recipientPhone, '0987654321');
   assert.equal(plan.shipment?.carrier, '黑貓');
+});
+
+const preorderItem = { ...baseOrder.items[0], sku: 'FM-LW-Q45', productName: 'Lambwolf preorder' };
+
+test('preorder scope matches only the forty supplier quote SKUs', () => {
+  for (let n = 10; n <= 49; n++) assert.equal(isLambwolfPreorderSku('FM-LW-Q' + n), true);
+  for (const sku of ['FM-LW-Q9', 'FM-LW-Q50', 'FM-LW-Q450', 'FM-LW-Q45-X', 'FD-CHICKEN-30', null]) assert.equal(isLambwolfPreorderSku(sku), false);
+});
+
+test('paid preorder confirms the financial event but holds shipment', () => {
+  const now = new Date('2027-01-02T16:00:00Z');
+  const order = { ...baseOrder, items: [preorderItem] };
+  assert.deepEqual(planLineShopPaymentHandoff(order, 'paid', now), { orderData: { paymentStatus: 'paid', paidAt: now, status: 'confirmed' }, shipment: null });
+  assert.deepEqual(planLineShopFinancialEvent(order, 'paid', now), { kind: 'payment_confirmed', occurredAt: now });
+  assert.equal(planLineShopFinancialEvent({ ...order, paidAt: now, paymentStatus: 'paid' }, 'paid'), null);
+});
+
+test('paid mixed order and repeated paid status do not auto-ship preorder', () => {
+  const order = { ...baseOrder, items: [...baseOrder.items, preorderItem] };
+  assert.equal(planLineShopPaymentHandoff(order, 'paid').shipment, null);
+  assert.equal(planLineShopPaymentHandoff({ ...order, paymentStatus: 'paid', paidAt: new Date(), shipments: [{ status: 'cancelled' }] }, 'paid').shipment, null);
+  assert.ok(planLineShopPaymentHandoff({ ...baseOrder, items: [{ ...preorderItem, sku: 'FM-LW-Q450' }] }, 'paid').shipment);
+});
+
+test('preorder still requires complete recipient information', () => {
+  assert.throws(() => planLineShopPaymentHandoff({ ...baseOrder, items: [preorderItem], note: null }, 'paid'), /收件人姓名、手機/);
 });
