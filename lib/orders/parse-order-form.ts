@@ -35,6 +35,7 @@ import {
   type CommercialValueMode,
 } from '@/lib/orders/merchant-commercial-term';
 import { supplierConsignmentSnapshot } from '@/lib/vendor-consignment-snapshot';
+import { assertCatshomeWebsiteCheckout } from '@/lib/orders/catshome-direct';
 
 const VALID_SHIPPING_FEE_TYPES = SHIPPING_FEE_TYPES;
 const VALID_PAYMENT_STATUSES_ON_CREATE = ['unpaid', 'paid', 'cod'] as const;
@@ -289,6 +290,7 @@ export async function parseOrderFormData(
   if (rawLines.length === 0) {
     throw new Error('至少要有一筆商品，且數量大於 0');
   }
+  assertCatshomeWebsiteCheckout(rawLines);
 
   const products = await prisma.product.findMany({
     where: { id: { in: rawLines.map((i) => i.productId) } },

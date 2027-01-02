@@ -1,4 +1,5 @@
 import { adjustedSnapshot } from './hq-adjustment';
+import { catshomeDirectReviewIssue } from './catshome-direct';
 import { checkShopifySource, mergeShopifyFulfillmentDraft, shopifySourceDraft, shopifyShippingLabel, SOURCE_REVIEW_VERSION } from './shopify-source-review';
 import { bulkConsumption } from '../inventory/bulk';
 import type { Prisma, PrismaClient } from '@prisma/client';
@@ -93,6 +94,13 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
     if (order.deletedAt) throw new ReviewError('訂單已從 HQ 刪除，請先還原後重新審核', { kind: 'error' });
     if (!snapshot || snapshotHash(snapshot) !== command.sourceHash) throw new ReviewError('訂單已更新，請重新整理後再審核', { kind: 'error' });
     if ((command.sourceOnly || command.action === 'reject') && order.archivedAt) throw new ReviewError('訂單已封存，請先還原後再審核', { kind: 'blocked' });
+    // Check both the immutable source and effective review snapshot. HQ edits must
+    // not silently remove the direct-shipment guard from the source order.
+    const sourceDirectIssue = catshomeDirectReviewIssue(order.shopifySnapshot, order.items)
+      ?? catshomeDirectReviewIssue(snapshot, order.items);
+    if (sourceDirectIssue && (command.action === 'ship' || command.action === 'approve')) {
+      throw new ReviewError(sourceDirectIssue.message, { blockers: [sourceDirectIssue.message], kind: 'blocked' });
+    }
     const shipmentBase = `OMS-${order.id}`;
     const activeShipments = order.shipments.filter(s => s.status !== 'cancelled');
     const existingOmsShipment = activeShipments.find(
@@ -241,6 +249,13 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
       // Shopify orders enter the pick queue even before HQ inventory is counted.
       // Stock remains an advisory for the warehouse, never a reason to lose a confirmed order.
       result.issues = [...checkShopifySource(snapshot, Boolean(duplicate), draft.duplicateConfirmed, draft), ...result.plan.issues.filter(issue => issue.code === 'PRODUCT_UNMAPPED' || issue.code === 'ORDER_CHANGED')];
+    }
+    const directIssue = sourceDirectIssue ?? catshomeDirectReviewIssue(snapshot, result.items);
+    if (directIssue) {
+      if (command.action === 'ship' || command.action === 'approve') {
+        throw new ReviewError(directIssue.message, { blockers: [directIssue.message], kind: 'blocked' });
+      }
+      result.issues.push(directIssue);
     }
     if (recoveryShipment) {
       const pendingItems = await tx.shipmentItem.findMany({ where: { shipmentId: recoveryShipment.id } });

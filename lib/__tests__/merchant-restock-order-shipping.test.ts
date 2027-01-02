@@ -67,3 +67,19 @@ test('POS 依 carrier 驗證，不受缺省 shippingMethod 影響', async () => 
     /請填寫收件地址/,
   );
 });
+
+test('貓的娘家混合店家補貨不得建立一般主倉訂單或貨件', async () => {
+  const directId = '3dfdef78-57e2-4753-9fb4-645393800c2d';
+  const writes: string[] = [];
+  const tx = {
+    order: { findFirst: async () => null, create: async () => { writes.push('order'); return { id: 'isolated-order' }; } },
+    shipment: { findFirst: async () => null, create: async () => { writes.push('shipment'); return { id: 'isolated-shipment' }; } },
+  } as unknown as import('@prisma/client').Prisma.TransactionClient;
+  const input = {
+    ...restockInput('黑貓', { recipientName: '隔離測試', recipientPhone: '0900000000', recipientAddress: '隔離地址 禁止寄送' }),
+    items: [...items, { productId: directId, quantity: 1, weightGrams: null, unit: null }],
+    products: [{ ...products[0], price: 200 }, { id: directId, name: '隔離直寄', sku: 'CI-CATSHOME', price: 599 }],
+  };
+  await assert.rejects(() => createRestockOrderWithShipment(input, tx), /貓的娘家廠商直寄/);
+  assert.deepEqual(writes, []);
+});

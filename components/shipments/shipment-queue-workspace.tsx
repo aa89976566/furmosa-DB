@@ -114,13 +114,14 @@ export function ShipmentQueueWorkspace({
   const [filter, setFilter] = useState('全部');
   const pending = activeSection?.key === 'pending';
   const shipments = activeSection?.shipments ?? [];
-  const flagged = shipments.filter(needsShipmentCheck);
+  const requiresCheck = (s: ShipmentQueueRow) => Boolean(s.vendorDirectHold) || needsShipmentCheck(s);
+  const flagged = shipments.filter(requiresCheck);
   const visible =
     !pending || filter === '全部'
       ? shipments
       : filter === '待確認'
         ? flagged
-        : shipments.filter((s) => !needsShipmentCheck(s));
+        : shipments.filter((s) => !requiresCheck(s));
   const next = visible[visible.findIndex((s) => s.id === selectedShipmentId) + 1];
   return (
     <div className="space-y-4">
@@ -245,7 +246,7 @@ export function ShipmentQueueWorkspace({
                   {orderSourceLabel[selectedShipment.order?.source ?? ''] ?? '出貨單'} ·{' '}
                   {paymentStatusLabel[selectedShipment.order?.paymentStatus ?? ''] ?? '請核對付款'}
                 </strong>
-                <PrintRecord label="列印揀貨單">
+                {!selectedShipment.vendorDirectHold && <PrintRecord label="列印揀貨單">
                   <ShipmentPickingSheet
                     label={getShipmentLabel(selectedShipment)}
                     shipmentNumber={selectedShipment.shipmentNumber}
@@ -254,7 +255,7 @@ export function ShipmentQueueWorkspace({
                     items={selectedShipment.items}
                     note={selectedShipment.order?.note}
                   />
-                </PrintRecord>
+                </PrintRecord>}
                 {next && (
                   <button
                     type="button"
@@ -267,7 +268,9 @@ export function ShipmentQueueWorkspace({
               </div>
             )}
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
-              {selectedShipment ? (
+              {selectedShipment?.vendorDirectHold ? (
+                <p role="alert" className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-900">{selectedShipment.vendorDirectHold}</p>
+              ) : selectedShipment ? (
                 <details key={selectedShipment.id} className="rounded-lg border bg-card p-3">
                   <summary className="cursor-pointer py-1 text-sm font-semibold">查看列印揀貨單預覽</summary>
                   <div className="mt-3 border-t pt-3">
