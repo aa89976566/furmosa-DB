@@ -799,3 +799,48 @@ test('待審核人工確認已付清後可直接通過，未付款仍阻擋且�
   const review = f.audits.filter(a => a.entityType === 'oms_review').at(-1)!;
   assert.equal(JSON.parse(review.metadataJson).draft.address, 'HQ 更正地址');
 });
+
+describe('Cat’s Home direct-fulfillment safety guard', () => {
+  const guardCode = 'VENDOR_DIRECT_REVIEW_REQUIRED';
+  function source(ids: string[], shippingTitles: string[], includeLocal = false) {
+    return shopifySnapshot({
+      ...raw,
+      shipping_address: { name: '測試', phone: '0912345678', city: '台北市', address1: '測試地址' },
+      shipping_lines: shippingTitles.map(title => ({ title })),
+      line_items: [
+        ...ids.map((variant_id) => ({ ...raw.line_items[0], variant_id, title: '貓的娘家測試規格' })),
+        ...(includeLocal ? [raw.line_items[0]] : []),
+      ],
+    });
+  }
+  for (const id of ['68622234321273', '68622234354041']) {
+    it(`blocks normal HQ shipment of standalone direct variant ${id}`, async () => {
+      const f = fakeDb(source([id], ['廠商直寄宅配']));
+      await assert.rejects(f.run('approve', { sourceOnly: true, quickApprove: true }), /貓的娘家廠商直寄/);
+      const result = await f.run('check', { sourceOnly: true });
+      assert.equal(result.kind, 'blocked');
+      assert.ok(result.issues?.some(issue => issue.code === guardCode && issue.severity === 'blocking'));
+      assert.equal(f.order.omsStatus, 'REVIEW');
+      await assert.rejects(f.run('approve', { sourceOnly: true }), /不可建立 HQ 一般出貨單/);
+      await assert.rejects(f.run('ship', { sourceOnly: false }), /不可建立 HQ 一般出貨單/);
+      assert.equal(f.shipmentCreates, 0);
+    });
+  }
+  for (const titles of [['廠商直寄宅配', '7-11 超商取貨'], ['黑貓冷凍宅配', '廠商直寄宅配']]) {
+    it(`blocks mixed delivery even with HQ method override: ${titles.join('+')}`, async () => {
+      const f = fakeDb(source(['68622234321273', '68622234354041'], titles, true));
+      const checked = await f.run('check', { sourceOnly: true });
+      assert.ok(checked.issues?.some(i => i.code === guardCode && i.message.includes('混單')));
+      assert.equal(f.order.omsStatus, 'REVIEW');
+      await assert.rejects(f.run('approve', { sourceOnly: true, quickApprove: true, draft: { ...draft, method: 'home' } }), /配送分組/);
+      await assert.rejects(f.run('approve', { sourceOnly: false }), /配送分組/);
+      assert.equal(f.shipmentCreates, 0);
+    });
+  }
+  it('does not block ordinary Shopify orders or match title text', async () => {
+    const f = fakeDb(source([], ['黑貓宅配'], true));
+    const result = await f.run('approve', { sourceOnly: true, quickApprove: true });
+    assert.equal(result.ok, true);
+    assert.equal(f.shipmentCreates, 1);
+  });
+});

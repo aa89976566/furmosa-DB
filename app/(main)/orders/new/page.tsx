@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import { loadOrderFormOptions } from '@/lib/order-form-options';
 import { buildOrderCreateInitial } from '@/lib/orders/build-edit-initial';
+import { catshomeShipmentHold } from '@/lib/orders/catshome-direct';
+import { parseOmsIssues } from '@/lib/orders/oms';
 import { Button } from '@/components/ui/button';
 import { getCurrentUser } from '@/lib/auth';
 import { OrderForm } from './order-form';
@@ -20,11 +22,15 @@ export default async function NewOrderPage(props: {
         where: { id: copyFrom },
         include: {
           items: true,
-          shipments: { orderBy: { createdAt: 'desc' }, take: 1 },
+          shipments: { orderBy: { createdAt: 'desc' }, include: { items: { select: { productId: true } } } },
         },
       })
     : null;
-  if (copyFrom && (!sourceOrder || sourceOrder.omsStatus)) notFound();
+  if (copyFrom && (
+    !sourceOrder || sourceOrder.omsStatus
+    || catshomeShipmentHold(sourceOrder, sourceOrder.shipments.flatMap(shipment => shipment.items))
+    || parseOmsIssues(sourceOrder.omsIssueFlags)?.some(issue => issue.code === 'VENDOR_DIRECT_REVIEW_REQUIRED')
+  )) notFound();
 
   const productIds = sourceOrder
     ? [...new Set(sourceOrder.items.map((item) => item.productId))]

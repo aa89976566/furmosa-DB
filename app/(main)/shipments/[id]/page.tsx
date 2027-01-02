@@ -39,6 +39,7 @@ import { resolveShipActionCarrierDefaults } from '@/lib/merchant-shipping-defaul
 import { shipmentInventoryAdvisories, shipmentRecipeStock } from '@/lib/inventory/shipment-advisory';
 import { normalizeStoredShopifyRecipient } from '@/lib/shopify/recipient-name';
 import { displayOrderNumber } from '@/lib/orders/display-order-number';
+import { catshomeShipmentHold } from '@/lib/orders/catshome-direct';
 import {
   ArrowLeft,
   Package,
@@ -67,7 +68,7 @@ export default async function ShipmentDetailPage(
     include: {
       merchant: true,
       customer: true,
-      order: true,
+      order: { include: { items: { select: { productId: true } } } },
       subscriptionShipment: { include: { subscription: { include: { plan: true } } } },
       items: {
         include: {
@@ -87,6 +88,7 @@ export default async function ShipmentDetailPage(
   });
   if (!shipment) notFound();
 
+  const vendorDirectHold = catshomeShipmentHold(shipment.order, shipment.items);
   const totalQty = shipment.items.reduce((s, i) => s + i.quantity, 0);
   const jibaSources = await loadJibaChargeSourcesByOrderIds([shipment.orderId]);
   const fee = resolveShipmentFulfillmentFee({
@@ -175,7 +177,12 @@ export default async function ShipmentDetailPage(
       />
 
       <div className="grid gap-6 p-6 lg:grid-cols-3">
-        {receiptNeedsReview ? <section className="rounded-xl border p-4 lg:col-span-3">
+        {vendorDirectHold ? (
+          <p role="alert" className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-900 lg:col-span-3">
+            {vendorDirectHold}
+          </p>
+        ) : null}
+        {receiptNeedsReview && !vendorDirectHold ? <section className="rounded-xl border p-4 lg:col-span-3">
           <h2 className="font-semibold">舊收貨單核對</h2>
           <p className="mt-2 text-sm">已有入庫證據或出貨後盤點紀錄，POS 已停止重複催收入庫。請先核對目前實物與帳面；若有差額，先完成盤點校正。</p>
           {mayCloseHistoricalReceipt ? <form action={closeCountedHistoricalReceipt} className="mt-3 space-y-3">
@@ -191,7 +198,7 @@ export default async function ShipmentDetailPage(
             {actionError}
           </div>
         ) : null}
-        {needCollect && !isFinal && (
+        {needCollect && !isFinal && !vendorDirectHold && (
           <div className="rounded-lg border-2 border-warning bg-warning/10 p-4 lg:col-span-3">
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-warning text-warning-foreground">
@@ -498,7 +505,7 @@ export default async function ShipmentDetailPage(
         </SectionCard>
         )}
 
-        {!isFinal && (
+        {!isFinal && !vendorDirectHold && (
           <SectionCard
             title="下一步"
             description={

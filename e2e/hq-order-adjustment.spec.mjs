@@ -937,4 +937,231 @@ test('HQ LINE 贈品在出貨側欄、預覽與列印依實際克數備貨，保
   expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
     paymentStatus: 'unpaid', shippingFeeType: 'prepaid', shippingFee: 0, total: 165,
   });
+  await page.goto(`/shipments/${shipment.id}`);
+  await expect(page.getByText('下一步', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: '廠商直寄待分流' })).toHaveCount(0);
+  await page.goto(`/orders/${order.id}`);
+  await expect(page.getByRole('link', { name: '複製訂單', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: '複製訂單', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '複製訂單', exact: true })).toBeVisible();
+});
+
+test('HQ 廠商直寄既有混單停止揀貨預覽、列印與全單出貨操作', async ({ page }, testInfo) => {
+  const suffix = `catshome-hold-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${suffix}@example.invalid`, password = randomUUID();
+  await db.user.create({ data: { email, name: '直寄隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const product = await db.product.create({ data: {
+    productId: suffix, sku: suffix, name: '直寄隔離商品', category: 'toys', productCategory: 'STANDARD',
+    status: 'active', price: 599, unit: '組', defaultTemperature: 'ambient',
+  } });
+  const stamp = new Date();
+  const shopifySnapshot = { schemaVersion: 1, order: {
+    id: '68622234321273', name: suffix, financial_status: 'paid', updated_at: stamp.toISOString(),
+    shipping_address: { name: suffix, phone: '0900000000', address1: '隔離測試地址 禁止寄送' },
+    shipping_lines: [{ title: '廠商直寄宅配' }, { title: '黑貓冷凍宅配' }],
+    line_items: [{ id: '101', variant_id: '68622234321273', title: '直寄隔離商品', quantity: 1, requires_shipping: true },
+      { id: '102', variant_id: '123456789', title: '一般隔離商品', quantity: 1, requires_shipping: true }],
+  } };
+  const order = await db.order.create({ data: {
+    orderNumber: suffix, source: 'shopify', status: 'confirmed', paymentStatus: 'paid',
+    fulfillmentStatus: 'pending', subtotal: 599, total: 599, shippingFee: 0, shippingFeeType: 'free',
+    externalStore: `${suffix}.myshopify.com`, externalOrderId: suffix, externalOrderName: suffix,
+    omsStatus: 'FULFILLMENT_PENDING', shopifySnapshot, shopifySourceUpdatedAt: stamp,
+  } });
+  const shipment = await db.shipment.create({ data: {
+    shipmentNumber: suffix, type: 'customer_order', status: 'pending', orderId: order.id,
+    carrier: '黑貓', recipientName: suffix,
+    items: { create: [{ productId: product.id, productName: product.name, sku: product.sku, quantity: 1, unit: '組' }] },
+  } });
+  const href = `/shipments?status=pending&q=${encodeURIComponent(suffix)}&s=${shipment.id}`;
+  await page.goto(`/login?next=${encodeURIComponent(href)}`);
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  const panel = page.getByRole('complementary', { name: '訂單內容' });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('alert').filter({ hasText: '廠商直寄待分流' })).toContainText('不得列印揀貨單或變更狀態');
+  await expect(panel.getByRole('button', { name: '列印揀貨單', exact: true })).toHaveCount(0);
+  await expect(panel.getByText('查看列印揀貨單預覽', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('廠商直寄待分流：停止揀貨及全單出貨操作', { exact: true }).first()).toBeAttached();
+  await page.goto(`/shipments/${shipment.id}`);
+  await expect(page.getByRole('alert').filter({ hasText: '廠商直寄待分流' })).toContainText('不得列印揀貨單或變更狀態');
+  await expect(page.getByText('下一步', { exact: true })).toHaveCount(0);
+  await page.goto(`/orders/${order.id}`);
+  const review = page.getByRole('region', { name: '廠商直寄來源品項核對' });
+  await expect(review).toBeVisible();
+  await expect(review.locator('li').filter({ hasText: '貓的娘家｜3包（6L×3） × 1' })).toBeVisible();
+  await expect(review.locator('li').filter({ hasText: '一般隔離商品 × 1' })).toBeVisible();
+  await expect(review).not.toContainText('隔離測試地址');
+  await expect(review.getByRole('button')).toHaveCount(0);
+  // Default CI/production-like startup must not expose the isolated runtime probe.
+  await expect(page.getByRole('button', { name: '唯讀核對履約群組', exact: true })).toHaveCount(0);
+  expect(await review.evaluate(el => el.scrollWidth <= el.clientWidth + 2)).toBeTruthy();
+  await expect(page.getByRole('button', { name: '核對並補齊漏掉的出貨品項' })).toHaveCount(0);
+  await expect(page.locator('#oms-shipping')).toContainText('既有出貨單僅供歷程核對');
+  await expect(page.locator('#system-history')).not.toHaveAttribute('open', '');
+  const persisted = await db.shipment.findUniqueOrThrow({ where: { id: shipment.id } });
+  expect(persisted.status).toBe('pending');
+  expect(persisted.shippedAt).toBeNull();
+  const persistedOrder = await db.order.findUniqueOrThrow({ where: { id: order.id } });
+  expect(persistedOrder.omsStatus).toBe('FULFILLMENT_PENDING');
+  expect(persistedOrder.fulfillmentStatus).toBe('pending');
+
+  // Older Shopify imports may not yet have OMS enrollment. They must neither
+  // present valid-looking local order controls nor allow a direct copy URL.
+  const legacyExternalId = `${Date.now()}${testInfo.project.name === 'mobile' ? '2' : '1'}`;
+  const legacy = await db.order.create({ data: {
+    orderNumber: `${suffix}-legacy`, source: 'shopify', status: 'pending_review', paymentStatus: 'paid',
+    fulfillmentStatus: 'pending', subtotal: 599, total: 599, shippingFee: 0, shippingFeeType: 'free',
+    externalStore: `${suffix}.myshopify.com`, externalOrderId: legacyExternalId,
+    shopifySnapshot: { ...shopifySnapshot, order: { ...shopifySnapshot.order, id: legacyExternalId } },
+    shopifySourceUpdatedAt: stamp,
+    items: { create: [{ productId: product.id, productName: product.name, sku: product.sku, quantity: 1, unit: '組', unitPrice: 599, subtotal: 599 }] },
+  } });
+  await page.goto(`/orders/${legacy.id}`);
+  const legacyReview = page.getByRole('region', { name: '廠商直寄來源品項核對' });
+  await expect(legacyReview).toBeVisible();
+  await expect(legacyReview).toContainText('非揀貨單');
+  await expect(page.getByRole('button', { name: '唯讀核對履約群組', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '複製訂單', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '修改訂單', exact: true })).toHaveCount(0);
+  await expect(page.getByText('審核通過並建立出貨單', { exact: true })).toHaveCount(0);
+  const copyUrl = `/orders/new?copyFrom=${encodeURIComponent(legacy.id)}`;
+  const copyResponse = await page.goto(copyUrl);
+  // Next may stream the notFound view with HTTP 200; require its visible
+  // not-found message in that case, never accept a 500 or a copy form.
+  if (copyResponse?.status() !== 404) {
+    expect(copyResponse?.status()).toBe(200);
+    await expect(page.getByText('This page could not be found.', { exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole('heading', { name: '複製訂單', exact: true })).toHaveCount(0);
+  expect(await db.order.findUniqueOrThrow({ where: { id: legacy.id } })).toMatchObject({ status: 'pending_review', fulfillmentStatus: 'pending', paymentStatus: 'paid' });
+  expect(await db.shipment.count({ where: { orderId: legacy.id } })).toBe(0);
+});
+
+test('HQ 手動混單含貓的娘家時不得建立一般訂單或主倉出貨單', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const suffix = `catshome-manual-${testInfo.project.name}-${randomUUID()}`;
+  const email = `${suffix}@example.invalid`, password = randomUUID();
+  await db.user.create({ data: { email, name: '直寄手動開單隔離驗收', role: 'admin', passwordHash: await bcrypt.hash(password, 10) } });
+  const customer = await db.customer.create({ data: {
+    customerId: suffix, name: suffix, phone: '0900000000', address: '隔離測試地址 禁止寄送',
+  } });
+  // Fixed identity is deliberately the exact mapped HQ product. The shared CI
+  // record is safe to upsert without changing a pre-existing fixture.
+  const direct = await db.product.upsert({
+    where: { id: '3dfdef78-57e2-4753-9fb4-645393800c2d' }, update: {},
+    create: { id: '3dfdef78-57e2-4753-9fb4-645393800c2d', productId: 'CI-CATSHOME-DIRECT', sku: 'CI-CATSHOME-DIRECT',
+      name: '貓的娘家隔離直寄商品', category: 'accessories', productCategory: 'STANDARD', status: 'active', price: 599, unit: '組', defaultTemperature: 'ambient',
+      priceTiers: { create: [
+        { price: 599, sku: 'CI-CATSHOME-3', unit: '組', variantKey: 'CI-CATSHOME-3', variantName: '3包', shopifyVariantId: '68622234321273', status: 'active' },
+        { price: 999, sku: 'CI-CATSHOME-6', unit: '組', variantKey: 'CI-CATSHOME-6', variantName: '6包', shopifyVariantId: '68622234354041', status: 'active' },
+      ] } },
+    include: { priceTiers: true },
+  });
+  expect(direct.priceTiers.map(tier => tier.shopifyVariantId).sort()).toEqual(['68622234321273', '68622234354041']);
+  const local = await db.product.create({ data: {
+    productId: suffix, sku: suffix, name: `${suffix}-一般商品`, category: 'toys', productCategory: 'STANDARD',
+    status: 'active', price: 200, unit: '件', defaultTemperature: 'ambient',
+  } });
+  await page.goto('/login?next=%2Forders%2Fnew');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await page.getByRole('button', { name: '客戶訂單 一般消費者下單' }).click();
+  await page.getByRole('button', { name: '社群', exact: true }).click();
+  await page.getByRole('combobox', { name: '搜尋姓名、編號或電話…' }).fill(suffix);
+  await page.getByRole('option', { name: new RegExp(suffix) }).click();
+  const search = page.getByRole('textbox', { name: '搜尋商品名稱或 SKU' });
+  await search.fill(local.name);
+  await page.locator('article').filter({ has: page.getByRole('heading', { name: local.name, exact: true }) })
+    .getByRole('button', { name: '加入', exact: true }).click();
+  for (const price of ['599', '999']) {
+    await search.fill(direct.name);
+    const card = page.locator('article').filter({ has: page.getByRole('heading', { name: direct.name, exact: true }) });
+    await card.getByRole('button', { name: '選規格', exact: true }).click();
+    await card.getByRole('button', { name: new RegExp(price) }).click();
+  }
+  await expect(page.locator('tr').filter({ hasText: direct.name })).toHaveCount(2);
+  const reviewButton = page.getByRole('button', {
+    name: testInfo.project.name === 'mobile' ? '查看訂單' : '確認訂單內容', exact: true,
+  });
+  await reviewButton.click();
+  await expect(page.locator('#order-review')).toBeVisible();
+  await page.getByRole('button', { name: '包郵', exact: true }).click();
+  await page.getByRole('button', { name: '已付款', exact: true }).click();
+  await page.getByRole('button', { name: /宅配 · 黑貓/ }).click();
+  await page.locator('input[name="recipientName"]').fill(suffix);
+  await page.locator('input[name="recipientPhone"]').fill('0900000000');
+  await page.locator('textarea[name="shippingAddress"]').fill('隔離測試地址 禁止寄送');
+  await page.locator('textarea[name="note"]').fill(suffix);
+  await page.getByRole('button', { name: '建立訂單', exact: true }).click();
+  await expect(page.getByText('此商品由貓的娘家廠商直寄，請引導顧客至官網結帳；不可建立 HQ 一般出貨單。', { exact: true })).toBeVisible();
+  expect(await db.order.count({ where: { customerId: customer.id } })).toBe(0);
+  expect(await db.shipment.count({ where: { customerId: customer.id } })).toBe(0);
+});
+
+test('Catshome CI-only synthetic shipment journal persists each group, rejects replay and leaves ordinary order unchanged', async ({page},testInfo)=>{
+  const suffix=`${testInfo.project.name}-${randomUUID()}`;
+  const password=randomUUID(), email=`catshome-fixture-${suffix}@example.invalid`;
+  const actor=await db.user.create({data:{email,name:'貓砂合成驗收管理員',role:'admin',passwordHash:await bcrypt.hash(password,10)}});
+  const ordinary=await db.order.create({data:{orderNumber:`CI-CATSHOME-SENTINEL-${suffix}`,source:'manual',subtotal:100,total:100,status:'confirmed',paymentStatus:'paid',fulfillmentStatus:'pending'}});
+  const path='/orders/catshome-fixture';
+  const entityType='catshome_ci_group_status';
+  const entityId=group=>`synthetic-v1:${actor.id}:${group}`;
+  const vendor='vendor-direct', local='local-warehouse';
+  const count=group=>db.statusAuditLog.count({where:{entityType,entityId:entityId(group)}});
+  await page.goto(`/login?next=${encodeURIComponent(path)}`);
+  await page.getByLabel('Email',{exact:true}).fill(email);
+  await page.getByLabel('密碼',{exact:true}).fill(password);
+  await page.getByRole('button',{name:'登入',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'貓砂混單｜CI 合成貨件狀態驗收',exact:true})).toBeVisible();
+  await expect(page.getByTestId(vendor+'-status')).toHaveText('待處理');
+  await expect(page.getByTestId(local+'-status')).toHaveText('待處理');
+  const older=await page.context().newPage();
+  try {
+    await older.goto(path);
+    await expect(older.getByTestId(local+'-status')).toHaveText('待處理');
+    // Both tabs carry revision 0. Simultaneous submissions may race in the
+    // database, but exactly one is permitted to append.
+    await Promise.all([page,older].map(tab=>tab.getByRole('button',{name:'記錄：已記錄本地備貨',exact:true}).click()));
+    const outcome=/^(合成貨件狀態已個別記錄。|版本已變更或狀態無法前進，未新增記錄。)$/;
+    await Promise.all([page,older].map(tab=>expect(tab.getByText(outcome)).toBeVisible()));
+    const outcomes=await Promise.all([page,older].map(tab=>tab.getByText(outcome).innerText()));
+    expect(outcomes.sort()).toEqual(['合成貨件狀態已個別記錄。','版本已變更或狀態無法前進，未新增記錄。'].sort());
+    expect(await count(local)).toBe(1);
+  } finally { await older.close(); }
+  await page.goto(path);
+  await expect(page.getByTestId(local+'-status')).toHaveText('已記錄本地備貨');
+  await expect(page.getByTestId(vendor+'-status')).toHaveText('待處理');
+  await page.getByRole('region',{name:'合成本地貨件',exact:true}).getByRole('button',{name:'記錄：已記錄模擬寄出',exact:true}).click();
+  await expect(page.getByTestId(local+'-status')).toHaveText('已記錄模擬寄出');
+  await expect(page.getByTestId(vendor+'-status')).toHaveText('待處理');
+  await page.reload();
+  await expect(page.getByTestId(local+'-status')).toHaveText('已記錄模擬寄出');
+  await page.getByRole('button',{name:'記錄：已記錄廠商確認',exact:true}).click();
+  await expect(page.getByTestId(vendor+'-status')).toHaveText('已記錄廠商確認');
+  await expect(page.getByTestId(local+'-status')).toHaveText('已記錄模擬寄出');
+  await page.reload();
+  await expect(page.getByTestId(vendor+'-status')).toHaveText('已記錄廠商確認');
+  expect(await count(vendor)).toBe(1);
+  expect(await count(local)).toBe(2);
+  const persisted=await db.statusAuditLog.findMany({where:{entityType,entityId:{in:[entityId(vendor),entityId(local)]}}});
+  expect(persisted.every(row=>row.actorId===actor.id)).toBeTruthy();
+  expect(persisted.filter(row=>row.entityId===entityId(local)).map(row=>row.newStatus).sort()).toEqual(['DISPATCH_RECORDED','LOCAL_READY']);
+  const after=await db.order.findUnique({where:{id:ordinary.id}});
+  expect(after.status).toBe(ordinary.status);
+  expect(after.fulfillmentStatus).toBe(ordinary.fulfillmentStatus);
+  expect(after.updatedAt.toISOString()).toBe(ordinary.updatedAt.toISOString());
+  expect(await db.shipment.count({where:{orderId:ordinary.id}})).toBe(0);
+  const evidence=page.getByRole('region',{name:'貓砂混單隔離操作驗收',exact:true});
+  await expect(evidence.getByRole('heading',{name:'貓砂混單｜CI 合成貨件狀態驗收',exact:true})).toBeVisible();
+  await expect(evidence.getByTestId(vendor+'-status')).toHaveText('已記錄廠商確認');
+  await expect(evidence.getByTestId(local+'-status')).toHaveText('已記錄模擬寄出');
+  expect(await evidence.evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBeTruthy();
+  // Capture the verified state region, not the global loading skeleton that
+  // can briefly replace the full page during a Next.js route transition.
+  await evidence.screenshot({path:testInfo.outputPath('hq-catshome-synthetic-status.png'),animations:'disabled',scale:'css'});
+  await expect(evidence.getByTestId(vendor+'-status')).toHaveText('已記錄廠商確認');
+  await expect(evidence.getByTestId(local+'-status')).toHaveText('已記錄模擬寄出');
 });
