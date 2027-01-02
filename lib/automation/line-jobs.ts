@@ -66,7 +66,7 @@ async function deliver(type: string, payload: Prisma.JsonValue) {
         typeof data.amount !== 'number' || !Number.isSafeInteger(data.amount) || data.amount < 1) {
       throw new Error('LINE 購物付款通知資料不完整');
     }
-    const text = `訂單 ${data.orderNumber} 已收到 NT${data.amount.toLocaleString('zh-TW')}，我們會接續處理。`;
+    const text = `訂單 ${data.orderNumber} 已收到 NT$${data.amount.toLocaleString('zh-TW')}，我們會接續處理。`;
     if (isLineShopEcpaySandbox()) {
       if (!isLineShopSandboxOrder({ orderNumber: data.orderNumber, externalStore: 'line-chat' }, data.lineUserId)) {
         throw new Error('LINE 沙盒通知僅允許測試訂單');
