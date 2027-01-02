@@ -45,6 +45,17 @@ export const LINE_SHOP_711_FEE = 60;
 export const LINE_SHOP_FIVE_PACK_MIN_QUANTITY = 5;
 export const LINE_SHOP_FIVE_PACK_DISCOUNT_RATE = 10;
 
+// Single year-feast SKU: match its dedicated Shopify frozen delivery profile.
+export const DOOKIE_FROZEN_PREORDER_VARIANT_ID = '68704214712697';
+export const DOOKIE_FROZEN_PREORDER_FEE = 260;
+const DOOKIE_MIXED_CART_MESSAGE = '山海九饗為冷凍預購，請與其他商品分開下單；原購物車不會被清除。';
+function hasDookiePreorder(items: ReadonlyArray<Pick<LineShopCartItem, 'variantId'>>) {
+  return items.some(item => item.variantId === DOOKIE_FROZEN_PREORDER_VARIANT_ID);
+}
+export function hasMixedDookiePreorder(items: ReadonlyArray<Pick<LineShopCartItem, 'variantId'>>) {
+  return hasDookiePreorder(items) && items.some(item => item.variantId !== DOOKIE_FROZEN_PREORDER_VARIANT_ID);
+}
+
 type CheckoutStep = 'ASK_NAME' | 'ASK_PHONE' | 'ASK_DESTINATION' | 'CONFIRM_ORDER' | 'ASK_LAST5';
 type ShopStep = 'CART' | CheckoutStep | `PAUSED_${CheckoutStep}`;
 const EXPLICIT_CART_RECOVERY_MS = 24 * 60 * 60 * 1000;
@@ -150,8 +161,8 @@ export function shopCartSubtotal(items: LineShopCartItem[]) {
   return items.reduce((sum, item) => sum + item.price * item.quantity, 0);
 }
 
-function isFivePackItem(item: Pick<LineShopCartItem, 'category' | 'fixedWeekly'>) {
-  return !item.fixedWeekly && (item.category === 'weekly' || item.category === 'five_pack');
+function isFivePackItem(item: Pick<LineShopCartItem, 'category' | 'fixedWeekly' | 'variantId'>) {
+  return item.variantId !== DOOKIE_FROZEN_PREORDER_VARIANT_ID && !item.fixedWeekly && (item.category === 'weekly' || item.category === 'five_pack');
 }
 
 function fivePackUnitPrice(price: number) {
@@ -164,7 +175,8 @@ export function mergedCartCategory(previous: LineShopListing | undefined, incomi
   return incoming;
 }
 
-export function resolveLineShopShipping(subtotal: number) {
+export function resolveLineShopShipping(subtotal: number, items: ReadonlyArray<Pick<LineShopCartItem, 'variantId'>> = []) {
+  if (hasDookiePreorder(items)) return { mode: 'home' as const, fee: DOOKIE_FROZEN_PREORDER_FEE, label: '黑貓冷凍宅配｜預購' };
   return subtotal >= LINE_SHOP_FREE_SHIPPING_THRESHOLD
     ? { mode: 'home' as const, fee: 0, label: '宅配免運' }
     : { mode: '711' as const, fee: LINE_SHOP_711_FEE, label: '7-ELEVEN 取貨' };
@@ -178,7 +190,7 @@ export function computeLineShopCartSummary(items: LineShopCartItem[]) {
       ? (item.price - fivePackUnitPrice(item.price)) * item.quantity : 0), 0)
     : 0;
   const subtotal = regularSubtotal - discount;
-  const shipping = resolveLineShopShipping(subtotal);
+  const shipping = resolveLineShopShipping(subtotal, items);
   return {
     regularSubtotal,
     eligibleQuantity,
@@ -187,7 +199,7 @@ export function computeLineShopCartSummary(items: LineShopCartItem[]) {
     shippingMode: shipping.mode,
     shippingFee: shipping.fee,
     shippingLabel: shipping.label,
-    freeShippingGap: Math.max(0, LINE_SHOP_FREE_SHIPPING_THRESHOLD - subtotal),
+    freeShippingGap: hasDookiePreorder(items) ? 0 : Math.max(0, LINE_SHOP_FREE_SHIPPING_THRESHOLD - subtotal),
     total: subtotal + shipping.fee,
   };
 }
@@ -370,14 +382,16 @@ export function buildLineShopCartMessages(
           type: 'text', text: `再選 ${LINE_SHOP_FIVE_PACK_MIN_QUANTITY - summary.eligibleQuantity} 包${fivePackLabel}，即享任選 5 包 9 折`,
           size: 'sm', color: CART_INK, wrap: true,
         }] : []),
-        { type: 'text', text: summary.freeShippingGap ? `再買 ${money(summary.freeShippingGap)} 即享宅配免運` : '已享宅配免運',
+        { type: 'text', text: hasMixedDookiePreorder(draft.items) ? DOOKIE_MIXED_CART_MESSAGE
+           : hasDookiePreorder(draft.items) ? '冷凍預購｜非現貨；依原廠排程出貨，不提供超商取貨。'
+           : summary.freeShippingGap ? `再買 ${money(summary.freeShippingGap)} 即享宅配免運` : '已享宅配免運',
           size: 'sm', color: CART_INK, wrap: true },
         ...(summary.discount ? [
           cartAmount('商品原價', summary.regularSubtotal),
           cartAmount('任選 5 包 9 折', summary.discount, false, true),
         ] : []),
         cartAmount('商品小計', summary.subtotal),
-        cartAmount(summary.shippingMode === 'home' ? '宅配運費' : '7-ELEVEN 取貨運費', summary.shippingFee),
+        cartAmount(hasDookiePreorder(draft.items) ? '冷凍宅配運費' : summary.shippingMode === 'home' ? '宅配運費' : '7-ELEVEN 取貨運費', summary.shippingFee),
         { type: 'separator', color: CART_LINE },
         cartAmount('應付總額', summary.total, true),
         ...(progress ? [{ type: 'text', text: progress, size: 'sm', color: CART_INK, wrap: true }] : []),
@@ -503,7 +517,7 @@ export async function addLineShopItem(
   if (!await isLineShopVariantCheckoutReady(variantId)) {
     return { ok: false as const, refresh: true as const, error: '這張商品卡已更新，目前無法加入購物車。' };
   }
-  const outcome = await runLineCartCas<Awaited<ReturnType<typeof getLineChatSession>>, never>({
+  const outcome = await runLineCartCas<Awaited<ReturnType<typeof getLineChatSession>>, { ok: false; error: string }>({
     load: async () => {
       const session = await getLineChatSession(lineUserId);
       const payload = session?.flow === 'shop' && isLineSessionRecent(session)
@@ -512,6 +526,9 @@ export async function addLineShopItem(
       return { snapshot: session, payload };
     },
     mutate: (draft) => {
+      if (hasMixedDookiePreorder([...draft.items, { variantId }])) {
+        return { status: 'rejected', result: { ok: false, error: DOOKIE_MIXED_CART_MESSAGE } };
+      }
       const existing = draft.items.find((item) => item.variantId === variantId);
       if (existing) {
         existing.quantity += 1;
@@ -643,6 +660,10 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
     await replyLineMessage(replyToken, buildLineShopCartMessages({ items: [] }), { lineUserId });
     return;
   }
+  if (hasMixedDookiePreorder(current.draft.items)) {
+    await replyLineText(replyToken, DOOKIE_MIXED_CART_MESSAGE);
+    return;
+  }
   let catalog: Awaited<ReturnType<typeof checkoutCatalog>>;
   try {
     catalog = await checkoutCatalog(current.draft);
@@ -667,6 +688,15 @@ export async function startLineShopCheckout(replyToken: string, lineUserId: stri
     shippingMode: summary.shippingMode,
     checkoutKey: validation.draft.checkoutKey ?? randomUUID(),
   };
+  // A stale pre-change session must not retain a store destination for cold shipment.
+  if (hasDookiePreorder(draft.items) && (validation.draft.shippingMode === '711' || validation.draft.storeId)) {
+    delete draft.addressOrStore;
+    delete draft.storeId;
+    delete draft.editingCheckoutField;
+    await save(lineUserId, 'ASK_NAME', draft);
+    await promptCheckout(replyToken, 'ASK_NAME', draft, '山海九饗為冷凍預購，請重新填寫宅配資料。\n\n');
+    return;
+  }
   const step = resumableStep(current.session.step) ?? 'ASK_NAME';
   delete draft.checkoutHintStep;
   if (step === 'CONFIRM_ORDER' && !draft.editingCheckoutField && acceptsLineShopCardPayments()) {
@@ -817,7 +847,7 @@ async function promptCheckout(replyToken: string, step: CheckoutStep, draft: Lin
     case 'CONFIRM_ORDER': {
       const summary = computeLineShopCartSummary(draft.items);
       return replyCheckout(replyToken,
-        `${intro}請確認取貨資料\n${draft.recipientName}｜手機末 3 碼 ${draft.phone?.slice(-3)}\n${draft.addressOrStore}${draft.storeId ? `（${draft.storeId}）` : ''}\n商品 ${money(summary.subtotal)} ＋ 運費 ${money(summary.shippingFee)} ＝ ${money(summary.total)}\n確認下單後會顯示匯款帳號。`,
+        `${intro}請確認取貨資料\n${draft.recipientName}｜手機末 3 碼 ${draft.phone?.slice(-3)}\n${draft.addressOrStore}${draft.storeId ? `（${draft.storeId}）` : ''}\n商品 ${money(summary.subtotal)} ＋ 運費 ${money(summary.shippingFee)} ＝ ${money(summary.total)}\n確認下單後會顯示匯款帳號。${hasDookiePreorder(draft.items) ? '\n冷凍預購：非現貨，依原廠排程確認出貨通知。' : ''}`,
         [
           checkoutAction('確認下單'),
           ...Object.values(checkoutFieldEdits).map(({ action }) => checkoutAction(action)),
@@ -867,6 +897,8 @@ function validLast5(text: string) {
 export function lineShopOrderCreationErrorText(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   if (message === 'SHOP_VENDOR_DIRECT_WEBSITE_ONLY') return '貓的娘家貓砂請至匠寵官網結帳（本島宅配免運），LINE 訂單未建立。https://furmosa.com/products/catshome-natural-tofu-litter';
+  if (message === 'SHOP_DOOKIE_MIXED_CART') return DOOKIE_MIXED_CART_MESSAGE;
+  if (message === 'SHOP_DOOKIE_HOME_REQUIRED') return '山海九饗需黑貓冷凍宅配；請重新確認收件地址，訂單尚未建立。';
   if (!message.startsWith('SHOP_VARIANT_NOT_LINKED:')) return null;
   const titles = message.split(':').slice(1).join(':').trim();
   return `以下商品尚未完成 HQ 規格對應，訂單沒有建立：${titles || '未知商品'}。請聯絡客服協助。`;
@@ -876,7 +908,12 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
   if (draft.items.some(item => isVendorDirectVariantId(item.variantId))) throw new Error('SHOP_VENDOR_DIRECT_WEBSITE_ONLY');
   if (!draft.checkoutKey) throw new Error('SHOP_CHECKOUT_KEY_MISSING');
   const summary = computeLineShopCartSummary(draft.items);
-  const shipping = resolveLineShopShipping(summary.subtotal);
+  const shipping = resolveLineShopShipping(summary.subtotal, draft.items);
+  const dookie = hasDookiePreorder(draft.items);
+  // Enforce independently of product cards and stale client/session state.
+  if (hasMixedDookiePreorder(draft.items)) throw new Error('SHOP_DOOKIE_MIXED_CART');
+  if (dookie && (draft.shippingMode !== 'home' || draft.storeId || !draft.addressOrStore ||
+      !readDestination(draft, draft.addressOrStore))) throw new Error('SHOP_DOOKIE_HOME_REQUIRED');
   const customer = await findCustomerByLineUserId(lineUserId);
   return prisma.$transaction(async (tx) => {
     const prefix = SOURCE_ORDER_PREFIX.line;
@@ -917,6 +954,7 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
     const subtotal = summary.subtotal;
     const note = [
       acceptsLineShopCardPayments() ? '[LINE 對話購物｜待付款]' : '[LINE 對話購物｜人工轉帳待核帳]',
+      ...(dookie ? ['[山海九饗｜冷凍預購] 接單採購，集中到公司後冷凍出貨；原廠排程確認後通知。'] : []),
       ...(summary.discount ? [`任選 5 包 9 折：折抵 ${money(summary.discount)}`] : []),
       `收件人：${draft.recipientName}`,
       `手機：${draft.phone}`,
@@ -935,7 +973,7 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
         customerId: customer?.id ?? null,
         subtotal,
         shippingFee: shipping.fee,
-        companyShippingCost: shipping.mode === 'home' ? SHIPPING_FEE_HOME_BLACK_CAT : 0,
+        companyShippingCost: dookie ? DOOKIE_FROZEN_PREORDER_FEE : shipping.mode === 'home' ? SHIPPING_FEE_HOME_BLACK_CAT : 0,
         total: subtotal + shipping.fee,
         shippingMethod: shipping.mode === 'home' ? 'home' : 'convenience',
         shippingAddress: draft.addressOrStore,
