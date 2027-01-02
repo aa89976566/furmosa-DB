@@ -42,6 +42,7 @@ export type LineShopProduct = {
   websiteOnly?: boolean;
   inquiryOnly?: boolean;
   fixedWeekly?: boolean;
+  preorderWeekly?: boolean;
   variants?: LineShopVariant[];
 };
 
@@ -326,9 +327,9 @@ export async function listLineShopProducts(
       return [pick];
     }).slice(0, options.limit ?? 8);
   }
-  return (await collectionProducts('all'))
-    .filter(product => product.available && productMatchesCategory(product, category))
-    .slice(0, options.limit ?? 8);
+  const products = (await collectionProducts('all'))
+    .filter(product => product.available && productMatchesCategory(product, category));
+  return (await synchronizeLambwolfOffers(products)).slice(0, options.limit ?? 8);
 }
 
 type ShopifyAjaxProduct = {
@@ -418,6 +419,7 @@ export function weeklyProducts(feed: WeeklyFeed, now = Date.now()): LineShopProd
       }
       const preorder = raw.offer_preorder === true ? '預購｜累積採購、到貨統一出貨｜' : '';
       return [{ ...product, ...(fixed ? { fixedWeekly: true } : {}),
+        ...(fixed && raw.offer_preorder === true ? { preorderWeekly: true } : {}),
         description: spec + preorder + (fixed ? '本週單包價，不併九折' : '官網' + feed.label + estimate) + weeklyUntil(end ?? '') }];
     });
   });
@@ -431,6 +433,35 @@ async function weeklyListing() {
   return weeklyProducts(await response.json());
 }
 
+const LAMBWOLF_BATCH_TAG = 'lambwolf-quote-20270102';
+
+/** Apply only a verified current preorder offer for the exact published SKU.
+ * The Shopify variant retains its regular price for the native expiry.
+ * Unrelated campaigns and variants are unchanged. */
+export function applyLambwolfWeeklyOffers(products: LineShopProduct[], offers: LineShopProduct[]) {
+  return products.map(product => {
+    if (!product.tags.includes(LAMBWOLF_BATCH_TAG) || !product.available) return product;
+    const matches = offers.filter(offer => offer.fixedWeekly && offer.preorderWeekly && offer.available &&
+      offer.id === product.id && offer.handle === product.handle && offer.variantId === product.variantId &&
+      offer.price > 0 && offer.price <= product.price);
+    if (matches.length !== 1) return product;
+    const offer = matches[0];
+    return { ...product, price: offer.price, fixedWeekly: true, preorderWeekly: true,
+      description: offer.description,
+      variants: product.variants?.map(v => v.id === offer.variantId ? { ...v, price: offer.price } : v) };
+  });
+}
+
+async function synchronizeLambwolfOffers(products: LineShopProduct[]) {
+  if (!products.some(product => product.tags.includes(LAMBWOLF_BATCH_TAG))) return products;
+  // Do not show a potentially incorrect price if the promotion feed is unavailable.
+  try {
+    return applyLambwolfWeeklyOffers(products, await weeklyListing());
+  } catch {
+    return products.filter(product => !product.tags.includes(LAMBWOLF_BATCH_TAG));
+  }
+}
+
 export async function listLineShopListing(
   category: LineShopListing,
   { forceRefresh = false } = {},
@@ -440,8 +471,9 @@ export async function listLineShopListing(
 
   if (Object.hasOwn(STORE_COLLECTIONS, category)) {
     const handle = STORE_COLLECTIONS[category as keyof typeof STORE_COLLECTIONS];
-    return (await collectionProducts(handle))
+    const products = (await collectionProducts(handle))
       .filter(product => product.available && productMatchesCategory(product, 'all'));
+    return synchronizeLambwolfOffers(products);
   }
 
   const handles = FEATURED_PRODUCTS[category as keyof typeof FEATURED_PRODUCTS];
