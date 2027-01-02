@@ -92,6 +92,7 @@ test('LINE card callback records one payment and one notification in the HQ data
   const { registerLineShopPayment, lineShopPaymentUrl, startLineShopCardPayment } =
     await import('@/lib/line/shop-card-payment-service');
   const { POST } = await import('@/app/api/payments/ecpay/line-shop/callback/route');
+  const { POST: browserReturn, GET: browserBack } = await import('@/app/api/payments/ecpay/line-shop/return/route');
   const order = await prisma.order.create({
     data: { orderNumber, source: 'line', externalStore: 'line-chat', subtotal: 304, shippingFee: 60, total: 364 },
   });
@@ -158,6 +159,17 @@ test('LINE card callback records one payment and one notification in the HQ data
   assert.equal((await prisma.order.findUniqueOrThrow({ where: { id: orderId } })).paymentStatus, 'unpaid');
   assert.deepEqual(sent, []);
 
+  async function returnHtml(fields: Record<string, string>) {
+    return (await browserReturn(new Request(appUrl + '/api/payments/ecpay/line-shop/return', {
+      method:'POST', body:new URLSearchParams(fields),
+    }))).text();
+  }
+  assert.match(await browserBack().text(), /付款結果確認中/);
+  assert.match(await returnHtml(notice()), /付款結果確認中/);
+  assert.equal((await prisma.order.findUniqueOrThrow({ where:{id:orderId} })).paymentStatus,'unpaid');
+  assert.deepEqual(sent, []);
+  assert.match(await returnHtml({...notice(),TradeAmt:'1'}), /付款結果確認中/);
+
   assert.deepEqual(await Promise.all([callback(notice()), callback(notice())]), ['1|OK', '1|OK']);
   const recordedOrder = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
   assert.equal(recordedOrder.paymentStatus, 'paid');
@@ -174,6 +186,10 @@ test('LINE card callback records one payment and one notification in the HQ data
   })).status, 'paid');
   assert.equal((await startLineShopCardPayment(token))?.kind, 'paid');
 
+  assert.match(await returnHtml(notice()), /付款已確認/);
+  assert.match(await returnHtml(notice({ TradeAmt:'363' })), /付款結果確認中/);
+  assert.match(await returnHtml(notice({ SimulatePaid:'1' })), /付款結果確認中/);
+  assert.match(await browserBack().text(), /付款結果確認中/);
   const jobs = await prisma.automationJob.findMany({ where: { entityId: orderId } });
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].status, 'completed');

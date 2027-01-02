@@ -55,3 +55,32 @@ export function buildLineShopCardPaymentMessage(input: {
     },
   };
 }
+
+
+export type LineShopPaymentReturnState = 'pending' | 'confirmed' | 'review';
+
+/** Browser return is display-only, never an authorization to mark an order paid. */
+export function classifyLineShopPaymentReturn(
+  notice: ReturnType<typeof verifyLineShopCardPaymentNotice>,
+  input: {
+    paymentStatus: string; providerTradeNo: string | null; paymentPaidAt: Date | null;
+    orderPaymentStatus: string; orderPaidAt: Date | null; orderStatus: string;
+    orderTotal: number; paymentAmount: number; orderExternalStore: string | null;
+    deletedAt: Date | null; archivedAt: Date | null; receivedTradeNo: string;
+    attemptStatus: string | null;
+  },
+): LineShopPaymentReturnState {
+  // Unverified browser payloads, including failure or simulation, never expose an order state.
+  if (notice !== 'paid') return 'pending';
+  if (input.orderExternalStore !== 'line-chat' || input.deletedAt || input.archivedAt ||
+      input.orderStatus === 'cancelled' || input.orderTotal !== input.paymentAmount) return 'review';
+  const verifiedReceipt = input.paymentStatus === 'paid' &&
+    Boolean(input.providerTradeNo) && input.providerTradeNo === input.receivedTradeNo &&
+    Boolean(input.paymentPaidAt) && Boolean(input.orderPaidAt) &&
+    (input.attemptStatus === null || input.attemptStatus === 'paid');
+  if (verifiedReceipt && input.orderPaymentStatus === 'paid') return 'confirmed';
+  if (input.orderPaymentStatus !== 'unpaid' || input.paymentStatus === 'paid' ||
+      input.attemptStatus === 'closed_unpaid' || input.attemptStatus === 'paid' ||
+      input.providerTradeNo !== null || input.paymentPaidAt !== null || input.orderPaidAt !== null) return 'review';
+  return 'pending';
+}
