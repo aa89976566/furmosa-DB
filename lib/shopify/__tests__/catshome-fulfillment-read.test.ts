@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CATSHOME_GROUP_QUERY, fetchCatshomeFulfillmentGroups, isCatshomeIsolatedReviewEnabled, reviewCatshomeFulfillmentGroups } from '../catshome-fulfillment-read';
 import { CATSHOME_INSTALLATION_QUERY, CATSHOME_RUNTIME_DOMAIN } from '../catshome-runtime-probe';
 import type { CatshomeGroupSource } from '../catshome-fulfillment-read';
+import { planCatshomeSplit } from '../catshome-split-plan';
 
 const time = '2027-01-01T00:00:00.000Z';
 const gid = (resource: string, number: string) => 'gid://shopify/' + resource + '/' + number;
@@ -30,6 +31,7 @@ const mkFulfillment = (group: string, line: string, quantity: number) => ({
 const mkGroup = (n: number, lines: ReturnType<typeof mkLine>[]) => ({
   id: gid('FulfillmentOrder', String(5000 + n)), status: 'OPEN', requestStatus: 'UNSUBMITTED',
   updatedAt: time, assignedLocation: { location: { id: gid('Location', '114718703993') } },
+  supportedActions: [{action:'SPLIT'}, {action:'CREATE_FULFILLMENT'}],
   deliveryMethod: { methodType: 'SHIPPING' }, destination: { countryCode: 'TW' },
   lineItems: { pageInfo: { hasNextPage: false }, nodes: lines },
   fulfillments: { pageInfo: { hasNextPage: false }, nodes: [] as ReturnType<typeof mkFulfillment>[] },
@@ -62,6 +64,33 @@ test('mixed lines in one group block even with valid quantities', () => {
   nodes[0].lineItems.nodes.push(...nodes[1].lineItems.nodes);
   nodes.pop();
   assert.equal(check(f, ['GROUP_MIXED']).groups[0].kind, 'mixed');
+});
+test('separate and mixed groups allocate exact fulfillment-order line IDs, not source line IDs or warehouse names', () => {
+  const separate=planCatshomeSplit(check(fixture(),[]));
+  assert.equal(separate.state,'ALREADY_SEPARATE'); assert.equal(separate.safeToExecute,false);
+  assert.deepEqual(separate.groups.map(g=>[g.sourceGroupId,g.vendorShippingChargeTwd,g.vendorDirect.length,g.originalRoute.length]),[['5001',0,2,0],['5002',null,0,1]]);
+  assert.ok(separate.groups.every(g=>g.vendorHqInventoryEligible===false));
+  const f=fixture(), nodes=groupNodes(f);
+  nodes[0].lineItems.nodes.push(...nodes[1].lineItems.nodes); nodes.pop();
+  const p=planCatshomeSplit(check(f,['GROUP_MIXED']));
+  assert.equal(p.state,'SPLIT_REVIEW_REQUIRED'); assert.equal(p.safeToExecute,false);
+  assert.deepEqual(p.groups[0].vendorDirect.map(l=>[l.fulfillmentOrderLineId,l.sourceLineId,l.remainingQuantity]),[['4001','2001',1],['4002','2002',2]]);
+  assert.deepEqual(p.groups[0].originalRoute.map(l=>[l.fulfillmentOrderLineId,l.remainingQuantity]),[['4003',3]]);
+  assert.deepEqual(p.issues,['MIXED_DESTINATION_REVIEW']);
+});
+
+test('split planner blocks missing split action, partial quantities and stale or unverified group data', () => {
+  const mixed=()=>{const f=fixture(), nodes=groupNodes(f);nodes[0].lineItems.nodes.push(...nodes[1].lineItems.nodes);nodes.pop();return f;};
+  const noAction=mixed();groupNodes(noAction)[0].supportedActions=[];
+  const a=planCatshomeSplit(check(noAction,['GROUP_MIXED']));assert.equal(a.state,'BLOCKED');assert.ok(a.issues.includes('MISSING_SPLIT_ACTION'));assert.deepEqual(a.groups,[]);
+  const partial=mixed();groupNodes(partial)[0].lineItems.nodes[0].remainingQuantity=0;
+  const b=planCatshomeSplit(check(partial,['GROUP_MIXED']));assert.equal(b.state,'BLOCKED');assert.ok(b.issues.includes('PARTIALLY_FULFILLED'));
+  const stale=mixed();stale.data.order.updatedAt='2027-01-01T00:01:00Z';assert.equal(planCatshomeSplit(check(stale,['SOURCE_STALE'])).state,'BLOCKED');
+  const malformed=mixed();groupNodes(malformed)[0].supportedActions=[{action:'UNKNOWN'}];assert.equal(planCatshomeSplit(check(malformed,['GROUP_ACTIONS_UNVERIFIED'])).state,'BLOCKED');
+  const duplicate=mixed();groupNodes(duplicate)[0].lineItems.nodes[2].id=groupNodes(duplicate)[0].lineItems.nodes[0].id;assert.equal(planCatshomeSplit(check(duplicate,['LINE_DUPLICATE'])).state,'BLOCKED');
+  const pickup=mixed();groupNodes(pickup)[0].deliveryMethod.methodType='PICK_UP';assert.equal(planCatshomeSplit(check(pickup,['GROUP_DELIVERY_UNSUPPORTED'])).state,'BLOCKED');
+  const delivery=mixed();groupNodes(delivery)[0].destination.countryCode='US';assert.equal(planCatshomeSplit(check(delivery,['GROUP_DESTINATION_UNVERIFIED'])).state,'BLOCKED');
+  const unpaid=mixed();unpaid.data.order.displayFinancialStatus='PENDING';assert.equal(planCatshomeSplit(check(unpaid,['SOURCE_UNPAID'])).state,'BLOCKED');
 });
 test('source order stale or wrong, missing, unpaid, cancelled and mismatched source lines', () => {
   const stale = fixture(); stale.data.order.updatedAt = '2027-01-01T00:01:00Z'; check(stale,['SOURCE_STALE']);

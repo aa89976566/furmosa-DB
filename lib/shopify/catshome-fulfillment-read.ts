@@ -10,6 +10,7 @@ const VARIANTS = new Set(['68622234321273', '68622234354041']);
 const STATUSES = new Set(['CANCELLED', 'CLOSED', 'INCOMPLETE', 'IN_PROGRESS', 'ON_HOLD', 'OPEN', 'SCHEDULED']);
 const REQUEST_STATUSES = new Set(['ACCEPTED', 'CANCELLATION_ACCEPTED', 'CANCELLATION_REJECTED', 'CANCELLATION_REQUESTED', 'CLOSED', 'REJECTED', 'SUBMITTED', 'UNSUBMITTED']);
 const METHODS = new Set(['LOCAL', 'NONE', 'PICKUP_POINT', 'PICK_UP', 'RETAIL', 'SHIPPING']);
+const ACTIONS = new Set(['CANCEL_FULFILLMENT_ORDER', 'CREATE_FULFILLMENT', 'EXTERNAL', 'HOLD', 'MARK_AS_OPEN', 'MERGE', 'MOVE', 'RELEASE_HOLD', 'REPORT_PROGRESS', 'REQUEST_CANCELLATION', 'REQUEST_FULFILLMENT', 'SPLIT']);
 
 export const CATSHOME_GROUP_QUERY = `query CatshomeFulfillmentRead($id: ID!) {
   order(id: $id) {
@@ -17,6 +18,7 @@ export const CATSHOME_GROUP_QUERY = `query CatshomeFulfillmentRead($id: ID!) {
     fulfillmentOrders(first: 10, displayable: false) {
       pageInfo { hasNextPage }
       nodes { id status requestStatus updatedAt
+        supportedActions { action }
         assignedLocation { location { id } }
         deliveryMethod { methodType }
         destination { countryCode }
@@ -39,10 +41,10 @@ export const CATSHOME_GROUP_QUERY = `query CatshomeFulfillmentRead($id: ID!) {
 type SourceLine = { sourceLineId: string | null; variantId: string | null; quantity: number | null };
 export type CatshomeGroupSource = { orderId: string; sourceUpdatedAt: string; sourcePaid: boolean; sourceCancelled: boolean; direct: readonly SourceLine[]; other: readonly SourceLine[]; unresolved: readonly SourceLine[] };
 
-export type CatshomeGroupIssue = 'SOURCE_INVALID' | 'SOURCE_STALE' | 'SOURCE_UNPAID' | 'SOURCE_CANCELLED' | 'ORDER_NOT_FOUND' | 'ORDER_MISMATCH' | 'SOURCE_RESPONSE_INVALID' | 'GROUP_PAGINATED' | 'GROUP_MISSING' | 'GROUP_DUPLICATE' | 'GROUP_INVALID' | 'GROUP_MIXED' | 'GROUP_REQUIRES_REVIEW' | 'GROUP_LOCATION_MISSING' | 'GROUP_DELIVERY_UNSUPPORTED' | 'GROUP_DESTINATION_UNVERIFIED' | 'LINE_PAGINATED' | 'LINE_INVALID' | 'LINE_DUPLICATE' | 'LINE_MISMATCH' | 'LINE_QUANTITY_MISMATCH';
+export type CatshomeGroupIssue = 'SOURCE_INVALID' | 'SOURCE_STALE' | 'SOURCE_UNPAID' | 'SOURCE_CANCELLED' | 'ORDER_NOT_FOUND' | 'ORDER_MISMATCH' | 'SOURCE_RESPONSE_INVALID' | 'GROUP_PAGINATED' | 'GROUP_MISSING' | 'GROUP_DUPLICATE' | 'GROUP_INVALID' | 'GROUP_MIXED' | 'GROUP_REQUIRES_REVIEW' | 'GROUP_LOCATION_MISSING' | 'GROUP_DELIVERY_UNSUPPORTED' | 'GROUP_DESTINATION_UNVERIFIED' | 'GROUP_ACTIONS_UNVERIFIED' | 'LINE_PAGINATED' | 'LINE_INVALID' | 'LINE_DUPLICATE' | 'LINE_MISMATCH' | 'LINE_QUANTITY_MISMATCH';
 type GroupKind = 'vendor_direct' | 'other' | 'mixed' | 'unresolved';
-type GroupLine = { sourceLineId: string; variantId: string; totalQuantity: number; remainingQuantity: number };
-export type CatshomeGroup = { groupId: string | null; kind: GroupKind; status: string | null; requestStatus: string | null; updatedAt: string | null; assignedLocationId: string | null; deliveryMethod: string | null; destinationCountryCode: string | null; lines: GroupLine[]; sourceProgress: CatshomeSourceProgress };
+type GroupLine = { fulfillmentOrderLineId: string; sourceLineId: string; variantId: string; totalQuantity: number; remainingQuantity: number };
+export type CatshomeGroup = { groupId: string | null; kind: GroupKind; status: string | null; requestStatus: string | null; updatedAt: string | null; assignedLocationId: string | null; deliveryMethod: string | null; destinationCountryCode: string | null; supportedActions: string[]; lines: GroupLine[]; sourceProgress: CatshomeSourceProgress };
 export type CatshomeGroupReview = { sourceOrderId: string; groups: CatshomeGroup[]; issues: CatshomeGroupIssue[]; /** This is an inspection only, not permission to ship. */ safeToFulfill: false; requiresManualMainlandAddressCheck: true; requiresSeparateStatusWorkflow: true };
 
 function object(value: unknown): Record<string, unknown> {
@@ -111,6 +113,13 @@ export function reviewCatshomeFulfillmentGroups(source: CatshomeGroupSource, res
     const method = enumValue(object(g.deliveryMethod).methodType, METHODS);
     const countryRaw = object(g.destination).countryCode;
     const country = typeof countryRaw === 'string' && /^[A-Z]{2}$/.test(countryRaw) ? countryRaw : null;
+    const supportedActions: string[] = [];
+    if (!Array.isArray(g.supportedActions) || g.supportedActions.length > ACTIONS.size) issues.add('GROUP_ACTIONS_UNVERIFIED');
+    else for (const rawAction of g.supportedActions) {
+      const action = enumValue(object(rawAction).action, ACTIONS);
+      if (!action || supportedActions.includes(action)) issues.add('GROUP_ACTIONS_UNVERIFIED');
+      else supportedActions.push(action);
+    }
     if (!groupId || !status || !requestStatus || !updatedAt) issues.add('GROUP_INVALID');
     if (groupId && groupIds.has(groupId)) issues.add('GROUP_DUPLICATE');
     if (groupId) groupIds.add(groupId);
@@ -140,7 +149,7 @@ export function reviewCatshomeFulfillmentGroups(source: CatshomeGroupSource, res
       if (!Number.isSafeInteger(sum) || sum > expected.qty) { issues.add('LINE_QUANTITY_MISMATCH'); invalid = true; }
       totals.set(sourceLineId, sum);
       if (VARIANTS.has(variantId)) direct = true; else other = true;
-      lines.push({ sourceLineId, variantId, totalQuantity, remainingQuantity });
+      lines.push({ fulfillmentOrderLineId: groupLineId, sourceLineId, variantId, totalQuantity, remainingQuantity });
     }
     if (direct && other) issues.add('GROUP_MIXED');
     if (direct && method !== 'SHIPPING') issues.add('GROUP_DELIVERY_UNSUPPORTED');
@@ -148,7 +157,7 @@ export function reviewCatshomeFulfillmentGroups(source: CatshomeGroupSource, res
     if (direct && country !== 'TW') issues.add('GROUP_DESTINATION_UNVERIFIED');
     if (!method) issues.add('GROUP_DELIVERY_UNSUPPORTED');
     const kind: GroupKind = invalid || (!direct && !other) ? 'unresolved' : direct && other ? 'mixed' : direct ? 'vendor_direct' : 'other';
-    groups.push({ groupId, kind, status, requestStatus, updatedAt, assignedLocationId, deliveryMethod: method, destinationCountryCode: country, lines,
+    groups.push({ groupId, kind, status, requestStatus, updatedAt, assignedLocationId, deliveryMethod: method, destinationCountryCode: country, supportedActions, lines,
       sourceProgress: observeCatshomeSourceProgress({ groupId, kind, status, lines }, g.fulfillments) });
   }
   for (const [lineId, expected] of sourceLines) if (totals.get(lineId) !== expected.qty) issues.add('LINE_QUANTITY_MISMATCH');
