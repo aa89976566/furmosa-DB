@@ -46,7 +46,60 @@ describe('LINE hybrid shopping Flex', () => {
   it('uses the LINE Flex box height field for all shopping menu buttons', () => {
     const raw = JSON.stringify(buildShopHomeMessages());
     assert.doesNotMatch(raw, /"minHeight":/);
-    assert.equal([...raw.matchAll(/"height":"40px"/g)].length, 17);
+    assert.equal([...raw.matchAll(/"height":"40px"/g)].length, 18);
+  });
+
+  it('links to the public new arrivals collection with or without group buys', () => {
+    for (const showGroupBuy of [true, false]) {
+      const card = JSON.parse(JSON.stringify(buildShopHomeMessages(showGroupBuy)))[0].contents;
+      const actions = card.body.contents
+        .map((item: { action?: { label: string } }) => item.action)
+        .filter((action?: { label: string }) => action?.label === '新品上架');
+      assert.deepEqual(actions, [{ type: 'uri', label: '新品上架', uri: 'https://furmosa.com/collections/new-arrivals' }]);
+    }
+  });
+
+
+  it('preserves the exact 18 merged home action positions and native Flex limits', () => {
+    const postback = (label: string, data: string) => ({
+      type: 'postback', label, data: 'jd=' + data, displayText: label,
+    });
+    const category = (label: string, name: string) => postback(label, 'shop_category&category=' + name);
+    const uri = (label: string, path: string) => ({ type: 'uri', label, uri: 'https://furmosa.com' + path });
+    const body = [
+      category('雞霸專區', 'chicken'), postback('本週優惠', 'shop_weekly'), category('團購專區', 'group_buy'),
+      category('5 包 9 折', 'five_pack'), category('百元以下', 'budget'), postback('找商品', 'shop_search'),
+      category('寵物零食', 'snacks'), category('清潔與照顧', 'care'), category('送禮與訂製', 'gifts_custom'),
+      uri('新品上架', '/collections/new-arrivals'), uri('公益選物', '/collections/charity-selection'),
+      category('聖誕禮盒', 'christmas'), category('玩具用品', 'toys'), category('全部商品', 'all'),
+    ];
+    const footer = [postback('購物車', 'shop_cart'), postback('找商品', 'shop_search'),
+      uri('進入官網', ''), postback('聯繫客服', 'shop_support')];
+    const collect = (value: unknown): Record<string, unknown>[] => {
+      if (!value || typeof value !== 'object') return [];
+      if (Array.isArray(value)) return value.flatMap(collect);
+      const item = value as Record<string, unknown>;
+      return item.action ? [item] : Object.values(item).flatMap(collect);
+    };
+    for (const showGroupBuy of [true, false]) {
+      const messages = JSON.parse(JSON.stringify(buildShopHomeMessages(showGroupBuy)));
+      assert.equal(messages.length, 1);
+      const card = messages[0].contents;
+      assert.equal(card.type, 'bubble');
+      assert.equal(card.size, 'mega');
+      const bodyBoxes = collect(card.body);
+      const footerBoxes = collect(card.footer);
+      assert.deepEqual(bodyBoxes.map(box => box.action), body);
+      assert.deepEqual(footerBoxes.map(box => box.action), footer);
+      assert.equal(bodyBoxes.length + footerBoxes.length, 18);
+      assert.ok([...bodyBoxes, ...footerBoxes].every(box => box.height === '40px'));
+      assert.equal(bodyBoxes[0].backgroundColor, '#FFD54A');
+      assert.equal(bodyBoxes[9].backgroundColor, '#FFFFFF');
+      assert.equal(messages[0].quickReply.items.length, 12);
+      assert.ok(messages[0].quickReply.items.every((item: { action: { label: string } }) => item.action.label !== '新品上架'));
+      assert.ok(Buffer.byteLength(JSON.stringify(card), 'utf8') <= 30 * 1024);
+    }
+    assert.deepEqual(buildShopHomeMessages(true), buildShopHomeMessages(false));
   });
 
   it('keeps the legacy hero builder available for rollback', () => {

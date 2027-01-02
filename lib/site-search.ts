@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { isMooncakeSearchTerm } from '@/lib/products/mooncake-catalog';
+import { expandProductFlavorSearchAliases } from '@/lib/products/flavor-search-aliases';
 
 /** 去除電話常見格式字元，方便比對 0983… / 983… */
 export function normalizePhoneDigits(raw: string): string {
@@ -193,7 +194,41 @@ export function expandProductSearchTerms(term: string): string[] {
   return extras.length ? [q, ...extras] : [q];
 }
 
-export function productSearchWhere(term: string): Prisma.ProductWhereInput | undefined {
+// HQ catalog search: query the full authorized catalog, including present-day
+// tier names/SKUs and weight. Keep the existing order form/global-search scope
+// unchanged unless the management page explicitly supplies category labels.
+function managementProductSearchWhere(term: string, categoryLabels: Record<string, string>): Prisma.ProductWhereInput | undefined {
+  const normalized = term.normalize('NFKC').trim().replace(/(\d+)\s+(g|公克|克)(?=\s|$)/gi, '$1$2');
+  const terms = [...new Set(expandProductSearchTerms(normalized).flatMap(expandProductFlavorSearchAliases))];
+  if (!terms.length) return undefined;
+  const tokenWhere = (token: string): Prisma.ProductWhereInput => {
+    const contains = textContains(token);
+    const tierMatches: Prisma.ProductPriceTierWhereInput[] = [
+      { sku: contains }, { shopifySku: contains }, { variantName: contains },
+    ];
+    const weight = token.match(/^(\d+)(?:g|公克|克)$/i);
+    if (weight && Number(weight[1]) > 0 && Number(weight[1]) <= 2147483647) {
+      tierMatches.push({ weightGrams: Number(weight[1]) });
+    }
+    const categoryMatches = Object.entries(categoryLabels)
+      .filter(([, label]) => label.includes(token)).map(([category]) => ({ category }));
+    return { OR: [
+      { name: contains }, { sku: contains }, { productId: contains }, { sourceSku: contains },
+      { style: contains }, { vendor: { name: contains } }, { category: contains },
+      ...categoryMatches,
+      { priceTiers: { some: { status: { not: 'archived' }, OR: tierMatches } } },
+    ] };
+  };
+  return { OR: terms.map(value => ({
+    AND: value.split(/\s+/).filter(Boolean).map(tokenWhere),
+  })) };
+}
+
+export function productSearchWhere(
+  term: string,
+  options?: { managementCategoryLabels: Record<string, string> },
+): Prisma.ProductWhereInput | undefined {
+  if (options) return managementProductSearchWhere(term, options.managementCategoryLabels);
   const terms = expandProductSearchTerms(term);
   if (terms.length === 0) return undefined;
 

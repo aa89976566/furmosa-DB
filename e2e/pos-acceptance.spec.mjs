@@ -1,5 +1,5 @@
 import { test, expect, chromium } from '@playwright/test';
-import { runAuthenticatedMonitor, checkPosSearch } from '../scripts/authenticated-production-monitor.mjs';
+import { runAuthenticatedMonitor, checkPosSearch, checkPosSkuSearch } from '../scripts/authenticated-production-monitor.mjs';
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
@@ -123,6 +123,7 @@ test('production monitor request boundary works against the isolated application
     hqUser: hqEmail, hqPassword, posUser: username, posPassword: password,
   }});
   expect(report.ok, JSON.stringify(report)).toBe(true);
+  expect(report.results.some(r => r.status === 'pass' && ['pos:tier-sku-search', 'pos:product-sku-search'].includes(r.check))).toBe(true);
   expect(await db.merchantStockTxn.count({ where: { merchantId, type: 'sale' } })).toBe(beforeSales);
   expect(await db.restockRequest.count({ where: { merchantId } })).toBe(beforeRequests);
 });
@@ -611,4 +612,132 @@ test('HQ merchant stock quotes and POS checkout agree for the same selected weig
     expect(sale).toMatchObject({ tierId: b.id, quantity: -1, unitPrice: 150, commissionAmount: 30, companyRevenue: 120 });
     expect((await db.merchantStock.findUniqueOrThrow({ where: { merchantId_productId_tierId: { merchantId, productId: product.id, tierId: a.id } } })).quantity).toBe(4);
   } finally { await context.close(); }
+});
+
+test('HQ full catalog search finds a product beyond the first 200 by flavour, weight and variant SKU', async ({ page }) => {
+  test.setTimeout(180_000);
+  const key = randomUUID();
+  const prefix = 'ZZ-CI-CATALOG-' + key + '-';
+  const targetId = 'ZZZ-CI-CATALOG-' + key;
+  const targetName = 'CI全庫搜尋 ' + key;
+  const fillerName = 'CI分頁-' + key;
+  const variantSku = 'TIER-' + key;
+  const archivedSku = 'ARCHIVED-' + key;
+  try {
+    await db.product.createMany({ data: Array.from({ length: 201 }, (_, index) => {
+      const id = prefix + String(index).padStart(3, '0');
+      return { productId: id, sku: id, name: fillerName, price: 99, status: 'inactive' };
+    }) });
+    await db.product.create({ data: {
+      productId: targetId, sku: targetId, name: targetName, category: 'treats',
+      price: 200, status: 'active', priceTiers: { create: [
+        { variantName: '牛肉紫薯', weightGrams: 50, unit: 'g', price: 200, shopifySku: variantSku },
+        { variantName: '舊規格', weightGrams: 30, unit: 'g', price: 90, sku: archivedSku, status: 'archived' },
+      ] },
+    } });
+    await page.goto('/login');
+    await page.getByLabel('Email', { exact: true }).fill(hqEmail);
+    await page.getByLabel('密碼', { exact: true }).fill(hqPassword);
+    await page.getByRole('button', { name: '登入', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '今日營運', exact: true })).toBeVisible();
+    await page.goto('/products');
+    const target = page.getByRole('link', { name: targetName, exact: true });
+    await expect(target).toHaveCount(0);
+    const search = async text => {
+      await page.getByRole('textbox', { name: '搜尋商品', exact: true }).fill(text);
+      await page.getByRole('button', { name: '搜尋', exact: true }).click();
+      await expect(page.getByRole('heading', { name: '商品管理', exact: true })).toBeVisible();
+    };
+    await search(targetName + ' 牛肉紫薯 50克');
+    await expect(target).toBeVisible();
+    await search(targetName + ' 牛紫薯 50克');
+    await expect(target).toBeVisible();
+    await search(variantSku);
+    await expect(target).toBeVisible();
+    await search(archivedSku);
+    await expect(target).toHaveCount(0);
+    await expect(page.getByText('找不到「' + archivedSku + '」', { exact: true })).toBeVisible();
+    await search(fillerName);
+    const pagination = page.getByRole('navigation', { name: '商品分頁' });
+    await expect(pagination.getByText('第 1 / 2 頁 · 共 201 筆', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: fillerName, exact: true })).toHaveCount(200);
+    await pagination.getByRole('link', { name: '下一頁' }).click();
+    await expect(pagination.getByText('第 2 / 2 頁 · 共 201 筆', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: fillerName, exact: true })).toHaveCount(1);
+    await page.getByLabel('商品狀態', { exact: true }).selectOption('active');
+    await expect(page.getByText('找不到「' + fillerName + '」', { exact: true })).toBeVisible();
+    await expect(pagination).toHaveCount(0);
+  } finally {
+    await db.product.deleteMany({ where: { OR: [
+      { productId: { startsWith: prefix } }, { productId: targetId },
+    ] } });
+  }
+});
+
+test('POS exact tier SKU and flavour aliases preserve same-weight variant checkout and store stock', async ({ page }) => {
+  test.setTimeout(180_000);
+  const key = randomUUID();
+  const name = 'CI同重量口味雞霸 ' + key;
+  const beefSku = 'CI-BEEF-' + key;
+  const lambSku = 'CI-LAMB-' + key;
+  const hiddenSku = 'CI-HIDDEN-' + key;
+  const archivedSku = 'CI-ARCHIVED-' + key;
+  const product = await db.product.create({ data: {
+    productId: 'CI-FLAVOUR-' + key, sku: 'CI-FLAVOUR-' + key, name,
+    category: 'treats', productCategory: 'STANDARD', status: 'active', price: 200, unit: '包',
+    priceTiers: { create: [
+      { variantKey: beefSku, variantName: '牛肉紫薯', weightGrams: 50, unit: 'g', price: 200, sku: beefSku, shopifySku: 'WEB-' + beefSku },
+      { variantKey: lambSku, variantName: '羊肉蘋果', weightGrams: 50, unit: 'g', price: 220, sku: lambSku },
+      { variantKey: hiddenSku, variantName: '其他口味', weightGrams: 50, unit: 'g', price: 240, sku: hiddenSku },
+      { variantKey: archivedSku, variantName: '舊口味', weightGrams: 50, unit: 'g', price: 260, sku: archivedSku, status: 'archived' },
+    ] },
+  }, include: { priceTiers: true } });
+  const beef = product.priceTiers.find(t => t.sku === beefSku);
+  const lamb = product.priceTiers.find(t => t.sku === lambSku);
+  const archived = product.priceTiers.find(t => t.sku === archivedSku);
+  await db.merchantProductRule.create({ data: {
+    merchantId, productId: product.id, suggestedPrice: 165, commissionMode: 'percent', commissionValue: 20,
+  } });
+  await db.merchantStock.createMany({ data: [
+    { merchantId, productId: product.id, tierId: beef.id, quantity: 2 },
+    { merchantId, productId: product.id, tierId: lamb.id, quantity: 3 },
+    { merchantId, productId: product.id, tierId: archived.id, quantity: 1 },
+  ] });
+  await page.goto('/pos/login');
+  await page.getByLabel('帳號', { exact: true }).fill(username);
+  await page.getByLabel('密碼', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登入', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '店內商品', exact: true })).toBeVisible();
+  const search = page.getByRole('textbox', { name: '搜尋商品', exact: true });
+  await expect(search).toBeEnabled();
+  expect(await checkPosSkuSearch(page)).toBe('pos:tier-sku-search');
+  const add = page.getByRole('button', { name: new RegExp('^加入 ' + name) });
+  await search.fill('牛紫薯 50克');
+  await expect(add).toHaveCount(1);
+  await expect(add).toHaveAccessibleName(/牛肉紫薯.*50g/);
+  await search.fill('羊蘋果 ５０ 公克');
+  await expect(add).toHaveCount(1);
+  await expect(add).toHaveAccessibleName(/羊肉蘋果.*50g/);
+  await search.fill(lambSku + ' 牛紫薯');
+  await expect(add).toHaveCount(0);
+  await search.fill(hiddenSku);
+  await expect(add).toHaveCount(0);
+  await search.fill(archivedSku);
+  await expect(add).toHaveCount(0);
+  await search.fill('WEB-' + beefSku);
+  await expect(add).toHaveCount(1);
+  await expect(add).toHaveAccessibleName(/牛肉紫薯.*50g/);
+  await expect(add.locator('[data-counter-search-sku-kind="tier"]')).toHaveAttribute('data-counter-search-sku', beefSku);
+  await add.click();
+  const mobileTicket = page.getByRole('button', { name: /合計 1 件/ });
+  if (await mobileTicket.isVisible()) await mobileTicket.click();
+  await page.getByRole('button', { name: '結帳', exact: true }).click();
+  await expect(page.getByText(/已收到現金 \$200/).filter({ visible: true })).toBeVisible();
+  expect(await db.merchantStockTxn.count({ where: { merchantId, productId: product.id } })).toBe(0);
+  await page.getByRole('button', { name: '確認完成', exact: true }).click();
+  await expect(page.getByText('已收款', { exact: true }).filter({ visible: true })).toBeVisible();
+  const sale = await db.merchantStockTxn.findFirstOrThrow({ where: { merchantId, productId: product.id, type: 'sale' } });
+  expect(sale).toMatchObject({ tierId: beef.id, quantity: -1, unitPrice: 200, commissionAmount: 40, companyRevenue: 160 });
+  expect((await db.merchantStock.findUniqueOrThrow({ where: { merchantId_productId_tierId: { merchantId, productId: product.id, tierId: lamb.id } } })).quantity).toBe(3);
+  expect((await db.merchantStock.findUniqueOrThrow({ where: { merchantId_productId_tierId: { merchantId, productId: product.id, tierId: archived.id } } })).quantity).toBe(1);
 });
