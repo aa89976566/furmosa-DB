@@ -9,6 +9,7 @@ import {
   lineShopPaymentText,
   lineShopOrderCreationErrorText,
   isLineSessionUniqueConflict,
+  lineCartAddSessionDecision,
   mergedCartCategory,
   priceLineShopOrderItems,
   revalidateLineShopDraft,
@@ -560,4 +561,76 @@ test('LINE payment instructions show the order, amount and configured account', 
   assert.match(text, /測試銀行（000）/);
   assert.match(text, /帳號：000000123456/);
   assert.match(text, /轉出帳號末 5 碼/);
+});
+
+test('LINE cart add uses the existing capture and explicit checkout recovery boundaries', () => {
+  const now = new Date('2026-01-01T12:00:00Z');
+  const thirtyMinutes = 30 * 60 * 1000;
+  const oneDay = 24 * 60 * 60 * 1000;
+  const decision = (flow: string, step: string, age: number) => lineCartAddSessionDecision(
+    { flow, step, updatedAt: new Date(now.getTime() - age) }, now,
+  );
+
+  assert.equal(lineCartAddSessionDecision(null, now), 'fresh');
+  assert.equal(decision('shop', 'CART', -1), 'keep_cart');
+  assert.equal(decision('shop', 'CART', thirtyMinutes), 'keep_cart');
+  assert.equal(decision('shop', 'CART', thirtyMinutes + 1), 'fresh');
+  assert.equal(decision('register', 'phone', thirtyMinutes), 'active');
+  assert.equal(decision('register', 'phone', thirtyMinutes + 1), 'fresh');
+  assert.equal(decision('jiba_unbox', 'READY_TO_SHIP', thirtyMinutes), 'active');
+  assert.equal(decision('jiba_unbox', 'READY_TO_SHIP', thirtyMinutes + 1), 'fresh');
+  assert.equal(decision('jiba_unbox', 'CANCELLED', 0), 'fresh');
+  for (const step of ['ASK_PHONE', 'CONFIRM_ORDER', 'PAUSED_ASK_DESTINATION']) {
+    assert.equal(decision('shop', step, -1), 'active');
+    assert.equal(decision('shop', step, oneDay), 'active');
+    assert.equal(decision('shop', step, oneDay + 1), 'fresh');
+  }
+  for (const step of ['ASK_LAST5', 'PAUSED_ASK_LAST5']) {
+    assert.equal(decision('shop', step, oneDay), 'verify_order');
+    assert.equal(decision('shop', step, oneDay + 1), 'fresh');
+  }
+  assert.equal(decision('shop', 'LEGACY_UNKNOWN', oneDay + 1), 'unknown');
+  assert.equal(decision('other-flow', 'CART', 0), 'unknown');
+  assert.equal(decision('shop', 'CART', NaN), 'unknown');
+});
+
+test('cart add guard rejects a newly started checkout or registration after CAS conflict', async () => {
+  const now = new Date('2026-01-01T12:00:00Z');
+  const outcome = await runLineCartCas({
+    maxAttempts: 3,
+    sleep: async () => {},
+    load: async () => ({
+      snapshot: { flow: 'shop', step: 'CART', updatedAt: now },
+      payload: { items: [] },
+    }),
+    mutate: (payload, snapshot) => lineCartAddSessionDecision(snapshot, now) === 'keep_cart'
+      ? { status: 'write', payload }
+      : { status: 'rejected', result: 'protected' },
+    commit: async () => 'ok',
+  });
+  assert.equal(outcome.status, 'committed');
+
+  for (const [flow, step] of [
+    ['register', 'phone'], ['jiba_unbox', 'ASK_PRODUCT'],
+    ['shop', 'ASK_PHONE'], ['shop', 'PAUSED_CONFIRM_ORDER'],
+  ]) {
+    const active = { flow, step, updatedAt: now, payload: JSON.stringify({ checkoutKey: 'preserve' }) };
+    let snapshot = { flow: 'shop', step: 'CART', updatedAt: now, payload: '{"items":[]}' };
+    let commits = 0;
+    const rejected = await runLineCartCas({
+      sleep: async () => {},
+      load: async () => ({ snapshot, payload: { items: [] } }),
+      mutate: (payload, current) => lineCartAddSessionDecision(current, now) === 'active'
+        ? { status: 'rejected', result: 'protected' }
+        : { status: 'write', payload },
+      commit: async () => {
+        commits += 1;
+        snapshot = active;
+        return 'conflict';
+      },
+    });
+    assert.deepEqual(rejected, { status: 'rejected', result: 'protected', attempts: 2 });
+    assert.equal(commits, 1);
+    assert.deepEqual(snapshot, active);
+  }
 });

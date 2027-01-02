@@ -40,6 +40,7 @@ export type LineShopProduct = {
   available: boolean;
   description?: string;
   websiteOnly?: boolean;
+  inquiryOnly?: boolean;
   fixedWeekly?: boolean;
   variants?: LineShopVariant[];
 };
@@ -463,6 +464,16 @@ export async function findLineShopProduct(
 ) {
   if (!/^\d+$/.test(variantId)) return undefined;
   const products = await listLineShopListing(category, { forceRefresh });
+  return findLineShopProductInListing(variantId, category, products);
+}
+
+// Original checkout lookup against one already-read listing.
+export function findLineShopProductInListing(
+  variantId: string,
+  category: LineShopListing,
+  products: LineShopProduct[],
+) {
+  if (!/^\d+$/.test(variantId)) return undefined;
   const match = products.find(product => product.available && product.variantId === variantId);
   if (match || !['all', 'toys', 'lifestyle'].includes(category)) return match;
   const parent = products.find(product => product.available && isJolleyProduct(product) &&
@@ -470,6 +481,71 @@ export async function findLineShopProduct(
   if (!parent) return undefined;
   const selected = selectLineShopVariant(parent, variantId);
   return selected?.available ? selected : undefined;
+}
+
+export function isOrdinaryLineShopListing(category: LineShopListing) {
+  return ['all', 'toys', 'lifestyle', 'treats', 'gifts', 'snacks', 'care'].includes(category);
+}
+
+export type LineShopDetailSnapshot = {
+  product: LineShopProduct;
+  candidates: LineShopProduct[];
+  hasOtherSpecs: boolean;
+};
+
+export async function getLineShopProductDetailSnapshot(
+  variantId: string,
+  category: LineShopListing,
+): Promise<LineShopDetailSnapshot | undefined> {
+  if (!/^\d+$/.test(variantId)) return undefined;
+  const products = await listLineShopListing(category, { forceRefresh: false });
+  return lineShopDetailInListing(variantId, category, products);
+}
+
+export function lineShopDetailInListing(
+  variantId: string,
+  category: LineShopListing,
+  products: LineShopProduct[],
+): LineShopDetailSnapshot | undefined {
+  const product = findLineShopProductInListing(variantId, category, products);
+  if (!product) return undefined;
+  const otherSpecs = isOrdinaryLineShopListing(category)
+    ? (product.variants ?? []).filter(spec => spec.id !== product.variantId) : [];
+  const candidates: LineShopProduct[] = [];
+  const counts = new Map<string, number>();
+  for (const spec of product.variants ?? []) counts.set(spec.id, (counts.get(spec.id) ?? 0) + 1);
+  if (['all', 'toys', 'lifestyle'].includes(category) && isJolleyProduct(product)) {
+    for (const spec of otherSpecs) {
+      if (!spec.available || counts.get(spec.id) !== 1) continue;
+      const selected = findLineShopProductInListing(spec.id, category, products);
+      if (selected?.id === product.id && selected.variantId === spec.id &&
+          selected.variantTitle === spec.title && selected.price === spec.price) candidates.push(selected);
+    }
+  }
+  return { product, candidates, hasOtherSpecs: otherSpecs.length > 0 };
+}
+
+export type LineShopDetailOptions =
+  | { kind: 'ready'; choices: LineShopProduct[]; hasOtherSpecs: boolean }
+  | { kind: 'retry'; reason: 'changed' | 'unavailable' };
+
+// Presentation-only. Keep the existing checkout gate and its final recheck.
+export function uniqueLineShopDetailTierIds(tiers: { shopifyVariantId: string | null }[]) {
+  const counts = new Map<string, number>();
+  for (const { shopifyVariantId } of tiers) {
+    if (shopifyVariantId) counts.set(shopifyVariantId, (counts.get(shopifyVariantId) ?? 0) + 1);
+  }
+  return new Set([...counts].filter(([, count]) => count === 1).map(([id]) => id));
+}
+
+export function resolveLineShopDetailOptions(
+  snapshot: LineShopDetailSnapshot,
+  readyIds: ReadonlySet<string>,
+): LineShopDetailOptions {
+  if (!readyIds.has(snapshot.product.variantId)) return { kind: 'retry', reason: 'changed' };
+  const choices = snapshot.candidates.filter(candidate => readyIds.has(candidate.variantId));
+  const otherCount = (snapshot.product.variants ?? []).filter(spec => spec.id !== snapshot.product.variantId).length;
+  return { kind: 'ready', choices, hasOtherSpecs: snapshot.hasOtherSpecs && choices.length < otherCount };
 }
 
 // Classification is display-only, so a failed PIM request never changes
@@ -481,5 +557,123 @@ export async function withLinePimSummaries(products: LineShopProduct[]): Promise
     const id = canonicalPimNodeId(product.id, 'Product');
     const pim = id && data.get(id);
     return pim ? { ...product, pimSummary: linePimSummary(pim.pim) } : product;
+  });
+}
+
+// Search only the existing checkout-ready public listing supplied by the caller.
+// This neither grants new checkout eligibility nor assigns a promotional category.
+export type LineShopSearchLocation = { query: string; page: number };
+export type LineShopSearchRequest =
+  | { kind: 'prompt' | 'invalid' }
+  | { kind: 'results'; location: LineShopSearchLocation; variantId?: string };
+
+export const LINE_SHOP_SEARCH_PAGE_SIZE = 5;
+const EXACT_VARIANT = /^\d{1,20}$/u;
+const SEARCH_DATA_MAX = 300;
+
+export function normalizeLineShopSearchQuery(raw: string): string | null {
+  if (/[\u0000-\u001f\u007f-\u009f\ufffd]/u.test(raw)) return null;
+  const query = raw.normalize('NFKC').trim();
+  if (!query || [...query].length > 20) return null;
+  try {
+    const encoded = encodeURIComponent(query);
+    const longest = 'jd=shop_search_product&variant=' + '9'.repeat(20) + '&query=' + encoded + '&page=9999';
+    return longest.length <= SEARCH_DATA_MAX ? query : null;
+  } catch { return null; }
+}
+
+export function parseLineShopSearch(raw: string): string | null {
+  const match = raw.match(/^\s*找[ \u3000]+([^\r\n]+)$/u);
+  return match ? normalizeLineShopSearchQuery(match[1]) : null;
+}
+
+export function lineShopSearchPage(raw: string | number | null | undefined): number {
+  const str = String(raw ?? '');
+  if (!/^\d+$/u.test(str)) return 1;
+  return Math.max(1, Math.min(9999, Number(str)));
+}
+
+export function buildLineShopSearchData(location: LineShopSearchLocation, variantId?: string): string {
+  const query = normalizeLineShopSearchQuery(location.query);
+  if (!query || (variantId !== undefined && !EXACT_VARIANT.test(variantId))) return 'jd=shop_search';
+  return 'jd=' + (variantId === undefined ? 'shop_search' : 'shop_search_product&variant=' + variantId)
+    + '&query=' + encodeURIComponent(query) + '&page=' + lineShopSearchPage(location.page);
+}
+
+export function parseLineShopSearchRequest(data: string): LineShopSearchRequest {
+  if (data.length > SEARCH_DATA_MAX || /[^\x20-\x7e]/u.test(data) || /%(?![0-9a-f]{2})/iu.test(data)) return { kind: 'invalid' };
+  const params = new URLSearchParams(data);
+  if (['jd', 'variant', 'query', 'page'].some(key => params.getAll(key).length > 1)) return { kind: 'invalid' };
+  const action = params.get('jd');
+  if (action !== 'shop_search' && action !== 'shop_search_product') return { kind: 'invalid' };
+  if (action === 'shop_search' && !params.has('query') && !params.has('variant') && !params.has('page')) return { kind: 'prompt' };
+  const query = normalizeLineShopSearchQuery(params.get('query') ?? '');
+  const variantId = params.get('variant');
+  if (!query || (action === 'shop_search_product' ? !variantId || !EXACT_VARIANT.test(variantId) : variantId !== null)) return { kind: 'invalid' };
+  return { kind: 'results', location: { query, page: lineShopSearchPage(params.get('page')) }, ...(variantId ? { variantId } : {}) };
+}
+
+type SearchSession = { flow: string; step: string; recent: boolean; knownTime: boolean; knownStep: boolean };
+type SearchResult =
+  | { kind: 'prompt' | 'invalid' | 'blocked' | 'session_unavailable' }
+  | { kind: 'catalog_unavailable'; location: LineShopSearchLocation }
+  | { kind: 'list' | 'stale'; location: LineShopSearchLocation; products: LineShopProduct[] }
+  | { kind: 'detail'; location: LineShopSearchLocation; product: LineShopProduct };
+
+export async function resolveLineShopSearchPostback(
+  request: LineShopSearchRequest,
+  loadSession: () => Promise<SearchSession | null>,
+  loadProducts: () => Promise<LineShopProduct[]>,
+): Promise<SearchResult> {
+  let session: SearchSession | null;
+  try { session = await loadSession(); } catch { return { kind: 'session_unavailable' }; }
+  if (session) {
+    const knownFlow = ['register', 'jiba_unbox', 'shop'].includes(session.flow);
+    if (!session.knownTime || !knownFlow || !session.knownStep
+        || (session.recent && !(session.flow === 'shop' && session.step === 'CART'))) return { kind: 'blocked' };
+  }
+  if (request.kind !== 'results') return { kind: request.kind };
+  let products: LineShopProduct[];
+  try { products = filterLineShopSearch(await loadProducts(), request.location.query); }
+  catch { return { kind: 'catalog_unavailable', location: request.location }; }
+  const location = { ...request.location, page: Math.min(request.location.page, Math.max(1, Math.ceil(products.length / LINE_SHOP_SEARCH_PAGE_SIZE))) };
+  if (request.variantId) {
+    const product = products.find(p => p.variantId === request.variantId);
+    return product ? { kind: 'detail', location, product } : { kind: 'stale', location, products };
+  }
+  return { kind: 'list', location, products };
+}
+
+export function filterLineShopSearch(products: LineShopProduct[], query: string): LineShopProduct[] {
+  const terms = query.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return [];
+  return products.filter(product => {
+    if (!product.available || product.websiteOnly || !EXACT_VARIANT.test(product.variantId)) return false;
+    const haystack = [product.title, product.variantTitle, product.productType, ...product.tags].join(' ').normalize('NFKC').toLowerCase();
+    return terms.every(term => haystack.includes(term));
+  });
+}
+
+// Expand only already-public collection entries for display. An exact variant
+// is LINE-purchasable only if the existing checkout-ready listing already
+// includes it; this helper does not widen checkout eligibility.
+export function specialCategoryBrowseProducts(
+  category: 'group_buy' | 'gifts_custom',
+  publicProducts: LineShopProduct[],
+  checkoutReady: LineShopProduct[],
+): LineShopProduct[] {
+  const ready = new Map(checkoutReady.filter(p => p.available && !p.websiteOnly).map(p => [p.variantId, p]));
+  const seen = new Set<string>();
+  return publicProducts.flatMap(parent => {
+    const inquiryOnly = category === 'gifts_custom' && (parent.tags.includes('fm-kind-custom') ||
+      /客製|委託/.test(parent.productType));
+    const variants = parent.variants?.length ? parent.variants.map(v => selectLineShopVariant(parent, v.id)) : [parent];
+    return variants.flatMap(selected => {
+      if (!selected?.available || selected.price <= 0 || !/^\d+$/.test(selected.variantId) || seen.has(selected.variantId)) return [];
+      seen.add(selected.variantId);
+      const verified = ready.get(selected.variantId);
+      const safe = !inquiryOnly && verified?.id === selected.id && verified.price === selected.price;
+      return [{ ...selected, websiteOnly: !safe, ...(inquiryOnly ? { inquiryOnly: true } : {}) }];
+    });
   });
 }
