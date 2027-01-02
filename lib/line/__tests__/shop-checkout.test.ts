@@ -9,6 +9,7 @@ import {
   lineShopPaymentText,
   lineShopOrderCreationErrorText,
   isLineSessionUniqueConflict,
+  lineCartAddSessionDecision,
   mergedCartCategory,
   priceLineShopOrderItems,
   revalidateLineShopDraft,
@@ -560,4 +561,130 @@ test('LINE payment instructions show the order, amount and configured account', 
   assert.match(text, /測試銀行（000）/);
   assert.match(text, /帳號：000000123456/);
   assert.match(text, /轉出帳號末 5 碼/);
+});
+
+test('LINE cart add uses the existing capture and explicit checkout recovery boundaries', () => {
+  const now = new Date('2026-01-01T12:00:00Z');
+  const thirtyMinutes = 30 * 60 * 1000;
+  const oneDay = 24 * 60 * 60 * 1000;
+  const decision = (flow: string, step: string, age: number) => lineCartAddSessionDecision(
+    { flow, step, updatedAt: new Date(now.getTime() - age) }, now,
+  );
+
+  assert.equal(lineCartAddSessionDecision(null, now), 'fresh');
+  assert.equal(decision('shop', 'CART', -1), 'keep_cart');
+  assert.equal(decision('shop', 'CART', thirtyMinutes), 'keep_cart');
+  assert.equal(decision('shop', 'CART', thirtyMinutes + 1), 'fresh');
+  assert.equal(decision('register', 'phone', thirtyMinutes), 'active');
+  assert.equal(decision('register', 'phone', thirtyMinutes + 1), 'fresh');
+  assert.equal(decision('jiba_unbox', 'READY_TO_SHIP', thirtyMinutes), 'active');
+  assert.equal(decision('jiba_unbox', 'READY_TO_SHIP', thirtyMinutes + 1), 'fresh');
+  assert.equal(decision('jiba_unbox', 'CANCELLED', 0), 'fresh');
+  for (const step of ['ASK_PHONE', 'CONFIRM_ORDER', 'PAUSED_ASK_DESTINATION']) {
+    assert.equal(decision('shop', step, -1), 'active');
+    assert.equal(decision('shop', step, oneDay), 'active');
+    assert.equal(decision('shop', step, oneDay + 1), 'fresh');
+  }
+  for (const step of ['ASK_LAST5', 'PAUSED_ASK_LAST5']) {
+    assert.equal(decision('shop', step, oneDay), 'verify_order');
+    assert.equal(decision('shop', step, oneDay + 1), 'fresh');
+  }
+  assert.equal(decision('shop', 'LEGACY_UNKNOWN', oneDay + 1), 'unknown');
+  assert.equal(decision('other-flow', 'CART', 0), 'unknown');
+  assert.equal(decision('shop', 'CART', NaN), 'unknown');
+});
+
+test('cart add guard rejects a newly started checkout or registration after CAS conflict', async () => {
+  const now = new Date('2026-01-01T12:00:00Z');
+  const outcome = await runLineCartCas({
+    maxAttempts: 3,
+    sleep: async () => {},
+    load: async () => ({
+      snapshot: { flow: 'shop', step: 'CART', updatedAt: now },
+      payload: { items: [] },
+    }),
+    mutate: (payload, snapshot) => lineCartAddSessionDecision(snapshot, now) === 'keep_cart'
+      ? { status: 'write', payload }
+      : { status: 'rejected', result: 'protected' },
+    commit: async () => 'ok',
+  });
+  assert.equal(outcome.status, 'committed');
+
+  for (const [flow, step] of [
+    ['register', 'phone'], ['jiba_unbox', 'ASK_PRODUCT'],
+    ['shop', 'ASK_PHONE'], ['shop', 'PAUSED_CONFIRM_ORDER'],
+  ]) {
+    const active = { flow, step, updatedAt: now, payload: JSON.stringify({ checkoutKey: 'preserve' }) };
+    let snapshot = { flow: 'shop', step: 'CART', updatedAt: now, payload: '{"items":[]}' };
+    let commits = 0;
+    const rejected = await runLineCartCas({
+      sleep: async () => {},
+      load: async () => ({ snapshot, payload: { items: [] } }),
+      mutate: (payload, current) => lineCartAddSessionDecision(current, now) === 'active'
+        ? { status: 'rejected', result: 'protected' }
+        : { status: 'write', payload },
+      commit: async () => {
+        commits += 1;
+        snapshot = active;
+        return 'conflict';
+      },
+    });
+    assert.deepEqual(rejected, { status: 'rejected', result: 'protected', attempts: 2 });
+    assert.equal(commits, 1);
+    assert.deepEqual(snapshot, active);
+  }
+});
+
+const lwRegular = {
+  id: 'lw-product', title: 'Lambwolf', handle: 'lw', productType: '玩具',
+  tags: ['lambwolf-quote-20270102'], imageUrl: null, variantId: 'lw-variant',
+  variantTitle: '單一規格', price: 490, available: true,
+  variants: [{ id: 'lw-variant', title: '單一規格', price: 490, available: true }],
+};
+const lwPromo = { ...lwRegular, price: 439, fixedWeekly: true, preorderWeekly: true,
+  variants: [{ ...lwRegular.variants[0], price: 439 }] };
+const lwDraft: LineShopDraft = { items: [{
+  productId: 'lw-product', title: 'Lambwolf', variantId: 'lw-variant',
+  variantTitle: '單一規格', price: 439, quantity: 5, category: 'weekly',
+  preorder: true, fixedWeekly: true,
+}] };
+
+test('expired Lambwolf offer returns to regular price and explicitly rechecks checkout', () => {
+  const result = revalidateLineShopDraft({ ...lwDraft, orderId: 'old', checkoutKey: 'old' }, [lwRegular]);
+  assert.equal(result.status, 'changed');
+  assert.equal(result.draft.items[0].price, 490);
+  assert.equal(result.draft.items[0].fixedWeekly, false);
+  assert.equal(result.draft.items[0].preorder, true);
+  assert.equal(result.draft.orderId, undefined);
+  assert.equal(result.draft.checkoutKey, undefined);
+  assert.equal(computeLineShopCartSummary(result.draft.items).discount, 0);
+});
+
+test('current Lambwolf fixed weekly price stays unchanged and cannot stack five-pack', () => {
+  const result = revalidateLineShopDraft(lwDraft, [lwPromo], [lwPromo]);
+  assert.equal(result.status, 'valid');
+  assert.equal(result.draft.items[0].price, 439);
+  assert.equal(computeLineShopCartSummary(result.draft.items).discount, 0);
+});
+
+test('regular Lambwolf cart receives current promo with explicit review and preorder flag', () => {
+  const result = revalidateLineShopDraft({ items: [{ ...lwDraft.items[0], price: 490, preorder: undefined, fixedWeekly: false }] }, [lwPromo], [lwPromo]);
+  assert.equal(result.status, 'changed');
+  assert.equal(result.draft.items[0].price, 439);
+  assert.equal(result.draft.items[0].preorder, true);
+  assert.equal(result.draft.items[0].fixedWeekly, true);
+});
+
+test('unavailable preorder does not create an order and normal snacks retain five-pack', () => {
+  assert.equal(revalidateLineShopDraft(lwDraft, []).status, 'unavailable');
+  const summary = computeLineShopCartSummary([...lwDraft.items, {
+    productId: 'food', title: '雞霸', variantId: 'food-v', variantTitle: '單一規格',
+    price: 110, quantity: 5, category: 'five_pack',
+  }]);
+  assert.equal(summary.discount, 55);
+  assert.equal(summary.subtotal, 439 * 5 + 495);
+});
+
+test('preorder cart rejects mismatched product identity even for identical variant ID', () => {
+  assert.equal(revalidateLineShopDraft(lwDraft, [{ ...lwPromo, id: 'mismatched' }]).status, 'unavailable');
 });

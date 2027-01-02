@@ -32,6 +32,7 @@ import { nextSourceOrderNumber, SOURCE_ORDER_PREFIX } from '@/lib/orders/source-
 import type { Prisma } from '@prisma/client';
 import { isOrderCancellationReasonCode, orderCancellationReasonLabel } from '@/lib/orders/cancellation-reasons';
 import { planLineShopFinancialEvent, planLineShopPaymentHandoff } from '@/lib/orders/line-shop-handoff';
+import { releaseLambwolfPreorderShipmentTx } from '@/lib/orders/lambwolf-preorder-release';
 import { appendFinancialEventTx, financialLedgerDualWriteEnabled } from '@/lib/finance/append-financial-event';
 
 const pad = (n: number, width = 3) => String(n).padStart(width, '0');
@@ -667,6 +668,16 @@ export async function updateOrderShippingFeeType(formData: FormData) {
   await revalidateOrderPaths(orderId);
 }
 
+/** Separate release after receipt, never called from a payment callback. */
+export async function releaseLambwolfPreorderShipment(formData: FormData) {
+  const orderId = String(formData.get('orderId') ?? '').trim();
+  if (!orderId) throw new Error('缺少訂單');
+  const actor = await assertLegacyOrderActionAllowed(orderId);
+  await prisma.$transaction(tx => releaseLambwolfPreorderShipmentTx(tx, orderId, actor, () => nextShipmentNumber(tx)),
+    { maxWait: 10_000, timeout: 30_000 });
+  await revalidateOrderPaths(orderId);
+}
+
 export async function approveOrderForShipment(formData: FormData) {
   const orderId = String(formData.get('orderId') ?? '').trim();
   if (!orderId) throw new Error('缺少訂單');
@@ -708,6 +719,8 @@ export async function approveOrderForShipment(formData: FormData) {
       throw new Error('訂單不在待審核狀態');
     }
     if (order.shipments.length > 0) throw new Error('此訂單已有出貨單，請先檢查重複資料');
+    // The guard returns false for non-Lambwolf orders without changing them.
+    await tx.$queryRaw`SELECT hq_lw_assert_order_stock(${orderId}, true)`;
 
     const prefix = `SHP-${ymd()}-`;
     const last = await tx.shipment.findFirst({
@@ -737,6 +750,7 @@ export async function approveOrderForShipment(formData: FormData) {
             quantity: item.quantity,
             weightGrams: item.weightGrams,
             unit: item.unit,
+            variantKey: item.variantKey,
           })),
         },
       },

@@ -1,3 +1,4 @@
+import { FLOW_STATE } from '@/lib/campaigns/jiba-two-piece/constants';
 import { buildLineShopCardPaymentMessage } from '@/lib/line/shop-card-payment';
 import { acceptsLineShopCardPayments, lineShopPaymentUrl, registerLineShopPayment } from '@/lib/line/shop-card-payment-service';
 import { buildShopFallbackMessages, buildShopHomeMessages, buildShopProductMessages, shopCategoryQuickReplies, shoppingNavigationRows } from '@/lib/line/shop-flex';
@@ -18,6 +19,7 @@ import {
   clearLineChatSession,
   getLineChatSession,
   isLineSessionRecent,
+  isRegisterSessionExpired,
   parseLineShopDraft,
   type LineShopCartItem,
   type LineShopDraft,
@@ -26,6 +28,7 @@ import {
 import { findCustomerByLineUserId } from '@/lib/line/bind-customer';
 import {
   findLineShopProduct,
+  isLambwolfPreorderProduct,
   listLineShopListing,
   listLineShopProducts,
   withLinePimSummaries,
@@ -37,6 +40,7 @@ import { isVendorDirectProduct, isVendorDirectVariantId, vendorDirectWebsiteProd
 import type { LineReplyMessage } from '@/lib/line/reply';
 import { replyLineMessage, replyLineText } from '@/lib/line/reply';
 import { nextSourceOrderNumber, SOURCE_ORDER_PREFIX } from '@/lib/orders/source-order-number';
+import { isLambwolfPreorderSku } from '@/lib/orders/line-shop-handoff';
 import { prisma } from '@/lib/prisma';
 import { SHIPPING_FEE_HOME_BLACK_CAT } from '@/lib/shipping-policy';
 
@@ -150,8 +154,8 @@ export function shopCartSubtotal(items: LineShopCartItem[]) {
   return items.reduce((sum, item) => sum + item.price * item.quantity, 0);
 }
 
-function isFivePackItem(item: Pick<LineShopCartItem, 'category' | 'fixedWeekly'>) {
-  return !item.fixedWeekly && (item.category === 'weekly' || item.category === 'five_pack');
+function isFivePackItem(item: Pick<LineShopCartItem, 'category' | 'fixedWeekly' | 'preorder'>) {
+  return !item.preorder && !item.fixedWeekly && (item.category === 'weekly' || item.category === 'five_pack');
 }
 
 function fivePackUnitPrice(price: number) {
@@ -234,6 +238,22 @@ export function revalidateLineShopDraft(
     const product = products.find((entry) =>
       entry.variantId === item.variantId || entry.variants?.some((variant) => variant.id === item.variantId));
     let selected = product && !isVendorDirectVariantId(item.variantId) ? selectLineShopVariant(product, item.variantId) : null;
+    // The catalog already checks the exact active preorder offer, and fails closed if
+    // the promotion feed is unavailable. Revalidate both promo entry points and ordinary
+    // price restoration, so expiry triggers review instead of blocking the rolling preorder.
+    if (product && selected?.available && isLambwolfPreorderProduct(product)) {
+      if (product.id !== item.productId) {
+        unavailableTitles.push(item.title);
+        return item;
+      }
+      const currentFixed = selected.fixedWeekly === true && selected.preorderWeekly === true &&
+        product.variantId === item.variantId;
+      if (selected.price === item.price && selected.variantTitle === item.variantTitle &&
+          item.preorder === true && !!item.fixedWeekly === currentFixed) return item;
+      changed = true;
+      return { ...item, price: selected.price, variantTitle: selected.variantTitle,
+        preorder: true, fixedWeekly: currentFixed };
+    }
     if (item.fixedWeekly) {
       // Only a current promotion for the exact in-stock SKU may keep its fixed price.
       const offer = offers.find(p => p.fixedWeekly && p.available && p.id === item.productId &&
@@ -361,6 +381,7 @@ export function buildLineShopCartMessages(
       body: { type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '16px', contents: [
         { type: 'text', text: '匠寵購物車', size: 'xl', color: CART_INK, weight: 'bold' },
         ...visibleItems.map(item => cartItemRow(item, page, !draft.orderId && checkoutStep !== 'ASK_LAST5')),
+        ...(draft.items.some(item => item.preorder) ? [{ type: 'text', text: '含 Lambwolf 預購商品：不設截單日，累積採購、到貨後整筆訂單一起出貨。', size: 'sm', color: CART_INK, wrap: true }] : []),
         ...(pageCount > 1 ? [{ type: 'box', layout: 'horizontal', alignItems: 'center', contents: [
           ...(page > 1 ? [{ type: 'button', height: 'sm', action: cartPostback('上一頁', `jd=shop_cart&page=${page - 1}`) }] : []),
           { type: 'text', text: `${page} / ${pageCount}`, color: CART_INK, size: 'sm', align: 'center' },
@@ -490,6 +511,53 @@ export async function isLineShopVariantCheckoutReady(variantId: string) {
   return (await checkoutReadyVariantIds([variantId])).has(variantId);
 }
 
+const registerCartSteps = new Set(['name', 'phone', 'store', 'pet_name', 'species', 'pet_other', 'confirm', 'breed', 'birthday']);
+const jibaCartSteps = new Set<string>(Object.values(FLOW_STATE));
+
+type CartAddSession = Pick<NonNullable<Awaited<ReturnType<typeof getLineChatSession>>>, 'flow' | 'step' | 'updatedAt'>;
+
+/** Re-evaluated for the snapshot used by each add-to-cart compare-and-swap attempt. */
+export function lineCartAddSessionDecision(session: CartAddSession | null, now: Date) {
+  if (!session) return 'fresh';
+  const elapsed = now.getTime() - session.updatedAt.getTime();
+  if (!Number.isFinite(elapsed)) return 'unknown';
+  // A concurrent DB write can have a timestamp slightly ahead of the worker clock.
+  const effectiveNow = elapsed < 0 ? session.updatedAt : now;
+  const recent = isLineSessionRecent(session, effectiveNow);
+  switch (session.flow) {
+    case 'register':
+      if (!registerCartSteps.has(session.step)) return 'unknown';
+      return isRegisterSessionExpired(session, effectiveNow) ? 'fresh' : 'active';
+    case 'jiba_unbox':
+      if (!jibaCartSteps.has(session.step)) return 'unknown';
+      return recent && session.step !== FLOW_STATE.CANCELLED ? 'active' : 'fresh';
+    case 'shop': {
+      if (session.step === 'CART') return recent ? 'keep_cart' : 'fresh';
+      const step = resumableStep(session.step);
+      if (!step) return 'unknown';
+      if (elapsed > EXPLICIT_CART_RECOVERY_MS) return 'fresh';
+      return step === 'ASK_LAST5' ? 'verify_order' : 'active';
+    }
+    default:
+      return 'unknown';
+  }
+}
+
+async function lineCartCanRestartAfterPayment(draft: LineShopDraft) {
+  if (!draft.orderId || !draft.checkoutKey) return false;
+  const paid = await prisma.order.findFirst({
+    where: {
+      id: draft.orderId,
+      source: 'line',
+      externalStore: 'line-chat',
+      externalOrderId: draft.checkoutKey,
+      paymentStatus: 'paid',
+    },
+    select: { id: true },
+  });
+  return paid !== null;
+}
+
 export async function addLineShopItem(
   lineUserId: string,
   variantId: string,
@@ -503,20 +571,41 @@ export async function addLineShopItem(
   if (!await isLineShopVariantCheckoutReady(variantId)) {
     return { ok: false as const, refresh: true as const, error: '這張商品卡已更新，目前無法加入購物車。' };
   }
-  const outcome = await runLineCartCas<Awaited<ReturnType<typeof getLineChatSession>>, never>({
+  const outcome = await runLineCartCas<
+    { session: Awaited<ReturnType<typeof getLineChatSession>>; now: Date },
+    { ok: false; error: string }
+  >({
     load: async () => {
       const session = await getLineChatSession(lineUserId);
-      const payload = session?.flow === 'shop' && isLineSessionRecent(session)
-        ? parseLineShopDraft(session.payload)
-        : { items: [] };
-      return { snapshot: session, payload };
+      const now = new Date();
+      return {
+        snapshot: { session, now },
+        payload: session ? parseLineShopDraft(session.payload) : { items: [] },
+      };
     },
-    mutate: (draft) => {
+    mutate: async (previousDraft, { session, now }) => {
+      const decision = lineCartAddSessionDecision(session, now);
+      const reject = (error: string) => ({ status: 'rejected' as const, result: { ok: false as const, error } });
+      if (decision === 'unknown') return reject('目前無法確認你正在使用的流程，商品尚未加入。請聯繫客服。');
+      if (decision === 'active') return reject(session?.flow === 'shop'
+        ? '商品尚未加入。請先按「繼續結帳」，或聯繫客服。'
+        : '商品尚未加入。請先完成目前的步驟，再回來選購。');
+      if (decision === 'verify_order') {
+        try {
+          if (!await lineCartCanRestartAfterPayment(previousDraft)) {
+            return reject('前一筆訂單尚無法確認已結束，商品尚未加入。可按「繼續結帳」查看，若訂單已取消請聯繫客服。');
+          }
+        } catch {
+          return reject('暫時無法確認原訂單，商品尚未加入。請稍後再試。');
+        }
+      }
+      const draft: LineShopDraft = decision === 'keep_cart' ? previousDraft : { items: [] };
       const existing = draft.items.find((item) => item.variantId === variantId);
       if (existing) {
         existing.quantity += 1;
         if (product.fixedWeekly || !existing.fixedWeekly) existing.price = product.price;
         if (product.fixedWeekly) existing.fixedWeekly = true;
+        if (isLambwolfPreorderProduct(product)) existing.preorder = true;
         existing.category = mergedCartCategory(existing.category, category);
       }
       else draft.items.push({
@@ -526,6 +615,7 @@ export async function addLineShopItem(
         variantTitle: product.variantTitle,
         price: product.price,
         ...(product.fixedWeekly ? { fixedWeekly: true } : {}),
+        ...(isLambwolfPreorderProduct(product) ? { preorder: true } : {}),
         quantity: 1,
         imageUrl: product.imageUrl,
         category,
@@ -542,7 +632,7 @@ export async function addLineShopItem(
       delete draft.checkoutKey;
       return { status: 'write', payload: draft };
     },
-    commit: async (session, draft) => {
+    commit: async ({ session }, draft) => {
       if (!session) {
         try {
           await prisma.lineChatSession.create({
@@ -725,8 +815,8 @@ function savedLineShopPaymentCard(
   return buildLineShopCardPaymentMessage({
     orderNumber: order.orderNumber,
     total: payment.amount,
-    items: order.items.map((item) => `${item.productName} ×${item.quantity}`),
-    delivery,
+    items: order.items.map((item) => `${isLambwolfPreorderSku(item.sku) ? '【預購】' : ''}${item.productName} ×${item.quantity}`),
+    delivery: order.items.some(item => isLambwolfPreorderSku(item.sku)) ? `${delivery}｜到貨後整單出貨` : delivery,
     paymentUrl,
     resumed,
   });
@@ -753,7 +843,9 @@ async function replyLineShopPayment(replyToken: string, draft: LineShopDraft, re
   const transfer = requireLineShopTransferAccount();
   const total = payment?.amount ?? computeLineShopCartSummary(draft.items).total;
   return replyCheckout(replyToken, transfer
-    ? lineShopPaymentText(draft.orderNumber ?? '', total, transfer)
+    ? (draft.items.some(item => item.preorder) || payment?.order.items.some(item => isLambwolfPreorderSku(item.sku))
+      ? `${lineShopPaymentText(draft.orderNumber ?? '', total, transfer).replace('我們確認入帳後會安排出貨。', '確認入帳後保留預購，累積採購、到貨後整筆訂單一起出貨。')}`
+      : lineShopPaymentText(draft.orderNumber ?? '', total, transfer))
     : '目前無法讀取轉帳資料，請在這裡聯繫客服。', [checkoutAction('人工客服')]);
 }
 
@@ -817,7 +909,7 @@ async function promptCheckout(replyToken: string, step: CheckoutStep, draft: Lin
     case 'CONFIRM_ORDER': {
       const summary = computeLineShopCartSummary(draft.items);
       return replyCheckout(replyToken,
-        `${intro}請確認取貨資料\n${draft.recipientName}｜手機末 3 碼 ${draft.phone?.slice(-3)}\n${draft.addressOrStore}${draft.storeId ? `（${draft.storeId}）` : ''}\n商品 ${money(summary.subtotal)} ＋ 運費 ${money(summary.shippingFee)} ＝ ${money(summary.total)}\n確認下單後會顯示匯款帳號。`,
+        `${intro}請確認取貨資料\n${draft.recipientName}｜手機末 3 碼 ${draft.phone?.slice(-3)}\n${draft.addressOrStore}${draft.storeId ? `（${draft.storeId}）` : ''}\n商品 ${money(summary.subtotal)} ＋ 運費 ${money(summary.shippingFee)} ＝ ${money(summary.total)}\n${draft.items.some(item => item.preorder) ? '含預購商品：累積採購，整筆訂單到貨後一起出貨。\n' : ''}確認下單後會顯示匯款帳號。`,
         [
           checkoutAction('確認下單'),
           ...Object.values(checkoutFieldEdits).map(({ action }) => checkoutAction(action)),
@@ -914,9 +1006,19 @@ async function createLineShopOrder(lineUserId: string, draft: LineShopDraft) {
     const byVariant = new Map(tiers.map((tier) => [tier.shopifyVariantId, tier]));
     const missing = draft.items.filter((item) => !byVariant.has(item.variantId));
     if (missing.length > 0) throw new Error(`SHOP_VARIANT_NOT_LINKED:${missing.map((item) => item.title).join('、')}`);
+    // Compare the fresh HQ SKU rather than trusting a cart flag to authorize a preorder.
+    const hasPreorder = draft.items.some(item => {
+      const tier = byVariant.get(item.variantId)!;
+      return isLambwolfPreorderSku(tier.sku || tier.shopifySku);
+    });
+    if (draft.items.some(item => {
+      const tier = byVariant.get(item.variantId)!;
+      return !!item.preorder !== isLambwolfPreorderSku(tier.sku || tier.shopifySku);
+    })) throw new Error('SHOP_VARIANT_NOT_LINKED:預購規格需重新核對');
     const subtotal = summary.subtotal;
     const note = [
       acceptsLineShopCardPayments() ? '[LINE 對話購物｜待付款]' : '[LINE 對話購物｜人工轉帳待核帳]',
+      ...(hasPreorder ? ['[Lambwolf 預購｜已收單待採購／到貨前勿出貨]'] : []),
       ...(summary.discount ? [`任選 5 包 9 折：折抵 ${money(summary.discount)}`] : []),
       `收件人：${draft.recipientName}`,
       `手機：${draft.phone}`,

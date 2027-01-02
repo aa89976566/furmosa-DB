@@ -1,0 +1,112 @@
+{
+  "size": {
+    "width": 2500,
+    "height": 1686
+  },
+  "selected": true,
+  "name": "fm-20261214-refill",
+  "chatBarText": "今天想找什麼？",
+  "areas": [
+    {
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 833,
+        "height": 342
+      },
+      "action": {
+        "type": "richmenuswitch",
+        "richMenuAliasId": "fm-20261214-shop",
+        "data": "jd=fm_shop"
+      }
+    },
+    {
+      "bounds": {
+        "x": 833,
+        "y": 0,
+        "width": 834,
+        "height": 342
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=fm_club"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1667,
+        "y": 0,
+        "width": 833,
+        "height": 342
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=fm_refill",
+        "displayText": "換罐與服務"
+      }
+    },
+    {
+      "bounds": {
+        "x": 0,
+        "y": 342,
+        "width": 833,
+        "height": 660
+      },
+      "action": {
+        "type": "uri",
+        "uri": "https://furmosa.com/pages/%E6%8F%9B%E7%BD%90%E8%A8%88%E7%95%AB"
+      }
+    },
+    {
+      "bounds": {
+        "x": 833,
+        "y": 342,
+        "width": 834,
+        "height": 660
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=jar_start",
+        "displayText": "我要換罐"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1667,
+        "y": 342,
+        "width": 833,
+        "height": 660
+      },
+      "action": {
+        "type": "uri",
+        "uri": "https://furmosa.com/pages/%E6%8F%9B%E7%BD%90%E8%A8%88%E7%95%AB#refill-partner"
+      }
+    },
+    {
+      "bounds": {
+        "x": 0,
+        "y": 1002,
+        "width": 1250,
+        "height": 684
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=jar_history",
+        "displayText": "換罐紀錄"
+      }
+    },
+    {
+      "bounds": {
+        "x": 1250,
+        "y": 1002,
+        "width": 1250,
+        "height": 684
+      },
+      "action": {
+        "type": "postback",
+        "data": "jd=jar_rewards",
+        "displayText": "兌換獎勵"
+      }
+    }
+  ]
+}

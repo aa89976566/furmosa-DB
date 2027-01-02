@@ -76,10 +76,16 @@ export function readLineShopRecipientFromNote(note: string | null) {
   };
 }
 
-export function planLineShopPaymentHandoff(
+/** Exact supplier-quote batch only; not a broad brand or free-text match. */
+export function isLambwolfPreorderSku(sku: string | null | undefined): boolean {
+  return typeof sku === 'string' && /^FM-LW-Q(?:1[0-9]|[234][0-9])$/.test(sku);
+}
+
+function planLineShopHandoff(
   order: LineShopPaymentOrder,
   paymentStatus: string,
-  now: Date = new Date(),
+  now: Date,
+  releaseAfterReceipt: boolean,
 ): {
   orderData: { paymentStatus: string; status?: 'confirmed'; paidAt?: Date };
   shipment: LineShopShipmentPlan | null;
@@ -114,6 +120,12 @@ export function planLineShopPaymentHandoff(
     throw new Error(`LINE 訂單尚缺${missing.join('、')}，不能標記已付款或建立出貨單`);
   }
 
+  // A paid rolling preorder is financially confirmed but cannot create a shipment
+  // before the separate verified receipt/release workflow. Hold the entire mixed order.
+  if (!releaseAfterReceipt && order.items.some(item => isLambwolfPreorderSku(item.sku))) {
+    return { orderData, shipment: null };
+  }
+
   return {
     orderData,
     shipment: {
@@ -127,8 +139,23 @@ export function planLineShopPaymentHandoff(
         shippingMethod: order.shippingMethod,
         cvsBrand: order.cvsBrand,
       }),
-      notes: 'LINE 對話購物｜人工轉帳已核帳',
-      items: order.items.map((item) => ({ ...item })),
+      notes: releaseAfterReceipt ? 'LINE 預購｜已核實入庫、整筆出貨' : 'LINE 對話購物｜人工轉帳已核帳',
+      items: order.items.map(({ productId, productName, sku, quantity, weightGrams, variantKey, unit }) =>
+        ({ productId, productName, sku, quantity, weightGrams, variantKey, unit })),
     },
   };
+}
+
+/** Payment confirmation never releases a rolling preorder. */
+export function planLineShopPaymentHandoff(order: LineShopPaymentOrder, paymentStatus: string, now: Date = new Date()) {
+  return planLineShopHandoff(order, paymentStatus, now, false);
+}
+
+/** Only call inside the HQ transaction AFTER the verified purchase receipt stock guard. */
+export function planLineShopPreorderRelease(order: LineShopPaymentOrder, now: Date = new Date()) {
+  if (order.source !== 'line' || order.externalStore !== 'line-chat' || order.paymentStatus !== 'paid' || !order.paidAt
+      || !['draft','confirmed'].includes(order.status) || !order.items.some(item => isLambwolfPreorderSku(item.sku))) {
+    throw new Error('不是已核帳且待到貨的 LINE Lambwolf 預購訂單');
+  }
+  return planLineShopHandoff(order, 'paid', now, true);
 }
