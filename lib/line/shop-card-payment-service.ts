@@ -4,7 +4,8 @@ import { AUTOMATION_JOB_TYPES } from '@/lib/automation/job-types';
 import { safelyAttemptAutomationJob } from '@/lib/automation/line-jobs';
 import { allowsExternalEffects } from '@/lib/external-effects';
 import { appendFinancialEventTx } from '@/lib/finance/append-financial-event';
-import { verifyLineShopCardPaymentNotice } from '@/lib/line/shop-card-payment';
+import { classifyLineShopPaymentReturn, verifyLineShopCardPaymentNotice, type LineShopPaymentReturnState } from '@/lib/line/shop-card-payment';
+import { verifyCheckMacValue } from '@/lib/payments/ecpay/check-mac';
 import { getEcpayConfig } from '@/lib/payments/ecpay/config';
 import { buildEcpayAioCheckout } from '@/lib/payments/ecpay/create';
 import { isLineShopTradeClosedUnpaid } from '@/lib/payments/ecpay/query-line-shop-trade';
@@ -207,4 +208,40 @@ export async function recordLineShopCardPayment(params: Record<string, string>) 
   });
   if (outcome.jobId) await safelyAttemptAutomationJob(outcome.jobId);
   return outcome.ack;
+}
+
+
+/** Read-only view for OrderResultURL; only ReturnURL may record a payment. */
+export async function readLineShopCardPaymentReturn(params: Record<string, string>): Promise<LineShopPaymentReturnState> {
+  if (!allowsExternalEffects({ APP_ENV: process.env.APP_ENV, EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE })) return 'pending';
+  const tradeNo = params.MerchantTradeNo ?? '';
+  if (!/^LS[A-F0-9]{18}$/.test(tradeNo) || params.RtnCode !== '1' || params.SimulatePaid !== '0') return 'pending';
+  const cfg = getEcpayConfig();
+  if (new URL(cfg.paymentUrl).origin !== 'https://payment.ecpay.com.tw' ||
+      params.MerchantID !== cfg.merchantId || !verifyCheckMacValue(params, cfg.hashKey, cfg.hashIV)) return 'pending';
+  // Retrieve only the payment and order fields needed to compare states, never customer data.
+  const select = {
+    amount: true, status: true, providerTradeNo: true, paidAt: true,
+    order: { select: { paymentStatus: true, paidAt: true, status: true, total: true,
+      externalStore: true, deletedAt: true, archivedAt: true } },
+  } as const;
+  const attempt = await prisma.lineShopPaymentAttempt.findUnique({
+    where: { merchantTradeNo: tradeNo }, select: { status: true, payment: { select } },
+  });
+  const payment = attempt?.payment ?? await prisma.lineShopPayment.findUnique({
+    where: { merchantTradeNo: tradeNo }, select,
+  });
+  if (!payment) return 'pending';
+  const verified = verifyLineShopCardPaymentNotice(params, {
+    merchantId: cfg.merchantId, merchantTradeNo: tradeNo, amount: payment.amount,
+    hashKey: cfg.hashKey, hashIV: cfg.hashIV,
+  });
+  return classifyLineShopPaymentReturn(verified, {
+    paymentStatus: payment.status, providerTradeNo: payment.providerTradeNo, paymentPaidAt: payment.paidAt,
+    orderPaymentStatus: payment.order.paymentStatus, orderPaidAt: payment.order.paidAt,
+    orderStatus: payment.order.status, orderTotal: payment.order.total, paymentAmount: payment.amount,
+    orderExternalStore: payment.order.externalStore, deletedAt: payment.order.deletedAt,
+    archivedAt: payment.order.archivedAt, receivedTradeNo: params.TradeNo ?? '',
+    attemptStatus: attempt?.status ?? null,
+  });
 }
