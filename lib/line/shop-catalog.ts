@@ -371,37 +371,55 @@ async function featuredProduct(handle: string) {
   throw new Error('找不到指定的聖誕禮盒');
 }
 
+type WeeklyOfferJson = ShopifyProductJson & {
+  // Optional per-offer expiry for overlapping campaigns. Legacy feeds remain valid.
+  offer_ends_at?: string;
+  offer_preorder?: boolean;
+};
+
 type WeeklyFeed = ShopifyProductsResponse & {
   version: number; currency: string; label: string; ends: string; rate: number; pricing?: string;
-  fixedOffers?: ShopifyProductJson[];
+  fixedOffers?: WeeklyOfferJson[];
 };
+
+function weeklyUntil(ends: string) {
+  return ends ? ' 至 ' + new Date(ends).toLocaleString('zh-TW', {
+    timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+  }) : '';
+}
 
 export function weeklyProducts(feed: WeeklyFeed, now = Date.now()): LineShopProduct[] {
   if (feed.version !== 1 || feed.currency !== 'TWD' || !feed.label || !Array.isArray(feed.products)) {
     throw new Error('本週優惠資料格式錯誤');
   }
-  if (feed.ends !== '' && !(Date.parse(feed.ends) > now)) return [];
+  const envelopeEnd = feed.ends ? Date.parse(feed.ends) : Infinity;
+  if (!(envelopeEnd > now)) return [];
   const fixed = feed.pricing === 'fixed';
   if (fixed && (feed.rate !== 0 || !feed.ends)) return [];
-  const until = feed.ends ? ' 至 ' + new Date(feed.ends).toLocaleString('zh-TW', {
-    timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
-  }) : '';
   const seen = new Set<string>();
-  // The legacy client treats every weekly card as five-pack eligible.
-  const products = fixed ? feed.fixedOffers ?? feed.products : feed.products;
-  return normalizeShopifyProducts({ products }).flatMap(product => {
-    if (!/^\d+$/.test(product.id) || !/^\d+$/.test(product.variantId) || seen.has(product.id) ||
-        (!product.available && !(fixed && feed.fixedOffers)) || !product.imageUrl?.startsWith('https://') || product.price <= 0 ||
-        !productMatchesCategory(product, 'all')) return [];
-    seen.add(product.id);
-    const estimate = feed.rate > 0 && feed.rate < 100
-      ? '，約 NT$' + Math.round(product.price * (100 - feed.rate) / 100) + '／件' : '';
-    const spec = product.variantTitle === 'Default Title' ? '' : product.variantTitle + '｜';
-    if (!product.available) {
-      return [{ ...product, websiteOnly: true, description: spec + '待到貨，暫不開放購買' }];
-    }
-    return [{ ...product, ...(fixed ? { fixedWeekly: true } : {}),
-      description: spec + (fixed ? '本週單包價，不併九折' : '官網' + feed.label + estimate) + until }];
+  const products: WeeklyOfferJson[] = fixed ? feed.fixedOffers ?? feed.products : feed.products;
+  // Validate time boundaries on each raw row before normalization can lose them.
+  return products.flatMap(raw => {
+    const hasOwnEnd = Object.prototype.hasOwnProperty.call(raw, 'offer_ends_at');
+    const end = hasOwnEnd ? raw.offer_ends_at : feed.ends;
+    if (hasOwnEnd && (!fixed || typeof end !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(end) ||
+      !(Date.parse(end) > now) || Date.parse(end) > envelopeEnd)) return [];
+    return normalizeShopifyProducts({ products: [raw] }).flatMap(product => {
+      if (!/^\d+$/.test(product.id) || !/^\d+$/.test(product.variantId) || seen.has(product.id) ||
+          (!product.available && !(fixed && feed.fixedOffers)) || !product.imageUrl?.startsWith('https://') || product.price <= 0 ||
+          !productMatchesCategory(product, 'all')) return [];
+      seen.add(product.id);
+      const estimate = feed.rate > 0 && feed.rate < 100
+        ? '，約 NT$' + Math.round(product.price * (100 - feed.rate) / 100) + '／件' : '';
+      const spec = product.variantTitle === 'Default Title' ? '' : product.variantTitle + '｜';
+      if (!product.available) {
+        return [{ ...product, websiteOnly: true, description: spec + '待到貨，暫不開放購買' }];
+      }
+      const preorder = raw.offer_preorder === true ? '預購｜累積採購、到貨統一出貨｜' : '';
+      return [{ ...product, ...(fixed ? { fixedWeekly: true } : {}),
+        description: spec + preorder + (fixed ? '本週單包價，不併九折' : '官網' + feed.label + estimate) + weeklyUntil(end ?? '') }];
+    });
   });
 }
 
