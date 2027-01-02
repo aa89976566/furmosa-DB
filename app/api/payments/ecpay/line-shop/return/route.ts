@@ -2,10 +2,12 @@ import { readLineShopCardPaymentReturn } from '@/lib/line/shop-card-payment-serv
 import { renderLineShopPaymentReturn, parseLineShopReturnForm } from '@/lib/line/shop-payment-return';
 import { allowsExternalEffects } from '@/lib/external-effects';
 
+import { isLineShopEcpaySandboxRequested } from '@/lib/payments/ecpay/config';
+
 export const runtime = 'nodejs';
 
 function response(state: 'pending' | 'confirmed' | 'review' = 'pending') {
-  return renderLineShopPaymentReturn(state, allowsExternalEffects({
+  return renderLineShopPaymentReturn(state, !isLineShopEcpaySandboxRequested() && allowsExternalEffects({
     APP_ENV: process.env.APP_ENV, EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE,
   }));
 }

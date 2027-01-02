@@ -1,14 +1,16 @@
 import { generateCheckMacValue, verifyCheckMacValue } from '@/lib/payments/ecpay/check-mac';
-import { getEcpayConfig } from '@/lib/payments/ecpay/config';
+import { getEcpayConfig, isEcpayCheckoutAllowed, isLineShopEcpaySandbox } from '@/lib/payments/ecpay/config';
 
 /**
  * TradeStatus=0 may still be awaiting the issuer. Only a signed, matching
  * terminal failure can release the original order for another card attempt.
  */
 export async function isLineShopTradeClosedUnpaid(merchantTradeNo: string, amount: number) {
+  const sandbox = isLineShopEcpaySandbox();
+  if (!sandbox && !isEcpayCheckoutAllowed({ allowPreviewStage: false })) return false;
   const config = getEcpayConfig();
   const url = new URL('/Cashier/QueryTradeInfo/V5', config.paymentUrl);
-  if (url.origin !== 'https://payment.ecpay.com.tw') return false;
+  if (url.origin !== (sandbox ? 'https://payment-stage.ecpay.com.tw' : 'https://payment.ecpay.com.tw')) return false;
   const request = {
     MerchantID: config.merchantId,
     MerchantTradeNo: merchantTradeNo,

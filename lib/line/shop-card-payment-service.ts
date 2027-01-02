@@ -6,7 +6,7 @@ import { allowsExternalEffects } from '@/lib/external-effects';
 import { appendFinancialEventTx } from '@/lib/finance/append-financial-event';
 import { classifyLineShopPaymentReturn, verifyLineShopCardPaymentNotice, type LineShopPaymentReturnState } from '@/lib/line/shop-card-payment';
 import { verifyCheckMacValue } from '@/lib/payments/ecpay/check-mac';
-import { getEcpayConfig } from '@/lib/payments/ecpay/config';
+import { getEcpayConfig, isLineShopEcpaySandbox, isLineShopEcpaySandboxRequested, isLineShopSandboxOrder } from '@/lib/payments/ecpay/config';
 import { buildEcpayAioCheckout } from '@/lib/payments/ecpay/create';
 import { isLineShopTradeClosedUnpaid } from '@/lib/payments/ecpay/query-line-shop-trade';
 import { prisma } from '@/lib/prisma';
@@ -31,8 +31,10 @@ function paymentOrigin() {
 
 export function acceptsLineShopCardPayments() {
   if (process.env.LINE_SHOP_CARD_PAYMENTS_ENABLED !== 'true' ||
-      (process.env.LINE_SHOP_CARD_LINK_SECRET?.length ?? 0) < 32 || !paymentOrigin() ||
-      !allowsExternalEffects({
+      (process.env.LINE_SHOP_CARD_LINK_SECRET?.length ?? 0) < 32 || !paymentOrigin()) return false;
+  if (isLineShopEcpaySandbox()) return true;
+  if (isLineShopEcpaySandboxRequested()) return false;
+  if (!allowsExternalEffects({
         APP_ENV: process.env.APP_ENV,
         EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE,
       })) return false;
@@ -50,6 +52,10 @@ export async function registerLineShopPayment(
   db: Prisma.TransactionClient, order: { id: string; total: number }, lineUserId: string,
 ) {
   if (!acceptsLineShopCardPayments() || !Number.isSafeInteger(order.total) || order.total < 1) return;
+  if (isLineShopEcpaySandbox()) {
+    const fixture = await db.order.findUnique({ where: { id: order.id }, select: { orderNumber: true, externalStore: true } });
+    if (!fixture || !isLineShopSandboxOrder(fixture, lineUserId)) return;
+  }
   await db.lineShopPayment.create({ data: {
     orderId: order.id,
     lineUserId,
@@ -82,7 +88,9 @@ export async function findLineShopPaymentByLink(token: string) {
   const [, id, given] = match;
   const signature = linkSignature(id);
   if (!signature || !timingSafeEqual(Buffer.from(given), Buffer.from(signature))) return null;
-  return prisma.lineShopPayment.findUnique({ where: { id }, include: { order: true } });
+  const payment = await prisma.lineShopPayment.findUnique({ where: { id }, include: { order: true } });
+  if (payment && isLineShopEcpaySandbox() && !isLineShopSandboxOrder(payment.order, payment.lineUserId)) return null;
+  return payment;
 }
 
 export async function startLineShopCardPayment(token: string) {
@@ -124,7 +132,8 @@ export async function startLineShopCardPayment(token: string) {
     const claimed = await tx.lineShopPayment.updateMany({
       where: {
         id: payment.id, status: payment.status, expiresAt: { gt: new Date() },
-        order: { paymentStatus: 'unpaid', status: { not: 'cancelled' }, deletedAt: null, archivedAt: null, total: payment.amount },
+        order: { paymentStatus: 'unpaid', status: { not: 'cancelled' }, deletedAt: null, archivedAt: null, total: payment.amount,
+          ...(isLineShopEcpaySandbox() ? { orderNumber: payment.order.orderNumber, externalStore: 'line-chat' } : {}) },
       },
       data: { status: 'card_open' },
     });
@@ -147,14 +156,21 @@ export async function startLineShopCardPayment(token: string) {
 }
 
 export async function recordLineShopCardPayment(params: Record<string, string>) {
+  const sandbox = isLineShopEcpaySandbox();
+  if (!sandbox && (isLineShopEcpaySandboxRequested() || !allowsExternalEffects({ APP_ENV: process.env.APP_ENV, EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE }))) return '0|Disabled';
   const cfg = getEcpayConfig();
   const tradeNo = params.MerchantTradeNo ?? '';
   if (!/^LS[A-F0-9]{18}$/.test(tradeNo)) return '0|UnknownTrade';
+  if (sandbox && (params.MerchantID !== cfg.merchantId || !verifyCheckMacValue(params, cfg.hashKey, cfg.hashIV))) return '0|InvalidPayment';
   const attempt = await prisma.lineShopPaymentAttempt.findUnique({
     where: { merchantTradeNo: tradeNo }, include: { payment: true },
   });
   const payment = attempt?.payment ?? await prisma.lineShopPayment.findUnique({ where: { merchantTradeNo: tradeNo } });
   if (!payment) return '0|UnknownTrade';
+  if (sandbox) {
+    const fixture = await prisma.order.findUnique({ where: { id: payment.orderId }, select: { orderNumber: true, externalStore: true } });
+    if (!fixture || !isLineShopSandboxOrder(fixture, payment.lineUserId)) return '0|UnknownTrade';
+  }
   const verified = verifyLineShopCardPaymentNotice(params, {
     merchantId: cfg.merchantId, merchantTradeNo: tradeNo, amount: payment.amount,
     hashKey: cfg.hashKey, hashIV: cfg.hashIV,
@@ -177,9 +193,11 @@ export async function recordLineShopCardPayment(params: Record<string, string>) 
       await tx.lineShopPaymentAttempt.update({ where: { id: attempt.id }, data: { status: 'paid' } });
     }
     const order = await tx.order.findUniqueOrThrow({ where: { id: payment.orderId } });
+    if (sandbox && !isLineShopSandboxOrder(order, payment.lineUserId)) throw new Error('LINE_SHOP_SANDBOX_FIXTURE_CONFLICT');
     const updated = await tx.order.updateMany({
       where: { id: order.id, externalStore: 'line-chat', paymentStatus: 'unpaid',
         archivedAt: null, deletedAt: null, status: { not: 'cancelled' }, total: payment.amount,
+        ...(sandbox ? { orderNumber: order.orderNumber } : {}),
       },
       data: { paymentStatus: 'paid', paidAt: now, ...(order.shippingFee > 0 ? { shippingFeeType: 'prepaid' } : {}) },
     });
@@ -213,16 +231,17 @@ export async function recordLineShopCardPayment(params: Record<string, string>) 
 
 /** Read-only view for OrderResultURL; only ReturnURL may record a payment. */
 export async function readLineShopCardPaymentReturn(params: Record<string, string>): Promise<LineShopPaymentReturnState> {
-  if (!allowsExternalEffects({ APP_ENV: process.env.APP_ENV, EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE })) return 'pending';
+  const sandbox = isLineShopEcpaySandbox();
+  if (!sandbox && (isLineShopEcpaySandboxRequested() || !allowsExternalEffects({ APP_ENV: process.env.APP_ENV, EXTERNAL_EFFECTS_MODE: process.env.EXTERNAL_EFFECTS_MODE }))) return 'pending';
   const tradeNo = params.MerchantTradeNo ?? '';
   if (!/^LS[A-F0-9]{18}$/.test(tradeNo) || params.RtnCode !== '1' || params.SimulatePaid !== '0') return 'pending';
   const cfg = getEcpayConfig();
-  if (new URL(cfg.paymentUrl).origin !== 'https://payment.ecpay.com.tw' ||
+  if (new URL(cfg.paymentUrl).origin !== (sandbox ? 'https://payment-stage.ecpay.com.tw' : 'https://payment.ecpay.com.tw') ||
       params.MerchantID !== cfg.merchantId || !verifyCheckMacValue(params, cfg.hashKey, cfg.hashIV)) return 'pending';
   // Retrieve only the payment and order fields needed to compare states, never customer data.
   const select = {
-    amount: true, status: true, providerTradeNo: true, paidAt: true,
-    order: { select: { paymentStatus: true, paidAt: true, status: true, total: true,
+    amount: true, status: true, providerTradeNo: true, paidAt: true, lineUserId: true,
+    order: { select: { orderNumber: true, paymentStatus: true, paidAt: true, status: true, total: true,
       externalStore: true, deletedAt: true, archivedAt: true } },
   } as const;
   const attempt = await prisma.lineShopPaymentAttempt.findUnique({
@@ -231,7 +250,7 @@ export async function readLineShopCardPaymentReturn(params: Record<string, strin
   const payment = attempt?.payment ?? await prisma.lineShopPayment.findUnique({
     where: { merchantTradeNo: tradeNo }, select,
   });
-  if (!payment) return 'pending';
+  if (!payment || (sandbox && !isLineShopSandboxOrder(payment.order, payment.lineUserId))) return 'pending';
   const verified = verifyLineShopCardPaymentNotice(params, {
     merchantId: cfg.merchantId, merchantTradeNo: tradeNo, amount: payment.amount,
     hashKey: cfg.hashKey, hashIV: cfg.hashIV,

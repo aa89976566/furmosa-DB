@@ -1,5 +1,5 @@
 import { generateCheckMacValue } from '@/lib/payments/ecpay/check-mac';
-import { getEcpayConfig, getPreviewEcpayRelayUrl, isEcpayCheckoutAllowed } from '@/lib/payments/ecpay/config';
+import { getEcpayConfig, getPreviewEcpayRelayUrl, isEcpayCheckoutAllowed, isLineShopEcpaySandbox } from '@/lib/payments/ecpay/config';
 
 export type EcpayCheckoutForm = {
   paymentUrl: string;
@@ -32,7 +32,8 @@ export function buildEcpayAioCheckout(input: {
 }): EcpayCheckoutForm {
   // Fail-closed：讀取 merchant config／產生 CheckMac／form／付款 URL 之前先拒絕。
   const lineShop = input.channel === 'line-shop';
-  if (!isEcpayCheckoutAllowed({ allowPreviewStage: !lineShop })) {
+  const sandbox = lineShop && isLineShopEcpaySandbox();
+  if (!isEcpayCheckoutAllowed({ allowPreviewStage: !lineShop }) && !sandbox) {
     throw new Error(EXTERNAL_EFFECTS_DISABLED_ERROR);
   }
 
@@ -55,7 +56,7 @@ export function buildEcpayAioCheckout(input: {
     ReturnURL: lineShop ? callbackUrl : getPreviewEcpayRelayUrl() ?? callbackUrl,
     // OrderResultURL is posted in the customer's browser and must redirect to LIFF.
     OrderResultURL: resultUrl,
-    ClientBackURL: input.clientBackUrl ?? resultUrl,
+    ClientBackURL: sandbox ? resultUrl : input.clientBackUrl ?? resultUrl,
     ChoosePayment: lineShop ? 'Credit' : 'ALL',
     EncryptType: 1,
     CustomField1: input.customField1 ?? '',

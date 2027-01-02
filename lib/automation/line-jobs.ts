@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { pushLineText } from '@/lib/line/push';
+import { pushSandboxPaymentReceipt } from '@/lib/line/shop-payment-sandbox-notify';
+import { isLineShopEcpaySandbox, isLineShopEcpaySandboxRequested, isLineShopSandboxOrder } from '@/lib/payments/ecpay/config';
 import { prisma } from '@/lib/prisma';
 import {
   notifyRefillCompleted,
@@ -64,7 +66,16 @@ async function deliver(type: string, payload: Prisma.JsonValue) {
         typeof data.amount !== 'number' || !Number.isSafeInteger(data.amount) || data.amount < 1) {
       throw new Error('LINE 購物付款通知資料不完整');
     }
-    const result = await pushLineText(data.lineUserId, `訂單 ${data.orderNumber} 已收到 NT$${data.amount.toLocaleString('zh-TW')}，我們會接續處理。`);
+    const text = `訂單 ${data.orderNumber} 已收到 NT${data.amount.toLocaleString('zh-TW')}，我們會接續處理。`;
+    if (isLineShopEcpaySandbox()) {
+      if (!isLineShopSandboxOrder({ orderNumber: data.orderNumber, externalStore: 'line-chat' }, data.lineUserId)) {
+        throw new Error('LINE 沙盒通知僅允許測試訂單');
+      }
+      await pushSandboxPaymentReceipt(data.orderNumber, text);
+      return;
+    }
+    if (isLineShopEcpaySandboxRequested()) throw new Error('LINE 沙盒通知尚未設定');
+    const result = await pushLineText(data.lineUserId, text);
     if (!result.ok) throw new Error(result.error);
     return;
   }

@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { findLineShopPaymentByLink, startLineShopCardPayment } from '@/lib/line/shop-card-payment-service';
 
+import { isLineShopEcpaySandbox, isLineShopEcpaySandboxRequested } from '@/lib/payments/ecpay/config';
+
 export const runtime = 'nodejs';
 
 function escape(value: string) {
@@ -16,7 +18,7 @@ function page(title: string, body: string, status = 200, nonce?: string) {
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://payment.ecpay.com.tw${nonce ? `; script-src 'nonce-${nonce}'` : ''}`,
+      'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' ${isLineShopEcpaySandbox() ? 'https://payment-stage.ecpay.com.tw' : isLineShopEcpaySandboxRequested() ? '' : 'https://payment.ecpay.com.tw'}${nonce ? `; script-src 'nonce-${nonce}'` : ''}`,
     },
   });
 }
