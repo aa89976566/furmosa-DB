@@ -140,7 +140,8 @@ function planLineShopHandoff(
         cvsBrand: order.cvsBrand,
       }),
       notes: releaseAfterReceipt ? 'LINE 預購｜已核實入庫、整筆出貨' : 'LINE 對話購物｜人工轉帳已核帳',
-      items: order.items.map((item) => ({ ...item })),
+      items: order.items.map(({ productId, productName, sku, quantity, weightGrams, variantKey, unit }) =>
+        ({ productId, productName, sku, quantity, weightGrams, variantKey, unit })),
     },
   };
 }

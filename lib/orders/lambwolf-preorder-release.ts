@@ -13,7 +13,11 @@ export async function releaseLambwolfPreorderShipmentTx(
   await guardLegacyOrderTx(tx, orderId);
   await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
   const order = await tx.order.findUnique({
-    where: { id: orderId }, include: { customer: true, items: true, shipments: { select: { status: true } } },
+    where: { id: orderId }, include: {
+      customer: { select: { name: true, phone: true } },
+      items: { select: { productId: true, productName: true, sku: true, quantity: true, weightGrams: true, variantKey: true, unit: true } },
+      shipments: { select: { status: true } },
+    },
   });
   if (!order || order.deletedAt || order.archivedAt || order.omsStatus || order.source !== 'line'
       || order.externalStore !== 'line-chat' || order.paymentStatus !== 'paid' || !order.paidAt

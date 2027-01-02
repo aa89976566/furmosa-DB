@@ -214,3 +214,10 @@ test('paid receipt release is explicit, whole-order and duplicate-safe', () => {
   assert.equal(planLineShopPreorderRelease({...order,shipments:[{status:'pending'}]}).shipment,null);
   assert.throws(()=>planLineShopPreorderRelease({...order,paymentStatus:'unpaid'}),/不是已核帳/);
 });
+
+
+test('ORM order items never leak order-only ids or pricing fields into nested shipment creation', () => {
+  const row = {...preorderItem, id:'order-row', orderId:'origin', unitPrice:439, subtotal:439, isGift:false};
+  const order = {...baseOrder, status:'draft', paymentStatus:'paid', paidAt:new Date(),items:[row]};
+  assert.deepEqual(planLineShopPreorderRelease(order).shipment?.items,[preorderItem]);
+});
