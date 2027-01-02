@@ -348,6 +348,10 @@ export async function runReview(db: PrismaClient, command: ReviewCommand) {
           };
         }),
       });
+      // Check exact HQ quote SKU / parent bindings after the final mapped items are written.
+      // Returns false without modifying ordinary orders; a missing receipt rolls back the transaction.
+      // Lightweight unit-test transactions follow the existing raw-SQL mock convention.
+      if (typeof tx.$queryRaw === 'function') await tx.$queryRaw`SELECT hq_lw_assert_order_stock(${order.id}, true)`;
       // Cancelled shipments remain immutable history. A new task gets a new identity.
       const usedNumbers = new Set(order.shipments.map(s => s.shipmentNumber));
       let shipmentNumber = shipmentBase;

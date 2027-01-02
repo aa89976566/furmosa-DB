@@ -31,7 +31,7 @@ import { guardLegacyOrderTx } from '@/lib/shopify/legacy-gate';
 import { nextSourceOrderNumber, SOURCE_ORDER_PREFIX } from '@/lib/orders/source-order-number';
 import type { Prisma } from '@prisma/client';
 import { isOrderCancellationReasonCode, orderCancellationReasonLabel } from '@/lib/orders/cancellation-reasons';
-import { planLineShopFinancialEvent, planLineShopPaymentHandoff } from '@/lib/orders/line-shop-handoff';
+import { isLambwolfPreorderSku, planLineShopFinancialEvent, planLineShopPaymentHandoff, planLineShopPreorderRelease } from '@/lib/orders/line-shop-handoff';
 import { appendFinancialEventTx, financialLedgerDualWriteEnabled } from '@/lib/finance/append-financial-event';
 
 const pad = (n: number, width = 3) => String(n).padStart(width, '0');
@@ -667,6 +667,36 @@ export async function updateOrderShippingFeeType(formData: FormData) {
   await revalidateOrderPaths(orderId);
 }
 
+/** Separate release after receipt, never called from a payment callback. */
+export async function releaseLambwolfPreorderShipment(formData: FormData) {
+  const orderId = String(formData.get('orderId') ?? '').trim();
+  if (!orderId) throw new Error('缺少訂單');
+  const actor = await assertLegacyOrderActionAllowed(orderId);
+  await prisma.$transaction(async tx => {
+    await guardLegacyOrderTx(tx, orderId);
+    await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
+    const order = await tx.order.findUnique({
+      where: { id: orderId }, include: { customer: true, items: true, shipments: { select: { status: true } } },
+    });
+    if (!order || order.deletedAt || order.archivedAt || order.omsStatus || order.source !== 'line'
+        || order.externalStore !== 'line-chat' || order.paymentStatus !== 'paid' || !order.paidAt
+        || order.status !== 'confirmed' || !order.items.some(item => isLambwolfPreorderSku(item.sku))) {
+      throw new Error('不是已核帳且待到貨的 LINE Lambwolf 預購訂單');
+    }
+    if (order.shipments.some(shipment => shipment.status !== 'cancelled')) return;
+    const stock = await tx.$queryRaw<Array<{ready: boolean}>>`SELECT hq_lw_assert_order_stock(${orderId}, true) AS ready`;
+    if (stock[0]?.ready !== true) throw new Error('尚未核實進貨或規格，維持待到貨');
+    const plan = planLineShopPreorderRelease(order);
+    if (!plan.shipment) throw new Error('無法建立整筆預購出貨單');
+    const { items, ...shipment } = plan.shipment;
+    await tx.shipment.create({ data: { ...shipment, shipmentNumber: await nextShipmentNumber(tx), orderId, items: { create: items } } });
+    await tx.statusAuditLog.create({ data: { entityType: 'order', entityId: orderId,
+      previousStatus: order.status, newStatus: order.status, actorType: 'user', actorId: actor.userId,
+      metadataJson: JSON.stringify({ action: 'lambwolf_verified_receipt_release', reviewerName: actor.name }) } });
+  }, { maxWait: 10_000, timeout: 30_000 });
+  await revalidateOrderPaths(orderId);
+}
+
 export async function approveOrderForShipment(formData: FormData) {
   const orderId = String(formData.get('orderId') ?? '').trim();
   if (!orderId) throw new Error('缺少訂單');
@@ -708,6 +738,8 @@ export async function approveOrderForShipment(formData: FormData) {
       throw new Error('訂單不在待審核狀態');
     }
     if (order.shipments.length > 0) throw new Error('此訂單已有出貨單，請先檢查重複資料');
+    // The guard returns false for non-Lambwolf orders without changing them.
+    await tx.$queryRaw`SELECT hq_lw_assert_order_stock(${orderId}, true)`;
 
     const prefix = `SHP-${ymd()}-`;
     const last = await tx.shipment.findFirst({
@@ -737,6 +769,7 @@ export async function approveOrderForShipment(formData: FormData) {
             quantity: item.quantity,
             weightGrams: item.weightGrams,
             unit: item.unit,
+            variantKey: item.variantKey,
           })),
         },
       },

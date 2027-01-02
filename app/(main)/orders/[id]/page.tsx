@@ -62,7 +62,8 @@ import {
   OrderStatusToggles,
 } from '@/components/orders/order-status-toggles';
 import { updateOrderShippingFeeType } from '../actions';
-import { approveOrderForShipment } from '../actions';
+import { approveOrderForShipment, releaseLambwolfPreorderShipment } from '../actions';
+import { isLambwolfPreorderSku } from '@/lib/orders/line-shop-handoff';
 import { ShopifyIntakePanel } from '@/components/orders/shopify-intake-panel';
 import { HqAdjustmentTrigger } from '@/components/orders/hq-adjustment-trigger';
 import { OmsReviewPanel } from '@/components/orders/oms-review-panel';
@@ -202,6 +203,9 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
   const merchantModeLabel = merchantOrderDisplayLabel(order.merchantOrderMode);
 
   const activeShipments = order.shipments.filter(shipment => shipment.status !== 'cancelled');
+  const isHeldLambwolf = !order.deletedAt && !order.archivedAt && !order.omsStatus && order.source === 'line'
+    && order.externalStore === 'line-chat' && order.status === 'confirmed' && order.paymentStatus === 'paid'
+    && Boolean(order.paidAt) && activeShipments.length === 0 && order.items.some(item => isLambwolfPreorderSku(item.sku));
   const omsTask = order.deletedAt
     ? { label: '已刪除', message: '這張訂單已停止處理，不會進入審核或出貨流程。', tone: 'danger' as const }
     : order.archivedAt
@@ -579,6 +583,16 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
               ) : null}
             </div>
 
+            {isHeldLambwolf ? (
+              <div className="mb-3 rounded-lg border border-warning/40 bg-warning/10 p-3">
+                <p className="text-sm font-medium">Lambwolf 預購｜已核帳・待到貨</p>
+                <p className="mt-1 text-xs text-muted-foreground">採購實收及可用庫存足夠才可建立整筆出貨單；尚未到貨不會扣帳或出貨。</p>
+                <form action={releaseLambwolfPreorderShipment} className="mt-3">
+                  <input type="hidden" name="orderId" value={order.id} />
+                  <Button type="submit" size="sm">核實到貨並建立出貨單</Button>
+                </form>
+              </div>
+            ) : null}
             {order.status === 'pending_review' && !order.omsStatus ? (
               <div className="mb-3 rounded-lg border border-warning/40 bg-warning/10 p-3">
                 <p className="text-sm font-medium">

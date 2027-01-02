@@ -4,6 +4,7 @@ import {
   isLambwolfPreorderSku,
   planLineShopFinancialEvent,
   planLineShopPaymentHandoff,
+  planLineShopPreorderRelease,
   readLineShopRecipientFromNote,
 } from '@/lib/orders/line-shop-handoff';
 
@@ -202,4 +203,13 @@ test('paid mixed order and repeated paid status do not auto-ship preorder', () =
 
 test('preorder still requires complete recipient information', () => {
   assert.throws(() => planLineShopPaymentHandoff({ ...baseOrder, items: [preorderItem], note: null }, 'paid'), /收件人姓名、手機/);
+});
+
+
+test('paid receipt release is explicit, whole-order and duplicate-safe', () => {
+  const order = {...baseOrder, status:'confirmed', paymentStatus:'paid', paidAt:new Date(),items:[...baseOrder.items,preorderItem]};
+  assert.equal(planLineShopPaymentHandoff(order,'paid').shipment,null);
+  assert.equal(planLineShopPreorderRelease(order).shipment?.items.length,order.items.length);
+  assert.equal(planLineShopPreorderRelease({...order,shipments:[{status:'pending'}]}).shipment,null);
+  assert.throws(()=>planLineShopPreorderRelease({...order,paymentStatus:'unpaid'}),/不是已核帳/);
 });

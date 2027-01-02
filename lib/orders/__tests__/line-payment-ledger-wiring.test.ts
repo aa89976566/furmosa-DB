@@ -31,3 +31,16 @@ test('HQ LINE payment confirmation appends its immutable event inside the transa
   assert.match(action, /reversesEventId: originalPaymentEvent\.id/);
   assert.match(action, /maxWait: 10_000, timeout: 30_000/);
 });
+
+
+test('Lambwolf release locks and validates receipt before shipment without financial writes', () => {
+  const start = source.indexOf('export async function releaseLambwolfPreorderShipment');
+  const end = source.indexOf('export async function approveOrderForShipment', start);
+  const action = source.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(action, /FOR UPDATE/);
+  assert.match(action, /hq_lw_assert_order_stock/);
+  assert.ok(action.indexOf('FOR UPDATE') < action.indexOf('hq_lw_assert_order_stock'));
+  assert.ok(action.indexOf('hq_lw_assert_order_stock') < action.indexOf('tx.shipment.create'));
+  assert.doesNotMatch(action, /appendFinancialEventTx|paymentStatus:\s*'paid'/);
+});

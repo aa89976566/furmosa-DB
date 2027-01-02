@@ -81,10 +81,11 @@ export function isLambwolfPreorderSku(sku: string | null | undefined): boolean {
   return typeof sku === 'string' && /^FM-LW-Q(?:1[0-9]|[234][0-9])$/.test(sku);
 }
 
-export function planLineShopPaymentHandoff(
+function planLineShopHandoff(
   order: LineShopPaymentOrder,
   paymentStatus: string,
-  now: Date = new Date(),
+  now: Date,
+  releaseAfterReceipt: boolean,
 ): {
   orderData: { paymentStatus: string; status?: 'confirmed'; paidAt?: Date };
   shipment: LineShopShipmentPlan | null;
@@ -121,7 +122,7 @@ export function planLineShopPaymentHandoff(
 
   // A paid rolling preorder is financially confirmed but cannot create a shipment
   // before the separate verified receipt/release workflow. Hold the entire mixed order.
-  if (order.items.some(item => isLambwolfPreorderSku(item.sku))) {
+  if (!releaseAfterReceipt && order.items.some(item => isLambwolfPreorderSku(item.sku))) {
     return { orderData, shipment: null };
   }
 
@@ -138,8 +139,22 @@ export function planLineShopPaymentHandoff(
         shippingMethod: order.shippingMethod,
         cvsBrand: order.cvsBrand,
       }),
-      notes: 'LINE 對話購物｜人工轉帳已核帳',
+      notes: releaseAfterReceipt ? 'LINE 預購｜已核實入庫、整筆出貨' : 'LINE 對話購物｜人工轉帳已核帳',
       items: order.items.map((item) => ({ ...item })),
     },
   };
+}
+
+/** Payment confirmation never releases a rolling preorder. */
+export function planLineShopPaymentHandoff(order: LineShopPaymentOrder, paymentStatus: string, now: Date = new Date()) {
+  return planLineShopHandoff(order, paymentStatus, now, false);
+}
+
+/** Only call inside the HQ transaction AFTER the verified purchase receipt stock guard. */
+export function planLineShopPreorderRelease(order: LineShopPaymentOrder, now: Date = new Date()) {
+  if (order.source !== 'line' || order.externalStore !== 'line-chat' || order.paymentStatus !== 'paid' || !order.paidAt
+      || order.status !== 'confirmed' || !order.items.some(item => isLambwolfPreorderSku(item.sku))) {
+    throw new Error('不是已核帳且待到貨的 LINE Lambwolf 預購訂單');
+  }
+  return planLineShopHandoff(order, 'paid', now, true);
 }
