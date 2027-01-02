@@ -56,6 +56,7 @@ export function getPreviewEcpayRelayUrl(): string | null {
 }
 
 export function isEcpayCheckoutAllowed({ allowPreviewStage = true } = {}): boolean {
+  if (isLineShopEcpaySandboxRequested()) return false;
   const appEnv = readEnv('APP_ENV');
   const deploymentEnv = readEnv('VERCEL_ENV');
   if (appEnv === 'preview' && deploymentEnv === 'preview') {
@@ -74,4 +75,54 @@ export function isEcpayCheckoutAllowed({ allowPreviewStage = true } = {}): boole
   }
   if (deploymentEnv === 'preview') return false;
   return allowsExternalEffects({ APP_ENV: appEnv, EXTERNAL_EFFECTS_MODE: readEnv('EXTERNAL_EFFECTS_MODE') });
+}
+
+/** Never fall through to a live checkout if a QA service is misconfigured. */
+export function isLineShopEcpaySandboxRequested(): boolean {
+  return process.env.LINE_SHOP_ECPAY_SANDBOX === 'true' ||
+    process.env.RAILWAY_PROJECT_NAME === 'furmosa-line-payment-staging' ||
+    process.env.RAILWAY_SERVICE_NAME === 'furmosa-hq-payment-qa' ||
+    process.env.RAILWAY_PUBLIC_DOMAIN === 'furmosa-hq-payment-qa-staging.up.railway.app';
+}
+
+/** Narrow exception for the existing dedicated LINE payment QA service only.
+ * All other external effects remain disabled. No fallback to a live provider. */
+export function isLineShopEcpaySandbox(): boolean {
+  const domain = 'furmosa-hq-payment-qa-staging.up.railway.app';
+  if (
+    process.env.APP_ENV !== 'test' ||
+    process.env.EXTERNAL_EFFECTS_MODE !== 'disabled' ||
+    process.env.LINE_SHOP_ECPAY_SANDBOX !== 'true' ||
+    process.env.RAILWAY_PROJECT_NAME !== 'furmosa-line-payment-staging' ||
+    process.env.RAILWAY_ENVIRONMENT_NAME !== 'staging' ||
+    process.env.RAILWAY_SERVICE_NAME !== 'furmosa-hq-payment-qa' ||
+    process.env.RAILWAY_PUBLIC_DOMAIN !== domain ||
+    process.env.VERCEL_ENV ||
+    process.env.ECPAY_PAYMENT_URL !== STAGE_CHECKOUT_URL ||
+    process.env.ECPAY_MERCHANT_ID !== '3002607'
+  ) return false;
+
+  try {
+    const origin = 'https://' + domain;
+    if (new URL(process.env.NEXT_PUBLIC_APP_URL ?? '').href !== origin + '/') return false;
+    const databases = [process.env.DATABASE_URL, process.env.DIRECT_URL].map(value => new URL(value ?? ''));
+    if (!databases.every(url => url.protocol === 'postgresql:' &&
+        url.hostname === 'postgres.railway.internal' && (!url.port || url.port === '5432') &&
+        /^\/[A-Za-z0-9_-]+$/.test(url.pathname) && !url.hash &&
+        [...url.searchParams].every(([key, value]) => key === 'schema' && value === 'public')) ||
+        databases[0].pathname !== databases[1].pathname) return false;
+    const config = getEcpayConfig();
+    return config.returnUrl === origin + '/api/payments/ecpay/return' &&
+      config.orderResultUrl === origin + '/api/payments/ecpay/callback';
+  } catch {
+    return false;
+  }
+}
+
+/** Stage records must belong to a fixture, not a copied/ordinary order. */
+export function isLineShopSandboxOrder(order: { orderNumber: string; externalStore: string | null }, lineUserId: string): boolean {
+  const recipient = process.env.LINE_SANDBOX_TEST_RECIPIENT_ID?.trim();
+  return isLineShopEcpaySandbox() && order.externalStore === 'line-chat' &&
+    /^LINE-SANDBOX-[0-9A-F]{8}$/.test(order.orderNumber) &&
+    !!recipient && /^U[a-f0-9]{32}$/i.test(recipient) && lineUserId === recipient;
 }
