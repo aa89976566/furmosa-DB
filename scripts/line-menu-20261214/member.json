@@ -29,8 +29,8 @@
       },
       "action": {
         "type": "postback",
-        "data": "jd=fm_card",
-        "displayText": "匠子俱樂部"
+        "data": "jd=fm_member",
+        "displayText": "會員中心"
       }
     },
     {
@@ -55,7 +55,7 @@
       },
       "action": {
         "type": "postback",
-        "data": "jd=fm_card",
+        "data": "jd=fm_member",
         "displayText": "我的會員卡"
       }
     },

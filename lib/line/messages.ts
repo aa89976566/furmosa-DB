@@ -3,9 +3,9 @@ import type { OnboardingPromptFlags } from '@/lib/line/prompt-throttle';
 
 export const LINE_WELCOME_TEXT = `歡迎來到匠寵 🐾
 
-可以直接從下方選單逛商品、看換罐計畫、進會員中心、輸入序號或查看點數折價券。
+從下方選單就能逛商品、換罐或輸入序號。
 
-第一次使用換罐計畫，先進「換罐計畫」幫毛孩開戶。`;
+查看會員卡或綁定帳號，請點「會員中心」。`;
 
 /** 依節流狀態組裝訪客歡迎詞 */
 export function buildGuestWelcomeText(flags: OnboardingPromptFlags): string {
@@ -14,7 +14,7 @@ export function buildGuestWelcomeText(flags: OnboardingPromptFlags): string {
     lines.push('空罐罐底 8 碼傳上來，會進毛孩名下。');
   }
   if (flags.showRegister) {
-    lines.push(`第一次先點「${LINE_BTN.hubJar}」→「${LINE_BTN.register}」。`);
+    lines.push('查看會員卡或綁定帳號，請點「會員中心」。');
   }
   if (!flags.showJar && !flags.showRegister) {
     lines.push('從下面選單挑一個入口就可以開始。');
@@ -32,16 +32,14 @@ export function guestWelcomePromptMarks(flags: OnboardingPromptFlags): {
   };
 }
 
-export const LINE_BIND_HELP_TEXT = `開戶 = 把這個 LINE 跟毛孩檔案對起來。
-請點「${LINE_BTN.register}」，依提示填就好。
-
-備援：可傳 綁定 0912345678`;
+export const LINE_BIND_HELP_TEXT = '請點「會員中心」→「啟用會員卡」。有官網帳號或不確定的話，先請客服核對。';
 
 export const LINE_HELP_TEXT = `【匠寵怎麼玩】
 
 • 線上購物 → 逛匠寵零食、玩具與生活選物
 • ${LINE_BTN.hubJar} → 首罐、續罐、口味、開戶與序號
-• 會員中心 → 查毛孩、綁定店家與預購狀態
+• 逛匠寵 → 加入 LINE 社群「匠子星探社」
+• 會員中心 → 啟用會員卡或查看點數
 • 輸入序號 → 登錄新罐 8 位序號並累積點數
 • 點數折價券 → 查點數、紀錄與可用折價券
 • 申請合作 → 留下店家資料，由真人接續

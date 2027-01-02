@@ -22,3 +22,14 @@ export const FURMOSA_BRAND_LINKS = {
    */
   frogProject: () => process.env.LINE_FROG_PROJECT_URL?.trim() || '',
 } as const;
+
+// Only the server supplies the invite. Never turn arbitrary chat input into a link.
+export function clubInviteUrl(value = process.env.LINE_CLUB_INVITE_URL): string | null {
+  const raw = value?.trim();
+  if (!raw || raw.length > 1000 || !/^https:\/\/line\.me\/ti\/g2\/[\w-]+(?:\?[^#\s]+)?$/.test(raw)) return null;
+  const url = new URL(raw);
+  for (const [key, val] of url.searchParams) {
+    if (!['utm_source', 'utm_medium', 'utm_campaign'].includes(key) || !/^[\w-]+$/.test(val)) return null;
+  }
+  return raw;
+}

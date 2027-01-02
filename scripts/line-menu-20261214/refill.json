@@ -29,7 +29,7 @@
       },
       "action": {
         "type": "postback",
-        "data": "jd=fm_club"
+        "data": "jd=fm_member_tab"
       }
     },
     {
