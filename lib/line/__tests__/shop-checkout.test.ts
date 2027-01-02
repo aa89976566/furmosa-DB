@@ -338,9 +338,33 @@ test('LINE session unique-conflict classifier only accepts P2002', () => {
   assert.equal(isLineSessionUniqueConflict(new Error('P2002')), false);
 });
 
-test('KNOWN LIMITATION: same webhookEventId redelivered across processes is not deduplicated', {
-  todo: 'durable idempotency is a separate follow-up task',
-}, () => {});
+for (const initial of [null, 2]) {
+  test('LINE add with the same event across workers, initial quantity '+initial, async () => {
+    const store = fakeCartStore(initial, true);
+    const add = (eventId: string) => runLineCartCas({
+      eventId, load: store.load, commit: store.commit, mutate: cartAddMutation, sleep: async () => {},
+    });
+    const results = await Promise.all([add('event-A'), add('event-A')]);
+    assert.deepEqual(results.map(r=>r.status).sort(), ['committed','duplicate']);
+    assert.equal(store.read()?.payload.items[0].quantity,(initial ?? 0)+1);
+    assert.equal((await add('event-B')).status,'committed');
+    assert.equal((await add('event-A')).status,'duplicate');
+    assert.equal(store.read()?.payload.items[0].quantity,(initial ?? 0)+2);
+    assert.equal(store.read()?.version,(initial === null ? 0 : 1)+2);
+  });
+}
+test('failure leaves an event retryable, removing a product does not revive that add', async () => {
+  const store = fakeCartStore(null);
+  const options = { eventId:'basket-1',load:store.load,commit:store.commit,mutate:cartAddMutation };
+  await assert.rejects(runLineCartCas({...options,commit:async()=>{throw new Error('test failure');}}),/test failure/);
+  assert.equal((await runLineCartCas(options)).status,'committed');
+  const {snapshot,payload}=await store.load();
+  payload.items=[];
+  assert.equal(await store.commit(snapshot,payload),'ok');
+  assert.equal((await runLineCartCas(options)).status,'duplicate');
+  assert.deepEqual(store.read()?.payload.items,[]);
+  assert.equal((await runLineCartCas({...options,eventId:'basket-2'})).status,'committed');
+});
 
 
 test('adding the same weekly variant from another category keeps five-pack eligibility', () => {

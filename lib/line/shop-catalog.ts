@@ -1,3 +1,4 @@
+import { playdateLabel } from './playdate';
 import { canonicalPimNodeId, linePimSummary, readProductionPim } from '../shopify/pim-read.ts';
 
 export type LineShopCategory = 'treats' | 'toys' | 'gifts' | 'lifestyle' | 'budget' | 'all';
@@ -151,7 +152,7 @@ export function normalizeShopifyProducts(
       if (!entry.id || !Number.isFinite(price) || price < 0) return [];
       return [{
         id: String(entry.id),
-        title: entry.title?.trim() || '單一規格',
+        title: playdateLabel(String(product.id), String(entry.id), entry.title?.trim() || '單一規格'),
         price,
         available: entry.available !== false,
       } satisfies LineShopVariant];
@@ -169,7 +170,7 @@ export function normalizeShopifyProducts(
         tags: Array.isArray(product.tags) ? product.tags : [],
         imageUrl: product.images?.[0]?.src ?? product.image?.src ?? null,
         variantId: String(variant.id),
-        variantTitle: variant.title?.trim() || '單一規格',
+        variantTitle: playdateLabel(String(product.id), String(variant.id), variant.title?.trim() || '單一規格'),
         price,
         available: variant.available !== false,
         description: lineProductDescription(product),

@@ -143,6 +143,7 @@ export async function handleLinePostback(
   replyToken: string,
   lineUserId: string,
   data: string,
+  webhookEventId?: string,
 ): Promise<void> {
   const params = parseLinePostbackData(data);
   const action = params.get('jd');
@@ -279,7 +280,8 @@ export async function handleLinePostback(
     const variantId = params.get('variant') ?? '';
     const category = parseShopCategory(params.get('category')) ?? 'all';
     try {
-      const result = await addLineShopItem(lineUserId, variantId, category);
+      const result = await addLineShopItem(lineUserId, variantId, category, webhookEventId);
+      if ('duplicate' in result && result.duplicate) return;
       if (!result.ok) {
         if ('refresh' in result && result.refresh) {
           await replyLineMessage(replyToken, await refreshedShopMessages());

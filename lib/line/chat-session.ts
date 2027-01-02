@@ -37,6 +37,8 @@ export type LineShopCartItem = {
 };
 
 export type LineShopDraft = {
+  /** Recent signed add events for this cart only. Never include these in customer messages. */
+  appliedAddEvents?: string[];
   items: LineShopCartItem[];
   checkoutKey?: string;
   checkoutHintStep?: string;
