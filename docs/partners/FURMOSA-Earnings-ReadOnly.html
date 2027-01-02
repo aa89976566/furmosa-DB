@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'none'; base-uri 'none'; form-action 'none'">
+<title>我的推薦收益｜FURMOSA 匠寵</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#24211b;background:#f7f5ef;font:16px/1.6 system-ui,sans-serif}
+main{width:min(92%,580px);margin:clamp(18px,5vh,54px) auto}
+header,.line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header b{font:1000 23px Arial;letter-spacing:-1px}
+.tag{border:1px solid;padding:3px 10px;border-radius:20px;font-size:12px}
+h1{font-size:clamp(27px,6vw,36px);margin:26px 0 14px;letter-spacing:-1px}
+article{border:1px solid #e6e1d7;border-radius:24px;overflow:hidden;background:white}
+section{padding:clamp(18px,5vw,28px)}
+.hero{background:#ffda35;position:relative}
+.amount{font:900 clamp(60px,16vw,84px)/1.2 Arial;letter-spacing:-3px;margin:6px 0 12px;overflow-wrap:anywhere}
+.amount small{font-size:.4em;letter-spacing:-1px;margin-right:8px}
+.line{font-size:13px;border-top:1px dashed #75641e;padding-top:12px;flex-wrap:wrap}
+h2{font-size:19px;margin:0 0 6px}
+p{margin:0;color:#5a554a}
+summary:focus-visible{outline:3px solid #947100;outline-offset:3px}
+details{border-top:1px solid #dad5c9;padding:16px 2px;margin-top:22px}
+summary{font-weight:bold;cursor:pointer}
+details p{font-size:14px;margin-top:9px}
+footer{color:#686256;font-size:13px;margin-top:16px}
+@media(max-width:380px){header b{font-size:20px}}
+</style>
+</head>
+<body>
+<main>
+<header><b>FURMOSA 匠寵</b><span class="tag">隔離會員試算</span></header>
+<h1>我的推薦收益</h1>
+<article aria-live="polite" aria-atomic="true">
+<section class="hero">
+<b>本次試算</b>
+<div class="amount"><small>NT$</small><span id="amount">{{ESTIMATE_TWD}}</span></div>
+<div class="line"><span>截至 <time id="day">{{AS_OF_TAIPEI}}</time>（台北）</span><strong>不會入帳</strong></div>
+</section>
+<section>
+<h2 id="heading">{{EARNINGS_HEADING}}</h2>
+<p id="note">僅顯示本人截至日期的試算。重新整理可讀取最新結果；尚待滿期不列入，滿期不代表一定有收益。金額可能因退款或證據更新而變動。</p>
+</section>
+</article>
+<footer>此為合成會員隔離預覽，僅供試算，無法提領或折抵。</footer>
+<details><summary>試算金額怎麼來？</summary>
+<p>範例中，符合條件的自製品按折後實收扣除商品退款，逐項試算 10%，每項無條件捨去到整元。買家運費不列入。</p>
+<p>自購、團購、贈品、非自製品及毛利不足的品項不計。資料待確認的部分會暫緩計算。</p>
+<p>以上僅為測試條件，正式辦法尚未公布。</p>
+</details>
+</main>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>匠寵選物｜商家送審預覽</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#24211b;background:#f7f5ef;font:16px/1.6 system-ui,sans-serif}
+main{width:min(92%,860px);margin:clamp(16px,5vh,52px) auto}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header b{font:1000 23px Arial;letter-spacing:-1px}
+.tag{border:1px solid;padding:3px 10px;border-radius:20px;font-size:12px}
+h1{font-size:clamp(27px,6vw,36px);margin:24px 0 16px;letter-spacing:-1px}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+button{color:inherit;background:white;border:1px solid #d6d1c6;border-radius:13px;font:700 15px system-ui;min-height:48px;cursor:pointer;padding:7px}
+button[aria-pressed=true]{background:#24211b;color:white;border-color:#24211b}
+button:focus-visible{outline:3px solid #947100;outline-offset:3px}
+section{margin:18px 0;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+article{background:white;border:1px solid #e6e1d7;border-radius:22px;overflow:hidden;padding:22px}
+h2{font-size:18px;margin:0}h3{font-size:22px;margin:0}
+p,footer{color:#5a554a}p{margin:12px 0 0}
+#stage{background:#ffda35;padding:3px 10px;border-radius:30px;font-size:14px}
+#submission{padding:18px 0;margin-top:16px;border-block:1px dashed #c9c4b8;font-weight:700}
+#empty,.art{min-height:162px;display:grid;place-items:center;border-radius:15px;margin-top:16px}
+#empty{border:1px dashed #c9c4b8;background:#f7f5ef;padding:16px;color:#686256}
+.art{background:#ffda35;margin-bottom:12px}
+svg{width:205px;max-width:100%}footer{font-size:14px}
+[hidden]{display:none!important}
+@media(max-width:640px){section{grid-template-columns:1fr;gap:10px;margin:12px 0}article{padding:16px}nav{grid-template-columns:repeat(2,1fr)}
+header b{font-size:20px}button{font-size:14px}#submission{padding:10px 0;margin-top:10px}#empty,.art{min-height:110px}svg{width:170px}}
+</style>
+</head>
+<body>
+<main>
+<header><b>FURMOSA 匠寵</b><span class="tag">離線示範</span></header>
+<h1>商品送審與選物櫥窗</h1>
+<nav aria-label="選擇模擬階段">
+<button aria-pressed="false" data-step="pending,1,390,0">首次送審</button>
+<button aria-pressed="false" data-step="approved,1,390,0">審核通過</button>
+<button aria-pressed="true" data-step="displayed,1,390,1">加入櫥窗</button>
+<button aria-pressed="false" data-step="pending,2,410,0">改價送審</button>
+<button aria-pressed="false" data-step="approved,2,410,0">重審通過</button>
+<button aria-pressed="false" data-step="displayed,2,410,1">展示新版</button>
+<button aria-pressed="false" data-step="withdrawn,2,410,0">撤下商品</button>
+<button aria-pressed="false" data-step="withdrawn,2,410,0">嘗試重刊</button>
+</nav>
+<section aria-live="polite">
+<article>
+<div class="row"><h2>商家端</h2><strong id="stage"></strong></div>
+<div id="submission">慢慢散步袋<div class="row"><span id="rev"></span><span id="ask"></span></div></div>
+<p id="note"></p>
+</article>
+<article>
+<div class="row"><h2>飼主看到的選物櫥窗</h2><span id="count"></span></div>
+<div id="empty" hidden>目前沒有展示中的商品</div>
+<div id="card" hidden>
+<div class="art"><svg viewBox="0 0 220 160" role="img" aria-label="米白色斜背散步袋示意圖">
+<ellipse cx="113" cy="142" rx="76" ry="7" fill="#eab924"/>
+<g transform="rotate(-8 103 83)" stroke="#24211b" stroke-width="4" stroke-linejoin="round">
+<path d="M56 77C45 -3 173 -5 167 78" fill="none" stroke-width="11"/>
+<rect x="151" y="34" width="17" height="13" rx="3" fill="#fffdf3"/>
+<rect x="49" y="60" width="126" height="78" rx="21" fill="#c7a673"/>
+<rect x="44" y="55" width="125" height="78" rx="19" fill="#fff9dc"/>
+<path d="M51 75H162M68 74l-3 13" fill="none" stroke-linecap="round"/>
+<rect x="78" y="88" width="65" height="29" rx="4" fill="#24211b"/>
+<text x="110" y="107" text-anchor="middle" fill="#ffda35" stroke="none" font-family="Arial" font-weight="900" font-size="11">FURMOSA</text>
+</g></svg></div>
+<div class="row"><h3>慢慢散步袋</h3><b id="price"></b></div>
+</div>
+</article>
+</section>
+<footer>切換範例只會改變本頁畫面。商品、價格與審核紀錄均為模擬資料。</footer>
+</main>
+<script>
+const byId = id => document.getElementById(id)
+const labels = { pending:'待審核', approved:'待展示', displayed:'展示中', withdrawn:'已撤下' }
+const notes = [
+  '送審後鎖定品名、價格、圖片與路徑。送件人不能審核自己的商品。',
+  '審核已通過。選物人員將核准版本加入櫥窗後，飼主才看得到。',
+  '櫥窗展示的是核准的第 1 版。若修改商品內容，須再送審。',
+  '價格從 390 元調整為 410 元。舊版已移出櫥窗，新版須重新審核。',
+  '第 2 版通過審核。這時飼主還看不到新版。',
+  '櫥窗只展示第 2 版，不會同時出現兩種價格。',
+  '商品已移出櫥窗，原有的審核紀錄仍保留。',
+  '重刊已攔截。撤下後，重送原來的展示指令不會讓商品重新出現。'
+]
+const buttons = [...document.querySelectorAll('nav button')]
+function select(button) {
+  const [stage, rev, price, count] = button.dataset.step.split(',')
+  for (const b of buttons) b.setAttribute('aria-pressed', String(b === button))
+  byId('stage').textContent = labels[stage]
+  byId('rev').textContent = '第 ' + rev + ' 版'
+  byId('ask').textContent = 'NT$' + price
+  byId('count').textContent = count + ' 件'
+  byId('note').textContent = notes[buttons.indexOf(button)]
+  byId('empty').hidden = count !== '0'
+  byId('card').hidden = count === '0'
+  byId('price').textContent = count === '0' ? '' : 'NT$' + price
+}
+for (const b of buttons) b.onclick = () => select(b)
+select(buttons.find(b => b.getAttribute('aria-pressed') === 'true'))
+</script>
+</body>
+</html>

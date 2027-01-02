@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>我的推薦收益｜FURMOSA 匠寵</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#24211b;background:#f7f5ef;font:16px/1.6 system-ui,sans-serif}
+main{width:min(92%,580px);margin:clamp(18px,5vh,54px) auto}
+header,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header b{font:1000 23px Arial;letter-spacing:-1px}
+.tag{border:1px solid;padding:3px 10px;border-radius:20px;font-size:12px}
+h1{font-size:clamp(27px,6vw,36px);margin:26px 0 14px;letter-spacing:-1px}
+article{border:1px solid #e6e1d7;border-radius:24px;overflow:hidden;background:white}
+section{padding:clamp(18px,5vw,28px)}
+.hero{background:#ffda35;position:relative}
+.hero svg{width:26%;position:absolute;right:5%;top:24%;transform:rotate(14deg)}
+.amount{font:900 clamp(60px,16vw,84px)/1.2 Arial;letter-spacing:-3px;margin:6px 0 12px}
+.amount small{font-size:.4em;letter-spacing:-1px;margin-right:8px}
+.line{font-size:13px;border-top:1px dashed #75641e;padding-top:12px;flex-wrap:wrap}
+h2{font-size:19px;margin:0 0 6px}
+p{margin:0;color:#5a554a}
+nav{margin:12px 0 14px}
+button{flex:1;background:#fff;color:inherit;min-height:48px;border:1px solid #d6d1c6;border-radius:14px;font:700 15px system-ui;cursor:pointer;padding:9px 2px}
+button[aria-pressed=true]{background:#24211b;color:white;border-color:#24211b}
+button:focus-visible,summary:focus-visible{outline:3px solid #947100;outline-offset:3px}
+details{border-top:1px solid #dad5c9;padding:16px 2px;margin-top:22px}
+summary{font-weight:bold;cursor:pointer}
+details p{font-size:14px;margin-top:9px}
+footer{color:#686256;font-size:13px}
+@media(max-width:380px){header b{font-size:20px}button{font-size:14px}nav{gap:5px}}
+</style>
+</head>
+<body>
+<main>
+<header><b>FURMOSA 匠寵</b><span class="tag">模擬資料</span></header>
+<h1>我的推薦收益</h1>
+<article aria-live="polite" aria-atomic="true">
+<section class="hero">
+<b>本次試算</b>
+<div class="amount"><small>NT$</small><span id="amount">28</span></div>
+<svg viewBox="0 0 130 100" aria-hidden="true" fill="#24211b">
+<ellipse cx="22" cy="41" rx="10" ry="15" transform="rotate(-27 22 41)"/>
+<ellipse cx="47" cy="22" rx="11" ry="16"/>
+<ellipse cx="77" cy="21" rx="11" ry="16"/>
+<ellipse cx="103" cy="39" rx="10" ry="15" transform="rotate(27 103 39)"/>
+<path d="M25 74Q29 62 46 48Q62 34 78 48Q111 75 96 87Q88 95 71 89Q62 85 51 90Q22 99 25 74"/>
+<path d="M51 67Q62 79 74 66" fill="none" stroke="#ffda35" stroke-width="4" stroke-linecap="round"/>
+</svg>
+<div class="line"><span>截至 <time id="day">2026-12-24</time>（台北）</span><strong>不會入帳</strong></div>
+</section>
+<section>
+<h2 id="heading">已滿 14 天</h2>
+<p id="note">最後一件商品實際交付已滿 14 天，符合條件的品項已列入試算。</p>
+</section>
+</article>
+<h2 style="margin-top:24px">試試不同階段</h2>
+<nav aria-label="切換合成範例">
+<button aria-pressed="false" data-day="2026-12-23" data-twd="0" data-note="最後一件商品實際交付後須滿 14 天。包裹到店時還不開始計算。">等待中</button>
+<button aria-pressed="true" data-day="2026-12-24" data-twd="28" data-note="最後一件商品實際交付已滿 14 天，符合條件的品項已列入試算。">已滿 14 天</button>
+<button aria-pressed="false" data-day="2026-12-25" data-twd="26" data-note="部分退款後，系統按剩餘實收重新試算。最新金額取代先前的試算，兩次金額不會相加。">退款後</button>
+</nav>
+<footer>這是同一筆模擬推薦在不同日期的結果。僅供預覽，金額可能變動，無法提領或折抵。</footer>
+<details><summary>試算金額怎麼來？</summary>
+<p>範例中，符合條件的自製品按折後實收扣除商品退款，逐項試算 10%，每項無條件捨去到整元。買家運費不列入。</p>
+<p>自購、團購、贈品、非自製品及毛利不足的品項不計。資料待確認的部分會暫緩計算。</p>
+<p>以上僅為測試條件，正式辦法尚未公布。</p>
+</details>
+</main>
+<script>
+const buttons = document.querySelectorAll('nav button')
+for (const button of buttons) button.onclick = () => {
+  for (const item of buttons) item.setAttribute('aria-pressed', String(item === button))
+  document.getElementById('day').textContent = button.dataset.day
+  document.getElementById('amount').textContent = button.dataset.twd
+  document.getElementById('heading').textContent = button.textContent
+  document.getElementById('note').textContent = button.dataset.note
+}
+</script>
+</body>
+</html>

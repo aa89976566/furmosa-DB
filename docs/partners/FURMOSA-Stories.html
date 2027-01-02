@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>匠寵｜飼主圖文投稿預覽</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#24211b;background:#f7f5ef;font:16px/1.6 system-ui,sans-serif}
+main{width:min(92%,860px);margin:clamp(16px,5vh,52px) auto}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header b{font:1000 23px Arial;letter-spacing:-1px}
+.tag{border:1px solid;padding:3px 10px;border-radius:20px;font-size:12px}
+h1{font-size:clamp(27px,6vw,36px);margin:24px 0 16px;letter-spacing:-1px}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+button{color:inherit;background:white;border:1px solid #d6d1c6;border-radius:13px;font:700 15px system-ui;min-height:48px;cursor:pointer;padding:7px}
+button[aria-pressed=true]{background:#24211b;color:white;border-color:#24211b}
+button:focus-visible{outline:3px solid #947100;outline-offset:3px}
+section{margin:18px 0;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+article{background:white;border:1px solid #e6e1d7;border-radius:22px;overflow:hidden;padding:22px}
+h2{font-size:18px;margin:0}h3{font-size:22px;margin:0}
+p,footer{color:#5a554a}p{margin:12px 0 0}
+#stage{background:#ffda35;padding:3px 10px;border-radius:30px;font-size:14px}
+#submission{padding:18px 0;margin-top:16px;border-block:1px dashed #c9c4b8;font-weight:700}
+#empty,.art{min-height:162px;display:grid;place-items:center;border-radius:15px;margin-top:16px}
+#empty{border:1px dashed #c9c4b8;background:#f7f5ef;padding:16px;color:#686256}
+.art{background:#ffda35;margin-bottom:12px}
+svg{width:205px;max-width:100%}footer{font-size:14px}
+[hidden]{display:none!important}
+@media(max-width:640px){section{grid-template-columns:1fr;gap:10px;margin:12px 0}article{padding:16px}nav{grid-template-columns:repeat(2,1fr)}
+header b{font-size:20px}button{font-size:14px}#submission{padding:10px 0;margin-top:10px}#empty,.art{min-height:110px}svg{width:170px}}
+</style>
+</head>
+<body>
+<main>
+<header><b>FURMOSA 匠寵</b><span class="tag">離線示範</span></header>
+<h1>飼主投稿｜阿栗的散步日記</h1>
+<nav aria-label="選擇模擬階段">
+<button data-step="pending,1,0,ACCEPTED">初稿送審</button>
+<button data-step="approved,1,0,ACCEPTED">審核通過</button>
+<button data-step="displayed,1,1,ACCEPTED" aria-pressed="true">展示初稿</button>
+<button data-step="pending,2,0,ACCEPTED">改稿重送</button>
+<button data-step="pending,2,0,STALE_VERSION">套用舊核准</button>
+<button data-step="approved,2,0,ACCEPTED">重審通過</button>
+<button data-step="displayed,2,1,ACCEPTED">展示新版</button>
+<button data-step="withdrawn,2,0,ACCEPTED">作者撤稿</button>
+</nav>
+<section aria-live="polite">
+<article>
+<div class="row"><h2>作者端</h2><strong id="stage"></strong></div>
+<div id="submission">
+<div class="row"><span id="version"></span><small>圖文投稿</small></div>
+<p id="draft"></p>
+</div>
+<p id="note"></p>
+</article>
+<article>
+<div class="row"><h2>讀者端</h2><small>飼主分享</small></div>
+<div id="empty">目前看不到這篇投稿</div>
+<div id="card" hidden>
+<div class="art">
+<svg role="img" aria-label="老狗阿栗在榕樹下休息" viewBox="0 0 230 160">
+<ellipse cx="113" cy="142" rx="98" ry="7" fill="#eaba27"/>
+<g stroke="#24211b" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+<path fill="#ba773b" d="M37 139Q50 118 46 63L31 37 43 32 57 53 73 32 82 44 62 70Q59 121 76 139Z"/>
+<path fill="#719657" d="M22 68C-5 50 12 22 32 26Q54 -3 83 21C130 2 161 34 134 54Q138 79 99 68Q78 86 55 65Q39 82 22 68Z"/>
+<path fill="none" d="M29 70v28m58-24v13m-9-17v30"/>
+<path fill="#fffae9" d="M113 135Q82 134 74 119Q70 106 86 116L99 118Q105 82 155 102L175 126Q190 125 193 141H104Q98 139 113 135Z"/>
+<path fill="#fffae9" d="M146 106Q134 70 164 68Q190 64 193 95L211 100Q213 118 188 121Q156 127 146 106Z"/>
+<path fill="#b37342" d="M163 70Q130 61 128 100Q146 116 163 70Z"/>
+<path fill="none" d="M173 94q4 5 9 0m-59 31q9-10 15 0l-3 8h14q8 0 7 7"/>
+<ellipse cx="207" cy="101" rx="6" ry="4" fill="#24211b"/>
+</g></svg>
+</div>
+<h3>阿栗的慢遊路線</h3>
+<p id="body"></p>
+</div>
+</article>
+</section>
+<footer>合成案例，按鈕只切換離線快照。飼主投稿與官方文章分開，不會上傳或發布。</footer>
+</main>
+<script>
+const texts = [
+  '今天走到榕樹下，阿栗就停下來吹風。稍微休息，我們再一起回家。',
+  '以前是我牽阿栗去公園，現在換牠帶路。今天只走到巷口的榕樹，我們就坐下來，一起看了三班公車。'
+]
+const notes = [
+  '圖文已鎖定。作者不能審核自己的投稿。',
+  '初稿已通過審核，還要經編輯選入才會展示。',
+  '讀者只看得到核准的初稿。',
+  '初稿已移除。新版須重新審核。',
+  '舊核准已攔截，第二版繼續等候審核。',
+  '新版已核准，等候編輯選入。',
+  '讀者只看得到第二版，初稿留在內部紀錄。',
+  '作者已撤稿，讀者看不到本文。'
+]
+const labels = { pending:'待審', approved:'待選入', displayed:'展示中', withdrawn:'已撤稿' }
+const buttons = [...document.querySelectorAll('nav button')]
+const byId = id => document.getElementById(id)
+function show(i) {
+  const [stage, version, visible] = buttons[i].dataset.step.split(',')
+  buttons.forEach((b,j) => b.setAttribute('aria-pressed', String(i === j)))
+  byId('stage').textContent = labels[stage]
+  byId('version').textContent = '第 ' + version + ' 版'
+  byId('note').textContent = notes[i]
+  byId('draft').textContent = texts[Number(version)-1]
+  byId('body').textContent = visible === '1' ? byId('draft').textContent : ''
+  byId('card').hidden = visible !== '1'
+  byId('empty').hidden = visible === '1'
+}
+buttons.forEach((b,i) => b.addEventListener('click', () => show(i)))
+show(2)
+</script>
+</body>
+</html>
