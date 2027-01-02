@@ -33,14 +33,17 @@ test('HQ LINE payment confirmation appends its immutable event inside the transa
 });
 
 
-test('Lambwolf release locks and validates receipt before shipment without financial writes', () => {
+test('Lambwolf release authorizes HQ and checks receipt before shipment without financial writes', () => {
   const start = source.indexOf('export async function releaseLambwolfPreorderShipment');
   const end = source.indexOf('export async function approveOrderForShipment', start);
   const action = source.slice(start, end);
   assert.ok(start >= 0 && end > start);
-  assert.match(action, /FOR UPDATE/);
-  assert.match(action, /hq_lw_assert_order_stock/);
-  assert.ok(action.indexOf('FOR UPDATE') < action.indexOf('hq_lw_assert_order_stock'));
-  assert.ok(action.indexOf('hq_lw_assert_order_stock') < action.indexOf('tx.shipment.create'));
-  assert.doesNotMatch(action, /appendFinancialEventTx|paymentStatus:\s*'paid'/);
+  assert.match(action, /assertLegacyOrderActionAllowed/);
+  assert.match(action, /releaseLambwolfPreorderShipmentTx/);
+  const release = readFileSync(new URL('../lambwolf-preorder-release.ts', import.meta.url), 'utf8');
+  assert.match(release, /FOR UPDATE/);
+  assert.match(release, /hq_lw_assert_order_stock/);
+  assert.ok(release.indexOf('FOR UPDATE') < release.indexOf('hq_lw_assert_order_stock'));
+  assert.ok(release.indexOf('hq_lw_assert_order_stock') < release.indexOf('tx.shipment.create'));
+  assert.doesNotMatch(release, /appendFinancialEventTx|paymentStatus:\s*'paid'/);
 });

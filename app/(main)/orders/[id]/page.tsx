@@ -204,7 +204,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
 
   const activeShipments = order.shipments.filter(shipment => shipment.status !== 'cancelled');
   const isHeldLambwolf = !order.deletedAt && !order.archivedAt && !order.omsStatus && order.source === 'line'
-    && order.externalStore === 'line-chat' && order.status === 'confirmed' && order.paymentStatus === 'paid'
+    && order.externalStore === 'line-chat' && ['draft','confirmed'].includes(order.status) && order.fulfillmentStatus === 'pending' && order.paymentStatus === 'paid'
     && Boolean(order.paidAt) && activeShipments.length === 0 && order.items.some(item => isLambwolfPreorderSku(item.sku));
   const omsTask = order.deletedAt
     ? { label: '已刪除', message: '這張訂單已停止處理，不會進入審核或出貨流程。', tone: 'danger' as const }

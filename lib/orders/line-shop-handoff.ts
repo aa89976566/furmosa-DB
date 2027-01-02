@@ -153,7 +153,7 @@ export function planLineShopPaymentHandoff(order: LineShopPaymentOrder, paymentS
 /** Only call inside the HQ transaction AFTER the verified purchase receipt stock guard. */
 export function planLineShopPreorderRelease(order: LineShopPaymentOrder, now: Date = new Date()) {
   if (order.source !== 'line' || order.externalStore !== 'line-chat' || order.paymentStatus !== 'paid' || !order.paidAt
-      || order.status !== 'confirmed' || !order.items.some(item => isLambwolfPreorderSku(item.sku))) {
+      || !['draft','confirmed'].includes(order.status) || !order.items.some(item => isLambwolfPreorderSku(item.sku))) {
     throw new Error('不是已核帳且待到貨的 LINE Lambwolf 預購訂單');
   }
   return planLineShopHandoff(order, 'paid', now, true);
