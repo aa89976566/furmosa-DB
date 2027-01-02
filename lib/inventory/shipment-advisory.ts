@@ -1,6 +1,6 @@
 import { bulkConsumption, bulkUnit, refillRecipeTier, validRefillRecipeQuantity, type BulkTier } from './bulk';
 
-export const MADE_TO_ORDER_HQ_SKUS = new Set(['FUR-0002', 'FUR-0014', 'FUR-0001', 'BF-03-30G']);
+export const MADE_TO_ORDER_HQ_SKUS = new Set(['FUR-0002', 'FUR-0014', 'FUR-0001', 'BF-03-30G', 'FUR-0562', 'FUR-0563']);
 
 type AdvisoryBalance = {
   quantity: number;

@@ -10,7 +10,7 @@ const order: ProductionOrder = { id: 'o', orderNumber: 'ORD-1', status: 'confirm
   fulfillmentStatus: 'pending', omsStatus: null, deletedAt: null, items: [line], shipments: [] };
 
 test('all user-confirmed made-to-order SKUs bypass finished-stock procurement, salmon stays stocked', () => {
-  for (const sku of ['FUR-0002', 'fur-0014', 'FUR-0001', 'BF-03-30G']) {
+  for (const sku of ['FUR-0002', 'fur-0014', 'FUR-0001', 'BF-03-30G', 'FUR-0562', 'FUR-0563']) {
     assert.equal(isMadeToOrderHqProduct(sku), true);
     const alerts = buildReorderAlertSummary([{ id: 'p', name: '現做', sku, reorderPoint: 50,
       vendorName: null, onHand: -150, unit: 'g', lastCountedAt: null, incoming: 0 }]);
