@@ -68,7 +68,7 @@ test('mixed lines in one group block even with valid quantities', () => {
 test('separate and mixed groups allocate exact fulfillment-order line IDs, not source line IDs or warehouse names', () => {
   const separate=planCatshomeSplit(check(fixture(),[]));
   assert.equal(separate.state,'ALREADY_SEPARATE'); assert.equal(separate.safeToExecute,false);
-  assert.deepEqual(separate.groups.map(g=>[g.sourceGroupId,g.vendorShippingChargeTwd,g.vendorDirect.length,g.originalRoute.length]),[['5001',0,2,0],['5002',null,0,1]]);
+  assert.deepEqual(separate.groups.map(g=>[g.sourceGroupId,g.vendorDirect.length,g.originalRoute.length]),[['5001',2,0],['5002',0,1]]);
   assert.ok(separate.groups.every(g=>g.vendorHqInventoryEligible===false));
   const f=fixture(), nodes=groupNodes(f);
   nodes[0].lineItems.nodes.push(...nodes[1].lineItems.nodes); nodes.pop();
@@ -76,7 +76,18 @@ test('separate and mixed groups allocate exact fulfillment-order line IDs, not s
   assert.equal(p.state,'SPLIT_REVIEW_REQUIRED'); assert.equal(p.safeToExecute,false);
   assert.deepEqual(p.groups[0].vendorDirect.map(l=>[l.fulfillmentOrderLineId,l.sourceLineId,l.remainingQuantity]),[['4001','2001',1],['4002','2002',2]]);
   assert.deepEqual(p.groups[0].originalRoute.map(l=>[l.fulfillmentOrderLineId,l.remainingQuantity]),[['4003',3]]);
-  assert.deepEqual(p.issues,['MIXED_DESTINATION_REVIEW']);
+  assert.deepEqual([...p.issues].sort(),['MAINLAND_DESTINATION_REVIEW','MIXED_DESTINATION_REVIEW']);
+  assert.equal(p.groups[0].vendorShippingPolicyTwd,0);
+  assert.equal(p.groups[0].vendorShippingChargeTwd,null);
+  assert.equal(p.groups[0].vendorDestinationReviewRequired,true);
+});
+
+test('TW alone does not verify mainland address or free freight in a separated source group', () => {
+  const plan=planCatshomeSplit(check(fixture(),[]));
+  assert.equal(plan.state,'ALREADY_SEPARATE');
+  assert.deepEqual(plan.issues,['MAINLAND_DESTINATION_REVIEW']);
+  assert.deepEqual(plan.groups.map(g=>[g.sourceGroupId,g.vendorShippingPolicyTwd,g.vendorShippingChargeTwd,g.vendorDestinationReviewRequired]),[['5001',0,null,true],['5002',null,null,false]]);
+  assert.equal(plan.safeToExecute,false);
 });
 
 test('split planner blocks missing split action, partial quantities and stale or unverified group data', () => {

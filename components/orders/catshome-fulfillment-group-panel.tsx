@@ -53,7 +53,11 @@ export function CatshomeFulfillmentGroupPanel({ orderId, expectedReviewKey }: { 
         <p className="font-medium">{plan.state === 'ALREADY_SEPARATE' ? 'Shopify 來源已分組' : plan.state === 'SPLIT_REVIEW_REQUIRED' ? '需拆分來源群組（僅候選）' : '分流條件待核對，禁止拆分'}</p>
         {plan.groups.map(group => <div key={group.sourceGroupId} className="space-y-1 break-words rounded-md border p-2 text-xs">
           <p>來源群組 {group.sourceGroupId}</p>
-          {group.vendorDirect.length > 0 && <p>貓的娘家：剩餘 {group.vendorDirect.reduce((n, line)=>n+line.remainingQuantity,0)} 組｜廠商直寄免運｜不扣主倉庫存</p>}
+          {group.vendorDirect.length > 0 && <div>
+            <p>貓的娘家：剩餘 {group.vendorDirect.reduce((n, line)=>n+line.remainingQuantity,0)} 組｜廠商直寄｜不扣主倉庫存</p>
+            {group.vendorShippingPolicyTwd === 0 && <p>台灣本島免運政策｜實際運費尚未核對</p>}
+            {group.vendorDestinationReviewRequired && <p>本島地址待核對，禁止直接出貨</p>}
+          </div>}
           {group.originalRoute.length > 0 && <p>其他品項：剩餘 {group.originalRoute.reduce((n, line)=>n+line.remainingQuantity,0)} 件｜保留來源配送與運費，待核對供貨及庫存</p>}
         </div>)}
         <p className="text-xs text-muted-foreground">僅依來源行與剩餘數量規劃；本島目的地、拆分後新群組、實際運費與履約仍須核對，未建立貨件或變更整單。</p>

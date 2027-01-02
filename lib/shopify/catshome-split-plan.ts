@@ -9,11 +9,15 @@ type PlannedGroup = {
   sourceGroupUpdatedAt: string;
   vendorDirect: PlanLine[];
   originalRoute: PlanLine[];
-  /** Applies only to the vendor-direct merchandise; do not overwrite order shipping. */
-  vendorShippingChargeTwd: 0 | null;
+  /** Conditional mainland delivery policy only; never an observed charge. */
+  vendorShippingPolicyTwd: 0 | null;
+  /** Neither country code nor a split allocation proves the actual shipping charge. */
+  vendorShippingChargeTwd: null;
+  /** No mainland address was checked in this read-only planner. */
+  vendorDestinationReviewRequired: boolean;
   vendorHqInventoryEligible: false;
 };
-type PlanIssue = 'SOURCE_BLOCKED' | 'GROUP_UNVERIFIED' | 'MISSING_SPLIT_ACTION' | 'PARTIALLY_FULFILLED' | 'MIXED_DESTINATION_REVIEW';
+type PlanIssue = 'SOURCE_BLOCKED' | 'GROUP_UNVERIFIED' | 'MISSING_SPLIT_ACTION' | 'PARTIALLY_FULFILLED' | 'MIXED_DESTINATION_REVIEW' | 'MAINLAND_DESTINATION_REVIEW';
 export type CatshomeSplitPlan = {
   state: 'BLOCKED' | 'ALREADY_SEPARATE' | 'SPLIT_REVIEW_REQUIRED';
   sourceOrderId: string;
@@ -68,10 +72,13 @@ export function planCatshomeSplit(review: CatshomeGroupReview): CatshomeSplitPla
     }
     // In a mixed source response, non-mixed observations may be invalidated
     // globally; do not infer their real fulfillment or warehouse assignment.
+    const vendorDestinationReviewRequired = vendorDirect.length > 0;
+    if (vendorDestinationReviewRequired) issues.add('MAINLAND_DESTINATION_REVIEW');
     groups.push({sourceGroupId:g.groupId,sourceGroupUpdatedAt:g.updatedAt,vendorDirect,originalRoute,
-      vendorShippingChargeTwd:vendorDirect.length ? 0 : null,vendorHqInventoryEligible:false});
+      vendorShippingPolicyTwd:vendorDestinationReviewRequired ? 0 : null,
+      vendorShippingChargeTwd:null,vendorDestinationReviewRequired,vendorHqInventoryEligible:false});
   }
   if (!groups.some(g=>g.vendorDirect.length)) issues.add('GROUP_UNVERIFIED');
-  if ([...issues].some(i=>i!=='MIXED_DESTINATION_REVIEW')) return result('BLOCKED');
+  if ([...issues].some(i=>i!=='MIXED_DESTINATION_REVIEW' && i!=='MAINLAND_DESTINATION_REVIEW')) return result('BLOCKED');
   return result(mixed ? 'SPLIT_REVIEW_REQUIRED' : 'ALREADY_SEPARATE');
 }
